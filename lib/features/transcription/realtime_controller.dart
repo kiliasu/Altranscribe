@@ -2445,7 +2445,13 @@ class RealtimeController extends ChangeNotifier {
           }
           current.status = error == null ? 'completed' : 'error';
           await store.save(current);
-          await _reloadRecords();
+          try {
+            await _reloadRecords();
+          } catch (e, s) {
+            AppLog.instance.error('records', e, s);
+            warning ??= 'libraryRefreshFailed';
+            records = [current, ...records.where((item) => item.id != current.id)];
+          }
         } catch (e, s) {
           AppLog.instance.error('save', e, s);
           error = e.toString();

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
+import 'package:altranscribe/data/services/logging/app_log.dart';
 import 'package:altranscribe/shared/platform/mobile_platform.dart';
 
 import '../models/transcript_record.dart';
@@ -89,7 +90,13 @@ class RecordStore {
     await file.rename('${directory.path}/$name');
   }
 
-  Future<List<TranscriptRecord>> loadRecords() => _loadRecords(directory.path);
+  Future<List<TranscriptRecord>> loadRecords() async {
+    final (records, unreadable) = await _loadRecords(directory.path);
+    for (final name in unreadable) {
+      AppLog.instance.warn('records', 'Could not read $name. The file was retained.');
+    }
+    return records;
+  }
 }
 
 // Only the record crosses the isolate boundary, never the store/write queue.
@@ -99,19 +106,27 @@ Future<List<int>> _encodeRecord(TranscriptRecord record) => Isolate.run(
       utf8.encode(const JsonEncoder.withIndent('  ').convert(record.toJson())),
 );
 
-Future<List<TranscriptRecord>> _loadRecords(String path) =>
+Future<(List<TranscriptRecord>, List<String>)> _loadRecords(String path) =>
     Isolate.run(() async {
       final records = <TranscriptRecord>[];
+      final unreadable = <String>[];
       await for (final file in Directory(path).list()) {
         if (file is File &&
             RegExp(r'[/\\]session-\d+\.json$').hasMatch(file.path)) {
-          records.add(
-            TranscriptRecord.fromJson(
-              jsonDecode(await file.readAsString()) as Map<String, dynamic>,
-            ),
-          );
+          try {
+            records.add(
+              TranscriptRecord.fromJson(
+                jsonDecode(await file.readAsString()) as Map<String, dynamic>,
+              ),
+            );
+          } catch (error) {
+            if (error is! FormatException && error is! TypeError && error is! FileSystemException) {
+              rethrow;
+            }
+            unreadable.add(file.uri.pathSegments.last);
+          }
         }
       }
       records.sort((a, b) => b.createdAt.compareTo(a.createdAt));
-      return records;
+      return (records, unreadable);
     });

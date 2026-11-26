@@ -517,6 +517,10 @@ const strings = <String, List<String>>{
     "无法保存转录，请重试。",
     "Could not save the transcript. Please try again.",
   ],
+  "libraryRefreshFailed": [
+    "转录已保存。暂时无法刷新历史记录列表。",
+    "Your transcript was saved. The library could not be refreshed.",
+  ],
   "waitingSpeech": [
     "等待识别结果。请说话或播放语音。",
     "Waiting for transcription. Speak or play speech.",
