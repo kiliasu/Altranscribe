@@ -6,6 +6,8 @@
 "Add Files…" = "Add Files…";
 "Allow Altranscribe in System Settings → Privacy & Security → Microphone." = "Allow Altranscribe in System Settings → Privacy & Security → Microphone.";
 "Allow Altranscribe in System Settings → Privacy & Security → Screen & System Audio Recording, then reopen the app." = "Allow Altranscribe in System Settings → Privacy & Security → Screen & System Audio Recording, then reopen the app.";
+"Allow Altranscribe in System Settings → %@ → %@, under %@." = "Allow Altranscribe in System Settings → %@ → %@, under %@.";
+"Allow Altranscribe in System Settings → %@ → %@." = "Allow Altranscribe in System Settings → %@ → %@.";
 "Altranscribe" = "Altranscribe";
 "Altranscribe Captions" = "Altranscribe Captions";
 "App text changes immediately. Reopen the app to update macOS menus and system dialogs." = "App text changes immediately. Reopen the app to update macOS menus and system dialogs.";
@@ -125,6 +127,7 @@
 "On-device Compute" = "On-device Compute";
 "On-device Streaming" = "On-device Streaming";
 "Online APIs require HTTPS. HTTP is allowed only for loopback addresses." = "Online APIs require HTTPS. HTTP is allowed only for loopback addresses.";
+"Open System Settings" = "Open System Settings";
 "Open Transcript" = "Open Transcript";
 "Open in Finder" = "Open in Finder";
 "OpenAI / Ollama / Compatible" = "OpenAI / Ollama / Compatible";
@@ -181,6 +184,8 @@
 "System" = "System";
 "System Audio" = "System Audio";
 "System audio capture stopped. Check Screen Recording permission." = "System audio capture stopped. Check Screen Recording permission.";
+"System audio capture stopped. Start a new session to continue." = "System audio capture stopped. Start a new session to continue.";
+"System audio could not be captured. Try again, and restart the Mac if it keeps failing." = "System audio could not be captured. Try again, and restart the Mac if it keeps failing.";
 "Target Language" = "Target Language";
 "Text Models" = "Text Models";
 "Text Processing" = "Text Processing";

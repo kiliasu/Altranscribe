@@ -141,8 +141,9 @@ public struct RecordStore: Sendable {
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
     /// Removes a transcript and the recording saved with it. Returns where the files are in the Trash,
-    /// which is nowhere when they were removed outright.
-    @discardableResult public func delete(_ id: UUID) throws -> [URL] {
+    /// which is nowhere when they were removed outright: in a store that keeps no Trash, or
+    /// `permanently`, for a session that ended before it held anything worth getting back.
+    @discardableResult public func delete(_ id: UUID, permanently: Bool = false) throws -> [URL] {
         let url = paths.records.appendingPathComponent("\(id).json")
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
@@ -150,7 +151,7 @@ public struct RecordStore: Sendable {
         let audio = paths.recording(record)
         var trashed: [URL] = []
         for file in [audio, url] where FileManager.default.fileExists(atPath: file.path) {
-            if paths.trashesDeletedFiles {
+            if paths.trashesDeletedFiles && !permanently {
                 // A volume without a Trash refuses; the file is then removed, as the person asked.
                 var moved: NSURL?
                 if (try? FileManager.default.trashItem(at: file, resultingItemURL: &moved)) != nil {

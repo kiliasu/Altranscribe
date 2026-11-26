@@ -9,7 +9,6 @@ struct ContentView: View {
     /// inspector opens again instead (closed for one update, then open).
     @State private var settingsHidInspector = Date.distantPast
     @State private var reopeningInspector = false
-    @Environment(\.appearsActive) private var appearsActive
 
     var body: some View {
         // The window has to hold the sidebar's width twice, the inspector's once and the least the detail
@@ -43,11 +42,7 @@ struct ContentView: View {
         }
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         .frame(minWidth: 860, minHeight: 560)
-        // With Settings open beside it, only the window in front shows an error.
-        .alert(L("Attention"), isPresented: Binding(get: { model.error != nil && appearsActive },
-                                                    set: { if !$0 && appearsActive { model.error = nil } })) {
-            Button(L("OK"), role: .cancel) { model.error = nil }
-        } message: { Text(model.error?.text ?? "") }
+        .modifier(ErrorAlert(model: model))
         .confirmationDialog(L("Delete this transcript?"),
                             isPresented: Binding(get: { model.pendingDeletion != nil }, set: { if !$0 { model.pendingDeletion = nil } }),
                             presenting: model.pendingDeletion) { id in
@@ -95,6 +90,29 @@ struct ContentView: View {
         case .settings: SettingsView(model: model, embedded: true).navigationTitle(L("Settings"))
         case .transcript(let id): TranscriptDestination(model: model, id: id).id(id)
         }
+    }
+}
+
+/// The app's one alert for what went wrong. With Settings open beside the main window, only the window
+/// in front shows it. A permission that is missing adds the way to its switch in System Settings.
+struct ErrorAlert: ViewModifier {
+    let model: AppModel
+    var enabled = true
+    @Environment(\.appearsActive) private var appearsActive
+
+    func body(content: Content) -> some View {
+        content.alert(L("Attention"), isPresented: Binding(get: { enabled && model.error != nil && appearsActive },
+                                                           set: { if !$0 && appearsActive { model.error = nil } })) {
+            if let permission = CapturePermission.named(by: model.error) {
+                Button(L("Open System Settings")) {
+                    NSWorkspace.shared.open(permission.settings)
+                    model.error = nil
+                }
+                Button(L("Cancel"), role: .cancel) { model.error = nil }
+            } else {
+                Button(L("OK"), role: .cancel) { model.error = nil }
+            }
+        } message: { Text(model.error?.text ?? "") }
     }
 }
 

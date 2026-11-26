@@ -1,10 +1,9 @@
 @preconcurrency import AVFoundation
-@preconcurrency import ScreenCaptureKit
 import AudioToolbox
 import AltranscribeCore
 
 /// Audio callbacks and the chunk buffer are confined to this serial queue.
-final class CaptureSink: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
+final class CaptureSink: @unchecked Sendable {
     let queue = DispatchQueue(label: "app.altranscribe.capture", qos: .userInitiated, autoreleaseFrequency: .workItem)
     let stream: AsyncThrowingStream<AudioChunk, Error>
     private let continuation: AsyncThrowingStream<AudioChunk, Error>.Continuation
@@ -16,8 +15,11 @@ final class CaptureSink: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
     private var converter: AVAudioConverter?
     private let recordingURL: URL?
     private var recording: AVAudioFile?
+    private var recordingConverter: AVAudioConverter?
     private var recordingFrames: AVAudioFramePosition = 0
     private var recordedDuration: Double?
+    private var levelEnergy: Float = 0
+    private var levelSamples = 0
     private let target = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false)!
     let meter: @Sendable (Float, Double) -> Void
 
@@ -36,6 +38,8 @@ final class CaptureSink: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
         guard let copy = Self.copy(input, offset: 0, count: input.frameLength) else { return }
         queue.async { self.consume(copy) }
     }
+    /// System audio is delivered on `queue` itself, in a buffer that is only valid during the call.
+    func system(_ input: AVAudioPCMBuffer) { consume(input) }
 
     private static func copy(_ input: AVAudioPCMBuffer, offset: AVAudioFrameCount, count: AVAudioFrameCount) -> AVAudioPCMBuffer? {
         guard let copy = AVAudioPCMBuffer(pcmFormat: input.format, frameCapacity: count) else { return nil }
@@ -63,8 +67,7 @@ final class CaptureSink: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
                         commonFormat: input.format.commonFormat, interleaved: input.format.isInterleaved)
                     try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: recordingURL.path)
                 }
-                try recording?.write(from: input)
-                recordingFrames += AVAudioFramePosition(input.frameLength)
+                if let recording { try write(input, to: recording) }
             } catch {
                 fail(AppError("Could not save the recording. Capture stopped; the transcript and any recorded audio were retained.")); return
             }
@@ -79,6 +82,41 @@ final class CaptureSink: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
             offset += count
             status.pointee = .haveData
             return part
+        }
+    }
+
+    /// The file keeps the format it began with. System audio can change its own in the middle of a
+    /// session, when the sound moves to an output with another sample rate; it is converted then.
+    private func write(_ input: AVAudioPCMBuffer, to file: AVAudioFile) throws {
+        let format = file.processingFormat
+        guard input.format != format else {
+            try file.write(from: input)
+            recordingFrames += AVAudioFramePosition(input.frameLength)
+            return
+        }
+        if recordingConverter?.inputFormat != input.format { recordingConverter = AVAudioConverter(from: input.format, to: format) }
+        guard let converter = recordingConverter, let output = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 8192) else {
+            throw AppError("Could not convert the input audio format.")
+        }
+        var offset: AVAudioFrameCount = 0
+        while true {
+            var error: NSError?
+            output.frameLength = 0
+            let result = converter.convert(to: output, error: &error) { requested, status in
+                guard offset < input.frameLength else { status.pointee = .noDataNow; return nil }
+                let count = min(requested, input.frameLength - offset)
+                let part = Self.copy(input, offset: offset, count: count)
+                offset += count
+                status.pointee = .haveData
+                return part
+            }
+            if let error { throw error }
+            guard result != .error else { throw AppError("Audio conversion failed.") }
+            if output.frameLength > 0 {
+                try file.write(from: output)
+                recordingFrames += AVAudioFramePosition(output.frameLength)
+            }
+            if result != .haveData || output.frameLength == 0 { break }
         }
     }
 
@@ -107,9 +145,14 @@ final class CaptureSink: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
     private func accept(_ samples: [Float]) {
         if samples.isEmpty { return }
         let samples = adaptiveGain ? gain.process(samples) : samples
-        let rms = sqrt(samples.reduce(Float.zero) { $0 + $1 * $1 } / Float(samples.count))
         for chunk in chunker.append(samples) { emit(chunk) }
-        meter(min(1, rms * 8), chunker.duration)
+        // One level about ten times a second, whatever the size of the source's buffers: a microphone
+        // delivers a tenth of a second at a time, system audio about a hundredth.
+        levelEnergy += samples.reduce(Float.zero) { $0 + $1 * $1 }
+        levelSamples += samples.count
+        guard levelSamples >= 1_440 else { return }
+        meter(min(1, sqrt(levelEnergy / Float(levelSamples)) * 8), chunker.duration)
+        levelEnergy = 0; levelSamples = 0
     }
 
     private func emit(_ chunk: AudioChunk) {
@@ -151,29 +194,13 @@ final class CaptureSink: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
             }
         }
     }
-    func stream(_ stream: SCStream, didStopWithError error: Error) {
-        queue.async { self.fail(AppError("System audio capture stopped. Check Screen Recording permission.")) }
-    }
-    func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
-        guard type == .audio, sampleBuffer.isValid, let description = sampleBuffer.formatDescription else { return }
-        let format = AVAudioFormat(cmAudioFormatDescription: description)
-        do {
-            try sampleBuffer.withAudioBufferList { buffers, _ in
-                guard let pcm = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(sampleBuffer.numSamples)) else { return }
-                pcm.frameLength = pcm.frameCapacity
-                let destination = UnsafeMutableAudioBufferListPointer(pcm.mutableAudioBufferList)
-                for (source, target) in zip(buffers, destination) {
-                    if let src = source.mData, let dst = target.mData { memcpy(dst, src, min(Int(source.mDataByteSize), Int(target.mDataByteSize))) }
-                }
-                consume(pcm)
-            }
-        } catch { fail(AppError("Could not read system audio.")) }
-    }
+    /// The source stopped for good after capture had started.
+    func interrupted(_ error: AppError) { queue.async { self.fail(error) } }
 }
 
 @MainActor final class AudioCapture {
     private var engine: AVAudioEngine?
-    private var screenStream: SCStream?
+    private var systemTap: SystemAudioTap?
     private var sink: CaptureSink?
     private var microphoneObserver: NSObjectProtocol?
     private var stopping: Task<Double?, Never>?
@@ -185,9 +212,7 @@ final class CaptureSink: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
         self.sink = sink
         do {
             if source == .microphone {
-                guard await AVCaptureDevice.requestAccess(for: .audio) else {
-                    throw AppError("Allow Altranscribe in System Settings → Privacy & Security → Microphone.")
-                }
+                guard await AVCaptureDevice.requestAccess(for: .audio) else { throw CapturePermission.microphone.error }
                 try Task.checkCancellation()
                 let device = try MicrophoneDevice.resolve(microphoneUID)
                 let engine = AVAudioEngine()
@@ -219,29 +244,14 @@ final class CaptureSink: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
                         }
                     }
             } else {
-                let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+                let tap = SystemAudioTap(delivery: sink.queue, receive: { sink.system($0) }, interrupted: { sink.interrupted($0) })
+                systemTap = tap
+                try await tap.start()
                 try Task.checkCancellation()
-                guard let display = content.displays.first else { throw AppError("No display is available for system audio capture.") }
-                let filter = SCContentFilter(display: display, excludingApplications: [], exceptingWindows: [])
-                let config = SCStreamConfiguration()
-                config.capturesAudio = true
-                config.excludesCurrentProcessAudio = true
-                config.sampleRate = 48_000
-                config.channelCount = 1
-                config.width = 2; config.height = 2
-                config.minimumFrameInterval = CMTime(value: 1, timescale: 1)
-                config.queueDepth = 3
-                let stream = SCStream(filter: filter, configuration: config, delegate: sink)
-                try stream.addStreamOutput(sink, type: .audio, sampleHandlerQueue: sink.queue)
-                screenStream = stream
-                try await stream.startCapture()
             }
             return sink.stream
         } catch {
             await stop()
-            if let captureError = error as? SCStreamError, captureError.code == .userDeclined {
-                throw AppError("Allow Altranscribe in System Settings → Privacy & Security → Screen & System Audio Recording, then reopen the app.")
-            }
             throw error
         }
     }
@@ -272,14 +282,11 @@ final class CaptureSink: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
         if let stopping { recordedDuration = await stopping.value; return }
         if let microphoneObserver { NotificationCenter.default.removeObserver(microphoneObserver); self.microphoneObserver = nil }
         if let engine { engine.inputNode.removeTap(onBus: 0); engine.stop(); self.engine = nil }
-        let screen = screenStream
-        let currentSink = sink
-        screenStream = nil; sink = nil
-        guard currentSink != nil || screen != nil else { return }
-        let task = Task {
-            if let screen { try? await screen.stopCapture() }
-            return await currentSink?.finish()
-        }
+        // The tap stops in the background: its setup may still be waiting for macOS's permission alert.
+        if let systemTap { systemTap.stop(); self.systemTap = nil }
+        guard let currentSink = sink else { return }
+        sink = nil
+        let task = Task { await currentSink.finish() }
         stopping = task
         recordedDuration = await task.value
         stopping = nil

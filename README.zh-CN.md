@@ -108,11 +108,11 @@ Mac 版是单独的原生应用，同样提供实时转录与翻译、文件队�
 
 ```sh
 bash apple/scripts/bootstrap-whisper.sh
-bash apple/scripts/build-app.sh
-open build/macos/Altranscribe.app
+bash apple/scripts/install-app.sh
+open /Applications/Altranscribe.app
 ```
 
-把构建出的 `Altranscribe.app` 拖进「应用程序」即可。采集系统声音需要「屏幕与系统音频录制」权限，其余见 [macOS 说明](apple/README.md)。
+第二条构建应用并装进「应用程序」，只保留这一份；Mac 上有开发者签名身份时用它签名，重新构建后 macOS 仍保留已授予的权限。首次使用麦克风时 macOS 会询问麦克风权限，首次采集系统声音时询问「仅系统录音」权限，其余见 [macOS 说明](apple/README.md)。
 
 ## 许可证
 

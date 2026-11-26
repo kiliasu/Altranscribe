@@ -3,6 +3,7 @@ import Foundation
 public struct AppError: LocalizedError, Sendable {
     public let message: LocalizedText
     public init(_ key: String, _ arguments: String...) { message = LocalizedText(key: key, arguments: arguments) }
+    public init(_ message: LocalizedText) { self.message = message }
     public var errorDescription: String? { message.text }
 }
 

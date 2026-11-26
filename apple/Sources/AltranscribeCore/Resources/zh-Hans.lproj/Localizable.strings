@@ -6,6 +6,8 @@
 "Add Files…" = "添加文件…";
 "Allow Altranscribe in System Settings → Privacy & Security → Microphone." = "请在系统设置 → 隐私与安全性 → 麦克风中允许 Altranscribe。";
 "Allow Altranscribe in System Settings → Privacy & Security → Screen & System Audio Recording, then reopen the app." = "请在系统设置 → 隐私与安全性 → 屏幕与系统音频录制中允许 Altranscribe，然后重新打开应用。";
+"Allow Altranscribe in System Settings → %@ → %@, under %@." = "请在系统设置 → %@ → %@ 下方的“%@”中允许 Altranscribe。";
+"Allow Altranscribe in System Settings → %@ → %@." = "请在系统设置 → %@ → %@ 中允许 Altranscribe。";
 "Altranscribe" = "Altranscribe";
 "Altranscribe Captions" = "Altranscribe 字幕";
 "App text changes immediately. Reopen the app to update macOS menus and system dialogs." = "应用文案立即切换；macOS 标准菜单与系统对话框在重新打开应用后更新。";
@@ -125,6 +127,7 @@
 "On-device Compute" = "本机计算";
 "On-device Streaming" = "本机流式识别";
 "Online APIs require HTTPS. HTTP is allowed only for loopback addresses." = "在线 API 必须使用 HTTPS；HTTP 仅限本机地址。";
+"Open System Settings" = "打开系统设置";
 "Open Transcript" = "打开记录";
 "Open in Finder" = "在访达中打开";
 "OpenAI / Ollama / Compatible" = "OpenAI / Ollama / 兼容服务";
@@ -181,6 +184,8 @@
 "System" = "跟随系统";
 "System Audio" = "系统声音";
 "System audio capture stopped. Check Screen Recording permission." = "系统声音采集已中断，请检查屏幕录制权限。";
+"System audio capture stopped. Start a new session to continue." = "系统声音采集已中断，请重新开始转写。";
+"System audio could not be captured. Try again, and restart the Mac if it keeps failing." = "无法采集系统声音。请重试；若仍然失败，请重新启动 Mac。";
 "Target Language" = "目标语言";
 "Text Models" = "翻译与摘要";
 "Text Processing" = "文本处理";

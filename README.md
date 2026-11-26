@@ -108,11 +108,11 @@ The first command starts the app; the second builds the release version into `bu
 
 ```sh
 bash apple/scripts/bootstrap-whisper.sh
-bash apple/scripts/build-app.sh
-open build/macos/Altranscribe.app
+bash apple/scripts/install-app.sh
+open /Applications/Altranscribe.app
 ```
 
-Drag the built `Altranscribe.app` into Applications. Capturing system audio needs the **Screen & System Audio Recording** permission; the [macOS guide](apple/README.md) (in Chinese) has the rest.
+The second command builds the app and installs it in Applications as the only copy, signed with your own development identity when the Mac has one, so macOS keeps the permissions you grant across rebuilds. macOS asks for the microphone, and for **System Audio Recording Only** when you capture system audio, the first time each is used; the [macOS guide](apple/README.md) (in Chinese) has the rest.
 
 ## License
 

@@ -377,6 +377,9 @@ private actor RecordWriter {
         work = Task(priority: .userInitiated) { [self] in
             var recordID: UUID?
             var saved = false
+            // Whether the session got as far as hearing anything. One that did not leaves no transcript.
+            var capturing = false
+            let previousRecordID = activeRecordID
             do {
                 if source == .microphone { _ = try MicrophoneDevice.resolve(configuration.microphoneDeviceUID) }
                 let keys = try await prepare(configuration, live: true)
@@ -417,6 +420,7 @@ private actor RecordWriter {
                     }
                 }
                 try Task.checkCancellation()
+                capturing = true
                 phase = .recording; status = LocalizedText("Listening")
                 for try await chunk in chunks {
                     try Task.checkCancellation()
@@ -433,12 +437,18 @@ private actor RecordWriter {
                 try await finishRecord(id, configuration: configuration, textKey: keys.textKey, summaryLanguage: summaryLanguage)
                 saved = true
             } catch is CancellationError {
-                if let recordID { await finishInterrupted(recordID) }
+                if let recordID, capturing { await finishInterrupted(recordID) }
             } catch {
-                if let recordID { await failRecord(recordID, error: error) }
+                if let recordID, capturing { await failRecord(recordID, error: error) }
                 self.error = LocalizedText(error: error)
             }
             await capture.stop()
+            if let id = recordID, !capturing {
+                // A missing permission, an unreachable service or Cancel ended the session before it
+                // began. The alert says why; an empty "failed" transcript in the library would not help.
+                discardUnstarted(id, restoring: previousRecordID)
+                recordID = nil
+            }
             if let recordID, let index = records.firstIndex(where: { $0.id == recordID }), records[index].hasRecording == true {
                 records[index].hasRecording = FileManager.default.fileExists(atPath: paths.recording(records[index]).path) ? true : nil
                 records[index].recordingDuration = capture.recordedDuration
@@ -761,6 +771,14 @@ private actor RecordWriter {
         }
         records[index].status = .completed
         try await persistNow(index)
+    }
+    private func discardUnstarted(_ id: UUID, restoring previous: UUID?) {
+        deferredSave?.cancel(); deferredSave = nil
+        do { try store.delete(id, permanently: true) } catch { self.error = self.error ?? LocalizedText(error: error) }
+        records.removeAll { $0.id == id }
+        if destination == .transcript(id) { destination = .live }
+        // The live page goes back to the session it showed before.
+        activeRecordID = records.contains { $0.id == previous } ? previous : nil
     }
     private func finishInterrupted(_ id: UUID) async {
         guard let index = records.firstIndex(where: { $0.id == id }) else { return }

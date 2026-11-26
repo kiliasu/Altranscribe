@@ -1,6 +1,6 @@
 # Altranscribe for macOS
 
-基于 `origin/dev` 的 `e90c412`，独立实现的原生 macOS 应用。界面使用 SwiftUI / AppKit，音频使用 AVFoundation / ScreenCaptureKit。本地支持 Nemotron 流式识别（sherpa-onnx / CPU）、Whisper（whisper.cpp / Metal）、FluidAudio（Parakeet / Core ML）和系统 Apple SpeechTranscriber。不包含 Flutter、WebView 或本地 HTTP 推理服务器。
+基于 `origin/dev` 的 `e90c412`，独立实现的原生 macOS 应用。界面使用 SwiftUI / AppKit，音频使用 AVFoundation / Core Audio。本地支持 Nemotron 流式识别（sherpa-onnx / CPU）、Whisper（whisper.cpp / Metal）、FluidAudio（Parakeet / Core ML）和系统 Apple SpeechTranscriber。不包含 Flutter、WebView 或本地 HTTP 推理服务器。
 
 最低系统 macOS 26；本机使用 Xcode 27、Swift 6.4、macOS 27.0.1 / Apple Silicon 开发。界面按 macOS 26 设计规范实现：侧栏按日期列出全部记录并可搜索，工具栏、检查器、表单、菜单、对话框和文件选择器均为系统控件；实时与文件转写的控制条以及悬浮字幕使用系统 Liquid Glass。动效遵循同一套规则：新内容由下方升起，原位状态交叉淡化，页面之间淡化并轻微模糊、保持原尺寸（页面上的文本框、分段控件、开关和进度指示由 AppKit 绘制，缩放会每帧改变它们的尺寸），控制条在各阶段之间形变，完成的任务以绘制的对勾收尾；开启「减弱动态效果」后只保留淡入淡出。Intel Mac 未验证。
 
@@ -18,11 +18,15 @@
 
 ```sh
 bash apple/scripts/bootstrap-whisper.sh
-bash apple/scripts/build-app.sh
-open build/macos/Altranscribe.app
+bash apple/scripts/install-app.sh
+open /Applications/Altranscribe.app
 ```
 
-首次会从 whisper.cpp 官方仓库下载固定提交的源代码。Swift Package Manager 下载并校验固定的 sherpa-onnx 1.13.8 和 ONNX Runtime 1.28.1 macOS 静态 XCFramework，并解析固定的 FluidAudio 0.17.7。构建缓存均放在被 Git 忽略的 `.build` 目录中；依赖齐全后可以离线构建。应用位于 `build/macos/Altranscribe.app`，采用本地 ad-hoc 签名，没有发布、公证或上传。可直接将 `.app` 拖入「应用程序」。
+`install-app.sh` 构建正式版，把它放进「应用程序」并替换原有的一份，`build/` 里不再留副本。macOS 把麦克风、系统录音和钥匙串的授权记在代码签名上，又按应用标识符查找应用：ad-hoc 签名每次构建都不同，授权随之失效，而系统设置里的开关仍显示已打开；同一标识符的应用在磁盘上有两份时，系统设置的「退出并重新打开」也可能打开没有授权的那一份。所以安装时会用钥匙串里第一个 Developer ID Application 或 Apple Development 身份签名，使签名在多次构建之间保持不变；没有这类身份时退回 ad-hoc 并给出提示。用 `ALTRANSCRIBE_SIGN_IDENTITY` 指定身份，设为 `-` 则保持 ad-hoc。安装结束时如果发现 macOS 仍会按标识符打开另一份副本，脚本会列出它的位置，请删掉。签名里带有身份的名称，要分享给别人请用下面 `build-app.sh` 的 ad-hoc 构建，不要拷贝安装好的这一份。
+
+只想构建不安装时运行 `bash apple/scripts/build-app.sh`，应用位于 `build/macos/Altranscribe.app`，默认 ad-hoc 签名，没有发布、公证或上传；它适合临时查看，日常使用请安装，避免留下第二份。
+
+首次会从 whisper.cpp 官方仓库下载固定提交的源代码。Swift Package Manager 下载并校验固定的 sherpa-onnx 1.13.8 和 ONNX Runtime 1.28.1 macOS 静态 XCFramework，并解析固定的 FluidAudio 0.17.7。构建缓存均放在被 Git 忽略的 `.build` 目录中；依赖齐全后可以离线构建。
 
 可以用 Xcode 打开 `apple/Package.swift` 阅读、编辑和调试。测试可通过 Swift Package 运行；麦克风和系统声音的实际使用请启动打包后的 `.app`，保证权限说明和应用身份完整。
 
@@ -37,7 +41,7 @@ Whisper 提供 Tiny、Base、Small、Medium、Large v3 Turbo 和完整版 Large 
 | 本地语音识别 | 默认 Nemotron 英语版；可选 Nemotron 3.5 多语言、Whisper / Metal、FluidAudio Parakeet v2 / v3 / Ultra、Apple SpeechTranscriber |
 | 模型管理 | Nemotron / Whisper 下载、SHA-256 校验、删除；FluidAudio 下载与删除；下载时显示百分比进度；Apple 语言模型安装和状态刷新；Whisper 可选择已有 GGML 文件 |
 | 麦克风 | AVAudioEngine；开始前选择输入设备，默认跟随系统，支持虚拟麦克风 |
-| 系统声音 | ScreenCaptureKit；只读取音频，不保存画面，排除本应用的声音 |
+| 系统声音 | Core Audio 进程音频捕获（process tap）；只需要「仅系统录音」权限，不涉及屏幕画面，排除本应用的声音；没有声音播放时也持续计时，输出设备或采样率改变、睡眠唤醒后自动接续 |
 | 实时转写 | Nemotron / Apple / 云端保持连续流；Whisper / Parakeet 默认自动按停顿切片（最长 4 秒），可选固定 2 / 4 / 8 秒；暂停、继续、停止并保存、丢弃 |
 | 保留录音 | 开始前在首页的会话选项或右侧检查器里切换「保存录音」，默认开启；原生 AAC/M4A 持续写盘，保留输入采样率和通道，暂停部分不录入；文稿中可定位录音文件，删除文稿时文稿和录音一起移到废纸篓 |
 | 文件队列 | 原生文件选择与拖放，拖入文件夹时加入其中的音频和视频，也可在访达里用「打开方式」或拖到 Dock 图标；依次处理，20 秒分块增量解码，停止时保留部分记录；处理中显示当前文件的阶段、进度、速度、预计剩余、所用模型、已翻译句数，以及实时生成的原文与译文 |
@@ -53,9 +57,9 @@ Whisper 提供 Tiny、Base、Small、Medium、Large v3 Turbo 和完整版 Large 
 ## 使用
 
 1. 打开侧栏「设置」或 ⌘, → 语音模型。新安装默认采用 **Nemotron 英语版**；下载约 662 MB 的模型后可离线使用。中文等语言可选约 682 MB 的 Nemotron 3.5 多语言版。也可选择 Whisper、FluidAudio、Apple SpeechTranscriber 或 API。升级保留原有引擎选择。首页副标题下是一行系统胶囊控件：语音服务与模型、语音语言、翻译、摘要，以及翻译或摘要用到的文本模型。每个控件都能原地修改，菜单末尾进入对应设置页；缺少语音模型或文本模型时下方一行说明原因并给出操作，开始按钮同时禁用。
-2. 实时转写选择麦克风或系统声音，首次开始时由 macOS 请求相应权限。系统声音需要「隐私与安全性 → 屏幕与系统音频录制」权限；授权后如无法捕获，请退出应用再打开。
-   本地 ad-hoc 签名会随重新构建改变。如果开关已开启但仍提示权限拒绝，退出应用，在上述系统设置中移除旧的 Altranscribe 条目，再用「+」添加当前构建的 `.app` 并重开；只切换旧条目的开关可能无效。
-   如果重新构建后麦克风停在启动阶段，可退出应用，在「隐私与安全性 → 麦克风」中关闭再打开已有的 Altranscribe 授权，然后重开应用。
+2. 实时转写选择麦克风或系统声音，首次开始时由 macOS 弹出授权提示，点「允许」后直接开始，不需要重新打开应用。系统声音使用「隐私与安全 → 录屏与系统录音」里的「仅系统录音」权限，不需要录屏权限；旧版本留在上方「录屏与系统录音」列表里的 Altranscribe 条目已不再使用，可以移除。
+   如果曾经点过「不允许」，macOS 不会再次询问：应用会提示缺少的权限，提示里的「打开系统设置」直接进入对应页面，打开开关后回到应用重新开始即可。因权限、网络或取消而没有开始的会话不会在记录里留下空的「处理失败」条目。
+   用 ad-hoc 签名的构建每次更新后 macOS 都会重新询问麦克风、系统录音和钥匙串；按上面「本地构建」用 `install-app.sh` 安装则只需授权一次。
 3. 文件转写使用 ⌘O 或拖入媒体文件。支持 macOS 可解码的 WAV、M4A、MP3、AAC、AIFF、MP4、MOV 等；实际支持取决于文件编码。MKV、WebM、OGG、WMA 等可能需要先转换。
 4. 翻译/摘要默认关闭。OpenAI / Gemini 的实时直接翻译只需语音服务密钥；语音设置中的「实时模式」用「转录 / 直接翻译」分段控件选择，下方标明当前生效的模型，页脚列出两种模式各自的模型，翻译未开启时说明原因；首页「翻译」菜单里的「实时翻译方式」是同一个设置。文件翻译、先转录再翻译及摘要需要配置文本模型。Ollama 默认地址是 `http://127.0.0.1:11434/v1`，本机模型列表在打开文本页时自动获取；模型选择器末尾的「自定义名称…」展开输入框，使用自定义名称时在行下方提示未经核对。首页与检查器的文本快捷菜单可直接切换 OpenAI、Gemini、Anthropic、Apple 本机服务，记住各服务上次选择的模型。
 5. 「停止并保存」会等待最后一段语音与文本处理完成。「停止处理」立即取消剩余任务并保留已保存文本。在侧栏选择记录后，可在工具栏或「文件」菜单复制、导出，或在「更多」菜单中重新翻译、生成摘要；双击标题可直接重命名，并同步修改本应用保存的录音文件名；导入的原始音频或视频文件不改名。
@@ -196,4 +200,4 @@ swift test --package-path apple
 
 测试覆盖端点边界、认证请求、API 结果和错误处理、实时音频重采样、暂停/停止尾段保留、采集队列过载、存储恢复、搜索、HTML 转义、增量媒体解码、延迟音轨对齐与真实 Whisper 推理。没有 API 凭证时使用协议替身验证接口，不进行付费调用。本机已完成静音条件下的实际系统音频转写、暂停/恢复和保存，以及真实麦克风的启动、暂停和停止；麦克风真人语音识别按用户要求留待稍后。此次本地结果见 [验证记录](VALIDATION.md)。
 
-设计与接口依据：[Apple SwiftUI 新设计](https://developer.apple.com/videos/play/wwdc2025/323/)、[ScreenCaptureKit](https://developer.apple.com/documentation/screencapturekit/capturing-screen-content-in-macos)、[whisper.cpp](https://github.com/ggml-org/whisper.cpp)、[Nemotron / sherpa-onnx](https://k2-fsa.github.io/sherpa/onnx/nemo/nemotron-streaming.html)、[OpenAI 音频 API](https://developers.openai.com/api/reference/resources/audio/subresources/transcriptions/methods/create)、[Gemini 音频](https://ai.google.dev/gemini-api/docs/audio)、[Anthropic Messages](https://platform.claude.com/docs/en/api/messages/create)。应用内附带 Whisper、sherpa-onnx、ONNX Runtime、FluidAudio 的许可证及相关第三方声明；模型许可见设置中的对应模型卡。
+设计与接口依据：[Apple SwiftUI 新设计](https://developer.apple.com/videos/play/wwdc2025/323/)、[Core Audio 进程音频捕获](https://developer.apple.com/documentation/coreaudio/capturing-system-audio-with-core-audio-taps)、[whisper.cpp](https://github.com/ggml-org/whisper.cpp)、[Nemotron / sherpa-onnx](https://k2-fsa.github.io/sherpa/onnx/nemo/nemotron-streaming.html)、[OpenAI 音频 API](https://developers.openai.com/api/reference/resources/audio/subresources/transcriptions/methods/create)、[Gemini 音频](https://ai.google.dev/gemini-api/docs/audio)、[Anthropic Messages](https://platform.claude.com/docs/en/api/messages/create)。应用内附带 Whisper、sherpa-onnx、ONNX Runtime、FluidAudio 的许可证及相关第三方声明；模型许可见设置中的对应模型卡。

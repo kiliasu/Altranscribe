@@ -27,5 +27,9 @@ rm -rf "$APP/Contents/Resources/Models"
 if [ -f "$ROOT/apple/Resources/AppIcon.icns" ]; then
     cp "$ROOT/apple/Resources/AppIcon.icns" "$APP/Contents/Resources/"
 fi
-codesign --force --sign - "$APP"
+# An ad-hoc signature is a new one with every build, and macOS grants the microphone, system audio and
+# Keychain items to a signature: each build would be asked for them again. ALTRANSCRIBE_SIGN_IDENTITY
+# names an identity that stays the same instead; install-app.sh picks one for the copy it installs.
+# The default stays ad hoc, which carries no name and is what a build made to be shared should have.
+codesign --force --sign "${ALTRANSCRIBE_SIGN_IDENTITY:--}" "$APP"
 printf '\nBuilt %s\n' "$APP"
