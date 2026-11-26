@@ -105,6 +105,9 @@ private actor RecordWriter {
         var provisional: Bool
     }
     private var translationQueue: [TranslationJob] = []
+    private var translationsFinished = 0
+    /// How long the end of a session waits without a single translation arriving.
+    var translationPatience = Duration.seconds(45)
     private var draftTranslation: Task<Void, Never>?
     private var partialID: UUID?
     private var lastDraftTranslation = Date.distantPast
@@ -126,7 +129,8 @@ private actor RecordWriter {
         do {
             let loaded = try store.load()
             records = loaded.records
-            if loaded.unreadable > 0 {
+            // Settings that could not be read are the first thing to know; this would replace that alert.
+            if loaded.unreadable > 0, error == nil {
                 error = LocalizedText("Unreadable record files: %@. The files were retained.", String(loaded.unreadable))
             }
         } catch { self.error = LocalizedText(error: error) }
@@ -383,6 +387,7 @@ private actor RecordWriter {
             do {
                 if source == .microphone { _ = try MicrophoneDevice.resolve(configuration.microphoneDeviceUID) }
                 let keys = try await prepare(configuration, live: true)
+                try await prepareRecordingFolder(configuration)
                 let id = try createRecord(source: source, file: nil, configuration: configuration)
                 recordID = id
                 if configuration.usesCloudLive {
@@ -441,6 +446,9 @@ private actor RecordWriter {
             } catch {
                 if let recordID, capturing { await failRecord(recordID, error: error) }
                 self.error = LocalizedText(error: error)
+                // The alert waits for the window to come to the front. A recording that stopped by itself
+                // while the person is in another app must not go unnoticed until then.
+                if capturing, let app = NSApp, !app.isActive { app.requestUserAttention(.criticalRequest) }
             }
             await capture.stop()
             if let id = recordID, !capturing {
@@ -528,8 +536,18 @@ private actor RecordWriter {
         if segments.contains(where: { $0.id == partialID }) {
             partialID = nil; draftTranslation?.cancel()
         }
-        if let partial { partialID = partial.id }
         var changed = false, needsSort = false
+        if configuration.usesDirectSpeechTranslation, let partial, let previous = partialID, previous != partial.id,
+           let line = records[index].segments.lastIndex(where: { $0.id == previous }),
+           records[index].segments[line].translationIsProvisional == true {
+            // Direct translation moves on to its next line without saying the last one is final; that
+            // comes only when the session closes. A line the stream has left is as final as it gets,
+            // so it is saved with its translation now and is not lost with a session that ends badly.
+            records[index].segments[line].translationIsProvisional = nil
+            records[index].segments[line].translationSource = nil
+            changed = true
+        }
+        if let partial { partialID = partial.id }
         for segment in segments + (partial.map { [$0] } ?? []) {
             var segment = segment
             if configuration.usesDirectSpeechTranslation, records[index].source != .file, segment.translation != nil {
@@ -689,6 +707,7 @@ private actor RecordWriter {
             translationTasks[next.segment.id] = Task(priority: .userInitiated) {
                 defer {
                     translationTasks[next.segment.id] = nil
+                    translationsFinished &+= 1
                     pendingTranslations = translationQueue.count + translationTasks.count
                     if !Task.isCancelled { startTranslations(recordID: recordID, configuration: configuration, textKey: textKey) }
                 }
@@ -737,15 +756,44 @@ private actor RecordWriter {
         }
     }
 
-    private func drainTranslations(cancel: Bool = false) async {
+    /// Waits for the translations still on their way. With `recordID`, a text service that has stopped
+    /// answering does not hold the end of a session for as long as its requests take to time out: when
+    /// no translation arrives for `translationPatience`, the lines still waiting are left for later.
+    @discardableResult
+    private func drainTranslations(cancel: Bool = false, finishing recordID: UUID? = nil) async -> Bool {
         draftTranslation?.cancel(); await draftTranslation?.value
         draftTranslation = nil; partialID = nil
         if cancel {
             translationQueue.removeAll()
             translationTasks.values.forEach { $0.cancel() }
         }
+        var watch: Task<Bool, Never>?
+        if let recordID, !cancel, !translationTasks.isEmpty {
+            watch = Task { [weak self] in
+                var seen = self?.translationsFinished
+                while let self, !Task.isCancelled {
+                    try? await Task.sleep(for: self.translationPatience)
+                    if Task.isCancelled { return false }
+                    if self.translationsFinished == seen { self.leaveTranslationsForLater(recordID); return true }
+                    seen = self.translationsFinished
+                }
+                return false
+            }
+        }
         while let task = translationTasks.values.first { await task.value }
+        watch?.cancel()
         pendingTranslations = 0
+        return await watch?.value ?? false
+    }
+    private func leaveTranslationsForLater(_ recordID: UUID) {
+        let waiting = Set(translationQueue.map(\.segment.id)).union(translationTasks.keys)
+        translationQueue.removeAll()
+        translationTasks.values.forEach { $0.cancel() }
+        guard let index = records.firstIndex(where: { $0.id == recordID }) else { return }
+        for line in records[index].segments.indices where waiting.contains(records[index].segments[line].id)
+            && (records[index].segments[line].translation == nil || records[index].segments[line].translationIsProvisional == true) {
+            records[index].segments[line].translationError = LocalizedText("Translation is falling behind. The original text was saved; translate it later from Library.")
+        }
     }
 
     func finishRecord(_ id: UUID, configuration: AppSettings, textKey: String, summaryLanguage: String = InterfaceLanguage.current.speechCode) async throws {
@@ -754,23 +802,59 @@ private actor RecordWriter {
             let tail = try await nemotron.finish()
             try await saveSegments(tail.finalized, recordID: id, configuration: configuration, textKey: textKey)
         }
-        await drainTranslations()
+        if !translationTasks.isEmpty { status = LocalizedText("Translating…") }
+        let unanswered = await drainTranslations(finishing: id)
         try Task.checkCancellation()
         guard let index = records.firstIndex(where: { $0.id == id }) else { return }
         if configuration.summarize, !records[index].segments.isEmpty {
             status = LocalizedText("Creating summary…")
             if fileRun?.recordID == id { fileRun?.stage = .summarizing }
             do {
+                // A text service that has just left translations unanswered is not asked for a summary as well.
+                if unanswered { throw AppError("The service timed out. The request was not retried; try again later or choose another model.") }
                 let result = try await api.summarize(records[index].fullText, language: summaryLanguage, settings: configuration, key: textKey)
                 try Task.checkCancellation()
                 records[index].summary = result.summary
                 records[index].summaryLanguage = summaryLanguage
                 useSummaryTitle(result.title, at: index)
-            } catch is CancellationError { throw CancellationError() }
-            catch { records[index].error = LocalizedText(error: error, context: "Summary failed: ") }
+            } catch is CancellationError {
+                // Stopped while only the summary was left: the transcript itself is complete, and is
+                // saved as such instead of as an interrupted one that would have to be transcribed again.
+                if let index = records.firstIndex(where: { $0.id == id }) {
+                    records[index].status = .completed
+                    await persist(index)
+                }
+                throw CancellationError()
+            }
+            catch {
+                // A transcript can already carry a notice about its last sentence; that one stays on it.
+                let failure = LocalizedText(error: error, context: "Summary failed: ")
+                if records[index].error == nil { records[index].error = failure } else { self.error = failure }
+            }
         }
         records[index].status = .completed
         try await persistNow(index)
+    }
+    /// The folder a session's audio goes to is made and tried before anything is recorded. Otherwise a
+    /// folder that cannot be written, on a drive that is not connected or behind a permission macOS
+    /// was refused, ends every session at its first sound with an empty transcript left behind.
+    func prepareRecordingFolder(_ configuration: AppSettings) async throws {
+        guard configuration.keepsRecording else { return }
+        let folder = configuration.recordingDirectory.map { URL(fileURLWithPath: $0, isDirectory: true) } ?? paths.recordings
+        do {
+            // Documents access may wait for a macOS permission prompt. Keep the window responsive.
+            try await Task.detached {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
+                                                        attributes: [.posixPermissions: 0o700])
+                let trial = folder.appendingPathComponent(".altranscribe-\(UUID().uuidString)")
+                try Data().write(to: trial)
+                try FileManager.default.removeItem(at: trial)
+            }.value
+        } catch {
+            throw AppError("Recordings cannot be saved in %@. Allow Altranscribe to use that folder, choose another one in Settings, or turn off Save Recording.",
+                           folder.path)
+        }
+        try Task.checkCancellation()
     }
     private func discardUnstarted(_ id: UUID, restoring previous: UUID?) {
         deferredSave?.cancel(); deferredSave = nil
@@ -781,7 +865,8 @@ private actor RecordWriter {
         activeRecordID = records.contains { $0.id == previous } ? previous : nil
     }
     private func finishInterrupted(_ id: UUID) async {
-        guard let index = records.firstIndex(where: { $0.id == id }) else { return }
+        // A transcript that was already complete when the rest was stopped stays complete.
+        guard let index = records.firstIndex(where: { $0.id == id }), records[index].status != .completed else { return }
         records[index].status = .interrupted
         await persist(index)
     }
@@ -896,8 +981,10 @@ private actor RecordWriter {
                         try await finishRecord(id, configuration: configuration, textKey: keys.textKey, summaryLanguage: summaryLanguage)
                         queue[index].status = .completed; queue[index].progress = 1
                     } catch is CancellationError {
-                        queue[index].status = .cancelled
                         if let recordID { await finishInterrupted(recordID) }
+                        let complete = records.first { $0.id == recordID }?.status == .completed
+                        queue[index].status = complete ? .completed : .cancelled
+                        if complete { queue[index].progress = 1 }
                     } catch {
                         queue[index].status = .failed; queue[index].error = LocalizedText(error: error)
                         if let recordID { await failRecord(recordID, error: error) }

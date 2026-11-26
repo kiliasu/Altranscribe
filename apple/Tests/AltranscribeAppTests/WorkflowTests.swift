@@ -488,6 +488,44 @@ private final class ResponseGate: @unchecked Sendable {
         XCTAssertTrue(try app.store.load().records.isEmpty)
     }
 
+    func testStoppingDuringTheSummaryKeepsTheFinishedTranscript() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root); WorkflowProtocol.handler = nil }
+        let app = app(at: root)
+        app.settings.speechProvider = .compatible; app.settings.speechBaseURL = "http://127.0.0.1:9/v1"
+        app.settings.textBaseURL = "http://127.0.0.1:9/v1"; app.settings.textModel = "test-model"
+        app.settings.summarize = true
+        for stoppedDuringSummary in [true, false] {
+            let audio = root.appendingPathComponent(stoppedDuringSummary ? "summary.wav" : "speech.wav")
+            try WaveEncoder.encode([Float](repeating: 0.05, count: 32_000)).write(to: audio)
+            let gate = ResponseGate()
+            WorkflowProtocol.handler = { gate.receive($0) }
+            app.addFiles([audio])
+            app.startQueue()
+            try await waitUntil { gate.count == 1 }
+            if stoppedDuringSummary {
+                gate.last?.replyJSON(["text": "Every word of the file."])
+                try await waitUntil { gate.count == 2 }
+                XCTAssertEqual(app.fileRun?.stage, .summarizing)
+            }
+            app.cancel()
+            try await waitUntil { !app.busy }
+            let item = try XCTUnwrap(app.queue.last)
+            let record = try XCTUnwrap(app.store.load().records.first { $0.id == item.recordID })
+            if stoppedDuringSummary {
+                // Only the summary was left. The transcript is whole and does not ask to be transcribed again.
+                XCTAssertEqual(record.status, .completed)
+                XCTAssertEqual(record.segments.map(\.text), ["Every word of the file."])
+                XCTAssertNil(record.summary)
+                XCTAssertEqual(item.status, .completed)
+            } else {
+                XCTAssertEqual(record.status, .interrupted, "Stopped while transcribing, it is still marked as unfinished")
+                XCTAssertEqual(item.status, .cancelled)
+            }
+        }
+    }
+
     func testInspectorListsInstalledModelsAndSwitchesInPlace() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -557,6 +595,137 @@ private final class ResponseGate: @unchecked Sendable {
         XCTAssertEqual(app.textIssue(live: false), NativeAppleText.availabilityIssue)
         app.settings.translate = false
         XCTAssertTrue(app.canStart(live: true), "Unavailable text intelligence must not block transcription by itself")
+    }
+
+    func testDirectTranslationIsSavedLineByLineAndSurvivesASessionThatEndsBadly() async throws {
+        for provider in [SpeechProvider.compatible, .gemini] {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let app = app(at: root)
+            let record = TranscriptRecord(title: "Direct", source: .microphone, language: "en", speechModel: "live")
+            app.records = [record]; try app.store.save(record)
+            var settings = AppSettings(); settings.speechProvider = provider; settings.translate = true
+            XCTAssertTrue(settings.usesDirectSpeechTranslation)
+            // The speech service sends each line as it grows and only says "final" when the session closes.
+            var first = TranscriptSegment(start: 0, end: 4, text: "The first sentence.")
+            first.translation = "第一句。"
+            var second = TranscriptSegment(start: 6, end: 9, text: "The second")
+            second.translation = "第二"
+            try await app.saveSegments([], partial: first, recordID: record.id, configuration: settings, textKey: "")
+            XCTAssertEqual(app.records[0].segments[0].translationIsProvisional, true, "The line still growing is marked as such")
+            try await app.saveSegments([], partial: second, recordID: record.id, configuration: settings, textKey: "")
+            XCTAssertEqual(app.records[0].segments.map(\.text), ["The first sentence.", "The second"])
+            XCTAssertNil(app.records[0].segments[0].translationIsProvisional, "A line the stream has moved on from is settled")
+            XCTAssertEqual(app.records[0].segments[0].translation, "第一句。")
+            XCTAssertEqual(app.records[0].segments[1].translationIsProvisional, true)
+            second.text += " sentence."; second.translation = "第二句。"
+            try await app.saveSegments([], partial: second, recordID: record.id, configuration: settings, textKey: "")
+            // The interim save, at most a second later, already holds the settled line's translation:
+            // a connection that drops before the session closes no longer takes it along.
+            try await Task.sleep(for: .milliseconds(1300))
+            let saved = try XCTUnwrap(app.store.load().records.first)
+            XCTAssertEqual(saved.segments.map(\.text), ["The first sentence.", "The second sentence."])
+            XCTAssertEqual(saved.segments[0].translation, "第一句。")
+            XCTAssertNil(saved.segments[1].translation, "Only the line still being written waits for its end")
+            // A clean close then makes the last line final as well.
+            try await app.saveSegments([first, second], recordID: record.id, configuration: settings, textKey: "")
+            XCTAssertEqual(try app.store.load().records.first?.segments.map(\.translation), ["第一句。", "第二句。"])
+            XCTAssertTrue(app.records[0].segments.allSatisfy { $0.translationIsProvisional == nil })
+        }
+    }
+
+    func testStopAndSaveDoesNotWaitOutATextServiceThatStoppedAnswering() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root); WorkflowProtocol.handler = nil }
+        let app = app(at: root)
+        var record = TranscriptRecord(title: "Live", source: .microphone, language: "en", speechModel: "nemotron-en-0.6b")
+        record.targetLanguage = "zh"
+        // The speech service left a notice about the last sentence before the session's text work began.
+        let notice = LocalizedText("The preview translation service did not confirm the final output. Review the last sentence.")
+        record.error = notice
+        app.records = [record]; app.activeRecordID = record.id; try app.store.save(record)
+        var settings = AppSettings()
+        settings.translate = true; settings.summarize = true; settings.textModel = "test-model"
+        app.translationPatience = .milliseconds(150)
+        let gate = ResponseGate()
+        WorkflowProtocol.handler = { gate.receive($0) }
+        try await app.saveSegments([TranscriptSegment(start: 0, end: 1, text: "Answered")], recordID: record.id, configuration: settings, textKey: "")
+        try await waitUntil { gate.count == 1 }
+        gate.reply("已回答")
+        try await waitUntil { app.records.first?.segments.first?.translation == "已回答" }
+        // From here on the service accepts requests and never answers them.
+        for index in 1...3 {
+            let line = TranscriptSegment(start: Double(index), end: Double(index) + 1, text: "Unanswered \(index)")
+            try await app.saveSegments([line], recordID: record.id, configuration: settings, textKey: "")
+        }
+        try await waitUntil { gate.count == 3 }
+        XCTAssertEqual(app.pendingTranslations, 3, "Two on their way and one waiting")
+        let started = Date()
+        try await app.finishRecord(record.id, configuration: settings, textKey: "")
+        XCTAssertLessThan(Date().timeIntervalSince(started), 3, "The end of a session does not last as long as the requests take to time out")
+        let saved = try XCTUnwrap(app.records.first)
+        XCTAssertEqual(saved.status, .completed)
+        XCTAssertEqual(saved.segments.map(\.text), ["Answered", "Unanswered 1", "Unanswered 2", "Unanswered 3"])
+        XCTAssertEqual(saved.segments.first?.translation, "已回答")
+        XCTAssertNil(saved.segments.first?.translationError)
+        for line in saved.segments.dropFirst() {
+            XCTAssertNil(line.translation)
+            XCTAssertNotNil(line.translationError, "A line left untranslated says so, and can be translated later")
+        }
+        XCTAssertEqual(app.pendingTranslations, 0)
+        XCTAssertEqual(gate.count, 3, "No summary is asked of a service that is not answering")
+        XCTAssertNil(saved.summary)
+        // The earlier notice stays on the transcript; the missing summary is reported beside it.
+        XCTAssertEqual(saved.error, notice)
+        XCTAssertEqual(app.error?.context, "Summary failed: ")
+        XCTAssertEqual(try app.store.load().records.first?.segments, saved.segments)
+        XCTAssertEqual(try app.store.load().records.first?.error, notice)
+
+        // With nothing on the transcript yet, a failed summary is what it carries.
+        var plain = TranscriptRecord(title: "Plain", source: .microphone, language: "en", speechModel: "nemotron-en-0.6b")
+        plain.segments = [TranscriptSegment(start: 0, end: 1, text: "Text")]
+        app.records = [plain]; try app.store.save(plain)
+        app.error = nil
+        settings.translate = false
+        WorkflowProtocol.handler = { $0.reply("unavailable", status: 503) }
+        try await app.finishRecord(plain.id, configuration: settings, textKey: "")
+        XCTAssertEqual(app.records.first?.status, .completed)
+        XCTAssertEqual(app.records.first?.error?.context, "Summary failed: ")
+        XCTAssertNil(app.error)
+    }
+
+    func testARecordingFolderThatCannotBeWrittenIsNamedBeforeTheSessionBegins() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: root.appendingPathComponent("ReadOnly").path)
+            try? FileManager.default.removeItem(at: root)
+        }
+        let app = app(at: root)
+        var settings = AppSettings()
+        // The default folder is made when it is missing, and nothing is left in it.
+        try await app.prepareRecordingFolder(settings)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: app.paths.recordings.path), [])
+        // A folder on a drive that is not connected: something else stands where its parent should be.
+        try Data().write(to: root.appendingPathComponent("Unplugged"))
+        settings.recordingDirectory = root.appendingPathComponent("Unplugged/Recordings").path
+        do {
+            try await app.prepareRecordingFolder(settings)
+            XCTFail("A folder that cannot be made must stop the session before it starts")
+        } catch let error as AppError {
+            XCTAssertEqual(error.message.arguments, [settings.recordingDirectory!])
+            XCTAssertTrue(error.message.rendered(language: .simplifiedChinese).contains("Unplugged/Recordings"))
+        }
+        // A folder that is there but cannot be written to.
+        let readOnly = root.appendingPathComponent("ReadOnly")
+        try FileManager.default.createDirectory(at: readOnly, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o500])
+        settings.recordingDirectory = readOnly.path
+        do {
+            try await app.prepareRecordingFolder(settings)
+            XCTFail("A folder that cannot be written must stop the session before it starts")
+        } catch let error as AppError { XCTAssertEqual(error.message.arguments, [readOnly.path]) }
+        // Without a recording there is no folder to ask about.
+        settings.saveRecording = false
+        try await app.prepareRecordingFolder(settings)
     }
 
     func testBrokenSettingsDoNotHideSavedTranscripts() throws {

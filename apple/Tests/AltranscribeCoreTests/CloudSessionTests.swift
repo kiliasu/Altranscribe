@@ -17,6 +17,10 @@ private final class FakeSpeechServer: @unchecked Sendable {
         var firstAudioSendDelay: Duration = .zero
         /// Connections that receive a GoAway with this timeLeft once their first audio frame arrives.
         var goAwayAfterAudio: [Int: String] = [:]
+        /// The service refuses the connection with this HTTP status: nothing can be sent on it.
+        var refusal: Int?
+        /// Connections that go silent after setup: the socket stays open and no ping is ever answered.
+        var unansweredPings: Set<Int> = []
     }
     private let lock = NSLock()
     private let options: Options
@@ -31,6 +35,8 @@ private final class FakeSpeechServer: @unchecked Sendable {
     private func open() -> FakeSocket {
         lock.withLock {
             let socket = FakeSocket(index: sockets.count + 1, server: self)
+            socket.refusal = options.refusal
+            socket.answersPings = !options.unansweredPings.contains(socket.index)
             sockets.append(socket)
             return socket
         }
@@ -77,11 +83,15 @@ private final class FakeSocket: CloudSpeechSocket, @unchecked Sendable {
     private var closed: Error?
     private var turns = 0, goAwaySent = false, audioStarted = false
     private var sent: [[String: Any]] = []
-    var httpStatus: Int? { nil }
+    var refusal: Int?
+    var answersPings = true
+    var httpStatus: Int? { refusal }
+    var isClosed: Bool { lock.withLock { closed != nil } }
 
     init(index: Int, server: FakeSpeechServer) { self.index = index; self.server = server }
     func resume() {}
     func send(_ text: String) async throws {
+        if refusal != nil { throw URLError(.badServerResponse) }
         if let closed = lock.withLock({ self.closed }) { throw closed }
         let event = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] ?? [:]
         if index == 1, (event["realtimeInput"] as? [String: Any])?["audio"] != nil {
@@ -105,7 +115,13 @@ private final class FakeSocket: CloudSpeechSocket, @unchecked Sendable {
             } else { waiter = continuation; lock.unlock() }
         }
     }
-    func ping() async throws {}
+    func ping() async throws {
+        // A peer that went silent answers nothing until the socket is given up.
+        while !answersPings {
+            if let closed = lock.withLock({ self.closed }) { throw closed }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+    }
     func cancel() { close(with: CancellationError()) }
     /// The server dropped the connection.
     func drop() { close(with: URLError(.networkConnectionLost)) }
@@ -137,7 +153,14 @@ private final class Capture: @unchecked Sendable {
     private let lock = NSLock()
     private var lines: [UUID: TranscriptSegment] = [:]
     private var failures: [AppError] = []
-    func accept(_ update: CloudSpeechUpdate) { lock.withLock { lines[update.segment.id] = update.segment } }
+    private var finalized: Set<UUID> = []
+    func accept(_ update: CloudSpeechUpdate) {
+        lock.withLock {
+            lines[update.segment.id] = update.segment
+            if update.finalized { finalized.insert(update.segment.id) }
+        }
+    }
+    var finalizedCount: Int { lock.withLock { finalized.count } }
     func fail(_ error: AppError) { lock.withLock { failures.append(error) } }
     var text: String { lock.withLock { lines.values.sorted { $0.start < $1.start }.map(\.text).joined(separator: " ") } }
     var failureCount: Int { lock.withLock { failures.count } }
@@ -307,6 +330,107 @@ final class CloudSessionTests: XCTestCase {
         XCTAssertEqual(server.socket(1).count("activityEnd"), 2, "Continuous sound must still produce final text every 30 seconds")
         XCTAssertTrue(capture.text.contains("turn 2 on 1"), capture.text)
         await speech.cancel()
+    }
+
+    func testSilenceBeforeSpeechDoesNotEndTheActivityAtItsFirstSound() async throws {
+        // The cap on an activity's length counts sound, not the silence that came before it.
+        var state = CloudSpeechState(provider: .gemini, direct: false)
+        for index in 0..<400 { state.accept(AudioChunk(samples: Array(repeating: 0, count: 1600), start: Double(index) / 10)) }
+        state.accept(AudioChunk(samples: Array(repeating: 0.1, count: 1600), start: 40))
+        XCTAssertFalse(state.activityShouldEnd, "Forty seconds of silence must not end the activity a tenth of a second into speech")
+        for index in 1..<299 { state.accept(AudioChunk(samples: Array(repeating: 0.1, count: 1600), start: 40 + Double(index) / 10)) }
+        XCTAssertFalse(state.activityShouldEnd)
+        state.accept(AudioChunk(samples: Array(repeating: 0.1, count: 1600), start: 69.9))
+        XCTAssertTrue(state.activityShouldEnd, "Thirty seconds of continuous sound still do")
+
+        // As with the real service, the silent activity that follows the sentence gets no reply.
+        var options = FakeSpeechServer.Options(); options.noiseTurns = [2]
+        let server = FakeSpeechServer(options), capture = Capture()
+        let speech = session(server, capture: capture)
+        try await speech.start()
+        var at = try await feed(speech, seconds: 35, voice: false, from: 0)
+        at = try await feed(speech, seconds: 1, voice: true, from: at)
+        XCTAssertEqual(server.socket(1).count("activityEnd"), 0, "The sentence that follows a long silence stays in one activity")
+        try await feed(speech, seconds: 0.7, voice: false, from: at)
+        XCTAssertEqual(server.socket(1).count("activityEnd"), 1)
+        let confirmed = try await speech.finish()
+        XCTAssertTrue(confirmed)
+        XCTAssertEqual(capture.text, "turn 1 on 1")
+    }
+
+    func testDirectTranslationKeepsWhatArrivedWhenItsLastLineIsNeverCompleted() async throws {
+        var settings = gemini(); settings.translate = true
+        XCTAssertTrue(settings.usesDirectSpeechTranslation)
+        // Sound that was never speech, then a sentence whose translation does not arrive before the stop.
+        for heard in [false, true] {
+            let server = FakeSpeechServer(), capture = Capture()
+            var tuning = CloudSpeechTuning()
+            tuning.trailingSilenceFrames = 1; tuning.directSettle = .milliseconds(100)
+            let speech = CloudSpeechSession(settings: settings, key: "test-key", renewAfter: .seconds(600), renewBy: .seconds(630),
+                                            drainTimeout: .milliseconds(600), tuning: tuning, session: nil, makeSocket: server.factory,
+                                            onUpdate: { capture.accept($0) }, onFailure: { capture.fail($0) })
+            try await speech.start()
+            try await feed(speech, seconds: 1, voice: true, from: 0)
+            if heard {
+                server.socket(1).push(["serverContent": ["inputTranscription": ["text": "A sentence without its translation."]]])
+                try await wait(for: { capture.text == "A sentence without its translation." })
+            }
+            let confirmed = try await speech.finish()
+            XCTAssertFalse(confirmed, "Nothing confirmed the end, and that is a note on the transcript, not a failed recording")
+            let warning = await speech.warning
+            XCTAssertNotNil(warning)
+            XCTAssertEqual(capture.failureCount, 0)
+            XCTAssertEqual(capture.text, heard ? "A sentence without its translation." : "")
+            XCTAssertEqual(capture.finalizedCount, heard ? 1 : 0, "The lines received are handed over as the session's result")
+        }
+    }
+
+    func testARefusedKeyIsNamedInsteadOfALostConnection() async throws {
+        for (status, key) in [(401, "HTTP %@. Check the API key and model access."), (403, "HTTP %@. Check the API key and model access."),
+                              (429, "HTTP %@. Rate limit or quota exceeded.")] {
+            var options = FakeSpeechServer.Options(); options.refusal = status
+            let server = FakeSpeechServer(options), capture = Capture()
+            let speech = session(server, capture: capture)
+            do {
+                try await speech.start()
+                XCTFail("A refused connection must not start")
+            } catch let error as AppError {
+                XCTAssertEqual(error.message.key, key)
+                XCTAssertEqual(error.message.arguments, [String(status)])
+            }
+        }
+    }
+
+    func testAConnectionThatStopsAnsweringIsGivenUp() async throws {
+        var options = FakeSpeechServer.Options(); options.unansweredPings = [1]
+        let server = FakeSpeechServer(options), capture = Capture()
+        var tuning = CloudSpeechTuning()
+        tuning.trailingSilenceFrames = 1; tuning.pingInterval = .milliseconds(50); tuning.pongTimeout = .milliseconds(100)
+        let speech = CloudSpeechSession(settings: gemini(), key: "test-key", renewAfter: .seconds(600), renewBy: .seconds(630),
+                                        drainTimeout: .seconds(5), tuning: tuning, session: nil, makeSocket: server.factory,
+                                        onUpdate: { capture.accept($0) }, onFailure: { capture.fail($0) })
+        try await speech.start()
+        try await feed(speech, seconds: 0.2, voice: true, from: 0)
+        try await wait(for: { capture.failureCount == 1 }, timeout: .seconds(2))
+        XCTAssertTrue(server.socket(1).isClosed, "The silent socket is closed, so nothing waits on it any longer")
+        do {
+            try await speech.accept(AudioChunk(samples: Array(repeating: 0.1, count: 1600), start: 0.2))
+            XCTFail("The session has ended")
+        } catch let error as AppError {
+            XCTAssertEqual(error.message.key, "The cloud speech connection was lost. The received text was retained.")
+        }
+        await speech.cancel()
+
+        // A connection that answers its pings is left alone.
+        let healthy = FakeSpeechServer(), other = Capture()
+        let steady = CloudSpeechSession(settings: gemini(), key: "test-key", renewAfter: .seconds(600), renewBy: .seconds(630),
+                                        drainTimeout: .seconds(5), tuning: tuning, session: nil, makeSocket: healthy.factory,
+                                        onUpdate: { other.accept($0) }, onFailure: { other.fail($0) })
+        try await steady.start()
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertEqual(other.failureCount, 0)
+        XCTAssertFalse(healthy.socket(1).isClosed)
+        await steady.cancel()
     }
 
     func testGoAwayWithLittleTimeLeftSwitchesToTheReplacement() async throws {

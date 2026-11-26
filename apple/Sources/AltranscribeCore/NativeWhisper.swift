@@ -47,7 +47,8 @@ public actor NativeWhisper {
                         guard let user, let rawText else { return }
                         let collector = Unmanaged<SegmentCollector>.fromOpaque(user).takeUnretainedValue()
                         let text = String(cString: rawText).trimmingCharacters(in: .whitespacesAndNewlines)
-                        if !text.isEmpty {
+                        // Noise without speech comes back as a lone full stop. A line needs a letter or a digit to be one.
+                        if text.contains(where: { $0.isLetter || $0.isNumber }) {
                             collector.segments.append(TranscriptSegment(start: Double(start) / 1000, end: Double(end) / 1000, text: text))
                         }
                     }, Unmanaged.passUnretained(collector).toOpaque())

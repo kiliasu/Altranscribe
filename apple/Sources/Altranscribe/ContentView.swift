@@ -67,11 +67,16 @@ struct ContentView: View {
     /// What deleting removes, and where it goes: the Trash for the person's own library.
     private func deletionMessage(_ record: TranscriptRecord?) -> String {
         let recoverable = model.paths.trashesDeletedFiles
-        if record?.hasRecording == true {
+        let transcriptOnly = L(recoverable ? "The transcript moves to the Trash." : "This deletes the transcript.")
+        if let record, record.hasRecording == true {
+            // Audio on a drive that is not connected cannot be moved or removed; say so instead of promising it.
+            guard FileManager.default.fileExists(atPath: model.paths.recording(record).path) else {
+                return transcriptOnly + " " + L("Its saved audio cannot be reached right now and stays where it is.")
+            }
             return L(recoverable ? "The transcript and its saved audio move to the Trash." : "This deletes the transcript and its saved audio.")
         }
         let kept = record?.source == .file ? " " + L("The original media file will be kept.") : ""
-        return L(recoverable ? "The transcript moves to the Trash." : "This deletes the transcript.") + kept
+        return transcriptOnly + kept
     }
 
     /// A saved transcript shows its own facts; the capture pages show what the next session will use.

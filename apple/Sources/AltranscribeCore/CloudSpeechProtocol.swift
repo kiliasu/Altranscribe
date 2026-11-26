@@ -95,7 +95,10 @@ struct CloudSpeechState {
             hasVoice = true; windowHasVoice = true; awaitingOutput = true
         }
         quiet = voice ? 0 : quiet + chunk.duration
-        windowDuration += chunk.duration
+        // A Gemini activity stays open through silence and its length is capped only once it holds
+        // sound. Counting the silence before it would end the activity a tenth of a second into the
+        // first word after a long pause, cutting that word in two.
+        if provider == .gemini, !direct, !windowHasVoice { windowDuration = 0 } else { windowDuration += chunk.duration }
     }
 
     mutating func commit() {

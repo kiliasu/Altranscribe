@@ -89,6 +89,7 @@
 "Interrupted" = "已中断";
 "Invalid API URL." = "API 地址无效。";
 "Invalid model name." = "模型名称无效。";
+"Its saved audio cannot be reached right now and stays where it is." = "它的录音当前无法访问，会留在原处。";
 "Jump to Latest" = "跳到最新";
 "Keep Working" = "继续处理";
 "Language" = "语言";
@@ -496,6 +497,7 @@
 "Could not use the selected microphone. Choose another microphone or turn off Apple voice processing." = "无法使用所选麦克风。请选择其他麦克风或关闭 Apple 麦克风语音处理。";
 
 "Recording Location" = "录音位置";
+"Recordings cannot be saved in %@. Allow Altranscribe to use that folder, choose another one in Settings, or turn off Save Recording." = "无法把录音保存到 %@。请允许 Altranscribe 访问该文件夹，在设置中另选位置，或关闭“保存录音”。";
 "Recordings could not be moved. Existing audio is still available at its original location." = "未能移动录音。已有音频仍可从原位置访问。";
 
 "Choose Folder" = "选择文件夹";

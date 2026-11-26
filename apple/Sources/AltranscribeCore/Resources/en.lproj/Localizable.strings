@@ -89,6 +89,7 @@
 "Interrupted" = "Interrupted";
 "Invalid API URL." = "Invalid API URL.";
 "Invalid model name." = "Invalid model name.";
+"Its saved audio cannot be reached right now and stays where it is." = "Its saved audio cannot be reached right now and stays where it is.";
 "Jump to Latest" = "Jump to Latest";
 "Keep Working" = "Keep Working";
 "Language" = "Language";
@@ -496,6 +497,7 @@
 "Could not use the selected microphone. Choose another microphone or turn off Apple voice processing." = "Could not use the selected microphone. Choose another microphone or turn off Apple voice processing.";
 
 "Recording Location" = "Recording Location";
+"Recordings cannot be saved in %@. Allow Altranscribe to use that folder, choose another one in Settings, or turn off Save Recording." = "Recordings cannot be saved in %@. Allow Altranscribe to use that folder, choose another one in Settings, or turn off Save Recording.";
 "Recordings could not be moved. Existing audio is still available at its original location." = "Recordings could not be moved. Existing audio is still available at its original location.";
 
 "Choose Folder" = "Choose Folder";

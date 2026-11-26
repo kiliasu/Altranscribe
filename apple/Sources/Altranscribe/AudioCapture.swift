@@ -1,4 +1,5 @@
 @preconcurrency import AVFoundation
+import Accelerate
 import AudioToolbox
 import AltranscribeCore
 
@@ -53,26 +54,36 @@ final class CaptureSink: @unchecked Sendable {
         return copy
     }
 
-    private func consume(_ input: AVAudioPCMBuffer) {
+    private func consume(_ captured: AVAudioPCMBuffer) {
         guard !paused, !finished else { return }
+        // Recognition hears every channel of the input as one. The recording keeps one or two channels
+        // as they are; more than two, an interface's inputs side by side, have no arrangement an audio
+        // file of this kind can hold, so their mix is what is recorded.
+        let voice = Self.mixed(captured)
+        let input = voice ?? captured
+        let recorded = captured.format.channelCount > 2 ? input : captured
         if let recordingURL {
             do {
                 if recording == nil {
                     try FileManager.default.createDirectory(at: recordingURL.deletingLastPathComponent(), withIntermediateDirectories: true,
                                                             attributes: [.posixPermissions: 0o700])
                     recording = try AVAudioFile(forWriting: recordingURL,
-                        settings: [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: input.format.sampleRate,
-                                   AVNumberOfChannelsKey: input.format.channelCount,
-                                   AVEncoderBitRateKey: (input.format.sampleRate < 24_000 ? 32_000 : 64_000) * Int(input.format.channelCount)],
-                        commonFormat: input.format.commonFormat, interleaved: input.format.isInterleaved)
+                        settings: [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: recorded.format.sampleRate,
+                                   AVNumberOfChannelsKey: recorded.format.channelCount,
+                                   AVEncoderBitRateKey: (recorded.format.sampleRate < 24_000 ? 32_000 : 64_000) * Int(recorded.format.channelCount)],
+                        commonFormat: recorded.format.commonFormat, interleaved: recorded.format.isInterleaved)
                     try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: recordingURL.path)
                 }
-                if let recording { try write(input, to: recording) }
+                if let recording { try write(recorded, to: recording) }
             } catch {
                 fail(AppError("Could not save the recording. Capture stopped; the transcript and any recorded audio were retained.")); return
             }
         }
-        if converter?.inputFormat != input.format { converter = AVAudioConverter(from: input.format, to: target) }
+        if converter?.inputFormat != input.format {
+            converter = AVAudioConverter(from: input.format, to: target)
+            // An input that could not be mixed by hand still gives both of its channels, not only the first.
+            if input.format.channelCount == 2 { converter?.downmix = true }
+        }
         guard let converter else { fail(AppError("Could not convert the input audio format.")); return }
         var offset: AVAudioFrameCount = 0
         convert(converter) { requested, status in
@@ -83,6 +94,28 @@ final class CaptureSink: @unchecked Sendable {
             status.pointee = .haveData
             return part
         }
+    }
+
+    /// The input as a single channel, the average of all it has; nil for one that needs no mixing or
+    /// cannot be mixed here. A converter asked for one channel keeps the first and drops the rest, and
+    /// gives silence for an input whose channels have no layout: a microphone on an interface's second
+    /// input, or on any device with more than two, would be transcribed as nothing at all.
+    private static func mixed(_ input: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
+        let format = input.format, channels = Int(format.channelCount), frames = Int(input.frameLength)
+        guard channels > 1, frames > 0, format.commonFormat == .pcmFormatFloat32, let source = input.floatChannelData,
+              let single = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: format.sampleRate, channels: 1, interleaved: false),
+              let output = AVAudioPCMBuffer(pcmFormat: single, frameCapacity: input.frameLength),
+              let mix = output.floatChannelData?[0] else { return nil }
+        output.frameLength = input.frameLength
+        vDSP_vclr(mix, 1, vDSP_Length(frames))
+        for channel in 0..<channels {
+            // Interleaved samples sit in one buffer, a channel apart; otherwise each channel has its own.
+            if format.isInterleaved { vDSP_vadd(source[0] + channel, channels, mix, 1, mix, 1, vDSP_Length(frames)) }
+            else { vDSP_vadd(source[channel], 1, mix, 1, mix, 1, vDSP_Length(frames)) }
+        }
+        var count = Float(channels)
+        vDSP_vsdiv(mix, 1, &count, mix, 1, vDSP_Length(frames))
+        return output
     }
 
     /// The file keeps the format it began with. System audio can change its own in the middle of a

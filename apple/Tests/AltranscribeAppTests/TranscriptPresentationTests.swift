@@ -7,6 +7,7 @@ import AltranscribeCore
     @Published var active = true
     @Published var live: LiveState? = .recording
     @Published var highlight = ""
+    @Published var editingTitle = false
     @Published var record = TranscriptRecord(title: "Rendering", source: .microphone, language: "en", speechModel: "fixture")
 
     /// One line arriving the way a session delivers it: the text, a provisional translation, the final one.
@@ -26,7 +27,8 @@ import AltranscribeCore
 private struct TranscriptFixtureView: View {
     @ObservedObject var fixture: TranscriptFixture
     var body: some View {
-        TranscriptScroll(record: fixture.record, live: fixture.live, highlight: fixture.highlight) { _ in EmptyView() }
+        TranscriptScroll(record: fixture.record, live: fixture.live, highlight: fixture.highlight,
+                         editingTitle: fixture.editingTitle) { _ in EmptyView() }
             .environment(\.appearsActive, fixture.active)
     }
 }
@@ -197,6 +199,33 @@ private struct TranscriptFixtureView: View {
         XCTAssertEqual(offset, place, accuracy: 0.5)
         fixture.highlight = "words that appear nowhere"; wait(0.3)
         XCTAssertEqual(offset, place, accuracy: 0.5)
+    }
+
+    func testRenamingBringsTheTitleIntoView() throws {
+        _ = NSApplication.shared
+        let fixture = TranscriptFixture()
+        fixture.live = nil; fixture.record.status = .completed
+        fixture.record.segments = (0..<300).map {
+            TranscriptSegment(start: Double($0 * 4), end: Double($0 * 4 + 4), text: "Saved line \($0) of a transcript that is read from its beginning.")
+        }
+        fixture.record.segments[200].text = "Far down, the lecturer mentions a Subnet mask."
+        // Opened from a search, the transcript rests on a line far below its title.
+        fixture.highlight = "subnet"
+        let host = NSHostingView(rootView: TranscriptFixtureView(fixture: fixture))
+        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 760, height: 520),
+                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host; window.orderFront(nil)
+        defer { window.close() }
+        wait(0.5)
+        scroll = try XCTUnwrap(descendants(host).compactMap { $0 as? NSScrollView }.first)
+        XCTAssertGreaterThan(offset, 2_000, "The title is thousands of points above the view")
+        // Rename… from the menu: the title, the first thing in the transcript, comes into view to be edited.
+        fixture.editingTitle = true; wait(0.6)
+        XCTAssertEqual(offset + scroll.contentInsets.top, 0, accuracy: 1)
+        // Ending the edit moves nothing.
+        fixture.editingTitle = false; wait(0.3)
+        XCTAssertEqual(offset + scroll.contentInsets.top, 0, accuracy: 1)
     }
 
     private func wait(_ seconds: Double) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }

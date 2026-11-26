@@ -197,6 +197,41 @@ private actor LiveProbe {
         await engine.unload()
     }
 
+    func testNemotronFileKeepsItsFirstSentenceAfterASilentLeadIn() async throws {
+        guard let file = ProcessInfo.processInfo.environment["ALTRANSCRIBE_TEST_AUDIO"],
+              let models = ProcessInfo.processInfo.environment["ALTRANSCRIBE_REALTIME_MODELS"] else {
+            throw XCTSkip("Opt in with installed models and a JFK speech fixture")
+        }
+        let decoder = MediaDecoder(); _ = try await decoder.open(URL(fileURLWithPath: file))
+        var speech: [Float] = []
+        while let chunk = try await decoder.next() { speech += chunk.samples }
+        await decoder.cancel()
+        let model = AppSettings().nemotronModel
+        // A screen recording or a video with a silent opening: thirty seconds of digital silence, then
+        // speech, handed over twenty seconds at a time as the file queue does. Quiet speech used to lose
+        // "ask not what your country" here.
+        for gain in [Float(1), 0.04] {
+            let source = [Float](repeating: 0, count: 30 * 16_000) + speech.map { $0 * gain }
+            let engine = NativeNemotron()
+            try await engine.load(model: model, directory: model.directory(in: URL(fileURLWithPath: models)), language: "en", live: false)
+            await engine.beginStream()
+            var lines: [UUID: TranscriptSegment] = [:]
+            for offset in stride(from: 0, to: source.count, by: 320_000) {
+                let chunk = AudioChunk(samples: Array(source[offset..<min(source.count, offset + 320_000)]), start: Double(offset) / 16_000)
+                for line in try await engine.accept(chunk).finalized { lines[line.id] = line }
+            }
+            for line in try await engine.finish().finalized { lines[line.id] = line }
+            let ordered = lines.values.sorted { $0.start < $1.start }
+            let text = ordered.map(\.text).joined(separator: " ").lowercased()
+            XCTAssertTrue(text.contains("my fellow"), text)
+            XCTAssertTrue(text.contains("ask not what your country can do for you"), "gain \(gain): " + text)
+            XCTAssertTrue(text.trimmingCharacters(in: .punctuationCharacters.union(.whitespacesAndNewlines)).hasSuffix("country"), text)
+            XCTAssertGreaterThan(ordered.first?.start ?? 0, 29.5, "Skipping the silence must keep the file's timestamps")
+            XCTAssertLessThan(ordered.first?.start ?? 0, 32)
+            await engine.unload()
+        }
+    }
+
     func testLongNemotronSessionReleasesOldStreamsWithoutLosingSpeech() async throws {
         guard ProcessInfo.processInfo.environment["ALTRANSCRIBE_LONG_AUDIO"] == "1",
               let file = ProcessInfo.processInfo.environment["ALTRANSCRIBE_TEST_AUDIO"],

@@ -535,6 +535,33 @@ final class APITests: XCTestCase, @unchecked Sendable {
     }
 }
 
+final class SummaryReplyTests: XCTestCase {
+    func testASummaryIsReadOutOfWhateverSurroundsIt() {
+        // The object that was asked for, as the model was told to return it.
+        var reply = APIClient.summary(from: #"{"title":"Solar Panels","summary":"How panels make electricity."}"#)
+        XCTAssertEqual(reply.title, "Solar Panels")
+        XCTAssertEqual(reply.summary, "How panels make electricity.")
+        // In a code fence of any spelling, with a sentence before and after.
+        reply = APIClient.summary(from: "Here is the summary:\n```JSON\n{\"title\": \"T\", \"summary\": \"S\"}\n```\nLet me know if you need more.")
+        XCTAssertEqual(reply.title, "T")
+        XCTAssertEqual(reply.summary, "S")
+        // Key points as a list, and a field nobody asked for.
+        reply = APIClient.summary(from: #"{"title":"T","summary":["First point.","Second point."],"confidence":0.9}"#)
+        XCTAssertEqual(reply.title, "T")
+        XCTAssertEqual(reply.summary, "First point.\nSecond point.")
+        // Braces inside the text do not end the object early.
+        reply = APIClient.summary(from: #"{"summary":"Use {braces} freely."}"#)
+        XCTAssertNil(reply.title)
+        XCTAssertEqual(reply.summary, "Use {braces} freely.")
+        // A reply that is not the object is the summary itself, as before.
+        for plain in ["Plain text summary.", "{not json}", #"{"title":"Only a title"}"#, #"{"summary":""}"#, ""] {
+            reply = APIClient.summary(from: plain)
+            XCTAssertNil(reply.title, plain)
+            XCTAssertEqual(reply.summary, plain)
+        }
+    }
+}
+
 final class MediaTests: XCTestCase, @unchecked Sendable {
     func testQuietFileGainPreservesSamplesTimingAndLoudPassages() async throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).wav")

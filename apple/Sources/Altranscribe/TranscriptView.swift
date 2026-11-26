@@ -26,6 +26,9 @@ struct TranscriptScroll<Header: View>: View {
     var live: LiveState?
     /// Words from the sidebar's search: marked wherever the transcript has them, the first place brought into view.
     var highlight = ""
+    /// The title is being edited. It is the first thing in the transcript, so the view goes to the top:
+    /// chosen from a menu while reading further down, the field would otherwise open out of sight.
+    var editingTitle = false
     private let header: (TranscriptRecord) -> Header
     @AppStorage("transcriptTextSize") private var textSize = 15.0
     @Environment(\.appearsActive) private var appearsActive
@@ -36,9 +39,9 @@ struct TranscriptScroll<Header: View>: View {
     @State private var scrollPhase = ScrollPhase.idle
     @State private var surroundings = Surroundings()
 
-    init(record: TranscriptRecord, live: LiveState? = nil, highlight: String = "",
+    init(record: TranscriptRecord, live: LiveState? = nil, highlight: String = "", editingTitle: Bool = false,
          @ViewBuilder header: @escaping (TranscriptRecord) -> Header) {
-        self.record = record; self.live = live; self.highlight = highlight; self.header = header
+        self.record = record; self.live = live; self.highlight = highlight; self.editingTitle = editingTitle; self.header = header
         _follow = State(initialValue: live != nil)
     }
 
@@ -140,6 +143,9 @@ struct TranscriptScroll<Header: View>: View {
         .onAppear { if live != nil { position.scrollTo(edge: .bottom) } }
         .onChange(of: live != nil) { _, growing in
             if growing, !follow { follow = true; position.scrollTo(edge: .bottom) }
+        }
+        .onChange(of: editingTitle) { _, editing in
+            if editing { follow = false; position.scrollTo(edge: .top) }
         }
         .fadesUnderBars()
         .overlay(alignment: .bottom) {
@@ -401,7 +407,7 @@ struct TranscriptPage: View {
     }
 
     var body: some View {
-        TranscriptScroll(record: record, live: live, highlight: model.search) { record in
+        TranscriptScroll(record: record, live: live, highlight: model.search, editingTitle: model.renamingRecordID == record.id) { record in
             RecordHeader(model: model, record: record)
             if model.postProcessingID == record.id {
                 HStack(spacing: 10) {
@@ -419,6 +425,8 @@ struct TranscriptPage: View {
             }
         }
         .animation(Motion.content, value: model.postProcessingID)
+        // A title left in editing must not still be when the person comes back to this transcript.
+        .onDisappear { if model.renamingRecordID == record.id { model.renamingRecordID = nil } }
         .navigationTitle(record.title)
         .toolbar(removing: .title)
         .toolbar {

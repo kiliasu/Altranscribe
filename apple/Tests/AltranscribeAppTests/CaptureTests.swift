@@ -111,6 +111,56 @@ final class CaptureTests: XCTestCase, @unchecked Sendable {
         XCTAssertEqual(Double(count) / 16_000, 1, accuracy: 0.01)
     }
 
+    func testEveryChannelOfAnInputIsHeard() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        func tone(_ format: AVAudioFormat, on channels: [Int]) -> AVAudioPCMBuffer {
+            let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 48_000)!
+            buffer.frameLength = 48_000
+            let count = Int(format.channelCount)
+            for channel in 0..<count {
+                for i in 0..<48_000 {
+                    let value = channels.contains(channel) ? Float(sin(Double(i) * 0.05) * 0.2) : 0
+                    if format.isInterleaved { buffer.floatChannelData![0][i * count + channel] = value }
+                    else { buffer.floatChannelData![channel][i] = value }
+                }
+            }
+            return buffer
+        }
+        func level(_ format: AVAudioFormat, on channels: [Int], recording: URL? = nil) async throws -> Float {
+            let sink = CaptureSink(recordingURL: recording) { _, _ in }
+            sink.microphone(tone(format, on: channels))
+            await sink.finish()
+            var samples: [Float] = []
+            for try await chunk in sink.stream { samples += chunk.samples }
+            XCTAssertEqual(Double(samples.count) / 16_000, 1, accuracy: 0.01)
+            return sqrt(samples.reduce(0) { $0 + $1 * $1 } / Float(max(1, samples.count)))
+        }
+        let full: Float = 0.2 / sqrt(2)
+        // A stereo input: the microphone can be on either side, or both.
+        let stereo = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 2, interleaved: false)!
+        let stereoFile = root.appendingPathComponent("stereo.m4a")
+        var heard = try await level(stereo, on: [0], recording: stereoFile)
+        XCTAssertEqual(heard, full / 2, accuracy: 0.005)
+        heard = try await level(stereo, on: [1])
+        XCTAssertEqual(heard, full / 2, accuracy: 0.005, "A microphone on the second channel used to be transcribed as silence")
+        heard = try await level(stereo, on: [0, 1])
+        XCTAssertEqual(heard, full, accuracy: 0.005)
+        heard = try await level(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 2, interleaved: true)!, on: [1])
+        XCTAssertEqual(heard, full / 2, accuracy: 0.005)
+        XCTAssertEqual(try AVAudioFile(forReading: stereoFile).processingFormat.channelCount, 2, "A stereo recording stays stereo")
+
+        // An audio interface with four inputs side by side, the microphone on the last one.
+        let layout = try XCTUnwrap(AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_DiscreteInOrder | 4))
+        let four = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, interleaved: false, channelLayout: layout)
+        let fourFile = root.appendingPathComponent("four.m4a")
+        heard = try await level(four, on: [3], recording: fourFile)
+        XCTAssertEqual(heard, full / 4, accuracy: 0.003, "More than two channels used to be transcribed as silence")
+        let file = try AVAudioFile(forReading: fourFile)
+        XCTAssertEqual(file.processingFormat.channelCount, 1, "Channels without an arrangement are recorded as their mix")
+        XCTAssertEqual(Double(file.length) / file.processingFormat.sampleRate, 1, accuracy: 0.1)
+    }
+
     func testBackpressureFailsInsteadOfSilentlyDroppingAudio() async throws {
         for (seconds, automatic, expected) in [(8.0, false, 8), (4.0, true, 16)] {
             let sink = CaptureSink(chunkSeconds: seconds, automaticChunks: automatic) { _, _ in }

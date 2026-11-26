@@ -78,17 +78,24 @@ public actor NativeNemotron {
         try Task.checkCancellation()
         guard let handle else { throw AppError("Nemotron is not loaded.") }
         var chunk = chunk
-        if live && handle.stream == nil {
+        if handle.stream == nil {
             // Long digital silence can spoil Nemotron's first utterance. Keep a short pre-roll
             // without feeding minutes of zeroes into its encoder; do not gate quiet speech.
-            let silent = !chunk.samples.isEmpty && chunk.samples.allSatisfy { abs($0) < 0.000001 }
-            if silent {
-                let count = min(5_120, chunk.samples.count)
+            // A live chunk is one pre-roll long. A file arrives twenty seconds at a time, so its
+            // first sound can follow many seconds of silence inside one chunk; half a second of
+            // it is kept there, which left the first sentence its words and its punctuation.
+            let keep = live ? 5_120 : 8_000
+            let quiet = chunk.samples.prefix { abs($0) < 0.000001 }.count
+            if quiet == chunk.samples.count, quiet > 0 {
+                let count = min(keep, chunk.samples.count)
                 leadingSilence = AudioChunk(samples: Array(chunk.samples.suffix(count)),
                     start: chunk.start + Double(chunk.samples.count - count) / 16_000)
                 return NemotronUpdate()
             }
-            if let leadingSilence, abs(leadingSilence.start + leadingSilence.duration - chunk.start) < 0.01 {
+            if quiet > keep {
+                chunk = AudioChunk(samples: Array(chunk.samples.dropFirst(quiet - keep)),
+                                   start: chunk.start + Double(quiet - keep) / 16_000)
+            } else if let leadingSilence, abs(leadingSilence.start + leadingSilence.duration - chunk.start) < 0.01 {
                 chunk = AudioChunk(samples: leadingSilence.samples + chunk.samples, start: leadingSilence.start)
             }
             leadingSilence = nil

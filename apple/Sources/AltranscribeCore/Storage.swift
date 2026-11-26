@@ -63,17 +63,27 @@ public struct RecordStore: Sendable {
         try paths.prepare()
         var records: [TranscriptRecord] = []
         var unreadable = 0
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
         for file in try FileManager.default.contentsOfDirectory(at: paths.records, includingPropertiesForKeys: nil)
             where file.pathExtension == "json" {
             do {
-                var record = try decoder.decode(TranscriptRecord.self, from: Data(contentsOf: file))
+                var record = try read(file)
                 if record.status == .inProgress { record.status = .interrupted }
                 records.append(record)
             } catch { unreadable += 1 }
         }
         return (records.sorted { $0.createdAt > $1.createdAt }, unreadable)
+    }
+    /// A transcript as it is on disk. A file a strict reading refuses is read as far as it can be:
+    /// one value this build does not know, or one damaged line, must not hide the whole transcript.
+    private func read(_ file: URL) throws -> TranscriptRecord {
+        let data = try Data(contentsOf: file)
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        do { return try decoder.decode(TranscriptRecord.self, from: data) }
+        catch {
+            guard let record = Salvage.record(data, file: file) else { throw error }
+            return record
+        }
     }
     public func relocateRecording(_ record: inout TranscriptRecord) throws {
         // A chosen directory belongs to the recording, not to the app's current default.
@@ -100,7 +110,16 @@ public struct RecordStore: Sendable {
         let manager = FileManager.default
         let original = paths.recording(record)
         guard manager.fileExists(atPath: original.path) else {
-            throw AppError("The recording is unavailable. Reconnect its drive before renaming.")
+            // With its folder out of reach the audio may only be on a drive that is not connected, and
+            // renaming now would leave the file behind under its old name. With the folder there and
+            // the file gone, the audio was deleted or moved by hand: the transcript is all that is left
+            // to rename, and it stops claiming a recording.
+            guard manager.fileExists(atPath: original.deletingLastPathComponent().path) else {
+                throw AppError("The recording is unavailable. Reconnect its drive before renaming.")
+            }
+            updated.hasRecording = nil
+            try save(updated)
+            return updated
         }
         updated.recordingDirectory = original.deletingLastPathComponent().path
         updated.recordingPreviousPath = nil
@@ -145,9 +164,7 @@ public struct RecordStore: Sendable {
     /// `permanently`, for a session that ended before it held anything worth getting back.
     @discardableResult public func delete(_ id: UUID, permanently: Bool = false) throws -> [URL] {
         let url = paths.records.appendingPathComponent("\(id).json")
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        let record = try decoder.decode(TranscriptRecord.self, from: Data(contentsOf: url))
+        let record = try read(url)
         let audio = paths.recording(record)
         var trashed: [URL] = []
         for file in [audio, url] where FileManager.default.fileExists(atPath: file.path) {
@@ -165,11 +182,90 @@ public struct RecordStore: Sendable {
     }
     public func loadSettings() throws -> AppSettings {
         guard FileManager.default.fileExists(atPath: paths.settings.path) else { return AppSettings() }
-        return try JSONDecoder().decode(AppSettings.self, from: Data(contentsOf: paths.settings))
+        let data = try Data(contentsOf: paths.settings)
+        do { return try JSONDecoder().decode(AppSettings.self, from: data) }
+        catch {
+            // One value this build cannot read, such as an engine a later build added, costs that
+            // setting its default and nothing else.
+            guard let stored = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                  let base = (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(AppSettings()))) as? [String: Any],
+                  let settings = Salvage.decode(AppSettings.self, stored, onto: base, with: JSONDecoder()) else { throw error }
+            return settings
+        }
     }
     public func saveSettings(_ settings: AppSettings) throws {
         try paths.prepare()
-        try JSONEncoder().encode(settings).write(to: paths.settings, options: .atomic)
+        var object = try JSONSerialization.jsonObject(with: JSONEncoder().encode(settings)) as? [String: Any] ?? [:]
+        if let data = try? Data(contentsOf: paths.settings) {
+            if let stored = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+                // Every build of the app shares this file. What this one does not know belongs to a
+                // later one, and writing the file without it would reset that build's settings.
+                let known = Set(Mirror(reflecting: settings).children.compactMap(\.label))
+                for (key, value) in stored where !known.contains(key) { object[key] = value }
+            } else {
+                // Not settings at all. The app said the file would be kept when it could not read it.
+                let stamp = DateFormatter()
+                stamp.locale = Locale(identifier: "en_US_POSIX")
+                stamp.dateFormat = "yyyyMMdd-HHmmss"
+                let kept = paths.root.appendingPathComponent("settings.unreadable-\(stamp.string(from: .now)).json")
+                try? FileManager.default.moveItem(at: paths.settings, to: kept)
+            }
+        }
+        try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]).write(to: paths.settings, options: .atomic)
+    }
+}
+
+/// What a strict reading refuses, read as far as it can be.
+enum Salvage {
+    /// Adds each stored value to a valid base, and keeps it only if the whole still decodes.
+    static func merge<Value: Decodable>(_ type: Value.Type, _ stored: [String: Any], onto base: [String: Any],
+                                        with decoder: JSONDecoder) -> [String: Any]? {
+        func decodes(_ object: [String: Any]) -> Bool {
+            guard let data = try? JSONSerialization.data(withJSONObject: object) else { return false }
+            return (try? decoder.decode(Value.self, from: data)) != nil
+        }
+        var merged = base
+        guard decodes(merged) else { return nil }
+        for (key, value) in stored where JSONSerialization.isValidJSONObject([key: value]) {
+            var trial = merged
+            trial[key] = value
+            if decodes(trial) { merged = trial }
+        }
+        return merged
+    }
+    static func decode<Value: Decodable>(_ type: Value.Type, _ stored: [String: Any], onto base: [String: Any],
+                                         with decoder: JSONDecoder) -> Value? {
+        guard let merged = merge(type, stored, onto: base, with: decoder),
+              let data = try? JSONSerialization.data(withJSONObject: merged) else { return nil }
+        return try? decoder.decode(Value.self, from: data)
+    }
+    /// A transcript whose file is JSON but not quite a transcript: its text and whatever else can be read.
+    static func record(_ data: Data, file: URL) -> TranscriptRecord? {
+        let decoder = JSONDecoder(), encoder = JSONEncoder()
+        decoder.dateDecodingStrategy = .iso8601
+        encoder.dateEncodingStrategy = .iso8601
+        func object<Value: Encodable>(_ value: Value) -> [String: Any]? {
+            (try? encoder.encode(value)).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
+        }
+        // A file is named after its transcript's identifier; without one it cannot be told from another's.
+        guard var stored = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let id = (stored["id"] as? String).flatMap(UUID.init(uuidString:))
+                ?? UUID(uuidString: file.deletingPathExtension().lastPathComponent) else { return nil }
+        var fallback = TranscriptRecord(title: file.deletingPathExtension().lastPathComponent, source: .file, language: "auto", speechModel: "")
+        fallback.id = id
+        fallback.status = .interrupted
+        fallback.createdAt = (try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .now
+        guard let base = object(fallback), let line = object(TranscriptSegment(start: 0, end: 0, text: "")) else { return nil }
+        if let lines = stored["segments"] as? [Any] {
+            stored["segments"] = lines.compactMap { item -> [String: Any]? in
+                guard let item = item as? [String: Any], item["text"] is String else { return nil }
+                // A line that has lost its identifier gets a new one; the base's own would repeat.
+                var base = line
+                base["id"] = UUID().uuidString
+                return merge(TranscriptSegment.self, item, onto: base, with: decoder)
+            }
+        }
+        return decode(TranscriptRecord.self, stored, onto: base, with: decoder)
     }
 }
 

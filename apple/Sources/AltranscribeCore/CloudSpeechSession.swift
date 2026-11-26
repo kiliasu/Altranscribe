@@ -45,6 +45,9 @@ struct CloudSpeechTuning: Sendable {
     var directSettle: Duration = .seconds(2)
     /// Quiet time after which a direct translation line is finished and the next sentence starts a new one.
     var directSegmentGap: Duration = .seconds(2)
+    /// How often a connection is pinged, and how long its answer may take before it counts as lost.
+    var pingInterval: Duration = .seconds(15)
+    var pongTimeout: Duration = .seconds(10)
 }
 
 /// One recording across socket lifetimes. Each frame goes to exactly one connection;
@@ -161,13 +164,18 @@ public actor CloudSpeechSession {
                 guard ContinuousClock.now < deadline else { throw AppError("The cloud speech connection did not become ready.") }
                 try await Task.sleep(for: .milliseconds(50))
             }
+            let patience = tuning.pongTimeout, interval = tuning.pingInterval
             connection.ping = Task { [weak self] in
-                do {
-                    while !Task.isCancelled {
-                        try await Task.sleep(for: .seconds(15))
-                        try await socket.ping()
+                while !Task.isCancelled {
+                    guard (try? await Task.sleep(for: interval)) != nil else { return }
+                    // A network path that died with the interface still up never fails a send: the
+                    // socket just stops answering. Without a limit the session would sit on it until
+                    // the system gives up, minutes later, with the recording apparently still running.
+                    guard await Self.answers(socket, within: patience) else {
+                        if !Task.isCancelled { socket.cancel(); await self?.disconnected(id) }
+                        return
                     }
-                } catch { if !Task.isCancelled { await self?.disconnected(id) } }
+                }
             }
             return id
         } catch {
@@ -211,6 +219,27 @@ public actor CloudSpeechSession {
         try check()
     }
 
+    /// Whether a ping is answered in time. Decided once, by the pong or by the clock.
+    private static func answers(_ socket: any CloudSpeechSocket, within limit: Duration) async -> Bool {
+        final class Answer: @unchecked Sendable {
+            private let lock = NSLock()
+            private var continuation: CheckedContinuation<Bool, Never>?
+            init(_ continuation: CheckedContinuation<Bool, Never>) { self.continuation = continuation }
+            func give(_ value: Bool) {
+                let waiting = lock.withLock { () -> CheckedContinuation<Bool, Never>? in
+                    defer { continuation = nil }
+                    return continuation
+                }
+                waiting?.resume(returning: value)
+            }
+        }
+        return await withCheckedContinuation { continuation in
+            let answer = Answer(continuation)
+            Task { answer.give((try? await socket.ping()) != nil) }
+            Task { try? await Task.sleep(for: limit); answer.give(false) }
+        }
+    }
+
     private func sendAudio(_ pcm: Data, to id: UUID) async throws {
         let event: [String: Any]
         if settings.speechProvider == .gemini {
@@ -245,7 +274,18 @@ public actor CloudSpeechSession {
         do { try await connection.socket.send(String(decoding: data, as: UTF8.self)) }
         catch {
             if Task.isCancelled || cancelled { throw CancellationError() }
-            throw Self.connectionLost
+            throw Self.ended(connection.socket)
+        }
+    }
+
+    /// Why a socket ended: what the service answered when it refused the connection, such as a key it
+    /// does not accept, or else a lost connection.
+    private static func ended(_ socket: any CloudSpeechSocket) -> AppError {
+        switch socket.httpStatus {
+        case 429: AppError("HTTP %@. Rate limit or quota exceeded.", "429")
+        case 401: AppError("HTTP %@. Check the API key and model access.", "401")
+        case 403: AppError("HTTP %@. Check the API key and model access.", "403")
+        default: connectionLost
         }
     }
 
@@ -294,15 +334,13 @@ public actor CloudSpeechSession {
         guard !cancelled, let connection = connections[id] else { return }
         if connection.state.closed || (connection.state.finishing && connection.state.generationComplete) { return }
         let status = connection.socket.httpStatus
-        if status == 429 { reject(id, with: AppError("HTTP %@. Rate limit or quota exceeded.", "429")) }
-        else if status == 401 || status == 403 { reject(id, with: AppError("HTTP %@. Check the API key and model access.", String(status!))) }
-        else {
+        if status != 429, status != 401, status != 403 {
             // The socket can close just after the last OpenAI transcript arrives, before drain polls again.
             let state = connection.state
             if state.finishing, state.provider == .compatible, !state.direct, !connection.sending,
                !state.completed.isEmpty, connection.transcriptionAcknowledged { return }
-            reject(id, with: Self.connectionLost)
         }
+        reject(id, with: Self.ended(connection.socket))
     }
 
     private func scheduleRenewal() {
@@ -443,6 +481,16 @@ public actor CloudSpeechSession {
                     !state.turnHasText && connection.delivering == 0 {
                     // No reply can mean noise or delayed speech. Keep listening for the entire drain
                     // budget, then retain the received text without claiming the service confirmed it.
+                    warning = incomplete
+                    return false
+                }
+                if settings.speechProvider == .gemini && settings.usesDirectSpeechTranslation && connection.delivering == 0 {
+                    // Sound that was never speech, or a last sentence whose translation did not arrive:
+                    // the lines received so far are the session's result, with a note, not a failure.
+                    for key in connection.state.lines.keys.sorted() {
+                        let range = (connection.state.lines[key]!.start, connection.state.lines[key]!.end)
+                        try await onUpdate(connection.state.emit(key, finalized: true, range: range))
+                    }
                     warning = incomplete
                     return false
                 }
