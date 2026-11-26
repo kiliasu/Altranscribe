@@ -319,7 +319,10 @@ public struct TranscriptRecord: Codable, Equatable, Identifiable, Sendable {
     public init(title: String, source: AudioSource, language: String, speechModel: String) {
         self.title = title; self.source = source; self.language = language; self.speechModel = speechModel
     }
-    public var duration: Double { max(recordingDuration ?? 0, segments.last?.end ?? 0) }
+    public var duration: Double {
+        if source == .file, let recordingDuration { return recordingDuration }
+        return max(recordingDuration ?? 0, segments.last?.end ?? 0)
+    }
     public var fullText: String { segments.map(\.text).joined(separator: "\n") }
     public func matches(_ query: String) -> Bool {
         query.isEmpty || ([title, summary ?? ""] + segments.flatMap { [$0.text, $0.translation ?? ""] })

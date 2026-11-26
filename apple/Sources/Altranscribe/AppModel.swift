@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import Observation
 import UniformTypeIdentifiers
 import AltranscribeCore
@@ -65,7 +66,9 @@ private actor RecordWriter {
     var status = LocalizedText("Ready")
     var meter: Float = 0
     var elapsed = 0.0
-    var search = ""
+    var search = "" {
+        didSet { if search != oldValue { searchMatches.removeAll() } }
+    }
     var error: LocalizedText?
     var downloadID: String?
     var downloadTask: Task<Void, Never>?
@@ -163,6 +166,21 @@ private actor RecordWriter {
             self.error = LocalizedText("Recordings could not be moved. Existing audio is still available at its original location.")
         }
     }
+    func restoreFileDurations() async {
+        for record in records where record.source == .file && record.recordingDuration == nil {
+            if Task.isCancelled { return }
+            guard let path = record.sourcePath else { continue }
+            let asset = AVURLAsset(url: URL(fileURLWithPath: path))
+            guard let duration = try? await asset.load(.duration).seconds, duration.isFinite, duration > 0,
+                  !Task.isCancelled, let index = records.firstIndex(where: { $0.id == record.id }),
+                  records[index].sourcePath == path, records[index].recordingDuration == nil,
+                  records[index].status != .inProgress else { continue }
+            var updated = records[index]
+            updated.recordingDuration = duration
+            do { try store.save(updated); records[index] = updated }
+            catch { self.error = LocalizedText(error: error) }
+        }
+    }
     var activeRecord: TranscriptRecord? { records.first { $0.id == activeRecordID } }
     var isCapturing: Bool { phase == .recording || phase == .paused }
     /// The transcripts the sidebar lists: all of them, or those that contain the search text.
@@ -171,19 +189,14 @@ private actor RecordWriter {
     /// being written is searched again, not the whole library.
     var filteredRecords: [TranscriptRecord] {
         guard !search.isEmpty else { return records }
-        if searched.text != search { searched = (search, [:]) }
         return records.filter { record in
-            var state = Hasher()
-            state.combine(record.title); state.combine(record.summary?.utf8.count); state.combine(record.segments.count)
-            state.combine(record.segments.last?.text); state.combine(record.segments.last?.translation)
-            let stamp = state.finalize()
-            if let known = searched.records[record.id], known.stamp == stamp { return known.matches }
+            if let known = searchMatches[record.id], known.record == record { return known.matches }
             let matches = record.matches(search)
-            searched.records[record.id] = (stamp, matches)
+            searchMatches[record.id] = (record, matches)
             return matches
         }
     }
-    @ObservationIgnored private var searched: (text: String, records: [UUID: (stamp: Int, matches: Bool)]) = ("", [:])
+    @ObservationIgnored private var searchMatches: [UUID: (record: TranscriptRecord, matches: Bool)] = [:]
     /// The record the floating captions follow: only a live session while it is captured or finishing.
     /// Idle captions are empty; a file being transcribed or a session that has ended is never shown.
     var captionRecord: TranscriptRecord? {
@@ -324,7 +337,7 @@ private actor RecordWriter {
     private func endActivity() {
         if let activity { ProcessInfo.processInfo.endActivity(activity); self.activity = nil }
     }
-    private func createRecord(source: AudioSource, file: URL?, configuration: AppSettings) throws -> UUID {
+    private func createRecord(source: AudioSource, file: URL?, duration: Double? = nil, configuration: AppSettings) throws -> UUID {
         let title = file?.deletingPathExtension().lastPathComponent ?? "\(source.title) · \(Localization.date(.now))"
         let speechModel: String
         if source != .file && configuration.usesCloudLive { speechModel = configuration.liveSpeechModel }
@@ -338,6 +351,7 @@ private actor RecordWriter {
         } }
         var record = TranscriptRecord(title: title, source: source, language: configuration.recognitionLanguage, speechModel: speechModel)
         record.sourcePath = file?.path
+        record.recordingDuration = duration
         record.hasRecording = source != .file && configuration.keepsRecording ? true : nil
         if record.hasRecording == true {
             record.recordingDirectory = configuration.recordingDirectory ?? paths.recordings.path
@@ -846,7 +860,8 @@ private actor RecordWriter {
                         status = LocalizedText(verbatim: queue[index].url.lastPathComponent)
                         let duration = try await decoder.open(queue[index].url)
                         if configuration.speechProvider == .nemotron { await nemotron.beginStream() }
-                        let id = try createRecord(source: .file, file: queue[index].url, configuration: configuration)
+                        let id = try createRecord(source: .file, file: queue[index].url, duration: duration > 0 ? duration : nil,
+                                                  configuration: configuration)
                         recordID = id; queue[index].recordID = id
                         fileRun = FileRun(recordID: id, fileName: queue[index].url.lastPathComponent, duration: duration, configuration: configuration)
                         while let chunk = try await decoder.next() {
@@ -856,6 +871,10 @@ private actor RecordWriter {
                             fileRun?.processed = duration > 0 ? min(duration, chunk.start + chunk.duration) : chunk.start + chunk.duration
                         }
                         try Task.checkCancellation()
+                        if duration == 0, let end = fileRun?.processed, end > 0,
+                           let index = records.firstIndex(where: { $0.id == id }) {
+                            records[index].recordingDuration = end
+                        }
                         try await finishRecord(id, configuration: configuration, textKey: keys.textKey, summaryLanguage: summaryLanguage)
                         queue[index].status = .completed; queue[index].progress = 1
                     } catch is CancellationError {
@@ -886,8 +905,14 @@ private actor RecordWriter {
     }
     private func useSummaryTitle(_ title: String?, at index: Int) {
         guard let title, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let renameContext = "Recording could not be renamed: "
+        if records[index].error?.context == renameContext { records[index].error = nil }
         do { records[index] = try store.rename(records[index], title: title) }
-        catch { records[index].error = LocalizedText(error: error, context: "Recording could not be renamed: ") }
+        catch {
+            let warning = LocalizedText(error: error, context: renameContext)
+            if records[index].error == nil { records[index].error = warning }
+            else { self.error = warning }
+        }
     }
     func deleteRecord(_ id: UUID) {
         do {
@@ -902,6 +927,8 @@ private actor RecordWriter {
                 destination = next.map { .transcript($0.id) } ?? .live
             }
             records.removeAll { $0.id == id }
+            searchMatches.removeValue(forKey: id)
+            for index in queue.indices where queue[index].recordID == id { queue[index].recordID = nil }
             if activeRecordID == id { activeRecordID = nil }
         } catch { self.error = LocalizedText(error: error) }
     }
@@ -1027,7 +1054,7 @@ private actor RecordWriter {
                     if let index = records.firstIndex(where: { $0.id == record.id }) {
                         records[index].summary = result.summary
                         records[index].summaryLanguage = summaryLanguage
-                        records[index].error = nil
+                        if records[index].error?.context == "Summary failed: " { records[index].error = nil }
                         useSummaryTitle(result.title, at: index)
                         try store.save(records[index])
                     }
@@ -1046,6 +1073,8 @@ private actor RecordWriter {
                     try Task.checkCancellation()
                     updated.targetLanguage = configuration.targetLanguage
                     if let index = records.firstIndex(where: { $0.id == record.id }) {
+                        // The duration of an older import may have been restored while translating.
+                        updated.recordingDuration = records[index].recordingDuration
                         try store.save(updated)
                         records[index] = updated
                     }

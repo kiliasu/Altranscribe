@@ -61,7 +61,7 @@ public struct LocalizedText: Codable, Equatable, Sendable {
     public let key: String
     public let arguments: [String]
     private var verbatim: Bool
-    private var context: String?
+    public private(set) var context: String?
     public init(_ key: String, _ arguments: String...) {
         self.init(key: key, arguments: arguments)
     }

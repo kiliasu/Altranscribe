@@ -33,6 +33,33 @@ import AltranscribeCore
         XCTAssertEqual(model.destination, .files)
     }
 
+    func testOlderImportsRecoverTheMediaDurationAndKeepItWhenTheSourceIsMoved() async throws {
+        let (model, root) = temporaryModel()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let audio = root.appendingPathComponent("speech-with-trailing-silence.wav")
+        try WaveEncoder.encode([Float](repeating: 0, count: 48_000)).write(to: audio)
+        var legacy = TranscriptRecord(title: "Lecture", source: .file, language: "en", speechModel: "tiny")
+        legacy.sourcePath = audio.path; legacy.status = .completed
+        legacy.segments = [TranscriptSegment(start: 0, end: 1, text: "Opening")]
+        var missing = legacy
+        missing.id = UUID(); missing.sourcePath = root.appendingPathComponent("missing.wav").path
+        var overestimated = legacy
+        overestimated.id = UUID(); overestimated.segments[0].end = 4
+        try model.store.save(legacy); try model.store.save(missing); try model.store.save(overestimated)
+
+        let reopened = AppModel(paths: model.paths)
+        await reopened.restoreFileDurations()
+        XCTAssertEqual(reopened.records.first { $0.id == legacy.id }?.duration, 3)
+        try FileManager.default.removeItem(at: audio)
+        let saved = try model.store.load().records
+        XCTAssertEqual(saved.first { $0.id == legacy.id }?.duration, 3)
+        XCTAssertEqual(saved.first { $0.id == legacy.id }?.segments, legacy.segments)
+        XCTAssertEqual(saved.first { $0.id == overestimated.id }?.duration, 3)
+        XCTAssertEqual(saved.first { $0.id == missing.id }?.duration, 1)
+        XCTAssertNil(saved.first { $0.id == missing.id }?.recordingDuration)
+        XCTAssertNil(reopened.error)
+    }
+
     func testSearchFollowsATranscriptWhoseTextChanges() {
         let (model, root) = temporaryModel()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -54,12 +81,61 @@ import AltranscribeCore
         XCTAssertEqual(model.filteredRecords.map(\.id), [first.id])
         model.records[1].segments[1].translation = "现在说到 subnet"
         XCTAssertEqual(model.filteredRecords.map(\.id), [first.id, second.id])
+        model.search = "delayed"
+        XCTAssertTrue(model.filteredRecords.isEmpty)
+        model.records[1].segments[0].translation = "The delayed translation"
+        XCTAssertEqual(model.filteredRecords.map(\.id), [second.id])
+        model.records[1].segments[0].translation = nil
+        XCTAssertTrue(model.filteredRecords.isEmpty)
+        model.records[1].summary = "delayEd"
+        XCTAssertEqual(model.filteredRecords.map(\.id), [second.id])
+        model.records[1].summary = "unheard"
+        XCTAssertTrue(model.filteredRecords.isEmpty, "A same-length replacement summary can change a match")
+        model.search = "subnet"
         model.records[0].title = "Renamed"; model.records[0].segments = []
         XCTAssertEqual(model.filteredRecords.map(\.id), [second.id])
         model.search = "renamed"
         XCTAssertEqual(model.filteredRecords.map(\.id), [first.id], "Another search starts afresh")
         model.search = ""
         XCTAssertEqual(model.filteredRecords.count, 2)
+    }
+
+    func testOpenSidebarRegroupsOnDayChangeAndWake() throws {
+        let (model, root) = temporaryModel()
+        defer { try? FileManager.default.removeItem(at: root) }
+        // Change only this test process's calendar. At 18:00 both records are from today;
+        // at 06:00 the older one is from yesterday and the sidebar needs another section.
+        let now = Date.now, previousZone = NSTimeZone.default
+        var utc = Calendar(identifier: .gregorian); utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let hour = utc.component(.hour, from: now)
+        func zone(at localHour: Int) -> TimeZone {
+            TimeZone(secondsFromGMT: ((localHour - hour + 36) % 24 - 12) * 3600)!
+        }
+        NSTimeZone.default = zone(at: 18)
+        defer { NSTimeZone.default = previousZone }
+        var recent = TranscriptRecord(title: "Recent", source: .file, language: "en", speechModel: "test")
+        var older = TranscriptRecord(title: "Older", source: .file, language: "en", speechModel: "test")
+        recent.createdAt = now; older.createdAt = now.addingTimeInterval(-12 * 3600)
+        model.records = [recent, older]
+        let window = NSWindow(contentViewController: NSHostingController(rootView: ContentView(model: model)))
+        window.setContentSize(NSSize(width: 1240, height: 800)); window.orderFront(nil)
+        defer { window.close() }
+        func settle() { RunLoop.main.run(until: Date().addingTimeInterval(0.3)) }
+        func table(in view: NSView) -> NSTableView? {
+            if let list = view as? NSTableView { return list }
+            return view.subviews.lazy.compactMap { table(in: $0) }.first
+        }
+        settle()
+        let list = try XCTUnwrap(window.contentView.flatMap { table(in: $0) })
+        let initialRows = list.numberOfRows
+        NSTimeZone.default = zone(at: 6)
+        NotificationCenter.default.post(name: .NSCalendarDayChanged, object: nil)
+        settle()
+        XCTAssertEqual(list.numberOfRows, initialRows + 1)
+        NSTimeZone.default = zone(at: 18)
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didWakeNotification, object: nil)
+        settle()
+        XCTAssertEqual(list.numberOfRows, initialRows)
     }
 
     func testTranslatingOrSummarizingAgainNamesWhatIsMissing() {

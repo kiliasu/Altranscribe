@@ -342,6 +342,40 @@ private final class ResponseGate: @unchecked Sendable {
         XCTAssertEqual(try app.store.load().records.first?.recordingFilename, app.records[0].recordingFilename)
     }
 
+    func testRegeneratingSummaryOnlyClearsResolvedErrors() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root); WorkflowProtocol.handler = nil }
+        let app = app(at: root)
+        app.settings.textBaseURL = "http://127.0.0.1:9/v1"; app.settings.textModel = "test-model"
+        WorkflowProtocol.handler = { $0.reply(#"{"title":"New title","summary":"Saved summary"}"#) }
+        let failure = LocalizedText("The microphone changed or disconnected. Select a microphone and start a new recording.")
+        let cloudWarning = LocalizedText("Cloud speech ended before all audio was confirmed. The received text was retained.")
+        let summaryError = LocalizedText(error: AppError("Request failed."), context: "Summary failed: ")
+        let renameError = LocalizedText(error: AppError("The recording is unavailable. Reconnect its drive before renaming."),
+                                        context: "Recording could not be renamed: ")
+        let cases: [(RecordStatus, LocalizedText, Bool, LocalizedText?)] = [
+            (.failed, failure, false, failure),
+            (.failed, failure, true, failure),
+            (.completed, cloudWarning, false, cloudWarning),
+            (.completed, summaryError, false, nil),
+            (.completed, renameError, false, nil),
+            (.completed, summaryError, true, renameError),
+        ]
+        for (status, error, missingAudio, expected) in cases {
+            var record = TranscriptRecord(title: "Original", source: .microphone, language: "en", speechModel: "test")
+            record.status = status; record.error = error; record.hasRecording = missingAudio
+            record.segments = [TranscriptSegment(start: 0, end: 1, text: "Captured speech.")]
+            app.records = [record]; try app.store.save(record); app.error = nil
+            app.postProcess(record, summary: true)
+            try await waitUntil { !app.busy }
+            let saved = try XCTUnwrap(app.store.load().records.first { $0.id == record.id })
+            XCTAssertEqual(saved.status, status); XCTAssertEqual(saved.error, expected)
+            XCTAssertEqual(saved.title, missingAudio ? "Original" : "New title")
+            XCTAssertEqual(saved.summary, "Saved summary")
+            XCTAssertEqual(app.error, missingAudio && status == .failed ? renameError : nil)
+        }
+    }
+
     func testDirectSpeechUpdatesPersistWithoutCallingTextService() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root); WorkflowProtocol.handler = nil }
@@ -392,6 +426,23 @@ private final class ResponseGate: @unchecked Sendable {
         }
     }
 
+    func testSilentFileKeepsItsDurationAfterTranscription() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let app = app(at: root)
+        defer { try? FileManager.default.removeItem(at: root); WorkflowProtocol.handler = nil }
+        let audio = root.appendingPathComponent("silence.wav")
+        try WaveEncoder.encode([Float](repeating: 0, count: 32_000)).write(to: audio)
+        app.settings.speechProvider = .compatible
+        app.settings.speechBaseURL = "http://127.0.0.1:9/v1"
+        WorkflowProtocol.handler = { $0.replyJSON(["text": ""]) }
+        app.addFiles([audio]); app.startQueue()
+        try await waitUntil { !app.busy }
+        let record = try XCTUnwrap(app.store.load().records.first)
+        XCTAssertEqual(record.status, .completed)
+        XCTAssertTrue(record.segments.isEmpty)
+        XCTAssertEqual(record.duration, 2, accuracy: 0.001)
+    }
+
     func testFileQueueReportsProgressStagesThenClears() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -413,6 +464,9 @@ private final class ResponseGate: @unchecked Sendable {
         XCTAssertEqual(run.stage, .transcribing); XCTAssertEqual(run.fileName, "lecture.wav")
         XCTAssertEqual(run.duration, 2, accuracy: 0.05); XCTAssertEqual(run.processed, 0)
         XCTAssertEqual(app.queue.first?.recordID, run.recordID)
+        let stored = try XCTUnwrap(app.store.load().records.first { $0.id == run.recordID })
+        XCTAssertTrue(stored.segments.isEmpty)
+        XCTAssertEqual(stored.duration, 2, accuracy: 0.001, "Even an import without recognized speech has a duration")
         XCTAssertNil(app.currentCaption, "A file being transcribed never drives the captions")
         XCTAssertTrue(gate.last?.request.url?.path.hasSuffix("audio/transcriptions") == true)
         gate.last?.replyJSON(["text": "A sentence from the file."])
@@ -426,6 +480,12 @@ private final class ResponseGate: @unchecked Sendable {
         XCTAssertNil(app.fileRun, "The progress clears when the queue stops")
         XCTAssertEqual(app.queue.first?.status, .completed)
         XCTAssertEqual(app.records.first?.segments.first?.translation, "文件里的一句话。")
+        app.deleteRecord(run.recordID)
+        let queued = try XCTUnwrap(app.queue.first)
+        XCTAssertNil(queued.recordID, "The queue must stop offering to open a deleted transcript")
+        XCTAssertEqual(queued.status, .completed); XCTAssertEqual(queued.url, audio)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: audio.path))
+        XCTAssertTrue(try app.store.load().records.isEmpty)
     }
 
     func testInspectorListsInstalledModelsAndSwitchesInPlace() throws {

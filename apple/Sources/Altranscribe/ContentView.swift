@@ -60,7 +60,10 @@ struct ContentView: View {
             if reopening { reopeningInspector = false }
         }
         .onChange(of: model.settings) { _, _ in model.saveSettings() }
-        .task { await model.prepareRecordingLocation() }
+        .task {
+            await model.prepareRecordingLocation()
+            await model.restoreFileDurations()
+        }
         .task(id: model.settings.appleSpeechLocale + model.settings.speechProvider.rawValue) {
             if model.settings.speechProvider == .appleSpeech { await model.refreshAppleSpeech() }
         }
@@ -126,6 +129,7 @@ private struct TranscriptInspector: View {
 
 private struct Sidebar: View {
     @Bindable var model: AppModel
+    @State private var today = Calendar.current.startOfDay(for: .now)
 
     var body: some View {
         List(selection: $model.destination) {
@@ -134,7 +138,7 @@ private struct Sidebar: View {
                 FilesRow(model: model).tag(Destination.files)
                 Label(L("Settings"), systemImage: "gearshape").tag(Destination.settings)
             }
-            let groups = RecordGroup.make(model.filteredRecords)
+            let groups = RecordGroup.make(model.filteredRecords, now: today)
             ForEach(groups) { group in
                 Section(group.title) {
                     ForEach(group.records) { record in
@@ -155,6 +159,13 @@ private struct Sidebar: View {
             }
         }
         .listStyle(.sidebar)
+        .onAppear { refreshDay() }
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)
+            .merge(with: NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange),
+                   NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification),
+                   NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification))) { _ in
+            refreshDay()
+        }
         // Transcripts slide into and out of the list as they are recorded, deleted or filtered.
         .animation(Motion.content, value: model.filteredRecords.map(\.id))
         .searchable(text: $model.search, placement: .sidebar, prompt: Text(L("Search Transcripts")))
@@ -162,6 +173,8 @@ private struct Sidebar: View {
             if case .transcript(let id) = model.destination, !model.busy { model.pendingDeletion = id }
         }
     }
+
+    private func refreshDay() { today = Calendar.current.startOfDay(for: .now) }
 }
 
 private struct LiveRow: View {
