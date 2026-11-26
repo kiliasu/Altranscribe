@@ -59,6 +59,7 @@ public actor CloudSpeechSession {
         /// Set when the socket ended or the service rejected it. Fatal only for the live connection.
         var lost: AppError?
         var reader: Task<Void, Never>?, ping: Task<Void, Never>?
+        var transcriptionAcknowledged: Bool { state.windowDuration == 0 && state.pending == 0 && state.commits.isEmpty }
         init(socket: any CloudSpeechSocket, settings: AppSettings, tuning: CloudSpeechTuning) {
             self.socket = socket
             state = CloudSpeechState(provider: settings.speechProvider, direct: settings.usesDirectSpeechTranslation)
@@ -295,7 +296,13 @@ public actor CloudSpeechSession {
         let status = connection.socket.httpStatus
         if status == 429 { reject(id, with: AppError("HTTP %@. Rate limit or quota exceeded.", "429")) }
         else if status == 401 || status == 403 { reject(id, with: AppError("HTTP %@. Check the API key and model access.", String(status!))) }
-        else { reject(id, with: Self.connectionLost) }
+        else {
+            // The socket can close just after the last OpenAI transcript arrives, before drain polls again.
+            let state = connection.state
+            if state.finishing, state.provider == .compatible, !state.direct, !connection.sending,
+               !state.completed.isEmpty, connection.transcriptionAcknowledged { return }
+            reject(id, with: Self.connectionLost)
+        }
     }
 
     private func scheduleRenewal() {
@@ -416,7 +423,7 @@ public actor CloudSpeechSession {
             if connection.delivering > 0 {
                 // The final event is not saved until the consumer finishes its update.
             } else if settings.speechProvider == .compatible {
-                if settings.usesDirectSpeechTranslation ? state.closed : (state.pending == 0 && state.commits.isEmpty) { return true }
+                if settings.usesDirectSpeechTranslation ? state.closed : connection.transcriptionAcknowledged { return true }
             } else if settings.usesDirectSpeechTranslation {
                 let line = state.lines[state.directKey]
                 let hasText = !state.hasVoice || (!(line?.text.isEmpty ?? true) && !(line?.translation?.isEmpty ?? true))

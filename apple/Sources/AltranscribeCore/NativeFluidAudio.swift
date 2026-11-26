@@ -66,7 +66,14 @@ public actor NativeFluidAudio {
               chunk.samples.reduce(Float.zero, { $0 + $1 * $1 }) / Float(chunk.samples.count) >= 0.00000001 else { return [] }
         // Each capture/file chunk is independent; decoder state must not leak between files.
         var state = try TdtDecoderState()
-        let result = try await manager.transcribe(chunk.samples, decoderState: &state)
+        // A pause, stop or file boundary can leave less audio than Parakeet accepts.
+        // Pad only the inference input so timestamps and live overlap use the captured duration.
+        var samples = chunk.samples
+        let minimum = ASRConstants.minimumRequiredSamples(forSampleRate: ASRConstants.sampleRate)
+        if samples.count < minimum {
+            samples.append(contentsOf: repeatElement(0, count: minimum - samples.count))
+        }
+        let result = try await manager.transcribe(samples, decoderState: &state)
         try Task.checkCancellation()
         let text = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return [] }

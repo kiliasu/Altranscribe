@@ -37,6 +37,10 @@ private final class FakeSpeechServer: @unchecked Sendable {
     }
 
     func handle(_ event: [String: Any], from socket: FakeSocket) {
+        if event["type"] as? String == "session.update" {
+            socket.push(["type": "session.updated"])
+            return
+        }
         if event["setup"] != nil {
             if options.failConnections.contains(socket.index) { socket.drop(); return }
             socket.push(["setupComplete": [String: String]()])
@@ -122,6 +126,7 @@ private final class FakeSocket: CloudSpeechSocket, @unchecked Sendable {
     func count(_ key: String) -> Int {
         lock.withLock { sent.filter { ($0["realtimeInput"] as? [String: Any])?[key] != nil }.count }
     }
+    var commitCount: Int { lock.withLock { sent.filter { $0["type"] as? String == "input_audio_buffer.commit" }.count } }
     private func close(with error: Error) {
         lock.lock(); closed = error; let waiter = self.waiter; self.waiter = nil; lock.unlock()
         waiter?.resume(throwing: error)
@@ -168,6 +173,61 @@ final class CloudSessionTests: XCTestCase {
         while !(await condition()) {
             guard ContinuousClock.now < deadline else { return XCTFail("The session did not reach the expected state in time") }
             try await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
+    func testOpenAITranscriptionDisconnectAfterFinalCommit() async throws {
+        enum Ending { case confirmed, missingFinal, rejected, stillRecording }
+        for ending in [Ending.confirmed, .missingFinal, .rejected, .stillRecording] {
+            let server = FakeSpeechServer(), capture = Capture()
+            var settings = AppSettings(); settings.speechProvider = .compatible
+            let speech = CloudSpeechSession(settings: settings, key: "test-key", renewAfter: nil, renewBy: nil,
+                                            drainTimeout: .seconds(2), tuning: CloudSpeechTuning(), session: nil,
+                                            makeSocket: server.factory, onUpdate: { update in
+                                                if ending == .confirmed, update.finalized {
+                                                    try await Task.sleep(for: .milliseconds(150))
+                                                }
+                                                capture.accept(update)
+                                            },
+                                            onFailure: { capture.fail($0) })
+            try await speech.start()
+            let socket = server.socket(1)
+            var at = try await feed(speech, seconds: 1, voice: true, from: 0)
+            // A previous success must never stand in for the final window's own confirmation.
+            if ending == .missingFinal {
+                try await speech.accept(AudioChunk(samples: Array(repeating: 0, count: 11_200), start: at))
+                socket.push(["type": "input_audio_buffer.committed", "item_id": "first"])
+                socket.push(["type": "conversation.item.input_audio_transcription.completed",
+                             "item_id": "first", "transcript": "Earlier words."])
+                try await wait(for: { capture.text == "Earlier words." })
+                at = try await feed(speech, seconds: 1, voice: true, from: at + 0.7)
+            }
+            // Silence commits this window during recording. All other cases commit during Stop.
+            if ending == .stillRecording {
+                try await speech.accept(AudioChunk(samples: Array(repeating: 0, count: 11_200), start: at))
+            }
+            let finish = ending == .stillRecording ? nil : Task { try await speech.finish() }
+            try await wait(for: { socket.commitCount == (ending == .missingFinal ? 2 : 1) })
+            socket.push(["type": "input_audio_buffer.committed", "item_id": "last"])
+            if ending == .confirmed || ending == .stillRecording {
+                socket.push(["type": "conversation.item.input_audio_transcription.completed",
+                             "item_id": "last", "transcript": "Final words."])
+            }
+            if ending == .rejected { socket.push(["type": "error", "error": ["code": "rate_limit_exceeded"]]) }
+            socket.drop()
+            if ending == .stillRecording { try await wait(for: { capture.failureCount == 1 }) }
+            do {
+                let confirmed = try await (finish ?? Task { try await speech.finish() }).value
+                XCTAssertEqual(ending, .confirmed)
+                XCTAssertTrue(confirmed)
+                XCTAssertEqual(capture.text, "Final words.")
+                XCTAssertEqual(capture.failureCount, 0)
+            } catch let error as AppError {
+                XCTAssertNotEqual(ending, .confirmed, error.message.key)
+                XCTAssertEqual(capture.failureCount, 1)
+                XCTAssertEqual(error.message.key, ending == .rejected ? "HTTP %@. Rate limit or quota exceeded." :
+                    "The cloud speech connection was lost. The received text was retained.")
+            }
         }
     }
 

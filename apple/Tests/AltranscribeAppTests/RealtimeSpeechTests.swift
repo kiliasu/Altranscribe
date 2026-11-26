@@ -22,6 +22,79 @@ private actor LiveProbe {
 }
 
 @MainActor final class RealtimeSpeechTests: XCTestCase {
+    func testFluidAudioSavesShortVoicedTailsAtPauseStopAndFileEnd() async throws {
+        guard let models = ProcessInfo.processInfo.environment["ALTRANSCRIBE_REALTIME_MODELS"],
+              let file = ProcessInfo.processInfo.environment["ALTRANSCRIBE_TEST_AUDIO"] else {
+            throw XCTSkip("Opt in with the installed Parakeet Ultra model and a JFK speech fixture.")
+        }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let paths = AppPaths(root: root)
+        try paths.prepare()
+        let model = FluidAudioModel.ultra
+        try FileManager.default.createSymbolicLink(at: model.directory(in: paths.models),
+            withDestinationURL: model.directory(in: URL(fileURLWithPath: models)))
+        let app = AppModel(paths: paths)
+        app.settings.speechProvider = .fluidAudio; app.settings.fluidAudioModelID = model.id
+
+        // Both live (4 s) and file (20 s) slicing leave a voiced 200 ms tail after silence.
+        let decoder = MediaDecoder()
+        _ = try await decoder.open(URL(fileURLWithPath: file))
+        let decoded = try await decoder.next()
+        let speech = try XCTUnwrap(decoded).samples
+        await decoder.cancel()
+        var samples = [Float](repeating: 0, count: 20 * 16_000)
+        let opening = speech.prefix(12 * 16_000)
+        samples.replaceSubrange(0..<opening.count, with: opening)
+        let tail = (0..<3_200).map { Float(0.1 * sin(Double($0) * 0.1)) }
+        samples += tail
+
+        var record = TranscriptRecord(title: "Live test", source: .microphone, language: "en", speechModel: model.id)
+        record.hasRecording = true
+        let sink = CaptureSink(chunkSeconds: 4, recordingURL: paths.recording(record)) { _, _ in }
+        let format = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1)!
+        func feed(_ samples: [Float]) {
+            let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count))!
+            buffer.frameLength = buffer.frameCapacity
+            samples.withUnsafeBufferPointer { buffer.floatChannelData![0].update(from: $0.baseAddress!, count: $0.count) }
+            sink.microphone(buffer)
+        }
+        feed(samples)
+        sink.setPaused(true); sink.setPaused(false)
+        feed([Float](repeating: 0, count: 4 * 16_000) + tail)
+        record.recordingDuration = await sink.finish()
+        XCTAssertEqual(record.recordingDuration ?? 0, 24.4, accuracy: 0.001)
+        app.records = [record]
+        let engine = NativeFluidAudio()
+        try await engine.load(model: model, models: paths.models, live: true)
+        var shortTailStarts: [Double] = []
+        for try await chunk in sink.stream {
+            if chunk.containsSpeech && chunk.samples.count == tail.count { shortTailStarts.append(chunk.start) }
+            let lines = try await engine.transcribe(chunk)
+            XCTAssertTrue(lines.allSatisfy { $0.start <= $0.end && $0.end <= chunk.start + chunk.duration + 0.000001 })
+            try await app.saveSegments(lines, recordID: record.id, configuration: app.settings, textKey: "")
+        }
+        XCTAssertEqual(shortTailStarts, [20, 24.2])
+        await engine.unload()
+        try await app.finishRecord(record.id, configuration: app.settings, textKey: "")
+        let saved = try XCTUnwrap(app.store.load().records.first)
+        XCTAssertEqual(saved.status, .completed); XCTAssertNil(saved.error)
+        XCTAssertTrue(saved.fullText.lowercased().contains("country"))
+        XCTAssertEqual(saved.recordingDuration, record.recordingDuration)
+
+        let audio = root.appendingPathComponent("short-tail.wav")
+        try WaveEncoder.encode(samples).write(to: audio)
+        app.addFiles([audio]); app.startQueue()
+        let deadline = Date().addingTimeInterval(90)
+        while app.busy && Date() < deadline { try await Task.sleep(for: .milliseconds(50)) }
+        guard !app.busy else { app.cancel(); XCTFail("File transcription timed out"); return }
+        XCTAssertEqual(app.queue.first?.status, .completed, app.queue.first?.error?.text ?? "")
+        let imported = try XCTUnwrap(app.store.load().records.first { $0.source == .file })
+        XCTAssertEqual(imported.status, .completed); XCTAssertNil(imported.error)
+        XCTAssertTrue(imported.fullText.lowercased().contains("country"))
+        XCTAssertTrue(imported.segments.allSatisfy { $0.end <= 20.2 })
+    }
+
     func testQuietPacedAudioAcrossLocalEngines() async throws {
         guard let models = ProcessInfo.processInfo.environment["ALTRANSCRIBE_REALTIME_MODELS"],
               let file = ProcessInfo.processInfo.environment["ALTRANSCRIBE_TEST_AUDIO"] else {
