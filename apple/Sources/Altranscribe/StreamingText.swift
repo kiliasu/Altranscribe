@@ -56,11 +56,13 @@ struct StreamingText: View {
 /// Keep layout at its full reading size while the previous sentence gently recedes.
 struct SentenceEmphasis: ViewModifier {
     let current: Bool?
+    /// Earlier sentences also step back in size. Not on the caption panel's glass, where the scaled text looks soft.
+    var scales = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
         content
-            .scaleEffect(current == false && !reduceMotion ? 0.96 : 1, anchor: .leading)
+            .scaleEffect(current == false && scales && !reduceMotion ? 0.96 : 1, anchor: .leading)
             .opacity(current == false ? 0.72 : 1)
             .animation(reduceMotion ? .easeInOut(duration: 0.12) : .smooth(duration: 0.55), value: current)
     }

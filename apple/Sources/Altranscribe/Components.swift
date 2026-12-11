@@ -547,7 +547,7 @@ struct BlockerNotice: View {
     @Environment(\.openSettings) private var openSettings
 
     var body: some View {
-        FlowLayout(alignment: .center, spacing: 6, lineSpacing: 4) {
+        FlowLayout(alignment: .center, spacing: 4, lineSpacing: 4) {
             if blocker.working {
                 ProgressView().controlSize(.small)
             } else {

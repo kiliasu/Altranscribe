@@ -29,7 +29,16 @@ import AltranscribeCore
         panel.backgroundColor = .clear
         panel.isOpaque = false
         panel.hasShadow = true
-        panel.contentView = NSHostingView(rootView: CaptionView(model: model) { [weak self] in self?.hide() })
+        // The person sizes the panel and the captions fill whatever size it has. As the window's own content view,
+        // the hosting view also sized the window from the captions, and while the panel was being placed the two
+        // could resize each other until AppKit stopped the app. Inside a plain view it only follows the panel.
+        let host = NSHostingView(rootView: CaptionView(model: model) { [weak self] in self?.hide() })
+        host.sizingOptions = []
+        host.autoresizingMask = [.width, .height]
+        let content = NSView(frame: NSRect(x: 0, y: 0, width: 760, height: 340))
+        host.frame = content.bounds
+        content.addSubview(host)
+        panel.contentView = content
         if let frame = NSScreen.main?.visibleFrame {
             panel.setFrameOrigin(NSPoint(x: frame.midX - 380, y: frame.minY + 60))
         }
@@ -71,7 +80,7 @@ private struct CaptionView: View {
     @State private var contentHeight: CGFloat = 0
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             // The state is the dot; the controls come forward when the pointer is over the panel.
             HStack(spacing: 6) {
                 PulsingDot(color: model.phase == .recording ? .systemRed : model.phase == .paused ? .systemOrange : .tertiaryLabelColor,
@@ -136,9 +145,9 @@ private struct CaptionView: View {
             }
         }
         .animation(Motion.content, value: model.currentCaption == nil)
-        .padding(.horizontal, 22)
+        .padding(.horizontal, 24)
         .padding(.top, 12)
-        .padding(.bottom, 18)
+        .padding(.bottom, 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .glassEffect(.regular, in: .rect(cornerRadius: 26))
         .ignoresSafeArea()
@@ -172,7 +181,7 @@ private struct CaptionView: View {
         .animation(Motion.content, value: segment.translation != nil)
         .animation(Motion.quick, value: segment.translationIsProvisional)
         .animation(Motion.quick, value: translationOnly)
-        .modifier(SentenceEmphasis(current: current))
+        .modifier(SentenceEmphasis(current: current, scales: false))
     }
 
     /// Standard circular buttons on the glass panel, so the system draws their fill, press state and focus.

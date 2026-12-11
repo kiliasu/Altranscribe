@@ -94,8 +94,8 @@ struct BatchExportView: View {
         .scrollContentBackground(.hidden)
         .background(.fill.quaternary, in: .rect(cornerRadius: Radius.group))
         .clipShape(.rect(cornerRadius: Radius.group))
-        .frame(minHeight: 200, idealHeight: CGFloat(request.items.count) * 44 + 12, maxHeight: 320)
-        .fixedSize(horizontal: false, vertical: true)
+        // As tall as the transcripts need, between room for four of them and for seven.
+        .frame(height: min(320, max(200, CGFloat(request.items.count) * 44 + 12)))
         .overlay {
             if request.items.isEmpty { Text(L("No Transcripts")).foregroundStyle(.secondary) }
         }
@@ -138,7 +138,7 @@ struct BatchExportView: View {
                     Image(systemName: "exclamationmark.triangle.fill").font(.largeTitle).foregroundStyle(.orange)
                 }
                 Text(complete ? L("%@ Exported", String(total)) : L("%@ of %@ Exported", String(result.files.count), String(total)))
-                    .font(.title3.weight(.semibold))
+                    .font(.title2.weight(.semibold))
                     .monospacedDigit()
                 if !result.failed.isEmpty {
                     Text(L("Couldn't export %@: %@",

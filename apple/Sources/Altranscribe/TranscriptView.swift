@@ -312,7 +312,7 @@ struct SummaryCard: View {
     let textSize: Double
     var highlight = ""
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
             Label(L("Summary"), systemImage: "sparkles")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.tint)
@@ -368,7 +368,7 @@ struct RecordHeader: View {
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 12)
-                    .padding(.vertical, 9)
+                    .padding(.vertical, 8)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(.orange.opacity(0.1), in: .rect(cornerRadius: Radius.group))
                     .padding(.top, 4)
@@ -424,17 +424,17 @@ struct TranscriptPage: View {
         TranscriptScroll(record: record, live: live, highlight: model.search, editingTitle: model.renamingRecordID == record.id) { record in
             RecordHeader(model: model, record: record)
             if model.postProcessingID == record.id {
-                HStack(spacing: 10) {
+                HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
                     Text(model.status.text).foregroundStyle(.secondary).rollingNumbers(model.status.text)
                     Spacer()
                     Button(L("Cancel")) { model.cancel() }
                 }
                 .font(.callout)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
                 .background(.fill.quaternary, in: .rect(cornerRadius: Radius.group))
-                .padding(.bottom, 20)
+                .padding(.bottom, 24)
                 .transition(.rise)
             }
         }
@@ -455,6 +455,7 @@ struct TranscriptPage: View {
                 } label: {
                     Label(L("Export"), systemImage: "square.and.arrow.up")
                 }
+                .menuStyle(.button)
                 .menuIndicator(.hidden)
                 .help(L("Export"))
             }
@@ -464,6 +465,7 @@ struct TranscriptPage: View {
                 } label: {
                     Label(L("More"), systemImage: "ellipsis")
                 }
+                .menuStyle(.button)
                 .menuIndicator(.hidden)
                 .help(L("More"))
             }

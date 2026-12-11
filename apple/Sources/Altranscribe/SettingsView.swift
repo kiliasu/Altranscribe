@@ -135,8 +135,10 @@ private struct SpeechSettings: View {
                                  delete: { deletion = ModelDeletion(url: model.paths.models.appendingPathComponent(item.filename), engine: .whisper) })
                     }
                     Toggle(L("Use GPU"), isOn: $model.settings.useGPU)
+                        .padding(.top, 8)
                     Button(L("Choose Model File…"), action: chooseWhisperFile)
                         .buttonStyle(.link)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 engine(.cohere) {
                     ModelRow(title: CohereModel.title,
@@ -190,15 +192,18 @@ private struct SpeechSettings: View {
         return DisclosureGroup(isExpanded: Binding(get: { expanded.contains(engine) }, set: { open in
             if open { expanded.insert(engine) } else { expanded.remove(engine) }
         })) {
-            rows
+            // The engine's rows start where its name does, not under the disclosure arrow.
+            Group { rows }.padding(.leading, 12)
         } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: 8) {
                 Text(engine.title)
                 Spacer(minLength: 8)
                 if usable(engine) {
+                    // In the same column as the models' marks below it.
                     Image(systemName: "checkmark")
                         .font(.callout.weight(.semibold))
                         .foregroundStyle(.secondary)
+                        .frame(width: 28)
                         .accessibilityLabel(L("Ready"))
                 }
             }
@@ -373,39 +378,43 @@ private struct TextSettings: View {
         Form {
             if model.busy { LockedNotice() }
             Section {
-                Picker(L("Service"), selection: Binding(get: { service }, set: { choose($0) })) {
-                    Section(L("On This Mac")) { ForEach(TextService.onThisMac) { Text($0.title).tag($0) } }
-                    Section(L("Online")) { ForEach(TextService.online) { Text($0.title).tag($0) } }
-                    Divider()
-                    Text(TextService.custom.title).tag(TextService.custom)
-                }
-                if service == .appleIntelligence {
-                    if let issue = NativeAppleText.availabilityIssue {
+                VStack(alignment: .leading, spacing: 4) {
+                    Picker(L("Service"), selection: Binding(get: { service }, set: { choose($0) })) {
+                        Section(L("On This Mac")) { ForEach(TextService.onThisMac) { Text($0.title).tag($0) } }
+                        Section(L("Online")) { ForEach(TextService.online) { Text($0.title).tag($0) } }
+                        Divider()
+                        Text(TextService.custom.title).tag(TextService.custom)
+                    }
+                    if service == .appleIntelligence, let issue = NativeAppleText.availabilityIssue {
                         Text(issue.text).font(.caption).foregroundStyle(.orange)
                     }
-                } else {
+                }
+                if service != .appleIntelligence {
                     if service == .custom {
                         SettingsTextField(L("Server"), text: $model.settings.textBaseURL, prompt: "https://example.com/v1")
                     }
-                    LabeledContent(L("Model")) {
-                        HStack(spacing: 6) {
-                            modelPicker
-                            ZStack {
-                                if loading {
-                                    ProgressView().controlSize(.small).transition(.opacity)
-                                } else {
-                                    Button { fetch() } label: { Image(systemName: "arrow.clockwise") }
-                                        .buttonStyle(.borderless)
-                                        .help(L("Refresh Models"))
-                                        .accessibilityLabel(L("Refresh Models"))
-                                        .transition(.opacity)
+                    VStack(alignment: .leading, spacing: 4) {
+                        LabeledContent(L("Model")) {
+                            // The picker's arrows line up with the Service picker's above it.
+                            HStack(spacing: 8) {
+                                ZStack {
+                                    if loading {
+                                        ProgressView().controlSize(.small).transition(.opacity)
+                                    } else {
+                                        Button { fetch() } label: { Image(systemName: "arrow.clockwise") }
+                                            .buttonStyle(.borderless)
+                                            .help(L("Refresh Models"))
+                                            .accessibilityLabel(L("Refresh Models"))
+                                            .transition(.opacity)
+                                    }
                                 }
+                                .frame(width: 20)
+                                modelPicker
                             }
-                            .frame(width: 20)
                         }
-                    }
-                    if let failure {
-                        Text(failure.text).font(.caption).foregroundStyle(.orange).transition(.opacity)
+                        if let failure {
+                            Text(failure.text).font(.caption).foregroundStyle(.orange).transition(.opacity)
+                        }
                     }
                     if service.takesKey, (try? APIEndpoint(model.settings.textEndpoint)) != nil {
                         APIKeyRow(endpoint: model.settings.textEndpoint).id(model.settings.textEndpoint)
@@ -499,8 +508,13 @@ struct SettingsTextField: View {
     }
 
     var body: some View {
-        LabeledContent(title) {
-            TextField("", text: $text, prompt: Text(prompt))
+        // A row of its own rather than LabeledContent, which sets the title on the field's first baseline and so
+        // a few points above the middle of the bordered field.
+        HStack(spacing: 12) {
+            Text(title)
+            Spacer(minLength: 8)
+            TextField(title, text: $text, prompt: Text(prompt))
+                .labelsHidden()
                 .textFieldStyle(.roundedBorder)
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: 300)
@@ -517,36 +531,42 @@ struct APIKeyRow: View {
     @State private var failure: LocalizedText?
 
     var body: some View {
-        LabeledContent(L("API Key")) {
-            ZStack(alignment: .trailing) {
-                if saved == true {
-                    HStack(spacing: 8) {
-                        Text("••••••••").foregroundStyle(.secondary).accessibilityLabel(L("Saved"))
-                        Button(L("Remove")) { update("") }
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 12) {
+                Text(L("API Key"))
+                Spacer(minLength: 8)
+                ZStack(alignment: .trailing) {
+                    if saved == true {
+                        HStack(spacing: 8) {
+                            Text("••••••••").foregroundStyle(.secondary).accessibilityLabel(L("Saved"))
+                            Button(L("Remove")) { update("") }
+                        }
+                        .transition(.swap)
+                    } else if saved == false {
+                        HStack(spacing: 8) {
+                            SecureField(L("API Key"), text: $key, prompt: Text(L("Paste Key")))
+                                .labelsHidden()
+                                .textFieldStyle(.roundedBorder)
+                                .multilineTextAlignment(.leading)
+                                .frame(maxWidth: 220)
+                                .onSubmit(save)
+                            Button(L("Save"), action: save)
+                                .disabled(key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        }
+                        .transition(.swap)
                     }
-                    .transition(.swap)
-                } else if saved == false {
-                    HStack(spacing: 8) {
-                        SecureField("", text: $key, prompt: Text(L("Paste Key")))
-                            .textFieldStyle(.roundedBorder)
-                            .frame(maxWidth: 220)
-                            .onSubmit(save)
-                        Button(L("Save"), action: save)
-                            .disabled(key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    }
-                    .transition(.swap)
                 }
             }
+            .disabled(working)
+            if let failure {
+                Text(failure.text).font(.caption).foregroundStyle(.orange)
+            }
         }
-        .disabled(working)
         .animation(Motion.quick, value: saved)
         .task(id: endpoint) {
             do { saved = try await KeychainStore.contains(endpoint: endpoint) }
             catch is CancellationError { }
             catch { saved = false; failure = LocalizedText(error: error) }
-        }
-        if let failure {
-            Text(failure.text).font(.caption).foregroundStyle(.orange)
         }
     }
 

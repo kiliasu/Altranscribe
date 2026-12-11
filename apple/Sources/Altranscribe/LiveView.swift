@@ -41,6 +41,8 @@ private struct LiveBlocker: View {
                 BlockerNotice(blocker: blocker, model: model).transition(.rise)
             }
         }
+        // While nothing is captured the line is kept, so the page above does not move when a notice comes or goes.
+        .frame(minHeight: model.busy ? 0 : 16)
         .animation(Motion.content, value: model.busy ? nil : model.blocker(live: true))
     }
 }
@@ -164,7 +166,7 @@ struct TransportBar: View {
                 Text(model.status.text).foregroundStyle(.secondary)
             }
         case .capturing:
-            HStack(spacing: 10) {
+            HStack(spacing: 12) {
                 // Recording pulses red; pausing turns it a steady orange, so the state reads without words.
                 PulsingDot(color: model.phase == .paused ? .systemOrange : .systemRed, pulsing: model.phase == .recording)
                     // On the digits' optical middle rather than the line's.
@@ -198,18 +200,22 @@ struct TransportBar: View {
             Button(L("Cancel")) { model.cancel() }
         case .capturing:
             HStack(spacing: 8) {
-                ControlGroup {
-                    Button { model.togglePause() } label: {
-                        Label(model.phase == .paused ? L("Resume") : L("Pause"),
-                              systemImage: model.phase == .paused ? "play.fill" : "pause.fill")
-                    }
-                    .help((model.phase == .paused ? L("Resume") : L("Pause")) + " ⇧⌘P")
-                    Menu {
-                        Button(L("Discard Recording…"), systemImage: "trash", role: .destructive) { confirmDiscard = true }
-                    } label: { Label(L("More"), systemImage: "ellipsis") }
-                    .menuIndicator(.hidden)
+                // Glass circles like the bar's other controls.
+                Button { model.togglePause() } label: {
+                    Label(model.phase == .paused ? L("Resume") : L("Pause"),
+                          systemImage: model.phase == .paused ? "play.fill" : "pause.fill")
+                        .contentTransition(.symbolEffect(.replace))
                 }
                 .labelStyle(.iconOnly)
+                .buttonBorderShape(.circle)
+                .help((model.phase == .paused ? L("Resume") : L("Pause")) + " ⇧⌘P")
+                Menu {
+                    Button(L("Discard Recording…"), systemImage: "trash", role: .destructive) { confirmDiscard = true }
+                } label: { Label(L("More"), systemImage: "ellipsis").labelStyle(.iconOnly) }
+                .menuStyle(.button)
+                .buttonBorderShape(.circle)
+                .menuIndicator(.hidden)
+                .help(L("More"))
                 Button(L("Stop"), systemImage: "stop.fill") { model.stopAndSave() }
                     .buttonStyle(.glassProminent)
                     .help(L("Stop and Save") + " ⇧⌘S")

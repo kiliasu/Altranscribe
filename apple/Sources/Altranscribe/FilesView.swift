@@ -79,14 +79,23 @@ private struct FilesBlocker: View {
     }
 }
 
+/// The files in the order they will be transcribed, on the same edges and measure as the transcripts.
 private struct QueueList: View {
     let model: AppModel
     var body: some View {
-        List {
-            ForEach(model.queue) { QueueRow(model: model, item: $0) }
+        ScrollView {
+            LazyVStack(spacing: 0) {
+                ForEach(Array(model.queue.enumerated()), id: \.element.id) { index, item in
+                    if index > 0 { Divider().padding(.leading, 44) }
+                    QueueRow(model: model, item: item)
+                }
+            }
+            .frame(maxWidth: 680)
+            .padding(.horizontal, 32)
+            .frame(maxWidth: .infinity)
         }
-        .listStyle(.inset)
-        .scrollContentBackground(.hidden)
+        .contentMargins(.top, 24, for: .scrollContent)
+        .contentMargins(.bottom, 32, for: .scrollContent)
         .fadesUnderBars()
         .animation(Motion.content, value: model.queue.map(\.id))
     }
@@ -118,6 +127,8 @@ private struct FileProgressPage: View {
                 .frame(maxWidth: 680)
                 .padding(.horizontal, 32)
                 .padding(.top, 20)
+                // The text below fades in a little way under the panel rather than right at its edge.
+                .padding(.bottom, 8)
                 .frame(maxWidth: .infinity)
             TranscriptScroll(record: record, live: LiveState(run.stage)) { _ in EmptyView() }
         }
@@ -251,8 +262,7 @@ private struct QueueRow: View {
             Spacer(minLength: 8)
             trailing
         }
-        .padding(.vertical, 6)
-        .padding(.horizontal, 4)
+        .padding(.vertical, 8)
         .contentShape(.rect)
         .onHover { hovering = $0 }
         .animation(Motion.content, value: item.status)
@@ -274,29 +284,35 @@ private struct QueueRow: View {
         }
     }
 
+    /// The row's actions, then one place that holds its outcome, or the way to remove it while the pointer is on the row.
     @ViewBuilder private var trailing: some View {
-        switch item.status {
-        case .completed:
-            DrawnCheckmark(animated: initialStatus != .completed).foregroundStyle(.green).font(.title3)
-        case .failed:
-            FailureMark(animated: initialStatus != .failed).font(.title3).transition(.pop)
-        default:
-            EmptyView()
-        }
         if let id = item.recordID, item.status != .processing {
             Button(L("Open")) { model.destination = .transcript(id) }.transition(.pop)
         }
         if item.status == .failed || item.status == .cancelled {
             Button(L("Retry")) { model.retryQueued(item.id) }.disabled(model.queueRunning).transition(.pop)
         }
-        Button { model.removeQueued(item.id) } label: {
-            Image(systemName: "xmark.circle.fill").font(.title3)
+        let removing = hovering && !model.queueRunning
+        ZStack {
+            Group {
+                switch item.status {
+                case .completed: DrawnCheckmark(animated: initialStatus != .completed).foregroundStyle(.green)
+                case .failed: FailureMark(animated: initialStatus != .failed).transition(.pop)
+                default: EmptyView()
+                }
+            }
+            .opacity(removing ? 0 : 1)
+            Button { model.removeQueued(item.id) } label: { Image(systemName: "xmark.circle.fill") }
+                .buttonStyle(.borderless)
+                .foregroundStyle(.tertiary)
+                .help(L("Remove from Queue"))
+                .accessibilityLabel(L("Remove from Queue"))
+                .opacity(removing ? 1 : 0)
+                .allowsHitTesting(removing)
+                .disabled(model.queueRunning)
         }
-        .buttonStyle(.borderless)
-        .foregroundStyle(.tertiary)
-        .help(L("Remove from Queue"))
-        .opacity(hovering && !model.queueRunning ? 1 : 0)
-        .disabled(model.queueRunning)
+        .font(.title3)
+        .frame(width: 22)
     }
 
 }

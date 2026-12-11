@@ -537,24 +537,19 @@ struct RecordInspector: View {
     }
 }
 
-/// A file a transcript keeps: its name, and the way to it in Finder.
+/// A file a transcript keeps, and the way to it in Finder.
 private struct FileRow: View {
     let title: String
     let url: URL
     var body: some View {
         LabeledContent(title) {
-            HStack(spacing: 4) {
-                Text(url.lastPathComponent)
-                    .lineLimit(1).truncationMode(.middle)
-                    .foregroundStyle(.secondary)
-                Button { NSWorkspace.shared.activateFileViewerSelecting([url]) } label: {
-                    Image(systemName: "magnifyingglass.circle.fill")
-                }
-                .buttonStyle(.borderless)
-                .foregroundStyle(.secondary)
-                .help(L("Show in Finder"))
-                .accessibilityLabel(L("Show in Finder"))
+            Button { NSWorkspace.shared.activateFileViewerSelecting([url]) } label: {
+                Image(systemName: "magnifyingglass.circle.fill")
             }
+            .buttonStyle(.borderless)
+            .foregroundStyle(.secondary)
+            .help(L("Show in Finder"))
+            .accessibilityLabel(L("Show in Finder"))
         }
     }
 }

@@ -315,12 +315,13 @@ public struct AppSettings: Codable, Equatable, Sendable {
         textModels = memory
     }
 
-    public static var languages: [(String, String)] { [
-        ("auto", L("Detect Automatically")), ("zh", "中文"), ("en", "English"),
-        ("ja", "日本語"), ("ko", "한국어"), ("es", "Español"), ("fr", "Français"),
-        ("de", "Deutsch"), ("pt", "Português"), ("it", "Italiano"), ("ru", "Русский"),
-        ("ar", "العربية"), ("hi", "हिन्दी")
-    ] }
+    /// The languages to choose from, named in the interface's language like the rest of the app.
+    public static var languages: [(String, String)] {
+        let locale = InterfaceLanguage.current.locale
+        return [("auto", L("Detect Automatically"))] + ["zh", "en", "ja", "ko", "es", "fr", "de", "pt", "it", "ru", "ar", "hi"].map {
+            ($0, locale.localizedString(forLanguageCode: $0) ?? $0)
+        }
+    }
 }
 
 public struct TranscriptSegment: Codable, Equatable, Identifiable, Sendable {
