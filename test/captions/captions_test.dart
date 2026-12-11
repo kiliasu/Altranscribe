@@ -1,8 +1,6 @@
 import 'package:altranscribe/data/models/transcript_record.dart';
 
 import 'dart:async';
-import 'dart:io';
-import 'dart:ui' as ui;
 
 import 'package:altranscribe/features/captions/caption_app.dart';
 import 'package:altranscribe/features/captions/caption_host.dart';
@@ -12,13 +10,11 @@ import 'package:altranscribe/features/transcription/realtime_controller.dart';
 import 'package:altranscribe/features/settings/caption_settings_dialog.dart';
 import 'package:altranscribe/app/theme/app_theme.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../support/fakes.dart';
-import '../support/preview_binding.dart';
 
 final sample = {
   'english': false,
@@ -63,7 +59,6 @@ Future<Object?> captionEvent(
 }
 
 void main() {
-  PreviewBinding();
   setUpAll(() async {
     await (FontLoader(
       'MaterialIcons',
@@ -135,10 +130,7 @@ void main() {
   testWidgets(
     'session and mini toggles sync, native actions share capture and close on stop',
     (tester) async {
-      tester.view.physicalSize = const Size(1200, 820);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
+      useWindow(tester, const Size(1200, 820));
       final calls = <MethodCall>[];
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
         captionChannel,
@@ -326,10 +318,7 @@ void main() {
       if (size.width == 320) {
         debugDefaultTargetPlatformOverride = TargetPlatform.android;
       }
-      tester.view.physicalSize = size;
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
+      useWindow(tester, size);
       final boundary = GlobalKey();
       for (final english in [false, true]) {
         await tester.pumpWidget(
@@ -352,29 +341,6 @@ void main() {
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
       }
-      if (size.width == 720) {
-        await tester.pumpWidget(
-          MaterialApp(
-            theme: altranscribeTheme(Brightness.dark),
-            home: RepaintBoundary(
-              key: boundary,
-              child: CaptionPanel(data: sample, action: (_) async => true),
-            ),
-          ),
-        );
-        await tester.pumpAndSettle();
-        await tester.runAsync(() async {
-          final image =
-              await (boundary.currentContext!.findRenderObject()!
-                      as RenderRepaintBoundary)
-                  .toImage();
-          final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-          final file = File('build/preview/floating-captions.png');
-          await file.parent.create(recursive: true);
-          await file.writeAsBytes(bytes!.buffer.asUint8List());
-          image.dispose();
-        });
-      }
       debugDefaultTargetPlatformOverride = null;
     });
   }
@@ -382,10 +348,7 @@ void main() {
   testWidgets('navigation fades the new page and respects reduced motion', (
     tester,
   ) async {
-    tester.view.physicalSize = const Size(1200, 820);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
+    useWindow(tester, const Size(1200, 820));
     final live = fakeController();
     addTearDown(live.dispose);
     await tester.pumpWidget(AltranscribeApp(realtime: live));

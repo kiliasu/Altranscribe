@@ -61,12 +61,7 @@ void main() {
       final directory = await root.createTemp('delete-record-');
       addTearDown(() => directory.delete(recursive: true));
       final store = RecordStore(directory);
-      final controller = RealtimeController(
-        audio: FakeAudio(),
-        engine: FakeEngine(),
-        store: store,
-        translator: FakeTranslator(),
-      )..initialized = true;
+      final controller = testController(store: store)..initialized = true;
       addTearDown(controller.dispose);
       final first = await saveSession(controller);
       final second = await saveSession(controller);
@@ -90,12 +85,7 @@ void main() {
     'failed deletion retains the record and active records cannot be deleted',
     () async {
       final store = FailingStore();
-      final controller = RealtimeController(
-        audio: FakeAudio(),
-        engine: FakeEngine(),
-        store: store,
-        translator: FakeTranslator(),
-      )..initialized = true;
+      final controller = testController(store: store)..initialized = true;
       addTearDown(controller.dispose);
       final saved = await saveSession(controller);
       store.fail = true;
@@ -170,16 +160,10 @@ void main() {
       final socket = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
       final port = socket.port;
       await socket.close();
-      final controller =
-          RealtimeController(
-              audio: FakeAudio(),
-              engine: FakeEngine(),
-              store: MemoryStore(),
-              translator: FakeTranslator(),
-            )
-            ..initialized = true
-            ..translationAddress = 'http://127.0.0.1:$port'
-            ..translationModel = 'installed-model';
+      final controller = testController()
+        ..initialized = true
+        ..translationAddress = 'http://127.0.0.1:$port'
+        ..translationModel = 'installed-model';
       addTearDown(controller.dispose);
       final original = await saveSession(controller);
       await expectLater(
@@ -197,11 +181,8 @@ void main() {
 
   test('stopping a session cannot replace a concurrently renamed record with stale data', () async {
     final store = DelayedReadStore();
-    final controller = RealtimeController(
-      audio: FakeAudio(),
-      engine: FakeEngine(),
+    final controller = testController(
       store: store,
-      translator: FakeTranslator(),
       recordSummarizer: FakeTranslator(),
     )..initialized = true;
     addTearDown(controller.dispose);
@@ -229,11 +210,8 @@ void main() {
       addTearDown(() => directory.delete(recursive: true));
       final store = RecordStore(directory);
       await store.initialize();
-      final controller = RealtimeController(
-        audio: FakeAudio(),
-        engine: FakeEngine(),
+      final controller = testController(
         store: store,
-        translator: FakeTranslator(),
         recordSummarizer: FakeTranslator(),
       )..initialized = true;
       addTearDown(controller.dispose);
@@ -359,11 +337,8 @@ void main() {
     'failed disk writes do not publish edited titles or generated summaries',
     () async {
       final store = FailingStore();
-      final controller = RealtimeController(
-        audio: FakeAudio(),
-        engine: FakeEngine(),
+      final controller = testController(
         store: store,
-        translator: FakeTranslator(),
         recordSummarizer: FakeTranslator(),
       )..initialized = true;
       addTearDown(controller.dispose);

@@ -109,17 +109,10 @@ void main() {
   testWidgets(
     'cloud settings save models and encrypted-key input independently in a narrow layout',
     (tester) async {
-      tester.view.physicalSize = const Size(390, 844);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
+      useWindow(tester, const Size(390, 844));
       final credentials = MemoryCredentials();
-      final controller = RealtimeController(
-        audio: FakeAudio(),
-        engine: FakeEngine(),
-        store: MemoryStore(),
+      final controller = testController(
         catalog: FakeModelCatalog(),
-        translator: FakeTranslator(),
         credentials: credentials,
       );
       await controller.initialize();

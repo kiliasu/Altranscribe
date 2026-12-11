@@ -30,10 +30,7 @@ void main() {
   testWidgets(
     'host shows a QR code and pairing code; a client pairs, is listed, and loses access when removed',
     (tester) async {
-      tester.view.physicalSize = const Size(1200, 900);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
+      useWindow(tester, const Size(1200, 900));
       // Widget tests stub HttpClient with a 400 responder; pairing needs the real one.
       final overrides = HttpOverrides.current;
       HttpOverrides.global = null;

@@ -78,10 +78,7 @@ void main() {
   testWidgets(
     'the model panel offers Nemotron with its two models and saves the choice',
     (tester) async {
-      tester.view.physicalSize = const Size(1200, 900);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
+      useWindow(tester, const Size(1200, 900));
       final live = fakeController(catalog: NemotronCatalog());
       addTearDown(live.dispose);
       expect(live.speechProvider, SpeechProvider.whisper);
@@ -152,10 +149,7 @@ void main() {
   testWidgets(
     'removing a model asks first, hands over to the other one and shows when none is left',
     (tester) async {
-      tester.view.physicalSize = const Size(1200, 900);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
+      useWindow(tester, const Size(1200, 900));
       final catalog = NemotronCatalog({
         'nemotron-en-0.6b',
         'nemotron-3.5-0.6b',

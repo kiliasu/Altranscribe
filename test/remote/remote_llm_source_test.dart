@@ -4,7 +4,6 @@ import 'package:altranscribe/app/app.dart';
 import 'package:altranscribe/data/repositories/record_store.dart';
 import 'package:altranscribe/data/services/cloud/cloud_provider.dart';
 import 'package:altranscribe/data/services/translation/translation_service.dart';
-import 'package:altranscribe/features/transcription/realtime_controller.dart';
 import 'package:altranscribe/features/settings/translation_settings_dialog.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -25,10 +24,7 @@ void main() {
   testWidgets(
     'with a host connected the LLM dialog explains the shared model and lets the user switch to their own service',
     (tester) async {
-      tester.view.physicalSize = const Size(1200, 900);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
+      useWindow(tester, const Size(1200, 900));
       final live = fakeController()..useRemote = true;
       live.remoteConnection
         ..address = 'http://192.168.1.20:8178'
@@ -125,10 +121,7 @@ void main() {
   testWidgets(
     'a host without a shared text model says so, and no host means the plain dialog',
     (tester) async {
-      tester.view.physicalSize = const Size(1200, 900);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
+      useWindow(tester, const Size(1200, 900));
       final live = fakeController()..useRemote = true;
       live.remoteConnection
         ..address = 'http://192.168.1.20:8178'
@@ -162,10 +155,7 @@ void main() {
   );
 
   testWidgets('a local engine can use the host\'s text model', (tester) async {
-    tester.view.physicalSize = const Size(1200, 900);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
+    useWindow(tester, const Size(1200, 900));
     final live = fakeController()
       ..speechProvider = SpeechProvider.nemotron
       ..hostLlm = false;
@@ -214,13 +204,7 @@ void main() {
       final store = RecordStore(directory);
       await store.initialize();
       await store.saveSettings(settings);
-      final live = RealtimeController(
-        audio: FakeAudio(),
-        engine: FakeEngine(),
-        store: store,
-        translator: FakeTranslator(),
-        catalog: FakeModelCatalog(),
-      );
+      final live = testController(store: store, catalog: FakeModelCatalog());
       addTearDown(live.dispose);
       await live.initialize();
       return live.hostLlm;

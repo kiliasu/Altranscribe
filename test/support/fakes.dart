@@ -14,6 +14,10 @@ import 'package:altranscribe/data/services/translation/translation_terms.dart';
 import 'package:altranscribe/data/services/models/model_catalog.dart';
 import 'package:altranscribe/data/services/files/text_cleanup.dart';
 
+import 'harness.dart';
+
+export 'harness.dart';
+
 // Test doubles for audio capture, inference and translation.
 class FakeAudio extends AudioService {
   final events = <Map<String, Object?>>[];
@@ -122,11 +126,7 @@ class MemoryStore extends RecordStore {
 }
 
 RealtimeController fakeController({ModelCatalog? catalog}) =>
-    RealtimeController(
-        audio: FakeAudio(),
-        engine: FakeEngine(),
-        store: MemoryStore(),
-        translator: FakeTranslator(),
+    testController(
         recordSummarizer: FakeTranslator(),
         catalog: catalog ?? FakeModelCatalog(),
       )

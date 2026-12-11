@@ -22,10 +22,7 @@ void main() {
   testWidgets(
     'file picker and drops share a queue; duplicates and unsupported files are rejected',
     (tester) async {
-      tester.view.physicalSize = const Size(1100, 950);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
+      useWindow(tester, const Size(1100, 950));
       final files = (await tester.runAsync(() async {
         final folder = await Directory('build').createTemp('file-import-test-');
         final first = await File('${folder.path}/one.wav').writeAsBytes([1, 2]);

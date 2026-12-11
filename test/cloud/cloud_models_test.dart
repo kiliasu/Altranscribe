@@ -24,12 +24,9 @@ class SettingsStore extends MemoryStore {
       settings = jsonDecode(jsonEncode(value)) as Map<String, dynamic>;
 }
 
-RealtimeController cloudController(SettingsStore store) => RealtimeController(
-  audio: FakeAudio(),
-  engine: FakeEngine(),
+RealtimeController cloudController(SettingsStore store) => testController(
   store: store,
   catalog: FakeModelCatalog(),
-  translator: FakeTranslator(),
   credentials: MemoryCredentials(),
 );
 
@@ -175,10 +172,7 @@ void main() {
   testWidgets('a chosen Gemini model is saved, shown and can be changed back', (
     tester,
   ) async {
-    tester.view.physicalSize = const Size(1200, 1600);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
+    useWindow(tester, const Size(1200, 1600));
     // Settings written before there was a choice follow the new default.
     final store = SettingsStore()
       ..settings = {'speechProvider': 'gemini', 'cloudDirectTranslation': true};

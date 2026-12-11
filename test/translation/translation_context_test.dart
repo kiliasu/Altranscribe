@@ -24,11 +24,8 @@ void main() {
       await root.create(recursive: true);
       final directory = await root.createTemp('caption-settings-');
       addTearDown(() => directory.delete(recursive: true));
-      RealtimeController controller() => RealtimeController(
-        audio: FakeAudio(),
-        engine: FakeEngine(),
+      RealtimeController controller() => testController(
         store: RecordStore(directory),
-        translator: FakeTranslator(),
         catalog: FakeModelCatalog(),
       );
       final first = controller();

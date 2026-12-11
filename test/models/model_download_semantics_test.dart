@@ -85,10 +85,7 @@ void main() {
   testWidgets(
     'a download in progress keeps its cancel button attached to the tree',
     (tester) async {
-      tester.view.physicalSize = const Size(1280, 1000);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
+      useWindow(tester, const Size(1280, 1000));
       final catalog = DownloadCatalog();
       final controller = fakeController(catalog: catalog);
       addTearDown(controller.dispose);

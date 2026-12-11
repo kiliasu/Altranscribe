@@ -65,10 +65,7 @@ ScriptedHosts pairedWithStudy(List<DiscoveredHost> nearby) {
 
 void main() {
   Future<void> openDevices(WidgetTester tester, ScriptedHosts live) async {
-    tester.view.physicalSize = const Size(1200, 1600);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
+    useWindow(tester, const Size(1200, 1600));
     addTearDown(live.dispose);
     await tester.pumpWidget(AltranscribeApp(realtime: live));
     await tester.pumpAndSettle();

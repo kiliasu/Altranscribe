@@ -90,10 +90,7 @@ void main() {
   testWidgets(
     'dialog sliders keep incremental semantics attached to the root',
     (tester) async {
-      tester.view.physicalSize = const Size(1280, 1000);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
+      useWindow(tester, const Size(1280, 1000));
       final controller = fakeController();
       addTearDown(controller.dispose);
       await tester.pumpWidget(AltranscribeApp(realtime: controller));

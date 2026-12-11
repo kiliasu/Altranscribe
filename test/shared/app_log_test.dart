@@ -1,3 +1,5 @@
+import 'package:altranscribe/shared/platform/environment.dart';
+
 import 'dart:io';
 
 import 'package:altranscribe/data/services/logging/app_log.dart';
@@ -41,5 +43,12 @@ void main() {
     } else {
       expect(directory, isNull);
     }
+  });
+
+  test('empty environment overrides count as unset', () {
+    final environment = {'A': 'value', 'B': ''};
+    expect(environmentValue('A', environment: environment), 'value');
+    expect(environmentValue('B', environment: environment), isNull);
+    expect(environmentValue('C', environment: environment), isNull);
   });
 }

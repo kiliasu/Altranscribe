@@ -1,18 +1,14 @@
 import 'dart:async';
-import 'dart:io';
-import 'dart:ui' as ui;
 
 import 'package:altranscribe/app/app.dart';
 import 'package:altranscribe/data/services/models/model_catalog.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:altranscribe/shared/platform/mobile_platform.dart';
 
 import '../support/fakes.dart';
-import '../support/preview_binding.dart';
 
 class DownloadCatalog extends FakeModelCatalog {
   Completer<bool>? pending;
@@ -52,7 +48,6 @@ class DownloadCatalog extends FakeModelCatalog {
 }
 
 void main() {
-  PreviewBinding();
   setUpAll(() async {
     for (final entry in {
       'NotoSansSC': 'assets/fonts/NotoSansSC-Regular.ttf',
@@ -68,20 +63,11 @@ void main() {
   testWidgets(
     'download stays visible at 390px, finishes and selects the model',
     (tester) async {
-      tester.view.physicalSize = const Size(390, 844);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
+      useWindow(tester, const Size(390, 844));
       final catalog = DownloadCatalog();
       final controller = fakeController(catalog: catalog);
       addTearDown(controller.dispose);
-      final boundaryKey = GlobalKey();
-      await tester.pumpWidget(
-        RepaintBoundary(
-          key: boundaryKey,
-          child: AltranscribeApp(realtime: controller),
-        ),
-      );
+      await tester.pumpWidget(AltranscribeApp(realtime: controller));
       await tester.pumpAndSettle();
       await tester.tap(find.text('设置').last);
       await tester.pumpAndSettle();
@@ -99,17 +85,6 @@ void main() {
       expect(tester.takeException(), isNull);
       await tester.ensureVisible(find.byKey(const Key('whisper-tiny')));
       await tester.pumpAndSettle();
-      await tester.runAsync(() async {
-        final boundary =
-            boundaryKey.currentContext!.findRenderObject()!
-                as RenderRepaintBoundary;
-        final image = await boundary.toImage();
-        final data = await image.toByteData(format: ui.ImageByteFormat.png);
-        final file = File('build/preview/13-model-download-narrow.png');
-        await file.parent.create(recursive: true);
-        await file.writeAsBytes(data!.buffer.asUint8List());
-        image.dispose();
-      });
       catalog.pending!.complete(true);
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('download-tiny')), findsNothing);

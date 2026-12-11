@@ -167,12 +167,7 @@ void main() {
     final engine = SequenceEngine(['草稿', '正确原文。还没说完', '正确原文。现在说完了。']);
     final audio = FakeAudio(), translator = FakeTranslator();
     final live =
-        RealtimeController(
-            audio: audio,
-            engine: engine,
-            store: MemoryStore(),
-            translator: translator,
-          )
+        testController(audio: audio, engine: engine, translator: translator)
           ..initialized = true
           ..generateSummary = false;
     addTearDown(live.dispose);
@@ -209,10 +204,9 @@ void main() {
     final engine = SequenceEngine(['Early preview', 'Final sentence.'])
       ..first = Completer<void>();
     final audio = FakeAudio();
-    final live =
-        RealtimeController(audio: audio, engine: engine, store: MemoryStore())
-          ..initialized = true
-          ..generateSummary = false;
+    final live = testController(audio: audio, engine: engine)
+      ..initialized = true
+      ..generateSummary = false;
     addTearDown(live.dispose);
     await live.start(microphone: true, system: false, language: 'en');
     audio.events.add(snapshot(3000));
@@ -236,12 +230,7 @@ void main() {
     final audio = FakeAudio(), translator = FakeTranslator();
     final stale = translator.response = Completer<String>();
     final live =
-        RealtimeController(
-            audio: audio,
-            engine: engine,
-            store: MemoryStore(),
-            translator: translator,
-          )
+        testController(audio: audio, engine: engine, translator: translator)
           ..initialized = true
           ..generateSummary = false;
     addTearDown(live.dispose);
@@ -274,12 +263,7 @@ void main() {
     ]);
     final audio = FakeAudio(), translator = FakeTranslator();
     final live =
-        RealtimeController(
-            audio: audio,
-            engine: engine,
-            store: MemoryStore(),
-            translator: translator,
-          )
+        testController(audio: audio, engine: engine, translator: translator)
           ..initialized = true
           ..generateSummary = false;
     addTearDown(live.dispose);

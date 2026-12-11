@@ -1,10 +1,7 @@
 import 'package:altranscribe/data/models/transcript_record.dart';
 
 import 'dart:async';
-import 'dart:io';
-import 'dart:ui' as ui;
 
-import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -15,11 +12,8 @@ import 'package:altranscribe/data/services/transcription/whisper_service.dart';
 import 'package:altranscribe/data/services/translation/translation_service.dart';
 
 import '../support/fakes.dart';
-import '../support/preview_binding.dart';
 
 void main() {
-  PreviewBinding();
-
   setUp(() {
     TestWidgetsFlutterBinding
         .instance
@@ -68,10 +62,7 @@ void main() {
   testWidgets(
     'refinement leaves sentence joining off until separately selected',
     (tester) async {
-      tester.view.physicalSize = const Size(1200, 820);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
+      useWindow(tester, const Size(1200, 820));
       final controller = fakeController();
       addTearDown(controller.dispose);
       await tester.pumpWidget(AltranscribeApp(realtime: controller));
@@ -99,10 +90,7 @@ void main() {
   testWidgets('sources, locale, session and sharing remain independent', (
     tester,
   ) async {
-    tester.view.physicalSize = const Size(1200, 820);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
+    useWindow(tester, const Size(1200, 820));
     final controller = fakeController();
     addTearDown(controller.dispose);
     await tester.pumpWidget(AltranscribeApp(realtime: controller));
@@ -193,57 +181,36 @@ void main() {
   testWidgets(
     'the home screen renders Chinese, English, dark and narrow layouts',
     (tester) async {
-      tester.view.physicalSize = const Size(1200, 820);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      final boundaryKey = GlobalKey();
+      useWindow(tester, const Size(1200, 820));
       final controller = fakeController();
       addTearDown(controller.dispose);
-      await tester.pumpWidget(
-        RepaintBoundary(
-          key: boundaryKey,
-          child: AltranscribeApp(realtime: controller),
-        ),
-      );
+      await tester.pumpWidget(AltranscribeApp(realtime: controller));
       await tester.pumpAndSettle();
 
-      Future<void> capture(String name) async {
-        expect(tester.takeException(), isNull, reason: name);
-        final boundary =
-            boundaryKey.currentContext!.findRenderObject()!
-                as RenderRepaintBoundary;
-        await tester.runAsync(() async {
-          final image = await boundary.toImage(pixelRatio: 1);
-          final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-          final file = File('build/preview/$name.png');
-          await file.parent.create(recursive: true);
-          await file.writeAsBytes(bytes!.buffer.asUint8List());
-          image.dispose();
-        });
-        debugPrint('Captured $name');
-      }
+      // Each state along the way renders without an error.
+      void rendered(String name) =>
+          expect(tester.takeException(), isNull, reason: name);
 
       Future<void> page(String label) async {
         await tester.tap(find.text(label).last);
         await tester.pumpAndSettle();
       }
 
-      await capture('01-transcribe-zh');
+      rendered('01-transcribe-zh');
       await tester.tap(find.byKey(const Key('start')));
       await tester.pumpAndSettle();
-      await capture('02-session-empty');
+      rendered('02-session-empty');
       await tester.tap(find.byKey(const Key('stop')));
       await tester.pumpAndSettle();
       await tester.tap(find.text('文件'));
       await tester.pumpAndSettle();
-      await capture('03-files');
+      rendered('03-files');
       await page('记录');
-      await capture('04-library');
+      rendered('04-library');
       await page('设备');
-      await capture('05-devices');
+      rendered('05-devices');
       await page('设置');
-      await capture('06-settings');
+      rendered('06-settings');
       controller.translationModel = 'test-model';
       await tester.tap(
         find.byKey(const ValueKey('settings-translationSettings')),
@@ -264,12 +231,12 @@ void main() {
       );
       await tester.ensureVisible(find.byKey(const Key('translation-rules')));
       await tester.pumpAndSettle();
-      await capture('06a-translation-rules');
+      rendered('06a-translation-rules');
       tester.view.physicalSize = const Size(390, 844);
       await tester.pumpAndSettle();
       await tester.ensureVisible(find.byKey(const Key('translation-rules')));
       await tester.pumpAndSettle();
-      await capture('06b-translation-rules-narrow');
+      rendered('06b-translation-rules-narrow');
       tester.view.physicalSize = const Size(1200, 820);
       await tester.pumpAndSettle();
       await tester.enterText(
@@ -284,7 +251,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('interface-en')));
       await tester.pumpAndSettle();
-      await capture('07-settings-en-dark');
+      rendered('07-settings-en-dark');
       expect(
         Theme.of(tester.element(find.byType(Scaffold))).brightness,
         Brightness.dark,
@@ -320,15 +287,15 @@ void main() {
       await page('Transcribe');
       await tester.tap(find.text('Live'));
       await tester.pumpAndSettle();
-      await capture('08-transcribe-en-dark');
+      rendered('08-transcribe-en-dark');
       tester.view.physicalSize = const Size(390, 844);
       await tester.pumpAndSettle();
       expect(find.byType(NavigationRail), findsNothing);
       expect(find.byType(NavigationBar), findsOneWidget);
-      await capture('09-narrow-en-dark');
+      rendered('09-narrow-en-dark');
       await tester.tap(find.byKey(const Key('start')));
       await tester.pumpAndSettle();
-      await capture('10-narrow-session');
+      rendered('10-narrow-session');
       await tester.tap(find.byKey(const Key('stop')));
       await tester.pumpAndSettle();
       await page('Settings');
@@ -341,12 +308,12 @@ void main() {
       await tester.tap(find.byKey(const Key('interface-zh')));
       await tester.pumpAndSettle();
       await page('转录');
-      await capture('11-narrow-zh');
+      rendered('11-narrow-zh');
       await tester.ensureVisible(find.byKey(const Key('source-language')));
       await tester.tap(find.byKey(const Key('source-language')));
       await tester.pumpAndSettle();
       expect(find.text('日本語'), findsWidgets);
-      await capture('12-language-menu');
+      rendered('12-language-menu');
     },
     variant: TargetPlatformVariant.only(TargetPlatform.windows),
   );
@@ -354,10 +321,7 @@ void main() {
   testWidgets('three separate settings panels work at a narrow window width', (
     tester,
   ) async {
-    tester.view.physicalSize = const Size(390, 844);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
+    useWindow(tester, const Size(390, 844));
     final controller = fakeController();
     addTearDown(controller.dispose);
     await tester.pumpWidget(AltranscribeApp(realtime: controller));
@@ -418,10 +382,7 @@ void main() {
   testWidgets('two results for the same audio window both show', (
     tester,
   ) async {
-    tester.view.physicalSize = const Size(1000, 700);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
+    useWindow(tester, const Size(1000, 700));
     final controller = fakeController();
     addTearDown(controller.dispose);
     await tester.pumpWidget(AltranscribeApp(realtime: controller));
@@ -445,10 +406,7 @@ void main() {
   testWidgets(
     'live captions follow new text until the reader scrolls away, and jump back to the latest',
     (tester) async {
-      tester.view.physicalSize = const Size(1000, 700);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
+      useWindow(tester, const Size(1000, 700));
       final controller = fakeController();
       addTearDown(controller.dispose);
       await tester.pumpWidget(AltranscribeApp(realtime: controller));
@@ -567,10 +525,7 @@ void main() {
   testWidgets(
     'record buttons backfill, update open details and rename at narrow width',
     (tester) async {
-      tester.view.physicalSize = const Size(390, 844);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
+      useWindow(tester, const Size(390, 844));
       final controller = fakeController();
       addTearDown(controller.dispose);
       final record = TranscriptRecord(
@@ -644,59 +599,39 @@ void main() {
   testWidgets(
     'the start panel tells whether the LLM is ready and loads it on request',
     (tester) async {
-      tester.view.physicalSize = const Size(1200, 820);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      final boundaryKey = GlobalKey();
+      useWindow(tester, const Size(1200, 820));
       final controller = fakeController();
       addTearDown(controller.dispose);
       final translator = controller.translator as FakeTranslator;
       translator.response = Completer<String>();
-      await tester.pumpWidget(
-        RepaintBoundary(
-          key: boundaryKey,
-          child: AltranscribeApp(realtime: controller),
-        ),
-      );
+      await tester.pumpWidget(AltranscribeApp(realtime: controller));
       await tester.pumpAndSettle();
 
-      Future<void> capture(String name) async {
-        expect(tester.takeException(), isNull, reason: name);
-        final boundary =
-            boundaryKey.currentContext!.findRenderObject()!
-                as RenderRepaintBoundary;
-        await tester.runAsync(() async {
-          final image = await boundary.toImage(pixelRatio: 1);
-          final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-          final file = File('build/preview/$name.png');
-          await file.parent.create(recursive: true);
-          await file.writeAsBytes(bytes!.buffer.asUint8List());
-          image.dispose();
-        });
-      }
+      // Each state along the way renders without an error.
+      void rendered(String name) =>
+          expect(tester.takeException(), isNull, reason: name);
 
       expect(find.text('文字模型未就绪'), findsOneWidget);
-      await capture('19-llm-unprepared');
+      rendered('19-llm-unprepared');
       await tester.tap(find.byKey(const Key('llm-prepare')));
       await tester.pumpAndSettle();
       expect(find.text('正在准备文字模型…'), findsOneWidget);
       expect(find.byKey(const Key('llm-prepare')), findsNothing);
-      await capture('19-llm-checking');
+      rendered('19-llm-checking');
       translator.response!.complete('你好');
       await tester.pumpAndSettle();
       expect(find.text('文字模型已就绪'), findsOneWidget);
       expect(translator.calls, hasLength(1));
-      await capture('19-llm-ready');
+      rendered('19-llm-ready');
 
       translator.failure = 'llmUnavailable';
       await tester.tap(find.text('重新检查'));
       await tester.pumpAndSettle();
       expect(find.textContaining('文字模型不可用 · 无法连接文字模型'), findsOneWidget);
-      await capture('19-llm-failed');
+      rendered('19-llm-failed');
       tester.view.physicalSize = const Size(390, 844);
       await tester.pumpAndSettle();
-      await capture('19-llm-failed-narrow');
+      rendered('19-llm-failed-narrow');
 
       // Without translation or a summary nothing calls the model.
       await tester.tap(find.byKey(const Key('generate-summary')));

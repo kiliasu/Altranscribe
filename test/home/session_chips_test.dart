@@ -15,10 +15,7 @@ void main() {
   testWidgets(
     'a file session names the text model it uses and counts its translated lines',
     (tester) async {
-      tester.view.physicalSize = const Size(1200, 900);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
+      useWindow(tester, const Size(1200, 900));
       final translator = SlowTranslator();
       final engine = FakeEngine()
         ..response = (Completer<String>()..complete('One sentence here.'));

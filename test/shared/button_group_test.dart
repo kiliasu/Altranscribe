@@ -34,10 +34,7 @@ void main() {
     tester,
   ) async {
     // Wider than the default test surface, so the single-row case has room.
-    tester.view.physicalSize = const Size(1400, 800);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
+    useWindow(tester, const Size(1400, 800));
     await tester.pumpWidget(group(320));
     final wrapped = tester.getSize(find.byKey(const Key('group')));
     expect(wrapped.height, greaterThan(32));
@@ -62,10 +59,7 @@ void main() {
   testWidgets('translation providers stay readable on a phone-sized window', (
     tester,
   ) async {
-    tester.view.physicalSize = const Size(390, 844);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
+    useWindow(tester, const Size(390, 844));
     final live = fakeController();
     addTearDown(live.dispose);
     await tester.pumpWidget(AltranscribeApp(realtime: live));

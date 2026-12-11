@@ -52,10 +52,7 @@ class FolderPicker extends FileSelectorPlatform {
 void main() {
   testWidgets('a long library builds only the rows in view, and picking all '
       'still takes every one', (tester) async {
-    tester.view.physicalSize = const Size(1200, 820);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
+    useWindow(tester, const Size(1200, 820));
     final live = fakeController()
       ..records.addAll([
         for (var i = 0; i < 200; i++)
@@ -246,10 +243,7 @@ void main() {
       WidgetTester tester, {
       Size size = const Size(1200, 900),
     }) async {
-      tester.view.physicalSize = size;
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
+      useWindow(tester, size);
       await tester.pumpWidget(AltranscribeApp(realtime: live));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('nav-1')));

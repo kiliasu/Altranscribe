@@ -33,10 +33,7 @@ void main() {
   testWidgets(
     'the model panel offers Transcribe and needs its program to save',
     (tester) async {
-      tester.view.physicalSize = const Size(1200, 900);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
+      useWindow(tester, const Size(1200, 900));
       final folder = Directory.systemTemp.createTempSync('nemo-speech');
       addTearDown(() => folder.deleteSync(recursive: true));
       final program = File('${folder.path}/nemo-speech.exe')
@@ -117,10 +114,7 @@ void main() {
   testWidgets(
     'the start panel and engines follow every change of the text model',
     (tester) async {
-      tester.view.physicalSize = const Size(1200, 900);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
+      useWindow(tester, const Size(1200, 900));
       final folder = Directory.systemTemp.createTempSync('nemo-speech');
       addTearDown(() => folder.deleteSync(recursive: true));
       final program = File('${folder.path}/nemo-speech.exe')

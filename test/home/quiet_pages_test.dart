@@ -24,10 +24,7 @@ void main() {
   testWidgets('pages show what can be acted on, not what only reassures', (
     tester,
   ) async {
-    tester.view.physicalSize = const Size(1200, 900);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
+    useWindow(tester, const Size(1200, 900));
     final live = fakeController();
     addTearDown(live.dispose);
     await tester.pumpWidget(AltranscribeApp(realtime: live));

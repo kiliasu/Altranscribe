@@ -105,11 +105,8 @@ void main() {
   tearDown(() => root.deleteSync(recursive: true));
 
   RealtimeController controller(SettingsStore store) {
-    final live = RealtimeController(
-      audio: FakeAudio(),
-      engine: FakeEngine(),
+    final live = testController(
       store: store,
-      translator: FakeTranslator(),
       recordSummarizer: FakeTranslator(),
       catalog: CohereCatalog(root),
     );
@@ -120,10 +117,7 @@ void main() {
   testWidgets(
     'the model panel downloads Cohere\'s models and program, and puts them to use',
     (tester) async {
-      tester.view.physicalSize = const Size(1200, 1400);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
+      useWindow(tester, const Size(1200, 1400));
       final store = SettingsStore();
       final live = controller(store);
       await live.initialize();
@@ -204,10 +198,7 @@ void main() {
   testWidgets('a path that leads nowhere is refused for Cohere too', (
     tester,
   ) async {
-    tester.view.physicalSize = const Size(1200, 1400);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
+    useWindow(tester, const Size(1200, 1400));
     CohereCatalog.present.add(big);
     final live = controller(SettingsStore());
     await live.initialize();
@@ -240,16 +231,10 @@ void main() {
   testWidgets(
     'a Cohere download shows its size and progress, and can be cancelled or fail',
     (tester) async {
-      tester.view.physicalSize = const Size(1200, 1400);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
+      useWindow(tester, const Size(1200, 1400));
       final catalog = SlowCohereCatalog(root);
-      final live = RealtimeController(
-        audio: FakeAudio(),
-        engine: FakeEngine(),
+      final live = testController(
         store: SettingsStore(),
-        translator: FakeTranslator(),
         recordSummarizer: FakeTranslator(),
         catalog: catalog,
       );

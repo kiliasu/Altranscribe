@@ -36,10 +36,7 @@ void main() {
 
   testWidgets('the line under Start says what stands in the way, and how to '
       'settle it', (tester) async {
-    tester.view.physicalSize = const Size(1200, 900);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
+    useWindow(tester, const Size(1200, 900));
     final live = fakeController()..model = '';
     addTearDown(live.dispose);
     await tester.pumpWidget(AltranscribeApp(realtime: live));
@@ -150,10 +147,7 @@ void main() {
   });
 
   testWidgets('translation and summary are chips of one kind', (tester) async {
-    tester.view.physicalSize = const Size(1200, 900);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
+    useWindow(tester, const Size(1200, 900));
     final live = fakeController();
     addTearDown(live.dispose);
     await tester.pumpWidget(AltranscribeApp(realtime: live));

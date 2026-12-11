@@ -167,9 +167,7 @@ void main() {
   test('translation never waits for the record to be written', () async {
     final store = GatedStore();
     final translator = FakeTranslator();
-    final controller = RealtimeController(
-      audio: FakeAudio(),
-      engine: FakeEngine(),
+    final controller = testController(
       store: store,
       translator: translator,
       recordSummarizer: FakeTranslator(),

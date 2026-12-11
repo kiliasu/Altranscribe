@@ -25,13 +25,8 @@ void main() {
       'model': r'C:\old-install\ggml-large-v3-turbo.bin',
       'microphoneDevice': 'mic-42',
     });
-    RealtimeController create() => RealtimeController(
-      audio: FakeAudio(),
-      engine: FakeEngine(),
-      store: store,
-      translator: FakeTranslator(),
-      catalog: FakeModelCatalog(),
-    );
+    RealtimeController create() =>
+        testController(store: store, catalog: FakeModelCatalog());
     final first = create();
     addTearDown(first.dispose);
     await first.initialize();

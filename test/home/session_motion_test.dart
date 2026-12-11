@@ -51,10 +51,7 @@ void main() {
     'earlier lines recede while the newest one streams, and a saved session '
     'is acknowledged where its bar was',
     (tester) async {
-      tester.view.physicalSize = const Size(1000, 700);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
+      useWindow(tester, const Size(1000, 700));
       final live = fakeController()..generateSummary = false;
       addTearDown(live.dispose);
       await tester.pumpWidget(AltranscribeApp(realtime: live));

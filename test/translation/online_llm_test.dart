@@ -162,11 +162,8 @@ void main() {
         ..values[LocalLlmService.compatibleCredentialName(address)] =
             'compat-test-key';
       final audio = FakeAudio();
-      final live = RealtimeController(
+      final live = testController(
         audio: audio,
-        engine: FakeEngine(),
-        store: MemoryStore(),
-        translator: FakeTranslator(),
         recordSummarizer: FakeTranslator(),
         catalog: FakeModelCatalog(),
         credentials: credentials,

@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:altranscribe/data/models/transcript_record.dart';
 import 'package:altranscribe/features/records/record_export.dart';
 import 'package:material_ui/material_ui.dart';
@@ -59,4 +61,32 @@ void main() {
     expect(find.byKey(const ValueKey('export-media-none')), findsNothing);
     expect(find.byKey(const ValueKey('export-media-embed')), findsNothing);
   });
+
+  test(
+    'an export reads a media file only when it fits the embed limit',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'altranscribe-embed',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final file = File('${directory.path}/clip.bin');
+      await file.writeAsBytes(List.filled(10, 7));
+      expect(await readWithin(file, 10), hasLength(10));
+      await expectLater(
+        readWithin(file, 9),
+        throwsA(
+          isA<FormatException>().having(
+            (e) => e.message,
+            'message',
+            'fileTooLarge',
+          ),
+        ),
+      );
+      expect(
+        embedLimit,
+        256 << 20,
+        reason: 'the desktop keeps the larger ceiling',
+      );
+    },
+  );
 }

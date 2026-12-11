@@ -129,10 +129,7 @@ void main() {
   }
 
   Future<void> show(WidgetTester tester, RealtimeController live) async {
-    tester.view.physicalSize = const Size(1200, 1000);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
+    useWindow(tester, const Size(1200, 1000));
     await tester.pumpWidget(AltranscribeApp(realtime: live));
     await tester.pumpAndSettle();
   }

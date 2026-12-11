@@ -26,11 +26,8 @@ class RememberingStore extends MemoryStore {
   }
 }
 
-RealtimeController controller(RecordStore store) => RealtimeController(
-  audio: FakeAudio(),
-  engine: FakeEngine(),
+RealtimeController controller(RecordStore store) => testController(
   store: store,
-  translator: FakeTranslator(),
   recordSummarizer: FakeTranslator(),
   catalog: FakeModelCatalog(),
 )..initialized = true;
@@ -68,10 +65,7 @@ void main() {
   testWidgets('the app opens the way it was left and keeps each new choice', (
     tester,
   ) async {
-    tester.view.physicalSize = const Size(1200, 900);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
+    useWindow(tester, const Size(1200, 900));
     final store = RememberingStore({
       'interface': {
         'english': true,

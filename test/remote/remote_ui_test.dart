@@ -11,10 +11,7 @@ void main() {
   testWidgets(
     'remote connection fits a narrow window without enabling a host',
     (tester) async {
-      tester.view.physicalSize = const Size(390, 844);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
+      useWindow(tester, const Size(390, 844));
       final live = fakeController();
       addTearDown(live.dispose);
       await tester.pumpWidget(AltranscribeApp(realtime: live));
@@ -35,10 +32,7 @@ void main() {
 
   testWidgets('context belongs to the text model, the floating captions to the '
       'captions, refinement replaces its icon', (tester) async {
-    tester.view.physicalSize = const Size(1200, 900);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
+    useWindow(tester, const Size(1200, 900));
     final live = fakeController();
     addTearDown(live.dispose);
     await tester.pumpWidget(AltranscribeApp(realtime: live));

@@ -30,10 +30,7 @@ double presence(WidgetTester tester, Finder finder) => tester
 void main() {
   testWidgets('pages, the session bar and what follows it hand over to each '
       'other instead of cutting', (tester) async {
-    tester.view.physicalSize = const Size(1000, 700);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
+    useWindow(tester, const Size(1000, 700));
     final live = fakeController()..generateSummary = false;
     addTearDown(live.dispose);
     await tester.pumpWidget(AltranscribeApp(realtime: live));

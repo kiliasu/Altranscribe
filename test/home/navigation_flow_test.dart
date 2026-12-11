@@ -1,8 +1,6 @@
 import 'package:altranscribe/data/models/transcript_record.dart';
 
-import 'dart:io';
 import 'dart:async';
-import 'dart:ui' as ui;
 
 import 'package:altranscribe/app/app.dart';
 import 'package:altranscribe/features/transcription/realtime_controller.dart';
@@ -13,13 +11,11 @@ import 'package:altranscribe/shared/ui/expressive.dart';
 import 'package:altranscribe/shared/ui/alt_icons.dart';
 import 'package:altranscribe/shared/ui/audio_visualizer.dart';
 import 'package:altranscribe/app/theme/app_theme.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../support/fakes.dart';
-import '../support/preview_binding.dart';
 
 class _FileDecoder extends AudioFileDecoder {
   final chunks = StreamController<FileAudioChunk>();
@@ -34,7 +30,6 @@ class _FileDecoder extends AudioFileDecoder {
 }
 
 void main() {
-  PreviewBinding();
   setUpAll(() async {
     await (FontLoader(
       'MaterialIcons',
@@ -178,13 +173,7 @@ void main() {
       for (final record in controller.records) {
         await controller.store.save(record);
       }
-      final boundaryKey = GlobalKey();
-      await tester.pumpWidget(
-        RepaintBoundary(
-          key: boundaryKey,
-          child: AltranscribeApp(realtime: controller),
-        ),
-      );
+      await tester.pumpWidget(AltranscribeApp(realtime: controller));
       await tester.pumpAndSettle();
       expect(
         tester.widget<MaterialApp>(find.byType(MaterialApp)).themeMode,
@@ -197,27 +186,16 @@ void main() {
       expect(summary.selected, true);
       expect(summary.showCheckmark, false);
       expect((summary.avatar as Icon).icon, AltIcons.check);
-      Future<void> capture(String name) async {
-        expect(tester.takeException(), isNull, reason: name);
-        final boundary =
-            boundaryKey.currentContext!.findRenderObject()!
-                as RenderRepaintBoundary;
-        await tester.runAsync(() async {
-          final bitmap = await boundary.toImage();
-          final data = await bitmap.toByteData(format: ui.ImageByteFormat.png);
-          final file = File('build/preview/$name.png');
-          await file.parent.create(recursive: true);
-          await file.writeAsBytes(data!.buffer.asUint8List());
-          bitmap.dispose();
-        });
-      }
+      // Each state along the way renders without an error.
+      void rendered(String name) =>
+          expect(tester.takeException(), isNull, reason: name);
 
       Future<void> tap(Key key) async {
         await tester.tap(find.byKey(key));
         await tester.pumpAndSettle();
       }
 
-      await capture('13-flow-home');
+      rendered('13-flow-home');
       double panelHeight(String label) => tester
           .getSize(
             find.ancestor(
@@ -285,15 +263,15 @@ void main() {
         tester.widget<AltLoading>(find.byType(AltLoading).first).shape,
         sessionShape,
       );
-      await capture('14-flow-session');
+      rendered('14-flow-session');
       tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
       await tester.pumpAndSettle();
-      await capture('28-waveform-dark-session');
+      rendered('28-waveform-dark-session');
       tester.platformDispatcher.clearPlatformBrightnessTestValue();
       await tester.pumpAndSettle();
       tester.view.physicalSize = const Size(480, 900);
       await tester.pumpAndSettle();
-      await capture('27-waveform-480-session');
+      rendered('27-waveform-480-session');
       tester.view.physicalSize = const Size(1200, 820);
       await tester.pumpAndSettle();
       await tap(const Key('minimize-session'));
@@ -315,7 +293,7 @@ void main() {
         tester.widget<FilledButton>(find.byKey(const Key('start'))).onPressed,
         isNull,
       );
-      await capture('15-flow-mini');
+      rendered('15-flow-mini');
       await tap(const ValueKey('nav-1'));
       expect(controller.record!.id, activeRecord);
       await tap(const Key('restore-session'));
@@ -323,31 +301,31 @@ void main() {
       expect(find.byKey(const Key('stop')), findsOneWidget);
       await tap(const Key('stop'));
       await tap(const ValueKey('nav-1'));
-      await capture('16-flow-library');
+      rendered('16-flow-library');
       await tester.enterText(find.byKey(const Key('record-search')), 'GPU');
       await tester.pumpAndSettle();
       expect(find.text('GPU 联调与翻译队列讨论'), findsOneWidget);
       expect(find.text('2026-09-10 16:05:44'), findsNothing);
       await tester.tap(find.text('GPU 联调与翻译队列讨论'));
       await tester.pumpAndSettle();
-      await capture('17-flow-record');
+      rendered('17-flow-record');
       await tester.tap(find.text('完成'));
       await tester.pumpAndSettle();
       await tap(const ValueKey('nav-3'));
-      await capture('18-flow-settings');
+      rendered('18-flow-settings');
       await tap(const Key('palette-baseline'));
       expect(
         Theme.of(tester.element(find.byType(Scaffold))).colorScheme.primary,
         const Color(0xFF6750A4),
       );
-      await capture('24-baseline-settings');
+      rendered('24-baseline-settings');
       tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
       await tester.pumpAndSettle();
       expect(
         Theme.of(tester.element(find.byType(Scaffold))).colorScheme.primary,
         const Color(0xFFD0BCFF),
       );
-      await capture('25-baseline-dark-settings');
+      rendered('25-baseline-dark-settings');
       tester.platformDispatcher.clearPlatformBrightnessTestValue();
       await tap(const Key('palette-amber'));
       expect(
@@ -364,7 +342,7 @@ void main() {
         await tester.ensureVisible(row);
         await tester.tap(row);
         await tester.pumpAndSettle();
-        await capture(entry.$2);
+        rendered(entry.$2);
         if (entry.$1 == 'modelsEntry') {
           final originalProvider = controller.speechProvider;
           await tap(const Key('speech-provider-remote'));
@@ -379,7 +357,7 @@ void main() {
             isNull,
           );
           expect(controller.speechProvider, originalProvider);
-          await capture('26-whisper-remote-setup');
+          rendered('26-whisper-remote-setup');
         }
         await tester.tap(find.text('取消'));
         await tester.pumpAndSettle();
@@ -387,10 +365,10 @@ void main() {
       tester.view.physicalSize = const Size(480, 900);
       await tester.pumpAndSettle();
       await tap(const ValueKey('nav-0'));
-      await capture('22-flow-480-home');
+      rendered('22-flow-480-home');
       await tap(const Key('start'));
       await tap(const Key('minimize-session'));
-      await capture('23-flow-480-mini');
+      rendered('23-flow-480-mini');
       await tap(const Key('restore-session'));
       await tap(const Key('stop'));
       expect(tester.takeException(), isNull);

@@ -56,15 +56,9 @@ class KeylessTranslator extends FakeTranslator {
 void main() {
   testWidgets('a hosted service without a key opens quietly and asks for '
       'the key once models are loaded', (tester) async {
-    tester.view.physicalSize = const Size(900, 1200);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
+    useWindow(tester, const Size(900, 1200));
     final live =
-        RealtimeController(
-            audio: FakeAudio(),
-            engine: FakeEngine(),
-            store: MemoryStore(),
+        testController(
             translator: KeylessTranslator(),
             recordSummarizer: FakeTranslator(),
             catalog: FakeModelCatalog(),
@@ -73,22 +67,10 @@ void main() {
           ..initialized = true
           ..llmProvider = LlmProvider.openAI;
     addTearDown(live.dispose);
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Builder(
-          builder: (context) => TextButton(
-            onPressed: () => showDialog<void>(
-              context: context,
-              builder: (_) =>
-                  TranslationSettingsDialog(controller: live, english: true),
-            ),
-            child: const Text('Open'),
-          ),
-        ),
-      ),
+    await showTestDialog(
+      tester,
+      TranslationSettingsDialog(controller: live, english: true),
     );
-    await tester.tap(find.text('Open'));
-    await tester.pumpAndSettle();
     expect(find.byType(AltNotice), findsNothing);
     await tester.tap(find.byKey(const Key('llm-load-models')));
     await tester.pumpAndSettle();
@@ -98,15 +80,9 @@ void main() {
 
   testWidgets('translation choices save while the text service is down, '
       'a changed service is checked', (tester) async {
-    tester.view.physicalSize = const Size(900, 1200);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
+    useWindow(tester, const Size(900, 1200));
     final live =
-        RealtimeController(
-            audio: FakeAudio(),
-            engine: FakeEngine(),
-            store: MemoryStore(),
+        testController(
             translator: OfflineTranslator(),
             recordSummarizer: FakeTranslator(),
             catalog: FakeModelCatalog(),
@@ -115,23 +91,11 @@ void main() {
           ..initialized = true
           ..translationModel = 'test-model';
     addTearDown(live.dispose);
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Builder(
-          builder: (context) => TextButton(
-            onPressed: () => showDialog<void>(
-              context: context,
-              builder: (_) =>
-                  TranslationSettingsDialog(controller: live, english: true),
-            ),
-            child: const Text('Open'),
-          ),
-        ),
-      ),
-    );
     final unreachable = strings['llmUnavailable']![1];
-    await tester.tap(find.text('Open'));
-    await tester.pumpAndSettle();
+    await showTestDialog(
+      tester,
+      TranslationSettingsDialog(controller: live, english: true),
+    );
     expect(find.text(unreachable), findsOneWidget);
     await tester.tap(find.byKey(const Key('translation-group')));
     await tester.pumpAndSettle();
@@ -168,17 +132,11 @@ void main() {
   testWidgets('manual model saves and checks the current endpoint key', (
     tester,
   ) async {
-    tester.view.physicalSize = const Size(900, 1200);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
+    useWindow(tester, const Size(900, 1200));
     final credentials = NamedCredentials();
     final translator = UnlistedTranslator(credentials);
     final live =
-        RealtimeController(
-            audio: FakeAudio(),
-            engine: FakeEngine(),
-            store: MemoryStore(),
+        testController(
             translator: translator,
             recordSummarizer: FakeTranslator(),
             catalog: FakeModelCatalog(),
@@ -188,22 +146,10 @@ void main() {
           ..llmProvider = LlmProvider.openAICompatible
           ..translationAddress = 'https://first.example/v1';
     addTearDown(live.dispose);
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Builder(
-          builder: (context) => TextButton(
-            onPressed: () => showDialog<void>(
-              context: context,
-              builder: (_) =>
-                  TranslationSettingsDialog(controller: live, english: true),
-            ),
-            child: const Text('Open'),
-          ),
-        ),
-      ),
+    await showTestDialog(
+      tester,
+      TranslationSettingsDialog(controller: live, english: true),
     );
-    await tester.tap(find.text('Open'));
-    await tester.pumpAndSettle();
     expect(find.text('The API key is invalid or expired.'), findsOneWidget);
     final name = LocalLlmService.compatibleCredentialName(
       live.translationAddress,
@@ -278,11 +224,8 @@ void main() {
       );
       final credentials = NamedCredentials()
         ..values[compatibleKeyName] = 'legacy-key';
-      final live = RealtimeController(
-        audio: FakeAudio(),
-        engine: FakeEngine(),
+      final live = testController(
         store: store,
-        translator: FakeTranslator(),
         recordSummarizer: FakeTranslator(),
         catalog: FakeModelCatalog(),
         credentials: credentials,
@@ -317,11 +260,8 @@ void main() {
       final store = RecordStore(directory);
       final credentials = NamedCredentials()
         ..values[compatibleKeyName] = 'old-unbound-key';
-      RealtimeController create() => RealtimeController(
-        audio: FakeAudio(),
-        engine: FakeEngine(),
+      RealtimeController create() => testController(
         store: store,
-        translator: FakeTranslator(),
         recordSummarizer: FakeTranslator(),
         catalog: FakeModelCatalog(),
         credentials: credentials,

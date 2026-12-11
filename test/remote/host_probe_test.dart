@@ -79,11 +79,8 @@ class SlowHost {
   }
 }
 
-RealtimeController savingController(SettingsStore store) => RealtimeController(
-  audio: FakeAudio(),
-  engine: FakeEngine(),
+RealtimeController savingController(SettingsStore store) => testController(
   store: store,
-  translator: FakeTranslator(),
   recordSummarizer: FakeTranslator(),
   catalog: FakeModelCatalog(),
   credentials: MemoryCredentials(),
