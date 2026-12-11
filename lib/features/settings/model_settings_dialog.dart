@@ -504,7 +504,12 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
           height: 32,
           items: [
             for (final model in offered)
-              AltGroupItem(model.label, key: Key('cloud-model-${model.id}')),
+              AltGroupItem(
+                model.legacy
+                    ? '${model.label} · ${t('legacyModel')}'
+                    : model.label,
+                key: Key('cloud-model-${model.id}'),
+              ),
           ],
           selected: {
             offered.indexWhere(

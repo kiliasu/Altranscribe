@@ -247,6 +247,7 @@ const strings = <String, List<String>>{
     '直译自动识别源语言，只需选择目标语言。关闭翻译时改用实时转录模型。直译服务还会生成语音音频（本应用不播放），按提供商计费。',
     'Direct translation detects the source language; select the target language. Turning translation off uses the transcription model. Translation services also generate audio (not played here), billed by the provider.',
   ],
+  'legacyModel': ['旧版', 'Legacy'],
   'cloudFileModel': [
     '文件专用 · 非流式转录',
     'File model · Non-streaming transcription',

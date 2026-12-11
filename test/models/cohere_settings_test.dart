@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:altranscribe/app/app.dart';
@@ -57,6 +58,39 @@ class CohereCatalog extends ModelCatalog {
     if (model is ProgramPackage) program(model).deleteSync();
     await scan();
     notifyListeners();
+  }
+}
+
+/// A download that waits to be let through or failed, halfway along.
+class SlowCohereCatalog extends CohereCatalog {
+  SlowCohereCatalog(super.root);
+  Completer<bool>? pending;
+  bool cancelled = false;
+
+  @override
+  Future<bool> download(SpeechModel model) async {
+    downloadingModel = lastDownload = model;
+    downloadError = null;
+    cancelled = false;
+    downloadStage = DownloadStage.receiving;
+    receivedBytes = model.bytes ~/ 2;
+    notifyListeners();
+    final success = await (pending = Completer<bool>()).future;
+    downloadingModel = null;
+    if (success) {
+      await super.download(model);
+    } else {
+      // As the real catalog does, only a failure leaves a message.
+      if (!cancelled) downloadError = 'modelDownloadFailed';
+      notifyListeners();
+    }
+    return success;
+  }
+
+  @override
+  void cancelDownload() {
+    cancelled = true;
+    if (pending?.isCompleted == false) pending!.complete(false);
   }
 }
 
@@ -203,6 +237,76 @@ void main() {
     expect(live.speechProvider, SpeechProvider.whisper);
     expect(live.cohereExecutable, isEmpty);
   }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+  testWidgets(
+    'a Cohere download shows its size and progress, and can be cancelled or fail',
+    (tester) async {
+      tester.view.physicalSize = const Size(1200, 1400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final catalog = SlowCohereCatalog(root);
+      final live = RealtimeController(
+        audio: FakeAudio(),
+        engine: FakeEngine(),
+        store: SettingsStore(),
+        translator: FakeTranslator(),
+        recordSummarizer: FakeTranslator(),
+        catalog: catalog,
+      );
+      addTearDown(live.dispose);
+      await live.initialize();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ModelSettingsDialog(controller: live, english: true),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      Future<void> tap(Finder finder) async {
+        await tester.ensureVisible(finder);
+        await tester.pump();
+        await tester.tap(finder);
+        await tester.pump();
+      }
+
+      await tap(find.byKey(const Key('speech-provider-cohere')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('504 MB · Not downloaded'), findsOneWidget);
+      await tap(find.byKey(const Key('download-$nano')));
+      expect(find.byKey(const Key('model-download-progress')), findsOneWidget);
+      expect(find.text('252.2 MB / 504 MB'), findsOneWidget);
+      // Only one download at a time.
+      expect(
+        tester
+            .widget<TextButton>(find.byKey(const Key('download-$big')))
+            .onPressed,
+        isNull,
+      );
+      await tap(find.byKey(const Key('cancel-model-download')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('model-download-progress')), findsNothing);
+      expect(find.byKey(const Key('model-download-error')), findsNothing);
+      expect(live.catalog.availability[nano], ModelAvailability.missing);
+
+      // A failure says what to do, under the list it belongs to.
+      await tap(find.byKey(const Key('download-$vulkan')));
+      catalog.pending!.complete(false);
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Download failed. Check your connection and retry.'),
+        findsOneWidget,
+      );
+      expect(
+        tester.getTopLeft(find.byKey(const Key('model-download-error'))).dy,
+        greaterThan(tester.getTopLeft(find.text('CrispASR program')).dy),
+      );
+      expect(live.cohereExecutable, isEmpty);
+      expect(tester.takeException(), isNull);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
+  );
 
   test('the models are pinned files of one revision', () {
     expect(ModelCatalog.cohereModels.map((model) => model.id), [big, nano]);

@@ -110,6 +110,11 @@ Future<void> _write(
   }
 }
 
+/// Shows a folder in Explorer; tests look instead.
+@visibleForTesting
+Future<void> Function(String folder) openFolder = (folder) =>
+    Process.start('explorer.exe', [folder], mode: ProcessStartMode.detached);
+
 /// Asks for formats and a folder, then exports [records]. True once all of
 /// them are written.
 Future<bool> showBatchExportDialog(
@@ -140,21 +145,23 @@ class _BatchExportDialogState extends State<_BatchExportDialog> {
   int done = 0, total = 0;
 
   /// How a run ended that could not write everything. Running it again
-  /// would write the rest a second time, so it only remains to close it.
+  /// would write the rest a second time, so it only remains to look at what
+  /// was written, or close.
   BatchExport? incomplete;
+  String? folder;
   String? error;
   String t(String key) => strings[key]![widget.english ? 1 : 0];
 
   Future<void> export() async {
-    final String? folder;
     setState(() {
       busy = true;
       error = null;
     });
     try {
-      folder = MobilePlatform.android
+      final folder = MobilePlatform.android
           ? await MobilePlatform.chooseFolder()
           : await getDirectoryPath(confirmButtonText: t('exportRecord'));
+      this.folder = folder;
       if (folder == null) {
         if (mounted) setState(() => busy = false);
         return;
@@ -202,9 +209,7 @@ class _BatchExportDialogState extends State<_BatchExportDialog> {
         action: Platform.isWindows
             ? SnackBarAction(
                 label: t('openFolder'),
-                onPressed: () => Process.start('explorer.exe', [
-                  folder,
-                ], mode: ProcessStartMode.detached),
+                onPressed: () => openFolder(folder),
               )
             : null,
       ),
@@ -291,6 +296,13 @@ class _BatchExportDialogState extends State<_BatchExportDialog> {
         ),
       ),
       actions: [
+        if (incomplete case BatchExport(:final files)
+            when files > 0 && Platform.isWindows && folder != null)
+          TextButton(
+            key: const Key('batch-open-folder'),
+            onPressed: () => openFolder(folder!),
+            child: Text(t('openFolder')),
+          ),
         TextButton(
           key: const Key('batch-cancel'),
           // While files are written, this stops after the one in hand.

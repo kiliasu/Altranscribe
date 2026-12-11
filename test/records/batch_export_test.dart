@@ -172,7 +172,12 @@ void main() {
   group('the library', () {
     late FolderPicker picker;
     late RealtimeController live;
+    late List<String> opened;
     setUp(() {
+      opened = [];
+      final explorer = openFolder;
+      openFolder = (folder) async => opened.add(folder);
+      addTearDown(() => openFolder = explorer);
       final original = FileSelectorPlatform.instance;
       FileSelectorPlatform.instance = picker = FolderPicker();
       addTearDown(() => FileSelectorPlatform.instance = original);
@@ -330,6 +335,8 @@ void main() {
       expect(find.text('已导出 6 个文件'), findsOneWidget);
       // Done: the library is back to opening transcripts.
       expect(bar, findsNothing);
+      await tap(tester, find.text('打开文件夹'));
+      expect(opened, [folder.path]);
       await tester.pumpWidget(const SizedBox());
     });
 
@@ -358,8 +365,12 @@ void main() {
       expect(find.textContaining('Beta plan.html'), findsOneWidget);
       expect(find.textContaining('已导出 1 个文件'), findsOneWidget);
       expect(names(), ['Beta plan.txt']);
-      // Exporting again would write the text a second time.
+      // Exporting again would write the text a second time; what was
+      // written can be looked at.
       expect(find.byKey(const Key('batch-export')), findsNothing);
+      await tap(tester, find.byKey(const Key('batch-open-folder')));
+      expect(opened, [folder.path]);
+      expect(find.text('导出所选记录'), findsOneWidget);
       await tap(tester, find.byKey(const Key('batch-cancel')));
       expect(find.text('已选 1 条'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());

@@ -52,6 +52,10 @@ void main() {
         oldModels[task],
       ]);
       expect(SpeechProvider.gemini.modelFor(task).id, newModels[task]);
+      expect(SpeechProvider.gemini.models(task).map((model) => model.legacy), [
+        false,
+        true,
+      ]);
       expect(
         SpeechProvider.gemini.modelFor(task, oldModels[task]).id,
         oldModels[task],
@@ -189,6 +193,17 @@ void main() {
     for (final task in CloudTask.values) {
       expect(find.text(newModels[task]!), findsOneWidget);
       expect(find.text(oldModels[task]!), findsNothing);
+    }
+    // The earlier generation says what it is.
+    for (final label in [
+      'Transcribe Live 1',
+      '3.5 Transcribe Live · Legacy',
+      '4 Live Translate',
+      '3.5 Live Translate · Legacy',
+      'Transcribe 1',
+      '3.5 Transcribe · Legacy',
+    ]) {
+      expect(find.text(label), findsOneWidget);
     }
     // OpenAI has one model per task, so there is nothing to pick.
     await tap(find.byKey(const Key('speech-provider-openAI')));
