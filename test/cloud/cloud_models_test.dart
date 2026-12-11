@@ -68,6 +68,28 @@ void main() {
     }
   });
 
+  test('a choice that cannot be read leaves its task on the default', () async {
+    final store = SettingsStore()
+      ..settings = {
+        'speechProvider': 'gemini',
+        'cloudSpeechModels': {
+          'gemini.live': 5,
+          'gemini.translate': 'gemini-retired-model',
+          'gemini.file': oldModels[CloudTask.file],
+        },
+      };
+    final controller = cloudController(store);
+    addTearDown(controller.dispose);
+    await controller.initialize();
+    expect(controller.error, isNull);
+    expect(controller.cloudModel(CloudTask.live), newModels[CloudTask.live]);
+    expect(
+      controller.cloudModel(CloudTask.translate),
+      newModels[CloudTask.translate],
+    );
+    expect(controller.cloudModel(CloudTask.file), oldModels[CloudTask.file]);
+  });
+
   test('both generations are asked for with the same live setup', () {
     Map<String, Object?> setup(String? model, {required bool direct}) =>
         CloudLive(

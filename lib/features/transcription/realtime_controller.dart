@@ -712,12 +712,14 @@ class RealtimeController extends ChangeNotifier {
       cloudDirectTranslation =
           settings['cloudDirectTranslation'] as bool? ?? true;
       cloudAutoLanguage = settings['cloudAutoLanguage'] as bool? ?? true;
+      // A choice that cannot be read leaves its task on the default.
       _cloudModels
         ..clear()
-        ..addAll(
-          (settings['cloudSpeechModels'] as Map? ?? const {})
-              .cast<String, String>(),
-        );
+        ..addAll({
+          for (final MapEntry(:key, :value)
+              in (settings['cloudSpeechModels'] as Map? ?? const {}).entries)
+            if (key is String && value is String) key: value,
+        });
       useRemote = settings['useRemote'] == true;
       remoteLlmModel = settings['remoteLlmModel'] as String? ?? '';
       if (!localInferenceAllowed &&
@@ -790,10 +792,7 @@ class RealtimeController extends ChangeNotifier {
       cohereModel =
           ModelCatalog.cohere(settings['cohereModel'] as String? ?? '')?.id ??
           cohereModel;
-      cohereExecutable =
-          environmentValue('ALTRANSCRIBE_CRISPASR_EXECUTABLE') ??
-          settings['cohereExecutable'] as String? ??
-          '';
+      cohereExecutable = settings['cohereExecutable'] as String? ?? '';
       _adoptPrograms();
       translationAddress =
           settings['translationAddress'] as String? ?? translationAddress;

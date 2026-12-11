@@ -26,8 +26,9 @@ class BatchExport {
 /// Writes every record in each of the [formats] into [folder], a path or,
 /// on Android, the URI of a picked folder. Nothing there is overwritten: a
 /// title that is taken, in the folder or by another record, is numbered,
-/// the same for all of a record's files. A file that fails is noted and the
-/// rest go on. [onProgress] hears of each file and answers whether to go on.
+/// the same for all of a record's files; on Android the system numbers each
+/// taken name itself. A file that fails is noted and the rest go on.
+/// [onProgress] hears of each file and answers whether to go on.
 Future<BatchExport> exportRecords(
   List<TranscriptRecord> records,
   Set<ExportFormat> formats,
