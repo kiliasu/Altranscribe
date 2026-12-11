@@ -3,7 +3,9 @@ import 'dart:typed_data';
 
 import 'package:altranscribe/app/l10n/localized_issue.dart';
 import 'package:altranscribe/data/services/cloud/cloud_provider.dart';
+import 'package:altranscribe/data/models/transcript_record.dart';
 import 'package:altranscribe/data/services/files/audio_file_decoder.dart';
+import 'package:altranscribe/data/services/files/file_transcriber.dart';
 import 'package:altranscribe/data/services/files/pause_cutter.dart';
 import 'package:altranscribe/data/services/files/text_cleanup.dart';
 import 'package:altranscribe/data/services/models/model_catalog.dart';
@@ -259,4 +261,54 @@ void main() {
     skip: !realFiles,
     timeout: const Timeout(Duration(minutes: 5)),
   );
+
+  test(
+    'the real program writes Chinese as Chinese, each line in its own time',
+    () async {
+      final folder = Directory.systemTemp.createTempSync('cohere-zh');
+      final service = CohereService(FakeAudio());
+      addTearDown(() async {
+        await service.stop();
+        folder.deleteSync(recursive: true);
+      });
+      await developer.scan();
+      await service.start(
+        developer.installedProgram(ProgramEngine.cohere)!,
+        realModel().path,
+        folder,
+      );
+      final record = TranscriptRecord(
+        id: 'zh',
+        createdAt: DateTime(2026, 12, 11),
+        language: 'zh',
+        sources: ['file'],
+        inputFile: chineseClip().path,
+        lines: [],
+      );
+      expect(
+        await FileTranscriber(FfmpegAudioDecoder()).transcribe(
+          record: record,
+          engine: service,
+          store: MemoryStore(),
+          onChanged: () {},
+        ),
+        isTrue,
+      );
+      final line = record.lines.single;
+      expect(line.text, '不要问你的国家能为你做什么，而要问你能为你的国家做什么。');
+      expect(line.timingEstimated, isFalse);
+      expect(line.startMs, lessThan(500));
+      expect(line.endMs, inInclusiveRange(4000, 4800));
+    },
+    skip: !realFiles || !chineseClip().existsSync(),
+    timeout: const Timeout(Duration(minutes: 5)),
+  );
 }
+
+/// A Chinese sentence spoken by a person, as sherpa-onnx publishes it with
+/// its multilingual Nemotron model.
+File chineseClip() => File(
+  '.tools/sherpa-onnx/models/'
+  'sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-560ms-int8-2026-06-11/'
+  'test_wavs/zh.wav',
+);

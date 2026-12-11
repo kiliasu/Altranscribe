@@ -28,6 +28,28 @@ void main() {
     skip: !Platform.isWindows,
   );
 
+  test('Chinese punctuation is full-width where it follows Chinese', () {
+    // As Cohere Transcribe writes it.
+    expect(
+      chinesePunctuation('不要问你的国家能为你做什么,而要问你能为你的国家做什么。'),
+      '不要问你的国家能为你做什么，而要问你能为你的国家做什么。',
+    );
+    expect(chinesePunctuation('真的吗? 好! 注意: 第一; 结束.'), '真的吗？好！注意：第一；结束。');
+    expect(chinesePunctuation('结束.\n下一行'), '结束。\n下一行');
+    // What belongs to numbers, names and Latin text stays.
+    for (final kept in [
+      '共 1,000 人',
+      '打开 notes.txt 文件',
+      '文件名.txt',
+      '等等...',
+      'Hello, world. 你好',
+      'U.S. 和 Ph.D.',
+      '版本 2.5 已发布',
+    ]) {
+      expect(chinesePunctuation(kept), kept);
+    }
+  });
+
   test(
     'Whisper Chinese language detection normalizes auto and explicit Chinese',
     () {
