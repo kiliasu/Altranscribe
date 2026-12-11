@@ -340,7 +340,7 @@
 
 "In Effect" = "当前生效";
 
-"legacy" = "旧模型";
+"legacy" = "旧版";
 
 "Live Mode" = "实时模式";
 
@@ -535,4 +535,14 @@
 "Export…" = "导出…";
 "Export Multiple…" = "批量导出…";
 "Choose a folder. Each transcript becomes a file of its own; files already there are kept." = "选择一个文件夹。每份文稿导出为一个文件，文件夹中已有的文件会保留。";
-"%@ of %@ transcripts were exported. Not exported: %@. %@" = "已导出 %@ 份，共 %@ 份。未导出：%@。%@";
+"Exporting %@ of %@" = "正在导出第 %@ 份，共 %@ 份";
+"%@ of %@" = "%@/%@";
+"Stop" = "停止";
+"%@ of %@ transcripts were exported to “%@”." = "已导出 %@ 份（共 %@ 份）到「%@」。";
+"Export was stopped. The files already written are kept." = "导出已停止，已写出的文件会保留。";
+"Not exported: %@. %@" = "未导出：%@。%@";
+"Done" = "完成";
+"%@ needs %@ of free space, and %@ is available." = "%@ 需要 %@ 可用空间，当前只有 %@。";
+"%@ could not be downloaded (HTTP %@). Try again later." = "无法下载 %@（HTTP %@），请稍后再试。";
+"%@ could not be downloaded. Check the network connection and try again." = "无法下载 %@，请检查网络连接后重试。";
+"There is not enough free space to download %@." = "磁盘空间不足，无法下载 %@。";

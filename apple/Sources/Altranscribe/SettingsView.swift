@@ -229,7 +229,7 @@ struct SettingsView: View {
                         if model.settings.modelPath != model.paths.models.appendingPathComponent(item.filename).path {
                             Button(L("Use")) { model.settings.modelPath = model.paths.models.appendingPathComponent(item.filename).path }
                         }
-                        Button(role: .destructive) { removeModel = model.paths.models.appendingPathComponent(item.filename) } label: { Image(systemName: "trash") }
+                        Button(role: .destructive) { removeModel = model.paths.models.appendingPathComponent(item.filename) } label: { Label(L("Delete Model"), systemImage: "trash").labelStyle(.iconOnly) }
                             .buttonStyle(.borderless).help(L("Delete Model"))
                     } else {
                         Button(L("Download"), systemImage: "arrow.down.circle") { model.download(item) }.disabled(model.downloadID != nil)
@@ -260,7 +260,7 @@ struct SettingsView: View {
                         if model.settings.nemotronModel.id != item.id {
                             Button(L("Use")) { model.settings.nemotronModelID = item.id }
                         }
-                        Button(role: .destructive) { removeModel = item.directory(in: model.paths.models) } label: { Image(systemName: "trash") }
+                        Button(role: .destructive) { removeModel = item.directory(in: model.paths.models) } label: { Label(L("Delete Model"), systemImage: "trash").labelStyle(.iconOnly) }
                             .buttonStyle(.borderless).help(L("Delete Model"))
                     } else {
                         Button(L("Download"), systemImage: "arrow.down.circle") { model.download(item) }
@@ -289,7 +289,7 @@ struct SettingsView: View {
                         if model.settings.fluidAudioModel != item {
                             Button(L("Use")) { model.settings.fluidAudioModelID = item.id }
                         }
-                        Button(role: .destructive) { removeModel = item.directory(in: model.paths.models) } label: { Image(systemName: "trash") }
+                        Button(role: .destructive) { removeModel = item.directory(in: model.paths.models) } label: { Label(L("Delete Model"), systemImage: "trash").labelStyle(.iconOnly) }
                             .buttonStyle(.borderless).help(L("Delete Model")).disabled(model.downloadID != nil)
                     } else {
                         Button(L("Download"), systemImage: "arrow.down.circle") { model.download(item) }.disabled(model.downloadID != nil)
@@ -309,7 +309,7 @@ struct SettingsView: View {
                 if model.downloadID == CohereModel.id {
                     DownloadStatus(model: model)
                 } else if installed {
-                    Button(role: .destructive) { removeModel = CohereModel.pinned.directory(in: model.paths.models) } label: { Image(systemName: "trash") }
+                    Button(role: .destructive) { removeModel = CohereModel.pinned.directory(in: model.paths.models) } label: { Label(L("Delete Model"), systemImage: "trash").labelStyle(.iconOnly) }
                         .buttonStyle(.borderless).help(L("Delete Model")).disabled(model.downloadID != nil)
                 } else {
                     Button(L("Download"), systemImage: "arrow.down.circle") { model.downloadCohere() }.disabled(model.downloadID != nil)

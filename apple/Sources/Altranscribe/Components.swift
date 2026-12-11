@@ -480,7 +480,7 @@ struct LiveSpeechModelPicker: View {
         } else {
             Picker(title, selection: Binding(get: { model.settings.liveSpeechModel(direct: direct) },
                                              set: { model.settings.selectLiveSpeechModel($0, direct: direct) })) {
-                ForEach(choices, id: \.self) { Text($0).tag($0) }
+                ForEach(choices, id: \.self) { Text(GeminiSpeechModels.title($0)).tag($0) }
             }
         }
     }

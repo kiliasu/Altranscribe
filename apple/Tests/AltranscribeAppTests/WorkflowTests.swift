@@ -553,6 +553,8 @@ private final class ResponseGate: @unchecked Sendable {
         app.settings.speechProvider = .gemini
         XCTAssertEqual(app.selectedSpeechModel, "gemini-transcribe-1")
         XCTAssertEqual(app.speechModelChoices.map(\.id), ["gemini-transcribe-1", "gemini-3.5-transcribe"])
+        XCTAssertEqual(app.speechModelChoices.map(\.title), ["gemini-transcribe-1", "gemini-3.5-transcribe · " + L("legacy")],
+                       "The newer model comes first and the older one is marked")
         app.selectedSpeechModel = "gemini-3.5-transcribe"
         XCTAssertEqual(app.settings.effectiveGeminiSpeechModel, "gemini-3.5-transcribe", "The older model stays selectable")
         XCTAssertEqual(app.selectedSpeechModel, "gemini-3.5-transcribe")

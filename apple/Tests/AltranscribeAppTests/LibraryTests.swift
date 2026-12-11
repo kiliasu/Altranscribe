@@ -240,13 +240,16 @@ import AltranscribeCore
         // The list was taken when the sheet opened; the text is the transcript's own at the moment of writing.
         app.records[0].segments[0].text = "Edited since"
         app.records.remove(at: 1)
-        let files = await app.export(ids, format: .text, into: folder, reveal: false)
-        XCTAssertNil(app.error)
-        XCTAssertEqual(files.map(\.lastPathComponent), ["Biology.txt", "Biology 2.txt"])
-        XCTAssertTrue(try String(contentsOf: files[0], encoding: .utf8).contains("Edited since"))
+        var progress: [Int] = []
+        let result = await app.export(ids, format: .text, into: folder) { progress.append($0) }
+        XCTAssertNil(app.error, "The sheet says how it went; nothing is left for the window's alert")
+        XCTAssertEqual(result.files.map(\.lastPathComponent), ["Biology.txt", "Biology 2.txt"])
+        XCTAssertTrue(try String(contentsOf: result.files[0], encoding: .utf8).contains("Edited since"))
+        for _ in 0..<100 where progress.max() != 2 { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(progress.max(), 2, "Progress reaches every transcript")
 
-        let missing = await app.export([ids[0]], format: .text, into: root.appendingPathComponent("Gone"), reveal: false)
-        XCTAssertTrue(missing.isEmpty)
-        XCTAssertTrue(app.error?.rendered(language: .english).hasPrefix("0 of 1 transcripts were exported. Not exported: Biology.") == true)
+        let missing = await app.export([ids[0]], format: .text, into: root.appendingPathComponent("Gone"))
+        XCTAssertTrue(missing.files.isEmpty)
+        XCTAssertEqual(missing.failed, ["Biology"]); XCTAssertNotNil(missing.reason)
     }
 }

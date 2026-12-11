@@ -154,6 +154,19 @@ final class CohereTests: XCTestCase {
         XCTAssertEqual(settings.spokenLanguage, "ru", "The choice is kept for the engines that know it")
     }
 
+    func testDownloadFailuresSayWhatToDo() {
+        func message(_ error: Error) -> String { PinnedModel.failure(error, name: "Cohere Transcribe 2.0").message.rendered(language: .english) }
+        XCTAssertEqual(message(URLError(.notConnectedToInternet)),
+                       "Cohere Transcribe 2.0 could not be downloaded. Check the network connection and try again.")
+        XCTAssertEqual(message(URLError(.timedOut)), message(URLError(.networkConnectionLost)))
+        XCTAssertEqual(message(NSError(domain: NSCocoaErrorDomain, code: NSFileWriteOutOfSpaceError)),
+                       "There is not enough free space to download Cohere Transcribe 2.0.")
+        XCTAssertEqual(message(NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC))), message(NSError(domain: NSCocoaErrorDomain, code: NSFileWriteOutOfSpaceError)))
+        XCTAssertEqual(message(URLError(.badServerResponse)), "Cohere Transcribe 2.0 model download failed. Please try again.")
+        XCTAssertEqual(PinnedModel.failure(URLError(.notConnectedToInternet), name: "Cohere Transcribe 2.0").message.rendered(language: .simplifiedChinese),
+                       "无法下载 Cohere Transcribe 2.0，请检查网络连接后重试。")
+    }
+
     func testAnIncompleteModelIsNotLoaded() async {
         do {
             try await NativeCohere().load(directory: FileManager.default.temporaryDirectory, language: "en")

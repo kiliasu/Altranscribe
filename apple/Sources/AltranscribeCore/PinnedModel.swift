@@ -33,6 +33,11 @@ public struct PinnedModel: Sendable {
         let staging = models.appendingPathComponent(".\(id)-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: staging) }
+        // Say so before gigabytes arrive, not when the disk is full. A tenth more leaves room for the rest of the Mac.
+        if let free = try? models.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage,
+           free < bytes + bytes / 10 {
+            throw AppError("%@ needs %@ of free space, and %@ is available.", name, Localization.byteCount(bytes), Localization.byteCount(free))
+        }
         let total = Double(max(1, bytes))
         var finished: Int64 = 0
         for file in files {
@@ -41,11 +46,17 @@ public struct PinnedModel: Sendable {
             let earlier = finished
             var received: (@Sendable (Int64) -> Void)?
             if let progress { received = { bytes in progress(min(1, Double(earlier + bytes) / total)) } }
-            let (temporary, response) = try await FileDownload.fetch(url, expected: file.bytes, received: received)
+            let temporary: URL, response: URLResponse
+            do { (temporary, response) = try await FileDownload.fetch(url, expected: file.bytes, received: received) }
+            catch {
+                if Task.isCancelled { throw CancellationError() }
+                throw Self.failure(error, name: name)
+            }
             finished += file.bytes
             defer { try? FileManager.default.removeItem(at: temporary) }
-            guard (response as? HTTPURLResponse)?.statusCode == 200 else {
-                throw AppError("%@ model download failed. Please try again.", name)
+            guard let status = (response as? HTTPURLResponse)?.statusCode, status == 200 else {
+                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                throw AppError("%@ could not be downloaded (HTTP %@). Try again later.", name, String(status))
             }
             let hash = try await Task.detached {
                 let input = try FileHandle(forReadingFrom: temporary)
@@ -63,5 +74,20 @@ public struct PinnedModel: Sendable {
         if FileManager.default.fileExists(atPath: target.path) { try FileManager.default.removeItem(at: target) }
         try FileManager.default.moveItem(at: staging, to: target)
         return target
+    }
+
+    /// Why a download stopped, in the words of what the person can do about it.
+    static func failure(_ error: Error, name: String) -> AppError {
+        let network: Set<URLError.Code> = [.notConnectedToInternet, .networkConnectionLost, .cannotFindHost, .cannotConnectToHost,
+                                           .dnsLookupFailed, .timedOut, .secureConnectionFailed, .dataNotAllowed, .internationalRoamingOff]
+        if let error = error as? URLError, network.contains(error.code) {
+            return AppError("%@ could not be downloaded. Check the network connection and try again.", name)
+        }
+        let nsError = error as NSError
+        let full = (nsError.domain == NSCocoaErrorDomain && nsError.code == NSFileWriteOutOfSpaceError)
+            || (nsError.domain == NSPOSIXErrorDomain && nsError.code == Int(ENOSPC))
+            || (nsError.underlyingErrors.contains { ($0 as NSError).domain == NSPOSIXErrorDomain && ($0 as NSError).code == Int(ENOSPC) })
+        if full { return AppError("There is not enough free space to download %@.", name) }
+        return AppError("%@ model download failed. Please try again.", name)
     }
 }

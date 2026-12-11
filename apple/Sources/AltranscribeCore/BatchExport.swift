@@ -21,20 +21,24 @@ extension TranscriptExport {
         try data.write(to: url, options: replacing ? .atomic : .withoutOverwriting)
     }
 
-    public struct BatchResult: Sendable {
+    public struct BatchResult: Equatable, Sendable {
         public var files: [URL] = []
         /// The titles of the transcripts that could not be written, and why the first of them could not.
         public var failed: [String] = []
         public var reason: LocalizedText?
+        /// Stopped before every transcript was written.
+        public var stopped = false
     }
 
     /// Writes each transcript to a file of its own in `folder`. Transcripts that share a title are
     /// numbered, files already there are never replaced, and one that fails does not stop the others.
+    /// `progress` hears how many transcripts are done; a cancelled task stops between two of them.
     public static func write(_ records: [TranscriptRecord], as format: ExportFormat, into folder: URL,
-                             language: InterfaceLanguage = .current) throws -> BatchResult {
+                             language: InterfaceLanguage = .current, progress: (Int) -> Void = { _ in }) -> BatchResult {
         var result = BatchResult()
-        for record in records {
-            try Task.checkCancellation()
+        for (index, record) in records.enumerated() {
+            if Task.isCancelled { result.stopped = true; break }
+            defer { progress(index + 1) }
             let name = filename(for: record.title)
             var number = 1
             while true {

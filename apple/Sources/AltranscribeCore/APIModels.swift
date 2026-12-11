@@ -25,6 +25,11 @@ public enum GeminiSpeechModels {
     /// them: the defaults of those versions, and general models the dedicated transcription replaced.
     static let unchosenFile: Set<String> = ["gemini-3.5-transcribe", "gemini-2.5-flash", "gemini-2.5-pro"]
 
+    /// A model as the pickers list it: the older generation is marked, the way OpenAI's older models are.
+    public static func title(_ model: String) -> String {
+        [file, liveTranscription, liveTranslation].contains { $0.dropFirst().contains(model) } ? model + " · " + L("legacy") : model
+    }
+
     /// How long one connection may carry a session before a new one takes over: when the replacement is
     /// prepared, and when it is switched to at the latest. The service ends most Live API connections
     /// after 10 minutes, and those of Gemini 4 Live Translate after 60.

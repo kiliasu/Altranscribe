@@ -273,7 +273,7 @@ private actor RecordWriter {
         case .gemini:
             let current = settings.effectiveGeminiSpeechModel
             let models = GeminiSpeechModels.file
-            return (models.contains(current) ? models : models + [current]).map { SpeechModelChoice(id: $0, title: $0) }
+            return (models.contains(current) ? models : models + [current]).map { SpeechModelChoice(id: $0, title: GeminiSpeechModels.title($0)) }
         }
     }
     /// The current engine's model, as one of `speechModelChoices`.
@@ -1094,20 +1094,22 @@ private actor RecordWriter {
         panel.allowsMultipleSelection = false; panel.canCreateDirectories = true
         return panel.runModal() == .OK ? panel.url : nil
     }
-    /// Writes the transcripts as they are now and shows the files in Finder.
-    @discardableResult
-    func export(_ ids: [UUID], format: ExportFormat, into folder: URL, reveal: Bool = true) async -> [URL] {
+    /// Writes the transcripts as they are now, off the main thread. `progress` hears how many are done.
+    /// Cancelling the calling task stops between two transcripts and keeps the files already written.
+    func export(_ ids: [UUID], format: ExportFormat, into folder: URL,
+                progress: @escaping @MainActor (Int) -> Void = { _ in }) async -> TranscriptExport.BatchResult {
         let chosen = ids.compactMap { id in records.first { $0.id == id } }
         let language = InterfaceLanguage.current
-        do {
-            let result = try await Task.detached { try TranscriptExport.write(chosen, as: format, into: folder, language: language) }.value
-            if !result.failed.isEmpty {
-                error = LocalizedText("%@ of %@ transcripts were exported. Not exported: %@. %@", String(result.files.count), String(chosen.count),
-                                      result.failed.prefix(5).joined(separator: ", ") + (result.failed.count > 5 ? "…" : ""), result.reason?.text ?? "")
+        let writing = Task.detached {
+            TranscriptExport.write(chosen, as: format, into: folder, language: language) { done in
+                Task { @MainActor in progress(done) }
             }
-            if reveal, !result.files.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(result.files) }
-            return result.files
-        } catch { self.error = LocalizedText(error: error); return [] }
+        }
+        return await withTaskCancellationHandler { await writing.value } onCancel: { writing.cancel() }
+    }
+    func showInFinder(_ files: [URL]) {
+        guard !files.isEmpty else { return }
+        NSWorkspace.shared.activateFileViewerSelecting(files)
     }
     func copy(_ record: TranscriptRecord) {
         NSPasteboard.general.clearContents()

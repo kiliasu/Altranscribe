@@ -535,4 +535,14 @@
 "Export…" = "Export…";
 "Export Multiple…" = "Export Multiple…";
 "Choose a folder. Each transcript becomes a file of its own; files already there are kept." = "Choose a folder. Each transcript becomes a file of its own; files already there are kept.";
-"%@ of %@ transcripts were exported. Not exported: %@. %@" = "%@ of %@ transcripts were exported. Not exported: %@. %@";
+"Exporting %@ of %@" = "Exporting %@ of %@";
+"%@ of %@" = "%@ of %@";
+"Stop" = "Stop";
+"%@ of %@ transcripts were exported to “%@”." = "%@ of %@ transcripts were exported to “%@”.";
+"Export was stopped. The files already written are kept." = "Export was stopped. The files already written are kept.";
+"Not exported: %@. %@" = "Not exported: %@. %@";
+"Done" = "Done";
+"%@ needs %@ of free space, and %@ is available." = "%@ needs %@ of free space, and %@ is available.";
+"%@ could not be downloaded (HTTP %@). Try again later." = "%@ could not be downloaded (HTTP %@). Try again later.";
+"%@ could not be downloaded. Check the network connection and try again." = "%@ could not be downloaded. Check the network connection and try again.";
+"There is not enough free space to download %@." = "There is not enough free space to download %@.";

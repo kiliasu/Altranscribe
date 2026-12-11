@@ -22,7 +22,7 @@ final class BatchExportTests: XCTestCase {
         let folder = try folder()
         let records = [record("Lecture", "One"), record("Meeting", "Two")]
         for format in ExportFormat.allCases {
-            let result = try TranscriptExport.write(records, as: format, into: folder, language: .english)
+            let result = TranscriptExport.write(records, as: format, into: folder, language: .english)
             XCTAssertEqual(result.files.map(\.lastPathComponent), ["Lecture.\(format.rawValue)", "Meeting.\(format.rawValue)"])
             XCTAssertTrue(result.failed.isEmpty); XCTAssertNil(result.reason)
             for (record, file) in zip(records, result.files) {
@@ -38,7 +38,7 @@ final class BatchExportTests: XCTestCase {
         let folder = try folder()
         let existing = folder.appendingPathComponent("Lecture.txt")
         try Data("mine".utf8).write(to: existing)
-        let result = try TranscriptExport.write([record("Lecture", "First"), record("lecture", "Second"), record("A/B: C", "Third")],
+        let result = TranscriptExport.write([record("Lecture", "First"), record("lecture", "Second"), record("A/B: C", "Third")],
                                                 as: .text, into: folder)
         XCTAssertEqual(try String(contentsOf: existing, encoding: .utf8), "mine")
         XCTAssertEqual(result.files.count, 3); XCTAssertEqual(Set(result.files.map { $0.lastPathComponent.lowercased() }).count, 3)
@@ -47,6 +47,24 @@ final class BatchExportTests: XCTestCase {
         for (file, text) in zip(result.files, ["First", "Second", "Third"]) {
             XCTAssertTrue(try String(contentsOf: file, encoding: .utf8).contains(text))
         }
+    }
+
+    func testProgressIsReportedAndAStopKeepsWhatWasWritten() async throws {
+        let folder = try folder()
+        let records = (1...4).map { record("Part \($0)", "Text \($0)") }
+        var reported: [Int] = []
+        let all = TranscriptExport.write(records, as: .text, into: folder) { reported.append($0) }
+        XCTAssertEqual(reported, [1, 2, 3, 4]); XCTAssertFalse(all.stopped)
+        // A cancelled task stops between two transcripts.
+        let stopped = Task {
+            TranscriptExport.write(records, as: .markdown, into: folder) { done in
+                if done == 2 { withUnsafeCurrentTask { $0?.cancel() } }
+            }
+        }
+        let result = await stopped.value
+        XCTAssertTrue(result.stopped)
+        XCTAssertEqual(result.files.map(\.lastPathComponent), ["Part 1.md", "Part 2.md"])
+        XCTAssertTrue(result.failed.isEmpty)
     }
 
     func testTitlesBecomeUsableFileNames() {
@@ -61,7 +79,7 @@ final class BatchExportTests: XCTestCase {
     func testAFolderThatCannotBeWrittenIsReportedForEveryTranscript() throws {
         let folder = try folder()
         try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
-        let result = try TranscriptExport.write([record("One", "1"), record("Two", "2")], as: .markdown, into: folder)
+        let result = TranscriptExport.write([record("One", "1"), record("Two", "2")], as: .markdown, into: folder)
         XCTAssertTrue(result.files.isEmpty)
         XCTAssertEqual(result.failed, ["One", "Two"]); XCTAssertNotNil(result.reason)
     }

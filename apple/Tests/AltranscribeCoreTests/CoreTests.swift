@@ -140,6 +140,10 @@ final class CoreTests: XCTestCase {
 
         settings = fresh
         XCTAssertEqual(GeminiSpeechModels.file, ["gemini-transcribe-1", "gemini-3.5-transcribe"])
+        XCTAssertEqual(GeminiSpeechModels.title("gemini-4-live-translate"), "gemini-4-live-translate")
+        XCTAssertEqual(GeminiSpeechModels.title("gemini-3.5-live-translate-preview"), "gemini-3.5-live-translate-preview · " + L("legacy"))
+        XCTAssertEqual(Localization.text("legacy", language: .simplifiedChinese), "旧版")
+        XCTAssertEqual(GeminiSpeechModels.title("my-tuned-model"), "my-tuned-model", "A name typed in long ago is shown as it is")
         XCTAssertEqual(settings.liveSpeechModelChoices(direct: false), ["gemini-transcribe-live-1", "gemini-3.5-transcribe-live"])
         XCTAssertEqual(settings.liveSpeechModelChoices(direct: true), ["gemini-4-live-translate", "gemini-3.5-live-translate-preview"])
 
