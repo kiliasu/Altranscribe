@@ -71,13 +71,21 @@ public final class APIClient: Sendable {
         do { (data, response) = try await session.data(for: request) }
         catch {
             if Task.isCancelled { throw CancellationError() }
-            if (error as? URLError)?.code == .timedOut {
+            let code = (error as? URLError)?.code
+            if code == .timedOut {
                 throw AppError("The service timed out. The request was not retried; try again later or choose another model.")
+            }
+            if let code, ServiceProblem.offline.contains(code) {
+                throw AppError("This Mac is not connected to the internet. Check the network and try again.")
             }
             throw AppError("Could not connect. Check the API URL, network and local server.")
         }
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if let problem = ServiceProblem(data: data), problem.unavailableModel {
+                throw AppError("The service does not offer %@ to this API key. Choose another model in Settings.",
+                               Self.requestedModel(request) ?? problem.model ?? L("this model"))
+            }
             let hint: String
             switch code {
             case 401, 403: hint = "HTTP %@. Check the API key and model access."
@@ -89,6 +97,15 @@ public final class APIClient: Sendable {
             throw AppError(hint, String(code))
         }
         return (data, http)
+    }
+
+    /// The model a request asks for, from its JSON body or its form fields.
+    static func requestedModel(_ request: URLRequest) -> String? {
+        guard let body = request.httpBody else { return nil }
+        if let object = try? JSONSerialization.jsonObject(with: body) as? [String: Any], let model = object["model"] as? String { return model }
+        let text = String(decoding: body.prefix(64_000), as: UTF8.self)
+        guard let range = text.range(of: "name=\"model\"\r\n\r\n") else { return nil }
+        return text[range.upperBound...].split(separator: "\r\n", maxSplits: 1).first.map(String.init)
     }
 
     func send(_ request: URLRequest) async throws -> [String: Any] {
@@ -309,5 +326,39 @@ public enum WaveEncoder {
             u16(UInt16(bitPattern: Int16(max(-32768, min(32767, Int(finite * 32767))))))
         }
         return data
+    }
+}
+
+/// What a service says went wrong, in the shapes OpenAI, Gemini and Anthropic use for their errors.
+struct ServiceProblem {
+    static let offline: Set<URLError.Code> = [.notConnectedToInternet, .dataNotAllowed, .internationalRoamingOff]
+    let message: String
+    let code: String
+    let model: String?
+
+    init?(data: Data) {
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        self.init(error: object["error"] as? [String: Any] ?? object)
+    }
+    init?(error: [String: Any]?) {
+        guard let error else { return nil }
+        let text = (error["message"] as? String) ?? ""
+        message = text
+        code = [error["code"], error["status"], error["type"]].compactMap { $0.map { "\($0)" } }.joined(separator: " ")
+        model = text.range(of: #"models/[A-Za-z0-9._-]+"#, options: .regularExpression).map { String(text[$0].dropFirst(7)) }
+    }
+    init(reason: String) { message = reason; code = ""; model = nil }
+
+    /// The model named in the request does not exist, or this key may not use it.
+    var unavailableModel: Bool {
+        let text = message.lowercased(), codes = code.lowercased()
+        if codes.contains("model_not_found") { return true }
+        let missing = ["not found", "does not exist", "not supported", "is unsupported", "do not have access"].contains { text.contains($0) }
+        return missing && (text.contains("model") || codes.contains("not_found"))
+    }
+    /// The key itself was refused.
+    var refusedKey: Bool {
+        let text = message.lowercased()
+        return text.contains("api key") || text.contains("api_key") || code.lowercased().contains("invalid_api_key")
     }
 }

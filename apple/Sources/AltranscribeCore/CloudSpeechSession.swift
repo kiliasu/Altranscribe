@@ -10,6 +10,10 @@ protocol CloudSpeechSocket: AnyObject, Sendable {
     func ping() async throws
     func cancel()
     var httpStatus: Int? { get }
+    /// What the service said when it closed the connection, if anything.
+    var closeReason: String? { get }
+    /// Why the connection failed on this side, such as no network.
+    var failure: Error? { get }
 }
 
 typealias CloudSpeechSocketFactory = @Sendable (URLRequest) -> any CloudSpeechSocket
@@ -35,6 +39,8 @@ final class URLSessionSpeechSocket: CloudSpeechSocket, @unchecked Sendable {
     }
     func cancel() { task.cancel(with: .normalClosure, reason: nil) }
     var httpStatus: Int? { (task.response as? HTTPURLResponse)?.statusCode }
+    var closeReason: String? { task.closeReason.flatMap { String(data: $0, encoding: .utf8) } }
+    var failure: Error? { task.error }
 }
 
 /// Timings that tests shorten. The defaults are the validated production values.
@@ -76,7 +82,8 @@ public actor CloudSpeechSession {
         var transcriptionAcknowledged: Bool { state.windowDuration == 0 && state.pending == 0 && state.commits.isEmpty }
         init(socket: any CloudSpeechSocket, settings: AppSettings, tuning: CloudSpeechTuning) {
             self.socket = socket
-            state = CloudSpeechState(provider: settings.speechProvider, direct: settings.usesDirectSpeechTranslation)
+            state = CloudSpeechState(provider: settings.speechProvider, direct: settings.usesDirectSpeechTranslation,
+                                     model: settings.liveSpeechModel)
             state.directSegmentGap = tuning.directSegmentGap
         }
         func close() { reader?.cancel(); ping?.cancel(); socket.cancel() }
@@ -84,6 +91,12 @@ public actor CloudSpeechSession {
 
     private static let renewalFailure = AppError("The cloud speech session could not be renewed before expiry. The received text was retained.")
     private static let connectionLost = AppError("The cloud speech connection was lost. The received text was retained.")
+    /// Failures that another attempt can get past. A refused key, a model the key may not use, or a
+    /// connection the service closed for a reason it gave are not tried again.
+    private static let transient: Set<String> = [
+        connectionLost.message.key, "Could not connect to the cloud speech service. Check the network and try again.",
+        "This Mac is not connected to the internet. Check the network and try again.",
+        "The cloud speech connection did not become ready."]
 
     private let settings: AppSettings, key: String
     private let session: URLSession?
@@ -298,19 +311,33 @@ public actor CloudSpeechSession {
         }
         catch {
             if Task.isCancelled || cancelled { throw CancellationError() }
-            throw Self.ended(connection.socket)
+            throw ended(connection.socket, ready: connection.state.ready)
         }
     }
 
-    /// Why a socket ended: what the service answered when it refused the connection, such as a key it
-    /// does not accept, or else a lost connection.
-    private static func ended(_ socket: any CloudSpeechSocket) -> AppError {
+    /// Why a socket ended: what the service answered when it refused the connection or closed it, such as a
+    /// key it does not accept or a model it does not offer; no network; or else a lost connection, which
+    /// before the session was ready means one that never came about.
+    private func ended(_ socket: any CloudSpeechSocket, ready: Bool) -> AppError {
         switch socket.httpStatus {
-        case 429: AppError("HTTP %@. Rate limit or quota exceeded.", "429")
-        case 401: AppError("HTTP %@. Check the API key and model access.", "401")
-        case 403: AppError("HTTP %@. Check the API key and model access.", "403")
-        default: connectionLost
+        case 429: return AppError("HTTP %@. Rate limit or quota exceeded.", "429")
+        case 401: return AppError("HTTP %@. Check the API key and model access.", "401")
+        case 403: return AppError("HTTP %@. Check the API key and model access.", "403")
+        default: break
         }
+        if let reason = socket.closeReason?.trimmingCharacters(in: .whitespacesAndNewlines), !reason.isEmpty {
+            let problem = ServiceProblem(reason: reason)
+            if problem.refusedKey { return AppError("The service did not accept the API key. Check it in Settings.") }
+            if problem.unavailableModel {
+                return AppError("The service does not offer %@ to this API key. Choose another model in Settings.", settings.liveSpeechModel)
+            }
+            return AppError("The cloud speech service closed the connection: %@", reason)
+        }
+        if let code = (socket.failure as? URLError)?.code, ServiceProblem.offline.contains(code) {
+            return ready ? AppError("This Mac went offline. The received text was retained.")
+                         : AppError("This Mac is not connected to the internet. Check the network and try again.")
+        }
+        return ready ? Self.connectionLost : AppError("Could not connect to the cloud speech service. Check the network and try again.")
     }
 
     private func receive(_ data: Data, from id: UUID) async {
@@ -368,7 +395,7 @@ public actor CloudSpeechSession {
             park(id, alive: false)
             return
         }
-        reject(id, with: Self.ended(connection.socket))
+        reject(id, with: ended(connection.socket, ready: connection.state.ready))
     }
 
     // MARK: Long pauses
@@ -431,7 +458,7 @@ public actor CloudSpeechSession {
                 handleExpiry(id)
                 return
             } catch let error as AppError {
-                guard !error.message.key.hasPrefix("HTTP"), ContinuousClock.now.advanced(by: .seconds(1)) < limit else {
+                guard Self.transient.contains(error.message.key), ContinuousClock.now.advanced(by: .seconds(1)) < limit else {
                     fail(error); throw error
                 }
                 try await Task.sleep(for: .seconds(1))
@@ -498,7 +525,7 @@ public actor CloudSpeechSession {
         var attempt = 1
         while true {
             do { return try await connect() }
-            catch let error as AppError where attempt < 3 && !error.message.key.hasPrefix("HTTP") &&
+            catch let error as AppError where attempt < 3 && Self.transient.contains(error.message.key) &&
                     ContinuousClock.now.advanced(by: .seconds(2)) < (renewalDeadline ?? .now) {
                 attempt += 1
                 try await Task.sleep(for: .seconds(1))

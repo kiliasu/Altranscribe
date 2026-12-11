@@ -405,6 +405,9 @@ private struct QueueBar: View {
         if let issue = model.textIssue(live: false) {
             return (issue.text, L("Text Model Settings…"), .text)
         }
+        if let issue = model.keyIssue(live: false) {
+            return (issue.text.text, issue.page == .speech ? L("Speech Settings…") : L("Text Model Settings…"), issue.page)
+        }
         return nil
     }
 

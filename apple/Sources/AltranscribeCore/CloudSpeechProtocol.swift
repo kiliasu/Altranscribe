@@ -80,6 +80,7 @@ struct CloudSpeechState {
 
     let provider: SpeechProvider
     let direct: Bool
+    var model = ""
     var directSegmentGap: Duration = .seconds(2)
     var ready = false, closed = false, finishing = false, generationComplete = false
     var failure: AppError?
@@ -143,9 +144,17 @@ struct CloudSpeechState {
             if eventIDs.count > 4096 { eventIDs = [id] }
         }
         if event["type"] as? String == "error" || (event["error"] != nil && !(event["error"] is NSNull)) {
-            let code = (event["error"] as? [String: Any])?["code"]
-            let rateLimited = ["rate_limit_exceeded", "insufficient_quota", "429"].contains(String(describing: code ?? ""))
-            failure = rateLimited ? AppError("HTTP %@. Rate limit or quota exceeded.", "429") : AppError("The cloud speech service rejected the request. Check the model, language and credentials.")
+            let error = event["error"] as? [String: Any]
+            let rateLimited = ["rate_limit_exceeded", "insufficient_quota", "429"].contains(String(describing: error?["code"] ?? ""))
+            let problem = ServiceProblem(error: error)
+            if rateLimited { failure = AppError("HTTP %@. Rate limit or quota exceeded.", "429") }
+            else if problem?.unavailableModel == true {
+                failure = AppError("The service does not offer %@ to this API key. Choose another model in Settings.", model)
+            } else if problem?.refusedKey == true {
+                failure = AppError("The service did not accept the API key. Check it in Settings.")
+            } else {
+                failure = AppError("The cloud speech service rejected the request. Check the model, language and credentials.")
+            }
             return []
         }
         if event["type"] as? String == "session.updated" || event["setupComplete"] != nil { ready = true }

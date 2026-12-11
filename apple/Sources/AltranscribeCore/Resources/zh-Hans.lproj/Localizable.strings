@@ -546,3 +546,11 @@
 "%@ could not be downloaded (HTTP %@). Try again later." = "无法下载 %@（HTTP %@），请稍后再试。";
 "%@ could not be downloaded. Check the network connection and try again." = "无法下载 %@，请检查网络连接后重试。";
 "There is not enough free space to download %@." = "磁盘空间不足，无法下载 %@。";
+"No API key is saved for %@. Add one in Settings." = "尚未保存 %@ 的 API 密钥，请在设置中添加。";
+"This Mac is not connected to the internet. Check the network and try again." = "这台 Mac 没有连接到互联网，请检查网络后重试。";
+"This Mac went offline. The received text was retained." = "这台 Mac 断开了网络，已收到的文本已保留。";
+"Could not connect to the cloud speech service. Check the network and try again." = "无法连接云端语音服务，请检查网络后重试。";
+"The service does not offer %@ to this API key. Choose another model in Settings." = "服务没有向这个 API 密钥开放 %@，请在设置中换一个模型。";
+"The service did not accept the API key. Check it in Settings." = "服务不接受这个 API 密钥，请在设置中检查。";
+"The cloud speech service closed the connection: %@" = "云端语音服务关闭了连接：%@";
+"this model" = "这个模型";

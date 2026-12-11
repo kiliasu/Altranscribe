@@ -318,8 +318,11 @@ public enum KeychainStore {
         }
         return String(decoding: data, as: UTF8.self)
     }
+    /// Posted after a key is saved or removed, so what depends on one can look again.
+    public static let changed = Notification.Name("app.altranscribe.keys.changed")
     public static func save(_ key: String, endpoint: String) async throws {
         try await perform { try saveValue(key, endpoint: endpoint) }
+        NotificationCenter.default.post(name: changed, object: nil)
     }
     private static func saveValue(_ key: String, endpoint: String) throws {
         let query = try query(endpoint)

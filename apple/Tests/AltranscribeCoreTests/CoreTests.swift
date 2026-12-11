@@ -467,6 +467,32 @@ final class APITests: XCTestCase, @unchecked Sendable {
             } catch { XCTAssertTrue(error is AppError) }
         }
     }
+    func testServicesThatRefuseAModelOrCannotBeReachedSaySo() async throws {
+        defer { StubProtocol.handler = nil }
+        var settings = AppSettings(); settings.textProvider = .gemini; settings.textModel = "gemini-9-ultra"
+        StubProtocol.handler = { _ in (404, Data(#"{"error":{"code":404,"message":"models/gemini-9-ultra is not found for API version v1beta, or is not supported for createInteraction.","status":"NOT_FOUND"}}"#.utf8)) }
+        func message(_ settings: AppSettings) async -> String? {
+            do { _ = try await client().complete(system: "s", user: "u", settings: settings, key: "test-key"); return nil }
+            catch { return (error as? AppError)?.message.rendered(language: .english) }
+        }
+        let gemini = await message(settings)
+        XCTAssertEqual(gemini, "The service does not offer gemini-9-ultra to this API key. Choose another model in Settings.")
+        settings.textProvider = .compatible; settings.textBaseURL = "https://api.openai.com/v1"; settings.textModel = "gpt-9"
+        StubProtocol.handler = { _ in (404, Data(#"{"error":{"message":"The model `gpt-9` does not exist or you do not have access to it.","type":"invalid_request_error","code":"model_not_found"}}"#.utf8)) }
+        let openAI = await message(settings)
+        XCTAssertEqual(openAI, "The service does not offer gpt-9 to this API key. Choose another model in Settings.")
+        StubProtocol.handler = { _ in (404, Data("<html>Not Found</html>".utf8)) }
+        let path = await message(settings)
+        XCTAssertEqual(path, "HTTP 404. Check the endpoint and model name.", "A wrong address is not taken for a missing model")
+        StubProtocol.handler = { _ in throw URLError(.notConnectedToInternet) }
+        let offline = await message(settings)
+        XCTAssertEqual(offline, "This Mac is not connected to the internet. Check the network and try again.")
+
+        var form = URLRequest(url: URL(string: "https://api.openai.com/v1/audio/transcriptions")!)
+        form.httpBody = Data("--b\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nwhisper-1\r\n--b--".utf8)
+        XCTAssertEqual(APIClient.requestedModel(form), "whisper-1")
+    }
+
     func testGeminiRejectsTruncatedResultsAndExcludesThoughts() async throws {
         var settings = AppSettings(); settings.textProvider = .gemini; settings.textModel = "gemini-2.5-flash"
         StubProtocol.handler = { _ in (200, Data(#"{"status":"completed","steps":[{"type":"thought","content":[{"type":"text","text":"private reasoning"}]},{"type":"model_output","content":[{"type":"text","text":"translation"}]}]}"#.utf8)) }

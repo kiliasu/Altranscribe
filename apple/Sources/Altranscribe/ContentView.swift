@@ -63,6 +63,12 @@ struct ContentView: View {
         .task(id: model.settings.appleSpeechLocale + model.settings.speechProvider.rawValue) {
             if model.settings.speechProvider == .appleSpeech { await model.refreshAppleSpeech() }
         }
+        // Whether the services in use have a key, again whenever one changes or a key is saved or removed.
+        .task(id: [model.settings.speechProvider.rawValue, model.settings.speechEndpoint, model.settings.textProvider.rawValue,
+                   model.settings.textEndpoint]) {
+            await model.refreshSavedKeys()
+            for await _ in NotificationCenter.default.notifications(named: KeychainStore.changed) { await model.refreshSavedKeys() }
+        }
     }
 
     /// What deleting removes, and where it goes: the Trash for the person's own library.

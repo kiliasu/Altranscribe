@@ -611,6 +611,30 @@ private final class ResponseGate: @unchecked Sendable {
         XCTAssertEqual(try app.store.load().records.first?.segments.last?.text, "Nex", "A lone interim update still reaches the disk within about a second")
     }
 
+    func testAMissingKeyIsNamedBeforeTheSessionStarts() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = app(at: root)
+        app.settings.speechProvider = .gemini
+        try await KeychainStore.save("", endpoint: app.settings.speechEndpoint)
+        await app.refreshSavedKeys()
+        XCTAssertEqual(app.keyIssue(live: true)?.text.rendered(language: .english), "No API key is saved for Google Gemini. Add one in Settings.")
+        XCTAssertEqual(app.keyIssue(live: true)?.page, .speech)
+        XCTAssertFalse(app.canStart(live: true)); XCTAssertFalse(app.canStart(live: false))
+        try await KeychainStore.save("test-key", endpoint: app.settings.speechEndpoint)
+        defer { Task { try? await KeychainStore.save("", endpoint: "https://generativelanguage.googleapis.com/v1beta") } }
+        await app.refreshSavedKeys()
+        XCTAssertNil(app.keyIssue(live: true)); XCTAssertTrue(app.canStart(live: true))
+        // A summary needs the text service's key too; a local service needs none.
+        app.settings.summarize = true; app.settings.textBaseURL = "https://api.openai.com/v1"; app.settings.textModel = "gpt-6.1-sol"
+        try await KeychainStore.save("", endpoint: app.settings.textEndpoint)
+        await app.refreshSavedKeys()
+        XCTAssertEqual(app.keyIssue(live: false)?.page, .text)
+        app.settings.textBaseURL = "http://127.0.0.1:11434/v1"
+        await app.refreshSavedKeys()
+        XCTAssertNil(app.keyIssue(live: false))
+    }
+
     func testStartWaitsForTheModelsTheSessionNeeds() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

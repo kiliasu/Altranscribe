@@ -546,3 +546,11 @@
 "%@ could not be downloaded (HTTP %@). Try again later." = "%@ could not be downloaded (HTTP %@). Try again later.";
 "%@ could not be downloaded. Check the network connection and try again." = "%@ could not be downloaded. Check the network connection and try again.";
 "There is not enough free space to download %@." = "There is not enough free space to download %@.";
+"No API key is saved for %@. Add one in Settings." = "No API key is saved for %@. Add one in Settings.";
+"This Mac is not connected to the internet. Check the network and try again." = "This Mac is not connected to the internet. Check the network and try again.";
+"This Mac went offline. The received text was retained." = "This Mac went offline. The received text was retained.";
+"Could not connect to the cloud speech service. Check the network and try again." = "Could not connect to the cloud speech service. Check the network and try again.";
+"The service does not offer %@ to this API key. Choose another model in Settings." = "The service does not offer %@ to this API key. Choose another model in Settings.";
+"The service did not accept the API key. Check it in Settings." = "The service did not accept the API key. Check it in Settings.";
+"The cloud speech service closed the connection: %@" = "The cloud speech service closed the connection: %@";
+"this model" = "this model";

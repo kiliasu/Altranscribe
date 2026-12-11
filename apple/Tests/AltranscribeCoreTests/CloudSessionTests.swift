@@ -21,6 +21,10 @@ private final class FakeSpeechServer: @unchecked Sendable {
         var refusal: Int?
         /// Connections that go silent after setup: the socket stays open and no ping is ever answered.
         var unansweredPings: Set<Int> = []
+        /// The service closes the connection at setup with this reason.
+        var closeAtSetup: String?
+        /// The connection fails on this side at setup, such as with no network.
+        var failAtSetup: URLError?
     }
     private let lock = NSLock()
     private let options: Options
@@ -49,6 +53,8 @@ private final class FakeSpeechServer: @unchecked Sendable {
         }
         if event["setup"] != nil {
             if options.failConnections.contains(socket.index) { socket.drop(); return }
+            if let reason = options.closeAtSetup { socket.closeReason = reason; socket.drop(); return }
+            if let error = options.failAtSetup { socket.failure = error; socket.drop(); return }
             socket.push(["setupComplete": [String: String]()])
             return
         }
@@ -86,6 +92,8 @@ private final class FakeSocket: CloudSpeechSocket, @unchecked Sendable {
     var refusal: Int?
     var answersPings = true
     var httpStatus: Int? { refusal }
+    var closeReason: String?
+    var failure: Error?
     var isClosed: Bool { lock.withLock { closed != nil } }
 
     init(index: Int, server: FakeSpeechServer) { self.index = index; self.server = server }
@@ -721,5 +729,72 @@ final class CloudSessionTests: XCTestCase {
         XCTAssertEqual(capture.text, "Sentence 1. Sentence 2."); XCTAssertEqual(capture.translation, "第1句。第2句。")
         XCTAssertEqual(capture.lineCount, 2); XCTAssertEqual(capture.finalizedCount, 2)
         XCTAssertEqual(server.connectionCount, 2)
+    }
+
+    // MARK: Why a session could not start, or stopped
+
+    private func startFailure(_ options: FakeSpeechServer.Options, settings: AppSettings? = nil) async -> String? {
+        let server = FakeSpeechServer(options), capture = Capture()
+        let speech = session(server, capture: capture, settings: settings)
+        do { try await speech.start(); await speech.cancel(); return nil }
+        catch { return (error as? AppError)?.message.rendered(language: .english) }
+    }
+
+    func testAModelTheKeyCannotUseIsNamed() async {
+        let reason = "models/gemini-transcribe-live-1 is not found for API version v1beta, or is not supported for bidiGenerateContent."
+        let message = await startFailure(.init(closeAtSetup: reason))
+        XCTAssertEqual(message, "The service does not offer gemini-transcribe-live-1 to this API key. Choose another model in Settings.")
+        let translation = await startFailure(.init(closeAtSetup: "models/gemini-4-live-translate is not found."), settings: translate4())
+        XCTAssertEqual(translation, "The service does not offer gemini-4-live-translate to this API key. Choose another model in Settings.")
+    }
+
+    func testARefusedKeyAndOtherReasonsAreSaidAsTheServiceGaveThem() async {
+        let key = await startFailure(.init(closeAtSetup: "API key not valid. Please pass a valid API key."))
+        XCTAssertEqual(key, "The service did not accept the API key. Check it in Settings.")
+        let other = await startFailure(.init(closeAtSetup: "Request contains an invalid argument."))
+        XCTAssertEqual(other, "The cloud speech service closed the connection: Request contains an invalid argument.")
+    }
+
+    func testNoNetworkAtTheStartIsNotCalledALostConnection() async {
+        let offline = await startFailure(.init(failAtSetup: URLError(.notConnectedToInternet)))
+        XCTAssertEqual(offline, "This Mac is not connected to the internet. Check the network and try again.")
+        let refused = await startFailure(.init(failConnections: [1]))
+        XCTAssertEqual(refused, "Could not connect to the cloud speech service. Check the network and try again.")
+    }
+
+    func testGoingOfflineDuringASessionKeepsTheText() async throws {
+        let server = FakeSpeechServer(), capture = Capture()
+        let speech = session(server, capture: capture)
+        try await speech.start()
+        try await feed(speech, seconds: 1, voice: true, from: 0)
+        try await feed(speech, seconds: 0.7, voice: false, from: 1)
+        try await wait(for: { capture.finalizedCount == 1 })
+        server.socket(1).failure = URLError(.networkConnectionLost)
+        server.socket(1).drop()
+        try await wait(for: { capture.failureCount == 1 })
+        do { try await feed(speech, seconds: 0.1, voice: true, from: 2); XCTFail("The session has ended") }
+        catch { XCTAssertEqual((error as? AppError)?.message.rendered(language: .english), "The cloud speech connection was lost. The received text was retained.") }
+        let offline = FakeSpeechServer(), other = Capture()
+        let second = session(offline, capture: other)
+        try await second.start()
+        try await feed(second, seconds: 0.5, voice: true, from: 0)
+        offline.socket(1).failure = URLError(.notConnectedToInternet)
+        offline.socket(1).drop()
+        try await wait(for: { other.failureCount == 1 })
+        do { try await feed(second, seconds: 0.1, voice: true, from: 1); XCTFail("The session has ended") }
+        catch { XCTAssertEqual((error as? AppError)?.message.rendered(language: .english), "This Mac went offline. The received text was retained.") }
+        XCTAssertEqual(capture.text, "turn 1 on 1")
+    }
+
+    func testAnErrorEventSaysWhatTheServiceMeant() {
+        var openAI = CloudSpeechState(provider: .compatible, direct: false, model: "gpt-live-transcribe")
+        _ = openAI.receive(["type": "error", "error": ["type": "invalid_request_error", "code": "model_not_found",
+                                                       "message": "The model `gpt-live-transcribe` does not exist or you do not have access to it."]])
+        XCTAssertEqual(openAI.failure?.message.rendered(language: .english),
+                       "The service does not offer gpt-live-transcribe to this API key. Choose another model in Settings.")
+        var gemini = CloudSpeechState(provider: .gemini, direct: false, model: "gemini-transcribe-live-1")
+        _ = gemini.receive(["error": ["code": 400, "message": "Invalid value at 'setup.input_audio_transcription.language_codes'"]])
+        XCTAssertEqual(gemini.failure?.message.rendered(language: .english),
+                       "The cloud speech service rejected the request. Check the model, language and credentials.")
     }
 }

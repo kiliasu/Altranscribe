@@ -233,7 +233,33 @@ private actor RecordWriter {
     }
     /// A session can begin only with a usable speech model and, where translation or a summary
     /// needs it, a text model. The home page explains whichever is missing.
-    func canStart(live: Bool) -> Bool { modelReady && (!live || settings.speechProvider.supportsLive) && textIssue(live: live) == nil }
+    func canStart(live: Bool) -> Bool {
+        modelReady && (!live || settings.speechProvider.supportsLive) && textIssue(live: live) == nil && keyIssue(live: live) == nil
+    }
+    /// Whether Keychain holds a key for each address a session could need. A check that fails, such as one
+    /// macOS would have to ask about, leaves the address out: nothing is claimed about it.
+    private(set) var savedKeys: [String: Bool] = [:]
+    func refreshSavedKeys() async {
+        var endpoints: [String] = []
+        if !settings.speechProvider.isLocal { endpoints.append(settings.speechEndpoint) }
+        if settings.textProvider != .apple { endpoints.append(settings.textEndpoint) }
+        var found: [String: Bool] = [:]
+        for endpoint in endpoints where (try? APIEndpoint(endpoint).isLoopback) == false {
+            found[endpoint] = try? await KeychainStore.contains(endpoint: endpoint)
+        }
+        if found != savedKeys { savedKeys = found }
+    }
+    /// A service the next session needs that has no key saved, and the settings page to add one on.
+    func keyIssue(live: Bool) -> (text: LocalizedText, page: SettingsPage)? {
+        if !settings.speechProvider.isLocal, savedKeys[settings.speechEndpoint] == false {
+            return (LocalizedText("No API key is saved for %@. Add one in Settings.", settings.speechServiceTitle), .speech)
+        }
+        if settings.needsTextModel(live: live), settings.textProvider != .apple, savedKeys[settings.textEndpoint] == false,
+           !(live && settings.usesDirectSpeechTranslation && !settings.summarize) {
+            return (LocalizedText("No API key is saved for %@. Add one in Settings.", settings.textServiceTitle), .text)
+        }
+        return nil
+    }
     func textIssue(live: Bool) -> LocalizedText? {
         guard settings.needsTextModel(live: live) else { return nil }
         if settings.textModelMissing(live: live) { return LocalizedText("Translation or summary needs a text model.") }

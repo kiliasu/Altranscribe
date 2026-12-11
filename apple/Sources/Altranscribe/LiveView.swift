@@ -227,6 +227,9 @@ private struct SessionSetup: View {
         if let issue = model.textIssue(live: true) {
             return SetupNotice(text: issue.text, action: L("Text Model Settings…")) { open(.text) }
         }
+        if let issue = model.keyIssue(live: true) {
+            return SetupNotice(text: issue.text.text, action: issue.page == .speech ? L("Speech Settings…") : L("Text Model Settings…")) { open(issue.page) }
+        }
         return nil
     }
 
