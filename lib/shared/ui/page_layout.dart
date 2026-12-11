@@ -4,7 +4,36 @@ import 'alt_icons.dart';
 import 'expressive.dart';
 import 'motion.dart';
 
-Widget pageStack(List<Widget> children, {double gap = 16}) => Column(
+/// The spacing scale. Every gap and inset on the pages is one of these
+/// steps, so what belongs together stands closer than what does not.
+abstract final class AltGap {
+  static const xs = 4.0;
+  static const s = 8.0;
+  static const m = 12.0;
+  static const l = 16.0;
+  static const xl = 24.0;
+  static const xxl = 32.0;
+}
+
+/// How far a panel's titles, rows and content stand from its edges.
+const altPanelInset = 20.0;
+
+/// Icon sizes: beside text in chips, text buttons and status lines; in a
+/// button of its own; leading a row; on the Start button.
+abstract final class AltIconSize {
+  static const inline = 18.0;
+  static const control = 20.0;
+  static const lead = 24.0;
+  static const hero = 32.0;
+}
+
+// Type roles, all from the theme: a page's title is headlineMedium, a
+// panel's title titleMedium (pagePanelHeader), a group inside a panel or
+// dialog titleSmall (pageGroupTitle), a control's label labelLarge
+// (pageFieldLabel), text bodyLarge, and a secondary line bodyMedium
+// (pageHint); the last two labels take onSurfaceVariant.
+
+Widget pageStack(List<Widget> children, {double gap = AltGap.l}) => Column(
   crossAxisAlignment: CrossAxisAlignment.stretch,
   children: [
     for (var i = 0; i < children.length; i++) ...[
@@ -46,7 +75,7 @@ Widget pageColumns(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Expanded(flex: firstFlex, child: first),
-            const SizedBox(width: 16),
+            const SizedBox(width: AltGap.l),
             Expanded(flex: secondFlex, child: second),
           ],
         ),
@@ -58,13 +87,115 @@ Widget pageHint(BuildContext context, String value) => Text(
       ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
 );
 
+/// A panel's title, with a text button at its end where it has one. The
+/// title stands [altPanelInset] from the panel's top and start edges either
+/// way; the button's own padding takes the place of the rest of the inset.
+Widget pagePanelHeader(BuildContext context, String title, {Widget? action}) =>
+    Padding(
+      padding: EdgeInsetsDirectional.fromSTEB(
+        altPanelInset,
+        AltGap.m,
+        action == null ? altPanelInset : AltGap.s,
+        0,
+      ),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 40),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                title,
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+            ),
+            ?action,
+          ],
+        ),
+      ),
+    );
+
+/// The title of a group of controls inside a panel or a dialog.
+Widget pageGroupTitle(BuildContext context, String value) =>
+    Text(value, style: Theme.of(context).textTheme.titleSmall);
+
+/// The label above a control that has none of its own.
+Widget pageFieldLabel(BuildContext context, String value) => Text(
+  value,
+  style: Theme.of(context).textTheme.labelLarge
+      ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
+);
+
+/// One line of state under an action: an icon, a few words and, where the
+/// state can be settled from here, a button. A problem takes the error
+/// colour. Lines keep one height with or without their button, so nothing
+/// below them moves as it comes and goes.
+class AltStatusLine extends StatelessWidget {
+  const AltStatusLine({
+    super.key,
+    required this.message,
+    this.icon,
+    this.leading,
+    this.tint,
+    this.problem = false,
+    this.action,
+  });
+  final String message;
+  final IconData? icon;
+
+  /// Stands in place of the icon, as a spinner does while it waits.
+  final Widget? leading;
+  final Color? tint;
+  final bool problem;
+  final Widget? action;
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 28),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          // A little higher than the middle, where the eye puts the middle
+          // of a line of text.
+          Padding(
+            padding: const EdgeInsets.only(bottom: 1),
+            child:
+                leading ??
+                Icon(
+                  icon,
+                  size: AltIconSize.inline,
+                  color:
+                      tint ??
+                      (problem ? colors.error : colors.onSurfaceVariant),
+                ),
+          ),
+          const SizedBox(width: AltGap.s),
+          Flexible(
+            child: Text(
+              message,
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                color: problem ? colors.error : colors.onSurfaceVariant,
+              ),
+            ),
+          ),
+          if (action != null) ...[const SizedBox(width: AltGap.xs), action!],
+        ],
+      ),
+    );
+  }
+}
+
 Widget pageEmptyState(
   BuildContext context,
   IconData icon,
   String title,
   Widget action,
 ) => Padding(
-  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 48),
+  padding: const EdgeInsets.symmetric(
+    horizontal: AltGap.l,
+    vertical: AltGap.xxl + AltGap.l,
+  ),
   child: Column(
     children: [
       AltBlob(
@@ -74,13 +205,13 @@ Widget pageEmptyState(
         background: Theme.of(context).colorScheme.secondaryContainer,
         foreground: Theme.of(context).colorScheme.onSecondaryContainer,
       ),
-      const SizedBox(height: 20),
+      const SizedBox(height: AltGap.xl),
       Text(
         title,
         style: Theme.of(context).textTheme.headlineSmall,
         textAlign: TextAlign.center,
       ),
-      const SizedBox(height: 16),
+      const SizedBox(height: AltGap.l),
       action,
     ],
   ),
@@ -111,13 +242,22 @@ class AltEntryRow extends StatelessWidget {
     return InkWell(
       onTap: onTap,
       child: Padding(
-        padding: const EdgeInsetsDirectional.fromSTEB(20, 10, 12, 10),
+        padding: const EdgeInsetsDirectional.fromSTEB(
+          altPanelInset,
+          10,
+          AltGap.m,
+          10,
+        ),
         child: ConstrainedBox(
           constraints: const BoxConstraints(minHeight: 44),
           child: Row(
             children: [
-              Icon(icon, size: 24, color: colors.onSurfaceVariant),
-              const SizedBox(width: 16),
+              Icon(
+                icon,
+                size: AltIconSize.lead,
+                color: colors.onSurfaceVariant,
+              ),
+              const SizedBox(width: AltGap.l),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -138,7 +278,7 @@ class AltEntryRow extends StatelessWidget {
                   ],
                 ),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: AltGap.s),
               Icon(AltIcons.chevronRight, color: colors.onSurfaceVariant),
             ],
           ),
@@ -189,12 +329,7 @@ class _AltFoldState extends State<AltFold> {
               padding: const EdgeInsets.symmetric(vertical: 10),
               child: Row(
                 children: [
-                  Expanded(
-                    child: Text(
-                      widget.title,
-                      style: Theme.of(context).textTheme.titleSmall,
-                    ),
-                  ),
+                  Expanded(child: pageGroupTitle(context, widget.title)),
                   AnimatedRotation(
                     turns: open ? .5 : 0,
                     duration: AltMotion.reduced(context)
@@ -216,7 +351,10 @@ class _AltFoldState extends State<AltFold> {
               ? Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   mainAxisSize: MainAxisSize.min,
-                  children: [const SizedBox(height: 4), ...widget.children],
+                  children: [
+                    const SizedBox(height: AltGap.xs),
+                    ...widget.children,
+                  ],
                 )
               : null,
         ),

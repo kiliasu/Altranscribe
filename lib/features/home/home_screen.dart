@@ -1071,71 +1071,51 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
       ? t('systemDefault')
       : t('selectedDevices');
 
+  /// A recent transcript: its title over its day, length and lines.
   Widget infoRow(
     IconData icon,
     String title,
     String subtitle,
-    VoidCallback onTap, {
-    bool smallTitle = false,
-    Widget? footer,
-  }) => InkWell(
+    VoidCallback onTap,
+  ) => InkWell(
     onTap: onTap,
     child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      padding: const EdgeInsetsDirectional.fromSTEB(
+        altPanelInset,
+        AltGap.s,
+        AltGap.m,
+        AltGap.s,
+      ),
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: 40),
         child: Row(
           children: [
-            Icon(icon, size: 24, color: colors.onSurfaceVariant),
-            const SizedBox(width: 16),
+            Icon(icon, size: AltIconSize.lead, color: colors.onSurfaceVariant),
+            const SizedBox(width: AltGap.l),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
                     title,
-                    maxLines: smallTitle ? null : 1,
-                    overflow: smallTitle ? null : TextOverflow.ellipsis,
-                    style: smallTitle
-                        ? text.labelMedium?.copyWith(
-                            color: colors.onSurfaceVariant,
-                          )
-                        : text.bodyLarge,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: text.bodyLarge,
                   ),
                   Text(
                     subtitle,
-                    style: smallTitle
-                        ? text.bodyLarge
-                        : text.bodySmall?.copyWith(
-                            color: colors.onSurfaceVariant,
-                          ),
+                    style: text.bodySmall?.copyWith(
+                      color: colors.onSurfaceVariant,
+                    ),
                   ),
-                  ?footer,
                 ],
               ),
             ),
-            const SizedBox(width: 8),
+            const SizedBox(width: AltGap.s),
             Icon(AltIcons.chevronRight, color: colors.onSurfaceVariant),
           ],
         ),
       ),
-    ),
-  );
-
-  Widget section(String title, Widget child, {Widget? trailing}) => Padding(
-    padding: const EdgeInsets.only(top: 24),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Row(
-          children: [
-            Expanded(child: Text(title, style: text.titleMedium)),
-            ?trailing,
-          ],
-        ),
-        const SizedBox(height: 12),
-        child,
-      ],
     ),
   );
 
@@ -1177,27 +1157,26 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                       key: const ValueKey('sources'),
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(20, 20, 12, 4),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  t('sources'),
-                                  style: text.titleMedium,
-                                ),
-                              ),
-                              TextButton.icon(
-                                key: const Key('home-audio-devices'),
-                                onPressed: audioSettings,
-                                icon: const Icon(AltIcons.headsetMic, size: 20),
-                                label: Text(t('audioSettings')),
-                              ),
-                            ],
+                        pagePanelHeader(
+                          context,
+                          t('sources'),
+                          action: TextButton.icon(
+                            key: const Key('home-audio-devices'),
+                            onPressed: audioSettings,
+                            icon: const Icon(
+                              AltIcons.headsetMic,
+                              size: AltIconSize.inline,
+                            ),
+                            label: Text(t('audioSettings')),
                           ),
                         ),
                         Padding(
-                          padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
+                          padding: const EdgeInsets.fromLTRB(
+                            altPanelInset,
+                            AltGap.s,
+                            altPanelInset,
+                            AltGap.m,
+                          ),
                           child: AltButtonGroup(
                             height: 56,
                             stretch: true,
@@ -1428,10 +1407,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
         pagePanel(
           context,
           pageStack([
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
-              child: Text(t('engine'), style: text.titleMedium),
-            ),
+            pagePanelHeader(context, t('engine')),
             ListenableBuilder(
               listenable: live.catalog,
               builder: (context, _) => AltEntryRow(
@@ -1465,18 +1441,12 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                 child: pagePanel(
                   context,
                   pageStack([
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 16, 8, 4),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Text(t('recent'), style: text.titleMedium),
-                          ),
-                          TextButton(
-                            onPressed: () => selectPage(1),
-                            child: Text(t('all')),
-                          ),
-                        ],
+                    pagePanelHeader(
+                      context,
+                      t('recent'),
+                      action: TextButton(
+                        onPressed: () => selectPage(1),
+                        child: Text(t('all')),
                       ),
                     ),
                     // A transcript just saved takes its place at the top.
@@ -1506,61 +1476,70 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
   Widget languageSection() => pagePanel(
     context,
     pageStack([
-      Text(t('languages'), style: text.titleMedium),
-      Wrap(
-        spacing: 8,
-        runSpacing: 8,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          if (automaticLanguage)
-            OutlinedButton(onPressed: null, child: Text(t('cloudAutoLanguage')))
-          else
-            languagePicker(
-              t('sourceLanguage'),
-              sourceLanguage,
-              (v) => setState(() => sourceLanguage = v!),
-              const Key('source-language'),
-            ),
-          if (translate) ...[
-            IconButton(
-              key: const Key('swap-languages'),
-              tooltip: t('swap'),
-              onPressed: session || automaticLanguage
-                  ? null
-                  : () {
-                      if (swapAnimation.isAnimating) return;
-                      setState(() {
-                        previousSource = sourceLanguage;
-                        previousTarget = targetLanguage;
-                        final old = sourceLanguage;
-                        sourceLanguage = targetLanguage;
-                        targetLanguage = old;
-                        swapCount++;
-                      });
-                      if (!MediaQuery.disableAnimationsOf(context)) {
-                        swapAnimation.forward(from: 0);
-                      }
-                    },
-              icon: AnimatedRotation(
-                turns: swapCount * .5,
-                duration: MediaQuery.disableAnimationsOf(context)
-                    ? Duration.zero
-                    : AltMotion.spring,
-                curve: altSpatial,
-                child: const Icon(AltIcons.swapHoriz),
-              ),
-            ),
-            languagePicker(
-              t('targetLanguage'),
-              targetLanguage,
-              (v) => setState(() => targetLanguage = v!),
-              const Key('target-language'),
-            ),
-          ],
-        ],
+      pagePanelHeader(context, t('languages')),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(
+          altPanelInset,
+          AltGap.s,
+          altPanelInset,
+          altPanelInset,
+        ),
+        child: languageChoices(),
       ),
-    ], gap: 12),
-    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+    ], gap: 0),
+  );
+
+  Widget languageChoices() => Wrap(
+    spacing: AltGap.s,
+    runSpacing: AltGap.s,
+    crossAxisAlignment: WrapCrossAlignment.center,
+    children: [
+      if (automaticLanguage)
+        OutlinedButton(onPressed: null, child: Text(t('cloudAutoLanguage')))
+      else
+        languagePicker(
+          t('sourceLanguage'),
+          sourceLanguage,
+          (v) => setState(() => sourceLanguage = v!),
+          const Key('source-language'),
+        ),
+      if (translate) ...[
+        IconButton(
+          key: const Key('swap-languages'),
+          tooltip: t('swap'),
+          onPressed: session || automaticLanguage
+              ? null
+              : () {
+                  if (swapAnimation.isAnimating) return;
+                  setState(() {
+                    previousSource = sourceLanguage;
+                    previousTarget = targetLanguage;
+                    final old = sourceLanguage;
+                    sourceLanguage = targetLanguage;
+                    targetLanguage = old;
+                    swapCount++;
+                  });
+                  if (!MediaQuery.disableAnimationsOf(context)) {
+                    swapAnimation.forward(from: 0);
+                  }
+                },
+          icon: AnimatedRotation(
+            turns: swapCount * .5,
+            duration: MediaQuery.disableAnimationsOf(context)
+                ? Duration.zero
+                : AltMotion.spring,
+            curve: altSpatial,
+            child: const Icon(AltIcons.swapHoriz),
+          ),
+        ),
+        languagePicker(
+          t('targetLanguage'),
+          targetLanguage,
+          (v) => setState(() => targetLanguage = v!),
+          const Key('target-language'),
+        ),
+      ],
+    ],
   );
 
   Widget languagePicker(
@@ -1672,37 +1651,23 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                   ? '${filePaths.length} ${t('filesInQueue')}'
                   : modelSummary,
             );
-      final problem = tint == colors.error;
       return AnimatedSwitcher(
         key: const Key('speech-status'),
         duration: AltMotion.reduced(context) ? AltMotion.fade : AltMotion.quick,
-        child: Row(
+        child: AltStatusLine(
           key: ValueKey('$message ${icon.codePoint}'),
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(icon, size: 18, color: tint),
-            const SizedBox(width: 8),
-            Flexible(
-              child: Text(
-                message,
-                textAlign: TextAlign.center,
-                style: text.bodyMedium?.copyWith(
-                  color: problem ? colors.error : colors.onSurfaceVariant,
-                ),
-              ),
-            ),
-            if ((unset || noProgram) &&
-                !noSource &&
-                !live.backgroundFinishing) ...[
-              const SizedBox(width: 4),
-              TextButton(
-                key: Key(unset ? 'choose-model' : 'choose-program'),
-                style: TextButton.styleFrom(visualDensity: altChipDensity),
-                onPressed: session ? null : modelSettings,
-                child: Text(t(unset ? 'chooseModel' : 'chooseProgram')),
-              ),
-            ],
-          ],
+          icon: icon,
+          tint: tint,
+          problem: tint == colors.error,
+          message: message,
+          action: (unset || noProgram) && !noSource && !live.backgroundFinishing
+              ? TextButton(
+                  key: Key(unset ? 'choose-model' : 'choose-program'),
+                  style: TextButton.styleFrom(visualDensity: altChipDensity),
+                  onPressed: session ? null : modelSettings,
+                  child: Text(t(unset ? 'chooseModel' : 'chooseProgram')),
+                )
+              : null,
         ),
       );
     },
@@ -1720,24 +1685,12 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
     String message, {
     Color? tint,
     Widget? action,
-  }) => ConstrainedBox(
+  }) => AltStatusLine(
     key: ValueKey('note $message'),
-    constraints: const BoxConstraints(minHeight: 28),
-    child: Row(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        Icon(icon, size: 18, color: tint ?? colors.onSurfaceVariant),
-        const SizedBox(width: 8),
-        Flexible(
-          child: Text(
-            message,
-            textAlign: TextAlign.center,
-            style: text.bodyMedium?.copyWith(color: colors.onSurfaceVariant),
-          ),
-        ),
-        if (action != null) ...[const SizedBox(width: 4), action],
-      ],
-    ),
+    icon: icon,
+    tint: tint,
+    message: message,
+    action: action,
   );
 
   /// Whether the text model is loaded, with a way to load it before starting.
@@ -1794,43 +1747,22 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
       LlmCheckState.failed =>
         '${t('llmCheckFailed')} · ${issue(check!.error!)}',
     };
-    return ConstrainedBox(
+    return AltStatusLine(
       key: ValueKey('check ${state?.name}'),
-      // As tall as its button (32 less the chip density), so the panel keeps
-      // still while the button is hidden.
-      constraints: const BoxConstraints(minHeight: 28),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          if (state == LlmCheckState.checking)
-            AltLoading(size: 18, shape: sessionShape)
-          else
-            Icon(
-              failed
-                  ? AltIcons.error
-                  : ready
-                  ? AltIcons.checkCircle
-                  : AltIcons.memory,
-              size: 18,
-              color: failed
-                  ? colors.error
-                  : ready
-                  ? colors.primary
-                  : colors.onSurfaceVariant,
-            ),
-          const SizedBox(width: 8),
-          Flexible(
-            child: Text(
-              message,
-              textAlign: TextAlign.center,
-              style: text.bodyMedium?.copyWith(
-                color: failed ? colors.error : colors.onSurfaceVariant,
-              ),
-            ),
-          ),
-          if (state != LlmCheckState.checking) ...[
-            const SizedBox(width: 4),
-            TextButton(
+      leading: state == LlmCheckState.checking
+          ? AltLoading(size: AltIconSize.inline, shape: sessionShape)
+          : null,
+      icon: failed
+          ? AltIcons.error
+          : ready
+          ? AltIcons.checkCircle
+          : AltIcons.memory,
+      tint: ready ? colors.primary : null,
+      problem: failed,
+      message: message,
+      action: state == LlmCheckState.checking
+          ? null
+          : TextButton(
               key: const Key('llm-prepare'),
               style: TextButton.styleFrom(visualDensity: altChipDensity),
               onPressed: session || !live.initialized ? null : live.checkLlm,
@@ -1844,9 +1776,6 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                 ),
               ),
             ),
-          ],
-        ],
-      ),
     );
   }
 

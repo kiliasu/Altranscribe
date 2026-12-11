@@ -9,6 +9,7 @@ import 'package:altranscribe/shared/ui/alt_icons.dart';
 import 'package:altranscribe/shared/ui/expressive.dart';
 import 'package:altranscribe/shared/ui/motion.dart';
 import 'package:altranscribe/shared/ui/notice.dart';
+import 'package:altranscribe/shared/ui/page_layout.dart';
 import 'package:altranscribe/data/services/files/audio_file_decoder.dart';
 import 'package:altranscribe/data/services/files/media_paths.dart';
 import 'package:altranscribe/shared/platform/mobile_platform.dart';
@@ -123,27 +124,23 @@ class _FileImportPanelState extends State<FileImportPanel> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 20, 12, 4),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    t('file'),
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                ),
-                TextButton.icon(
-                  key: const Key('choose-files'),
-                  onPressed: choose,
-                  icon: const Icon(AltIcons.add, size: 20),
-                  label: Text(t('addFiles')),
-                ),
-              ],
+          pagePanelHeader(
+            context,
+            t('file'),
+            action: TextButton.icon(
+              key: const Key('choose-files'),
+              onPressed: choose,
+              icon: const Icon(AltIcons.add, size: AltIconSize.inline),
+              label: Text(t('addFiles')),
             ),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+            padding: const EdgeInsets.fromLTRB(
+              altPanelInset,
+              AltGap.s,
+              altPanelInset,
+              AltGap.l,
+            ),
             child: Material(
               color: dragging ? colors.secondaryContainer : colors.surface,
               borderRadius: BorderRadius.circular(20),

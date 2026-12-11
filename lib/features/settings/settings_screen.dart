@@ -142,7 +142,6 @@ class SettingsScreen extends StatelessWidget {
         onTap: translationSettings,
       ),
     ];
-    final label = text.labelLarge?.copyWith(color: colors.onSurfaceVariant);
     final link = TextButton.styleFrom(
       textStyle: text.bodySmall,
       visualDensity: VisualDensity.compact,
@@ -152,12 +151,9 @@ class SettingsScreen extends StatelessWidget {
       pagePanel(
         context,
         pageStack([
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
-            child: Text(t('modelSettings'), style: text.titleMedium),
-          ),
+          pagePanelHeader(context, t('modelSettings')),
           ...rows,
-          const SizedBox(height: 8),
+          const SizedBox(height: AltGap.s),
         ], gap: 0),
       ),
       pageColumns(
@@ -170,10 +166,15 @@ class SettingsScreen extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              pagePanelHeader(context, t('captions')),
               Padding(
-                padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
+                padding: const EdgeInsets.fromLTRB(
+                  altPanelInset,
+                  AltGap.s,
+                  altPanelInset,
+                  AltGap.s,
+                ),
                 child: pageStack([
-                  Text(t('captions'), style: text.titleMedium),
                   pagePanel(
                     context,
                     pageStack([
@@ -197,17 +198,20 @@ class SettingsScreen extends StatelessWidget {
                       ),
                     ], gap: 6),
                     radius: altInnerRadius,
-                    padding: const EdgeInsets.all(20),
+                    padding: const EdgeInsets.all(altPanelInset),
                     color: colors.surfaceContainerHighest,
                   ),
                   Row(
                     children: [
-                      Icon(
-                        AltIcons.textDecrease,
-                        size: 20,
-                        color: colors.onSurfaceVariant,
+                      SizedBox(
+                        width: AltIconSize.lead,
+                        child: Icon(
+                          AltIcons.textDecrease,
+                          size: AltIconSize.control,
+                          color: colors.onSurfaceVariant,
+                        ),
                       ),
-                      const SizedBox(width: 12),
+                      const SizedBox(width: AltGap.m),
                       Expanded(
                         child: sliderWithLocalOverlay(
                           Slider(
@@ -221,12 +225,16 @@ class SettingsScreen extends StatelessWidget {
                           ),
                         ),
                       ),
-                      const SizedBox(width: 12),
-                      Icon(
-                        AltIcons.textIncrease,
-                        color: colors.onSurfaceVariant,
+                      const SizedBox(width: AltGap.m),
+                      SizedBox(
+                        width: AltIconSize.lead,
+                        child: Icon(
+                          AltIcons.textIncrease,
+                          size: AltIconSize.lead,
+                          color: colors.onSurfaceVariant,
+                        ),
                       ),
-                      const SizedBox(width: 12),
+                      const SizedBox(width: AltGap.m),
                       SizedBox(
                         width: 28,
                         child: Text(
@@ -243,7 +251,7 @@ class SettingsScreen extends StatelessWidget {
                 ]),
               ),
               Padding(
-                padding: const EdgeInsets.only(bottom: 8),
+                padding: const EdgeInsets.only(bottom: AltGap.s),
                 child: AltEntryRow(
                   key: const Key('caption-settings'),
                   icon: AltIcons.subtitles,
@@ -259,7 +267,7 @@ class SettingsScreen extends StatelessWidget {
           pageStack([
             Text(t('appearance'), style: text.titleMedium),
             pageStack([
-              Text(t('interfaceLanguage'), style: label),
+              pageFieldLabel(context, t('interfaceLanguage')),
               AltButtonGroup(
                 items: const [
                   AltGroupItem('简体中文', key: Key('interface-zh')),
@@ -270,7 +278,7 @@ class SettingsScreen extends StatelessWidget {
               ),
             ], gap: 8),
             pageStack([
-              Text(t('themeLabel'), style: label),
+              pageFieldLabel(context, t('themeLabel')),
               AltButtonGroup(
                 items: [
                   AltGroupItem(t('light'), icon: AltIcons.lightMode),
@@ -290,7 +298,7 @@ class SettingsScreen extends StatelessWidget {
               ),
             ], gap: 8),
             pageStack([
-              Text(t('palette'), style: label),
+              pageFieldLabel(context, t('palette')),
               AltButtonGroup(
                 items: [
                   AltGroupItem(t('amber'), key: const Key('palette-amber')),
@@ -315,14 +323,17 @@ class SettingsScreen extends StatelessWidget {
               ],
             ),
           ]),
-          padding: const EdgeInsets.all(20),
+          padding: const EdgeInsets.all(altPanelInset),
         ),
       ),
       Padding(
-        padding: const EdgeInsetsDirectional.only(start: 20, end: 12),
+        padding: const EdgeInsetsDirectional.only(
+          start: altPanelInset,
+          end: AltGap.m,
+        ),
         child: Wrap(
           crossAxisAlignment: WrapCrossAlignment.center,
-          spacing: 8,
+          spacing: AltGap.s,
           children: [
             Text(
               'Altranscribe $appVersion',

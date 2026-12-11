@@ -178,12 +178,7 @@ class _TranslationSettingsState
       gap(),
       Row(
         children: [
-          Expanded(
-            child: Text(
-              t('hostModels'),
-              style: Theme.of(context).textTheme.titleSmall,
-            ),
-          ),
+          Expanded(child: pageGroupTitle(context, t('hostModels'))),
           TextButton.icon(
             key: const Key('refresh-host-models'),
             onPressed: busy
@@ -390,11 +385,7 @@ class _TranslationSettingsState
           ),
         ),
         gap(),
-        Text(
-          t('translationContext'),
-          style: Theme.of(context).textTheme.labelLarge
-              ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
-        ),
+        pageFieldLabel(context, t('translationContext')),
         SwitchListTile(
           key: const Key('context-auto'),
           contentPadding: EdgeInsets.zero,

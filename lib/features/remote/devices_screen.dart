@@ -284,38 +284,39 @@ class _DevicesScreenState extends State<DevicesScreen> {
 
   /// Devices allowed to use this computer, with a way to add and remove them.
   Widget pairedPanel(BuildContext context) {
-    final text = Theme.of(context).textTheme;
     final colors = Theme.of(context).colorScheme;
     final devices = live.sharedHost.devices.devices;
     return pagePanel(
       context,
       pageStack([
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 8, 0),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(t('pairedDevices'), style: text.titleMedium),
-              ),
-              TextButton.icon(
-                key: const Key('add-device'),
-                onPressed: sharingDialog,
-                icon: const Icon(AltIcons.qrCode, size: 20),
-                label: Text(t('addDevice')),
-              ),
-            ],
+        pagePanelHeader(
+          context,
+          t('pairedDevices'),
+          action: TextButton.icon(
+            key: const Key('add-device'),
+            onPressed: sharingDialog,
+            icon: const Icon(AltIcons.qrCode, size: AltIconSize.inline),
+            label: Text(t('addDevice')),
           ),
         ),
         if (devices.isEmpty)
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+            padding: const EdgeInsets.fromLTRB(
+              altPanelInset,
+              0,
+              altPanelInset,
+              altPanelInset,
+            ),
             child: pageHint(context, t('noPairedDevices')),
           )
         else
           for (final device in devices)
             ListTile(
               key: ValueKey('paired-${device.id}'),
-              contentPadding: const EdgeInsets.only(left: 16, right: 8),
+              contentPadding: const EdgeInsetsDirectional.only(
+                start: altPanelInset,
+                end: AltGap.m,
+              ),
               leading: Icon(
                 device.platform == 'android'
                     ? AltIcons.phoneAndroid
@@ -481,7 +482,12 @@ class _DevicesScreenState extends State<DevicesScreen> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: const EdgeInsetsDirectional.fromSTEB(20, 12, 8, 0),
+            padding: const EdgeInsetsDirectional.fromSTEB(
+              altPanelInset,
+              AltGap.m,
+              AltGap.s,
+              0,
+            ),
             // The actions move under the title where the line is short.
             child: Wrap(
               alignment: WrapAlignment.spaceBetween,
@@ -495,22 +501,28 @@ class _DevicesScreenState extends State<DevicesScreen> {
                   ),
                   style: text.titleMedium,
                 ),
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    TextButton.icon(
-                      key: const Key('find-hosts'),
-                      onPressed: searching ? null : search,
-                      icon: const Icon(AltIcons.refresh, size: 18),
-                      label: Text(t(searching ? 'searching' : 'findHosts')),
-                    ),
-                    TextButton.icon(
-                      key: const Key('connect-manually'),
-                      onPressed: pairing ? null : () => manual(),
-                      icon: const Icon(AltIcons.addLink, size: 18),
-                      label: Text(t('remoteButton')),
-                    ),
-                  ],
+                ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 40),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      TextButton.icon(
+                        key: const Key('find-hosts'),
+                        onPressed: searching ? null : search,
+                        icon: const Icon(AltIcons.refresh, size: 18),
+                        label: Text(t(searching ? 'searching' : 'findHosts')),
+                      ),
+                      TextButton.icon(
+                        key: const Key('connect-manually'),
+                        onPressed: pairing ? null : () => manual(),
+                        icon: const Icon(
+                          AltIcons.addLink,
+                          size: AltIconSize.inline,
+                        ),
+                        label: Text(t('remoteButton')),
+                      ),
+                    ],
+                  ),
                 ),
               ],
             ),

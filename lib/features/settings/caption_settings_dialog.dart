@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'package:altranscribe/shared/ui/expressive.dart';
+import 'package:altranscribe/shared/ui/page_layout.dart';
 import 'package:altranscribe/data/models/caption_preferences.dart';
 
 import 'settings_dialog.dart';
@@ -30,10 +31,10 @@ class _CaptionSettingsState extends SettingsDialogState<CaptionSettingsDialog> {
     // The sample answers each change from where the eye starts.
     Container(
       key: const Key('caption-sample'),
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(AltGap.l),
       decoration: BoxDecoration(
         color: Theme.of(context).colorScheme.surfaceContainerLowest,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(altInnerRadius),
       ),
       child: Text(
         t('captionSample'),

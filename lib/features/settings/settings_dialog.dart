@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:altranscribe/shared/ui/notice.dart';
+import 'package:altranscribe/shared/ui/page_layout.dart';
 
 import 'package:altranscribe/app/l10n/strings.dart';
 import 'package:altranscribe/features/transcription/realtime_controller.dart';
@@ -72,11 +73,11 @@ abstract class SettingsDialogState<T extends SettingsDialog> extends State<T>
     }
   }
 
-  Widget gap() => const SizedBox(height: 12);
+  Widget gap() => const SizedBox(height: AltGap.m);
 
   Widget choices(List<Widget> children) => Material(
     color: Theme.of(context).colorScheme.surfaceContainerLowest,
-    borderRadius: BorderRadius.circular(16),
+    borderRadius: BorderRadius.circular(altInnerRadius),
     clipBehavior: Clip.antiAlias,
     child: Column(children: children),
   );

@@ -651,10 +651,7 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
       // A local text model and Transcribe do not fit in the GPU together.
       if (controller.llmLocal) ...[
         gap(),
-        Text(
-          t('transcribeLiveTitle'),
-          style: Theme.of(context).textTheme.titleSmall,
-        ),
+        pageGroupTitle(context, t('transcribeLiveTitle')),
         const SizedBox(height: 8),
         RadioGroup<bool>(
           groupValue: keepLocal,
@@ -716,7 +713,7 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
         english: widget.english,
         enabled: editable,
       ),
-      Text(t('cloudLiveMode'), style: Theme.of(context).textTheme.titleSmall),
+      pageGroupTitle(context, t('cloudLiveMode')),
       RadioGroup<bool>(
         groupValue: direct,
         onChanged: (value) {
@@ -749,7 +746,7 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
       ),
       Text(t('cloudDirectHint')),
       gap(),
-      Text(t('cloudFileModel'), style: Theme.of(context).textTheme.titleSmall),
+      pageGroupTitle(context, t('cloudFileModel')),
       const SizedBox(height: 4),
       Text(
         cloudChoice[(provider, CloudTask.file)]!,
@@ -811,8 +808,8 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
           'whisper-server.exe',
         ),
         gap(),
-        Text(t('computeBackend')),
-        const SizedBox(height: 8),
+        pageFieldLabel(context, t('computeBackend')),
+        const SizedBox(height: AltGap.s),
         AltButtonGroup(
           height: 32,
           items: [
