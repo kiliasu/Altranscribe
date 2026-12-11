@@ -60,6 +60,35 @@ import AltranscribeCore
         XCTAssertNil(reopened.error)
     }
 
+    /// Typing on narrows the search to what matched before; any other change searches everything again. A
+    /// transcript that gains the words while the search narrows is still found.
+    func testTypingOnNarrowsTheSearchWithoutLosingAnything() {
+        let (model, root) = temporaryModel()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let lines = ["the transistor switches", "a transformer steps the voltage", "nothing here"]
+        model.records = (0..<90).map { index in
+            var record = TranscriptRecord(title: "Lecture \(index)", source: .file, language: "en", speechModel: "tiny")
+            record.segments = [TranscriptSegment(start: 0, end: 4, text: lines[index % 3])]
+            return record
+        }
+        func shown() -> Set<String> { Set(model.filteredRecords.map { $0.segments[0].text }) }
+        model.search = "tra"
+        XCTAssertEqual(shown(), [lines[0], lines[1]]); XCTAssertEqual(model.filteredRecords.count, 60)
+        model.search = "trans"
+        XCTAssertEqual(shown(), [lines[0], lines[1]])
+        model.search = "transi"
+        XCTAssertEqual(shown(), [lines[0]]); XCTAssertEqual(model.filteredRecords.count, 30)
+        // The text arrives in a transcript the shorter search had already passed over.
+        model.records[2].segments[0].text = "a transistor radio"
+        XCTAssertEqual(model.filteredRecords.count, 31)
+        model.search = "transistor"
+        XCTAssertEqual(model.filteredRecords.count, 31)
+        model.search = "volt"
+        XCTAssertEqual(shown(), [lines[1]], "A different search looks through everything again")
+        model.search = ""
+        XCTAssertEqual(model.filteredRecords.count, 90)
+    }
+
     func testSearchFollowsATranscriptWhoseTextChanges() {
         let (model, root) = temporaryModel()
         defer { try? FileManager.default.removeItem(at: root) }

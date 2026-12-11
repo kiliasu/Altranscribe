@@ -2,43 +2,43 @@ import SwiftUI
 
 /// Draw the complete result immediately; only its changed suffix settles into place.
 /// A single Text preserves native wrapping, selection and accessibility for both scripts and emoji.
+///
+/// The settling is the text renderer's own animation: SwiftUI interpolates its progress and redraws the laid-out
+/// text, without evaluating this view or laying the text out again for each frame. A clock that redrew the view
+/// every frame cost about a fifth of a processor core while words were arriving.
 struct StreamingText: View {
     let text: String
     var active = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var stableCharacters = Int.max
-    @State private var changedAt: Date?
+    @State private var progress: CGFloat = 1
 
     init(_ text: String, active: Bool = true) { self.text = text; self.active = active }
 
     var body: some View {
-        // Keep one text/layout identity when the window deactivates; only its clock pauses.
-        TimelineView(.animation(minimumInterval: 1 / 60, paused: !active || reduceMotion || changedAt == nil)) { timeline in
-            let progress = active && !reduceMotion
-                ? changedAt.map { min(1, max(0, timeline.date.timeIntervalSince($0) / 0.18)) } ?? 1 : 1
-            Self.content(text, stableCharacters: stableCharacters)
-                .textRenderer(StreamingTextRenderer(progress: progress))
-        }
-        .onChange(of: active) { _, _ in settle() }
-        .onChange(of: text) { old, new in
-            // In Low Power Mode the words simply appear.
-            if active && !reduceMotion && !ProcessInfo.processInfo.isLowPowerModeEnabled {
-                stableCharacters = Self.commonPrefix(old, new)
-                changedAt = .now
+        Self.content(text, stableCharacters: stableCharacters)
+            .textRenderer(StreamingTextRenderer(progress: progress))
+            .onChange(of: text) { old, new in
+                // In Low Power Mode, with Reduce Motion or in an inactive window, the words simply appear.
+                guard active && !reduceMotion && !ProcessInfo.processInfo.isLowPowerModeEnabled else { return settle() }
+                var instant = Transaction(); instant.disablesAnimations = true
+                withTransaction(instant) {
+                    stableCharacters = Self.commonPrefix(old, new)
+                    progress = 0
+                }
+                // At full progress the suffix is drawn like the rest, so it can stay marked until the next change.
+                withAnimation(.easeOut(duration: 0.18)) { progress = 1 }
             }
-        }
-        .task(id: changedAt) {
-            guard changedAt != nil else { return }
-            do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
-            settle()
-        }
-        .onDisappear { settle() }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in settle() }
+            .onChange(of: active) { _, _ in settle() }
+            .onDisappear { settle() }
     }
 
     private func settle() {
-        changedAt = nil
-        stableCharacters = Int.max
+        var instant = Transaction(); instant.disablesAnimations = true
+        withTransaction(instant) {
+            progress = 1
+            stableCharacters = Int.max
+        }
     }
 
     static func commonPrefix(_ old: String, _ new: String) -> Int {

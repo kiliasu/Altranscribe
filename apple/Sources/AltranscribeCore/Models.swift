@@ -380,8 +380,8 @@ public struct TranscriptRecord: Codable, Equatable, Identifiable, Sendable {
     }
     public var fullText: String { segments.map(\.text).joined(separator: "\n") }
     public func matches(_ query: String) -> Bool {
-        query.isEmpty || ([title, summary ?? ""] + segments.flatMap { [$0.text, $0.translation ?? ""] })
-            .contains { $0.localizedStandardContains(query) }
+        if query.isEmpty || title.localizedStandardContains(query) || summary?.localizedStandardContains(query) == true { return true }
+        return segments.contains { $0.text.localizedStandardContains(query) || $0.translation?.localizedStandardContains(query) == true }
     }
 }
 

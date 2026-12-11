@@ -69,6 +69,15 @@ struct QueuedFile: Identifiable {
     var duration: Double?
 }
 
+/// One answer per transcript, written by the threads of a parallel search, each into its own place.
+private final class SearchResults: @unchecked Sendable {
+    private let buffer: UnsafeMutableBufferPointer<Bool>
+    init(count: Int) { buffer = .allocate(capacity: count); buffer.initialize(repeating: false) }
+    deinit { buffer.deallocate() }
+    func set(_ index: Int, _ value: Bool) { buffer[index] = value }
+    var values: [Bool] { Array(buffer) }
+}
+
 /// Serialize snapshots off the UI actor; a late interim save cannot replace a newer final save.
 private actor RecordWriter {
     let store: RecordStore
@@ -97,7 +106,16 @@ private actor RecordWriter {
     var meter: Float = 0
     var elapsed = 0.0
     var search = "" {
-        didSet { if search != oldValue { searchMatches.removeAll() } }
+        didSet {
+            guard search != oldValue else { return }
+            // Typing on narrows a search: a transcript without the shorter text cannot have the longer one, so only
+            // what matched before is searched again.
+            if !oldValue.isEmpty, search.localizedStandardContains(oldValue) {
+                searchMatches = searchMatches.filter { !$0.value.matches }
+            } else {
+                searchMatches.removeAll()
+            }
+        }
     }
     var error: LocalizedText?
     var downloadID: String?
@@ -226,12 +244,27 @@ private actor RecordWriter {
     /// being written is searched again, not the whole library.
     var filteredRecords: [TranscriptRecord] {
         guard !search.isEmpty else { return records }
-        return records.filter { record in
-            if let known = searchMatches[record.id], known.record == record { return known.matches }
-            let matches = record.matches(search)
-            searchMatches[record.id] = (record, matches)
-            return matches
+        var matched = [Bool](repeating: false, count: records.count)
+        var unknown: [Int] = []
+        for (index, record) in records.enumerated() {
+            if let known = searchMatches[record.id], known.record == record { matched[index] = known.matches }
+            else { unknown.append(index) }
         }
+        if !unknown.isEmpty {
+            let found = Self.search(unknown.map { records[$0] }, for: search)
+            for (position, index) in unknown.enumerated() {
+                matched[index] = found[position]
+                searchMatches[records[index].id] = (records[index], found[position])
+            }
+        }
+        return records.indices.filter { matched[$0] }.map { records[$0] }
+    }
+    /// Whether each transcript has the text, looked for on all processor cores: a large library has hundreds of
+    /// thousands of lines.
+    nonisolated static func search(_ records: [TranscriptRecord], for query: String) -> [Bool] {
+        let results = SearchResults(count: records.count)
+        DispatchQueue.concurrentPerform(iterations: records.count) { results.set($0, records[$0].matches(query)) }
+        return results.values
     }
     @ObservationIgnored private var searchMatches: [UUID: (record: TranscriptRecord, matches: Bool)] = [:]
     /// The record the floating captions follow: only a live session while it is captured or finishing.

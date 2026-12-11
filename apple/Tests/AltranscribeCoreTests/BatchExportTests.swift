@@ -49,6 +49,17 @@ final class BatchExportTests: XCTestCase {
         }
     }
 
+    /// Transcripts are rendered in batches on several cores; their files are still named in their order.
+    func testManyTranscriptsWithOneTitleAreNumberedInOrder() throws {
+        let folder = try folder()
+        let records = (1...70).map { record("Seminar", "Part \($0).") }
+        let result = TranscriptExport.write(records, as: .webVTT, into: folder)
+        XCTAssertEqual(result.files.map(\.lastPathComponent), ["Seminar.vtt"] + (2...70).map { "Seminar \($0).vtt" })
+        for (index, file) in result.files.enumerated() {
+            XCTAssertTrue(try String(contentsOf: file, encoding: .utf8).contains("Part \(index + 1)."), file.lastPathComponent)
+        }
+    }
+
     func testProgressIsReportedAndAStopKeepsWhatWasWritten() async throws {
         let folder = try folder()
         let records = (1...4).map { record("Part \($0)", "Text \($0)") }

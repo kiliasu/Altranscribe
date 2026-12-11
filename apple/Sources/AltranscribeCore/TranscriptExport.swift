@@ -72,19 +72,30 @@ public enum TranscriptExport {
     /// Hours, minutes, seconds and milliseconds: 00:01:02,345 as SubRip writes them, 00:01:02.345 for WebVTT.
     static func cueTime(_ seconds: Double, separator: String = ",") -> String {
         let milliseconds = Int((max(0, seconds.isFinite ? seconds : 0) * 1000).rounded())
-        return String(format: "%02d:%02d:%02d%@%03d", milliseconds / 3_600_000, milliseconds / 60_000 % 60, milliseconds / 1000 % 60,
-                      separator, milliseconds % 1000)
+        // Written out by hand: a file has a cue time for every line, and formatting each one cost more than the rest.
+        func digits(_ value: Int, _ count: Int) -> String {
+            let text = String(value)
+            return text.count >= count ? text : String(repeating: "0", count: count - text.count) + text
+        }
+        return digits(milliseconds / 3_600_000, 2) + ":" + digits(milliseconds / 60_000 % 60, 2) + ":"
+            + digits(milliseconds / 1000 % 60, 2) + separator + digits(milliseconds % 1000, 3)
     }
-    private static func escapeCue(_ text: String) -> String {
-        text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
+    private static func escapeCue(_ text: String) -> String { replace(text, ["&": "&amp;", "<": "&lt;", ">": "&gt;"]) }
+    /// Replaces the given ASCII characters wherever they are, in one pass. Most lines have none of them and are
+    /// returned as they are.
+    private static func replace(_ text: String, _ replacements: [Unicode.Scalar: String]) -> String {
+        guard text.utf8.contains(where: { $0 < 0x80 && replacements[Unicode.Scalar($0)] != nil }) else { return text }
+        var result = String.UnicodeScalarView()
+        for scalar in text.unicodeScalars {
+            if let replacement = replacements[scalar] { result.append(contentsOf: replacement.unicodeScalars) } else { result.append(scalar) }
+        }
+        return String(result)
     }
     private static func languageAttribute(_ language: String?) -> String {
         guard let language, !language.isEmpty, language != "auto" else { return "" }
         return " lang=\"\(escape(language))\""
     }
     public static func escape(_ text: String) -> String {
-        text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
-            .replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;")
-            .replacingOccurrences(of: "'", with: "&#39;")
+        replace(text, ["&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;"])
     }
 }

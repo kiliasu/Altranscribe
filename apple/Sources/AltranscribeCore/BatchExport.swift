@@ -36,26 +36,48 @@ extension TranscriptExport {
     public static func write(_ records: [TranscriptRecord], as format: ExportFormat, into folder: URL,
                              language: InterfaceLanguage = .current, progress: (Int) -> Void = { _ in }) -> BatchResult {
         var result = BatchResult()
-        for (index, record) in records.enumerated() {
+        // A few dozen transcripts at a time are rendered on every core, then written one after another in their
+        // order, so each file gets the same name as when they were done one by one.
+        let batch = 32
+        for first in stride(from: 0, to: records.count, by: batch) {
             if Task.isCancelled { result.stopped = true; break }
-            defer { progress(index + 1) }
-            let name = filename(for: record.title)
-            var number = 1
-            while true {
-                let url = folder.appendingPathComponent((number == 1 ? name : "\(name) \(number)") + "." + format.rawValue)
-                do {
-                    try write(record, as: format, to: url, replacing: false, language: language)
-                    result.files.append(url)
-                } catch CocoaError.fileWriteFileExists where number < 10_000 {
-                    number += 1
-                    continue
-                } catch {
-                    result.failed.append(record.title)
-                    result.reason = result.reason ?? LocalizedText(error: error)
-                }
-                break
+            let slice = Array(records[first..<min(records.count, first + batch)])
+            let rendered = RenderedFiles(count: slice.count)
+            DispatchQueue.concurrentPerform(iterations: slice.count) {
+                rendered.set($0, Data(render(slice[$0], as: format, language: language).utf8))
             }
+            for (offset, record) in slice.enumerated() {
+                if Task.isCancelled { result.stopped = true; break }
+                defer { progress(first + offset + 1) }
+                let name = filename(for: record.title)
+                var number = 1
+                while true {
+                    let url = folder.appendingPathComponent((number == 1 ? name : "\(name) \(number)") + "." + format.rawValue)
+                    do {
+                        // Written directly rather than atomically: a file that is there already must not be replaced.
+                        try rendered.data(offset).write(to: url, options: .withoutOverwriting)
+                        result.files.append(url)
+                    } catch CocoaError.fileWriteFileExists where number < 10_000 {
+                        number += 1
+                        continue
+                    } catch {
+                        result.failed.append(record.title)
+                        result.reason = result.reason ?? LocalizedText(error: error)
+                    }
+                    break
+                }
+            }
+            if result.stopped { break }
         }
         return result
     }
+}
+
+/// The files of one batch, each written by its own thread into its own place.
+private final class RenderedFiles: @unchecked Sendable {
+    private var files: [Data]
+    private let lock = NSLock()
+    init(count: Int) { files = Array(repeating: Data(), count: count) }
+    func set(_ index: Int, _ data: Data) { lock.withLock { files[index] = data } }
+    func data(_ index: Int) -> Data { lock.withLock { files[index] } }
 }
