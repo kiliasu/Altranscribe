@@ -41,10 +41,27 @@ public actor NativeCohere {
 
     /// The lines of every passage that is complete with this chunk; the rest waits for the next one.
     public func accept(_ chunk: AudioChunk) throws -> [TranscriptSegment] {
-        try splitter.append(chunk).flatMap(transcribe)
+        splitter.append(chunk)
+        var lines: [TranscriptSegment] = []
+        while let piece = splitter.next() { lines += try transcribe(piece) }
+        return lines
     }
     /// The lines of what is left at the end of the file.
-    public func finish() throws -> [TranscriptSegment] { try splitter.flush().flatMap(transcribe) }
+    public func finish() throws -> [TranscriptSegment] {
+        var lines: [TranscriptSegment] = []
+        while let piece = splitter.next() { lines += try transcribe(piece) }
+        for piece in splitter.flush() { lines += try transcribe(piece) }
+        return lines
+    }
+
+    private func transcribe(_ piece: QuietSplitter.Piece) throws -> [TranscriptSegment] {
+        let lines = try transcribe(piece.audio)
+        guard piece.continues, let carry = SentenceCarry.split(lines, of: piece.audio) else { return lines }
+        let offset = min(piece.audio.samples.count, max(0, Int(((carry.from - piece.audio.start) * 16_000).rounded(.down))))
+        splitter.giveBack(AudioChunk(samples: Array(piece.audio.samples[offset...]),
+                                     start: piece.audio.start + Double(offset) / 16_000))
+        return carry.kept
+    }
 
     private func transcribe(_ piece: AudioChunk) throws -> [TranscriptSegment] {
         try Task.checkCancellation()
@@ -72,7 +89,8 @@ public actor NativeCohere {
                 // The text itself is still good; its times are estimated.
                 result = try generate(timed: false)
             }
-            return TimedText.lines(of: result.text, words: result.words, range: piece.start...(piece.start + piece.duration))
+            return TimedText.lines(of: result.text, words: result.words, range: piece.start...(piece.start + piece.duration),
+                                   loudness: Loudness(piece))
         } catch is CancellationError { throw CancellationError() }
         catch { throw AppError("Local transcription failed. Earlier text was retained.") }
     }

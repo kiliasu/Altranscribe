@@ -4,7 +4,8 @@ import AltranscribeCore
 
 /// The real model on this Mac's GPU, through the app's file queue. Opt in with
 /// ALTRANSCRIBE_TEST_COHERE_ROOT, a data folder that holds (or receives, 2.6 GB) the model, and
-/// ALTRANSCRIBE_TEST_COHERE_AUDIO, files separated by colons.
+/// ALTRANSCRIBE_TEST_COHERE_AUDIO, files separated by colons. ALTRANSCRIBE_TEST_COHERE_LANGUAGE sets the
+/// spoken language, and ALTRANSCRIBE_TEST_COHERE_OUTPUT a JSON file for the lines and their times.
 @MainActor final class CohereQueueTests: XCTestCase {
     func testRealModelTranscribesFilesThroughTheQueue() async throws {
         let environment = ProcessInfo.processInfo.environment
@@ -26,6 +27,7 @@ import AltranscribeCore
         guard !app.busy else { app.cancel(); return XCTFail("File transcription timed out") }
         XCTAssertNil(app.error)
         XCTAssertEqual(app.queue.map(\.status), files.map { _ in .completed })
+        var lines: [String: [[String: Any]]] = [:]
         for item in app.queue {
             let record = try XCTUnwrap(app.store.load().records.first { $0.id == item.recordID })
             XCTAssertEqual(record.speechModel, CohereModel.id); XCTAssertEqual(record.status, .completed)
@@ -34,6 +36,11 @@ import AltranscribeCore
             XCTAssertEqual(record.segments.map(\.start), record.segments.map(\.start).sorted())
             print("COHERE \(item.url.lastPathComponent): \(String(format: "%.1f", record.duration)) s, \(record.segments.count) lines, \(record.segments.count(where: \.estimated)) estimated")
             print(TranscriptExport.render(record, as: .subtitles))
+            lines[item.url.lastPathComponent] = record.segments.map { ["start": $0.start, "end": $0.end, "text": $0.text, "estimated": $0.estimated] }
+        }
+        // ALTRANSCRIBE_TEST_COHERE_OUTPUT names a file that receives every line with its times, for a closer look.
+        if let output = environment["ALTRANSCRIBE_TEST_COHERE_OUTPUT"] {
+            try JSONSerialization.data(withJSONObject: lines, options: [.prettyPrinted, .sortedKeys]).write(to: URL(fileURLWithPath: output))
         }
         print("COHERE queue finished in \(String(format: "%.1f", Date().timeIntervalSince(started))) s")
     }

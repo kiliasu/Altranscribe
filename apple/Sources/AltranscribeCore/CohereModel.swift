@@ -22,20 +22,47 @@ public enum CohereModel {
 /// in the last five. The decoder's own chunks end wherever the clock says, in the middle of words.
 struct QuietSplitter {
     static let longest = 35 * 16_000, search = 5 * 16_000, window = 1_600
+
+    /// A passage for the model. One that `continues` is followed by more of the same stream, so the end
+    /// of it may be given back to be heard again with what follows.
+    struct Piece {
+        var audio: AudioChunk
+        var continues: Bool
+    }
     private var pending: [Float] = []
     private var start = 0.0
+    /// Passages that end where the media jumps in time: nothing continues them.
+    private var closed: [Piece] = []
 
-    mutating func append(_ chunk: AudioChunk) -> [AudioChunk] {
-        var pieces: [AudioChunk] = []
-        // A media edit can jump forward in time. The audio on either side of it is not one piece.
-        if !pending.isEmpty, abs(start + Double(pending.count) / 16_000 - chunk.start) > 0.02 { pieces += flush() }
+    mutating func append(_ chunk: AudioChunk) {
+        // A media edit can jump forward in time. The audio on either side of it is not one passage.
+        if !pending.isEmpty, abs(start + Double(pending.count) / 16_000 - chunk.start) > 0.02 { closed += takeAll() }
         if pending.isEmpty { start = chunk.start }
         pending += chunk.samples
-        while pending.count > Self.longest { pieces.append(take(quietestCut())) }
+    }
+    /// The next passage that is complete, or nil until more audio arrives.
+    mutating func next() -> Piece? {
+        if !closed.isEmpty { return closed.removeFirst() }
+        guard pending.count > Self.longest else { return nil }
+        return Piece(audio: take(quietestCut()), continues: true)
+    }
+    /// Puts the end of the passage `next` just gave back in front of the audio that follows it.
+    mutating func giveBack(_ tail: AudioChunk) {
+        pending = tail.samples + pending
+        start = tail.start
+    }
+    /// Everything that is left at the end of the stream.
+    mutating func flush() -> [Piece] {
+        defer { closed = [] }
+        return closed + takeAll()
+    }
+
+    private mutating func takeAll() -> [Piece] {
+        var pieces: [Piece] = []
+        while pending.count > Self.longest { pieces.append(Piece(audio: take(quietestCut()), continues: false)) }
+        if !pending.isEmpty { pieces.append(Piece(audio: take(pending.count), continues: false)) }
         return pieces
     }
-    mutating func flush() -> [AudioChunk] { pending.isEmpty ? [] : [take(pending.count)] }
-
     private mutating func take(_ count: Int) -> AudioChunk {
         let piece = AudioChunk(samples: Array(pending.prefix(count)), start: start)
         pending.removeFirst(count); start += Double(count) / 16_000
@@ -48,5 +75,24 @@ struct QuietSplitter {
             if energy < lowest { lowest = energy; cut = from + Self.window / 2 }
         }
         return cut
+    }
+}
+
+/// Whether the last sentence of a passage waits for the next one. A cut at the quietest moment can still
+/// fall inside a sentence, between two words, and the model ends each passage as if its sentence were
+/// over. So the last sentence of a passage that continues is heard again together with what follows.
+enum SentenceCarry {
+    /// The most of a passage that is heard again, so that each passage moves the transcript on.
+    static let longest = 20.0
+    /// How much earlier than its first word a sentence's audio is taken back.
+    static let lead = 0.2
+
+    /// The lines to keep and where the audio to give back starts, or nil to keep every line.
+    static func split(_ lines: [TranscriptSegment], of piece: AudioChunk) -> (kept: [TranscriptSegment], from: Double)? {
+        // The only sentence of a passage, or one whose times are estimated, is not heard again.
+        guard lines.count > 1, let last = lines.last, !last.estimated else { return nil }
+        let from = max(lines[lines.count - 2].end, piece.start, last.start - lead)
+        guard piece.start + piece.duration - from <= longest else { return nil }
+        return (Array(lines.dropLast()), from)
     }
 }
