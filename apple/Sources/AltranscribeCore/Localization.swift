@@ -28,14 +28,9 @@ public enum Localization {
     }()
     private static let bundles: [InterfaceLanguage: Bundle] = Dictionary(uniqueKeysWithValues:
         [InterfaceLanguage.english, .simplifiedChinese].compactMap { language in
-            folder(language.rawValue)
+            resources.url(forResource: language.rawValue, withExtension: "lproj")
                 .flatMap(Bundle.init(url:)).map { (language, $0) }
         })
-
-    /// A language's strings. SwiftPM's native build system names the folder in lower case.
-    static func folder(_ language: String) -> URL? {
-        resources.url(forResource: language, withExtension: "lproj") ?? resources.url(forResource: language.lowercased(), withExtension: "lproj")
-    }
 
     public static func text(_ key: String, arguments: [String] = [], language: InterfaceLanguage = .current) -> String {
         let resolved = language.resolved()

@@ -12,7 +12,7 @@ let package = Package(
     dependencies: [
         .package(url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.17.7", traits: []),
         .package(url: "https://github.com/Blaizzy/mlx-audio-swift.git", exact: "0.2.2"),
-        // Pinned here as well: scripts/bootstrap-mlx.sh fetches the shader library made for this version.
+        // Named here as well, because the app uses MLX directly; scripts/build-app.sh compiles its shaders.
         .package(url: "https://github.com/ml-explore/mlx-swift.git", exact: "0.33.1")
     ],
     targets: [

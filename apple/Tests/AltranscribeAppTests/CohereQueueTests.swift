@@ -4,7 +4,7 @@ import AltranscribeCore
 
 /// The real model on this Mac's GPU, through the app's file queue. Opt in with
 /// ALTRANSCRIBE_TEST_COHERE_ROOT, a data folder that holds (or receives, 2.6 GB) the model, and
-/// ALTRANSCRIBE_TEST_COHERE_AUDIO, files separated by colons. Run it with scripts/test.sh.
+/// ALTRANSCRIBE_TEST_COHERE_AUDIO, files separated by colons.
 @MainActor final class CohereQueueTests: XCTestCase {
     func testRealModelTranscribesFilesThroughTheQueue() async throws {
         let environment = ProcessInfo.processInfo.environment
