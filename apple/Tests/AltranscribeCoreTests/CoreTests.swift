@@ -104,15 +104,41 @@ final class CoreTests: XCTestCase {
         XCTAssertTrue(try store.load().records.isEmpty)
     }
 
-    func testGeminiOffersTheNewModelsBesideThe35Ones() throws {
-        // Settings written before there was a choice keep working with the models they used.
-        var old = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(AppSettings())) as? [String: Any])
-        old["speechProvider"] = "gemini"; old["geminiSpeechModel"] = "gemini-3.5-transcribe"; old["targetLanguage"] = "zh"
-        old.removeValue(forKey: "geminiLiveModel"); old.removeValue(forKey: "geminiLiveTranslationModel")
-        var settings = try JSONDecoder().decode(AppSettings.self, from: JSONSerialization.data(withJSONObject: old))
-        XCTAssertEqual(settings.effectiveGeminiSpeechModel, "gemini-3.5-transcribe")
-        XCTAssertEqual(settings.liveSpeechModel(direct: false), "gemini-3.5-transcribe-live")
-        XCTAssertEqual(settings.liveSpeechModel(direct: true), "gemini-3.5-live-translate-preview")
+    func testGeminiDefaultsToTheNewModelsUnlessAnotherWasChosen() throws {
+        let store = RecordStore(paths: AppPaths(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)))
+        defer { try? FileManager.default.removeItem(at: store.paths.root) }
+        try store.paths.prepare()
+        func models(_ settings: AppSettings) -> [String] {
+            [settings.effectiveGeminiSpeechModel, settings.liveSpeechModel(direct: false), settings.liveSpeechModel(direct: true)]
+        }
+        let newest = ["gemini-transcribe-1", "gemini-transcribe-live-1", "gemini-4-live-translate"]
+        let older = ["gemini-3.5-transcribe", "gemini-3.5-transcribe-live", "gemini-3.5-live-translate-preview"]
+        var fresh = AppSettings(); fresh.speechProvider = .gemini
+        XCTAssertEqual(models(fresh), newest)
+
+        // A settings file of 1.0.1 or before always names a file model, and only a name that was typed
+        // in was anyone's choice. The live models could not be chosen at all.
+        for (saved, expected) in [("gemini-3.5-transcribe", newest[0]), ("gemini-2.5-flash", newest[0]), ("gemini-2.5-pro", newest[0]),
+                                  ("", newest[0]), (" my-tuned-model ", "my-tuned-model")] {
+            var file = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(fresh)) as? [String: Any])
+            file["geminiSpeechModel"] = saved
+            XCTAssertNil(file["geminiFileModel"]); XCTAssertNil(file["geminiLiveModel"]); XCTAssertNil(file["geminiLiveTranslationModel"])
+            try JSONSerialization.data(withJSONObject: file).write(to: store.paths.settings)
+            XCTAssertEqual(models(try store.loadSettings()), [expected] + newest.dropFirst(), "\"\(saved)\" in the file")
+        }
+
+        // Choosing a 3.5 model is kept through saving and loading, each of the three on its own.
+        var settings = fresh
+        settings.geminiFileModel = older[0]; try store.saveSettings(settings)
+        XCTAssertEqual(models(try store.loadSettings()), [older[0], newest[1], newest[2]])
+        settings.selectLiveSpeechModel(older[1], direct: false); settings.selectLiveSpeechModel(older[2], direct: true)
+        try store.saveSettings(settings)
+        settings = try store.loadSettings()
+        XCTAssertEqual(models(settings), older)
+        let file = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: store.paths.settings)) as? [String: Any])
+        XCTAssertNotNil(file["geminiSpeechModel"], "Versions up to 1.0.1 read this one")
+
+        settings = fresh
         XCTAssertEqual(GeminiSpeechModels.file, ["gemini-transcribe-1", "gemini-3.5-transcribe"])
         XCTAssertEqual(settings.liveSpeechModelChoices(direct: false), ["gemini-transcribe-live-1", "gemini-3.5-transcribe-live"])
         XCTAssertEqual(settings.liveSpeechModelChoices(direct: true), ["gemini-4-live-translate", "gemini-3.5-live-translate-preview"])
@@ -175,8 +201,8 @@ final class CoreTests: XCTestCase {
         XCTAssertTrue(settings.textModelMissing(live: false), "File translation still needs the text model")
         settings.summarize = true
         XCTAssertTrue(settings.textModelMissing(live: true))
-        XCTAssertEqual(settings.speechModelTitle(live: true), "gemini-3.5-live-translate-preview")
-        XCTAssertEqual(settings.speechModelTitle(live: false), "gemini-3.5-transcribe")
+        XCTAssertEqual(settings.speechModelTitle(live: true), "gemini-4-live-translate")
+        XCTAssertEqual(settings.speechModelTitle(live: false), "gemini-transcribe-1")
 
         settings.speechProvider = .whisper; settings.modelPath = ""
         XCTAssertEqual(settings.speechModelTitle(live: true), L("No model selected"))
@@ -191,7 +217,7 @@ final class CoreTests: XCTestCase {
         settings.speechProvider = .whisper
         XCTAssertEqual(settings.speechSummary(live: true), "Whisper · Tiny")
         settings.speechProvider = .gemini
-        XCTAssertEqual(settings.speechSummary(live: false), "Google Gemini · gemini-3.5-transcribe")
+        XCTAssertEqual(settings.speechSummary(live: false), "Google Gemini · gemini-transcribe-1")
         XCTAssertEqual(AppSettings.speechModelDisplayName("nemotron-en-0.6b"), L("Nemotron · English"))
         XCTAssertEqual(AppSettings.speechModelDisplayName("parakeet-tdt-0.6b-v3-coreml"), L("Parakeet v3 · Multilingual"))
         XCTAssertEqual(AppSettings.speechModelDisplayName("gpt-transcribe"), "gpt-transcribe")
@@ -450,9 +476,8 @@ final class APITests: XCTestCase, @unchecked Sendable {
     }
     func testGeminiUploadUsesInteractionsAndDeletesAfterFailure() async throws {
         defer { StubProtocol.headers = [:] }
-        // "gemini-2.5-flash" is what versions before the dedicated models saved.
-        for (completed, saved, sent) in [(true, "gemini-2.5-flash", "gemini-3.5-transcribe"), (false, "gemini-3.5-transcribe", "gemini-3.5-transcribe"),
-                                         (true, "gemini-transcribe-1", "gemini-transcribe-1"), (false, "gemini-transcribe-1", "gemini-transcribe-1")] {
+        for (completed, chosen, sent) in [(true, nil, "gemini-transcribe-1"), (false, nil, "gemini-transcribe-1"),
+                                          (true, "gemini-3.5-transcribe", "gemini-3.5-transcribe"), (false, "gemini-3.5-transcribe", "gemini-3.5-transcribe")] {
             var deleted = false
             StubProtocol.headers = ["x-goog-upload-url": "https://generativelanguage.googleapis.com/upload/fixture?upload_id=test"]
             StubProtocol.handler = { request in
@@ -479,7 +504,7 @@ final class APITests: XCTestCase, @unchecked Sendable {
                 }
             }
             var settings = AppSettings(); settings.speechProvider = .gemini; settings.sourceLanguage = "zh"
-            settings.geminiSpeechModel = saved; settings.vocabulary = "Altranscribe"
+            settings.geminiFileModel = chosen; settings.vocabulary = "Altranscribe"
             do {
                 let lines = try await client().transcribe(AudioChunk(samples: [0], start: 0), settings: settings, key: "test-key")
                 XCTAssertTrue(completed); XCTAssertEqual(lines.first?.text, "Hello")

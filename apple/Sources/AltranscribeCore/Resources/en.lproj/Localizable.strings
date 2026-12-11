@@ -297,7 +297,9 @@
 
 "The cloud speech session could not be renewed before expiry. The received text was retained." = "The cloud speech session could not be renewed before expiry. The received text was retained.";
 
-"The preview translation service did not confirm the final output. Review the last sentence." = "The preview translation service did not confirm the final output. Review the last sentence.";
+"The translation service did not confirm the final output. Review the last sentence." = "The translation service did not confirm the final output. Review the last sentence.";
+/* Transcripts saved up to 1.0.1 name this one. */
+"The preview translation service did not confirm the final output. Review the last sentence." = "The translation service did not confirm the final output. Review the last sentence.";
 
 "File Transcription Language" = "File Transcription Language";
 "Used for live transcription only with the selected models." = "Used for live transcription only with the selected models.";

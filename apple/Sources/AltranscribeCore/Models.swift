@@ -70,9 +70,12 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var speechBaseURL = "https://api.openai.com/v1"
     public var speechModel = "gpt-transcribe"
     public var speechModelOverride: String?
-    public var geminiSpeechModel = GeminiSpeechModels.defaultFile
-    /// The Gemini models for live sessions, chosen apart from the file model. Nil is the model used
-    /// before there was a choice.
+    /// The Gemini file model as versions up to 1.0.1 know it. They saved their default here whether or not
+    /// anyone had chosen it, so a choice is kept in `geminiFileModel` instead.
+    public var geminiSpeechModel = "gemini-3.5-transcribe"
+    /// The Gemini models someone chose, for files and for each kind of live session. Nil follows the
+    /// app's default, so a newer default reaches everyone who never chose.
+    public var geminiFileModel: String?
     public var geminiLiveModel: String?
     public var geminiLiveTranslationModel: String?
     public var cloudDirectTranslation: Bool?
@@ -145,9 +148,10 @@ public struct AppSettings: Codable, Equatable, Sendable {
     }
     public var openAITranscriptionModel: OpenAITranscriptionModel? { OpenAITranscriptionModel(rawValue: effectiveSpeechModel) }
     public var effectiveGeminiSpeechModel: String {
-        // Earlier versions used a general-purpose model with a transcription prompt.
-        ["gemini-2.5-flash", "gemini-2.5-pro"].contains(geminiSpeechModel) ? GeminiSpeechModels.defaultFile :
-            geminiSpeechModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let geminiFileModel { return geminiFileModel }
+        // The first version let any name be typed in. One that was not a default is still a choice.
+        let saved = geminiSpeechModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        return saved.isEmpty || GeminiSpeechModels.unchosenFile.contains(saved) ? GeminiSpeechModels.file[0] : saved
     }
     public var vocabularyTerms: [String] {
         vocabulary.components(separatedBy: CharacterSet(charactersIn: ",，\r\n"))

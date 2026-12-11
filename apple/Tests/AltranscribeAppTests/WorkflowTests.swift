@@ -551,10 +551,11 @@ private final class ResponseGate: @unchecked Sendable {
         XCTAssertEqual(app.settings.effectiveSpeechModel, "whisper-1")
         XCTAssertNil(app.settings.speechModelOverride, "Choosing a listed model clears a custom name")
         app.settings.speechProvider = .gemini
-        XCTAssertEqual(app.selectedSpeechModel, "gemini-3.5-transcribe")
+        XCTAssertEqual(app.selectedSpeechModel, "gemini-transcribe-1")
         XCTAssertEqual(app.speechModelChoices.map(\.id), ["gemini-transcribe-1", "gemini-3.5-transcribe"])
-        app.selectedSpeechModel = "gemini-transcribe-1"
-        XCTAssertEqual(app.settings.effectiveGeminiSpeechModel, "gemini-transcribe-1")
+        app.selectedSpeechModel = "gemini-3.5-transcribe"
+        XCTAssertEqual(app.settings.effectiveGeminiSpeechModel, "gemini-3.5-transcribe", "The older model stays selectable")
+        XCTAssertEqual(app.selectedSpeechModel, "gemini-3.5-transcribe")
     }
 
     func testCohereIsOfferedForFilesAndNotForLiveSessions() async throws {
@@ -678,7 +679,7 @@ private final class ResponseGate: @unchecked Sendable {
         var record = TranscriptRecord(title: "Live", source: .microphone, language: "en", speechModel: "nemotron-en-0.6b")
         record.targetLanguage = "zh"
         // The speech service left a notice about the last sentence before the session's text work began.
-        let notice = LocalizedText("The preview translation service did not confirm the final output. Review the last sentence.")
+        let notice = LocalizedText("The translation service did not confirm the final output. Review the last sentence.")
         record.error = notice
         app.records = [record]; app.activeRecordID = record.id; try app.store.save(record)
         var settings = AppSettings()

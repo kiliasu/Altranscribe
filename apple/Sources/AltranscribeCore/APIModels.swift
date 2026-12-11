@@ -15,15 +15,15 @@ public enum OpenAITranscriptionModel: String, CaseIterable, Identifiable, Sendab
     public var isDeprecated: Bool { self != .transcribe }
 }
 
-/// Gemini's dedicated speech models, checked against Google's documentation on 2026-12-11. Google has
-/// announced no shutdown date for the 3.5 models; they stay the defaults and the newer ones are added beside them.
+/// Gemini's dedicated speech models, checked against Google's documentation on 2026-12-11. The first of
+/// each kind is the default. Google has announced no shutdown date for the 3.5 models, which stay selectable.
 public enum GeminiSpeechModels {
     public static let file = ["gemini-transcribe-1", "gemini-3.5-transcribe"]
     public static let liveTranscription = ["gemini-transcribe-live-1", "gemini-3.5-transcribe-live"]
     public static let liveTranslation = ["gemini-4-live-translate", "gemini-3.5-live-translate-preview"]
-    public static let defaultFile = "gemini-3.5-transcribe"
-    public static let defaultLiveTranscription = "gemini-3.5-transcribe-live"
-    public static let defaultLiveTranslation = "gemini-3.5-live-translate-preview"
+    /// File models that settings from before there was a choice can name without anyone having chosen
+    /// them: the defaults of those versions, and general models the dedicated transcription replaced.
+    static let unchosenFile: Set<String> = ["gemini-3.5-transcribe", "gemini-2.5-flash", "gemini-2.5-pro"]
 
     /// How long one connection may carry a session before a new one takes over: when the replacement is
     /// prepared, and when it is switched to at the latest. The service ends most Live API connections

@@ -56,6 +56,9 @@ final class LocalizationTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(TranscriptRecord.self, from: JSONEncoder().encode(restored)), restored)
         let failure = LocalizedText(error: AppError("HTTP %@. Rate limit or quota exceeded.", "429"), context: "Summary failed: ")
         XCTAssertEqual(failure.rendered(language: .simplifiedChinese), "摘要失败：HTTP 429。请求限流或额度不足。")
+        // No code names this text any more, but transcripts saved up to 1.0.1 do.
+        XCTAssertEqual(LocalizedText("The preview translation service did not confirm the final output. Review the last sentence.")
+            .rendered(language: .simplifiedChinese), "翻译服务未确认最终输出，请核对最后一句。")
 
         let html = TranscriptExport.render(record, as: .html, language: .simplifiedChinese)
         XCTAssertTrue(html.contains("<html lang=\"zh-Hans\">"))

@@ -297,7 +297,7 @@ private actor RecordWriter {
             case .cohere: break
             case .appleSpeech: settings.appleSpeechLocaleID = newValue
             case .compatible: settings.speechModel = newValue; settings.speechModelOverride = nil
-            case .gemini: settings.geminiSpeechModel = newValue
+            case .gemini: settings.geminiFileModel = newValue
             }
         }
     }
@@ -456,7 +456,7 @@ private actor RecordWriter {
                 if configuration.speechProvider == .appleSpeech { try await appleSpeech.finishLive() }
                 if let cloudSpeech, try await !cloudSpeech.finish(), let index = records.firstIndex(where: { $0.id == id }) {
                     records[index].error = await cloudSpeech.warning?.message
-                        ?? LocalizedText("The preview translation service did not confirm the final output. Review the last sentence.")
+                        ?? LocalizedText("The translation service did not confirm the final output. Review the last sentence.")
                 }
                 try await finishRecord(id, configuration: configuration, textKey: keys.textKey, summaryLanguage: summaryLanguage)
                 saved = true

@@ -297,7 +297,9 @@
 
 "The cloud speech session could not be renewed before expiry. The received text was retained." = "未能在到期前续接云端语音会话。已收到的文本已保留。";
 
-"The preview translation service did not confirm the final output. Review the last sentence." = "预览版翻译服务未确认最终输出，请核对最后一句。";
+"The translation service did not confirm the final output. Review the last sentence." = "翻译服务未确认最终输出，请核对最后一句。";
+/* Transcripts saved up to 1.0.1 name this one. */
+"The preview translation service did not confirm the final output. Review the last sentence." = "翻译服务未确认最终输出，请核对最后一句。";
 
 "File Transcription Language" = "文件转写语言";
 "Used for live transcription only with the selected models." = "当前模型组合仅在实时转录时使用这些术语。";

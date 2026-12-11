@@ -14,8 +14,8 @@ extension AppSettings {
     /// The Realtime / Live API model for a mode. File transcription models are chosen separately.
     public func liveSpeechModel(direct: Bool) -> String {
         if speechProvider == .gemini {
-            return direct ? geminiLiveTranslationModel ?? GeminiSpeechModels.defaultLiveTranslation
-                          : geminiLiveModel ?? GeminiSpeechModels.defaultLiveTranscription
+            return direct ? geminiLiveTranslationModel ?? GeminiSpeechModels.liveTranslation[0]
+                          : geminiLiveModel ?? GeminiSpeechModels.liveTranscription[0]
         }
         return direct ? "gpt-realtime-translate" : "gpt-live-transcribe"
     }
