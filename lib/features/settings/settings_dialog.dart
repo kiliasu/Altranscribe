@@ -122,7 +122,7 @@ abstract class SettingsDialogState<T extends SettingsDialog> extends State<T>
         onPressed: () => Navigator.pop(context),
         child: Text(t('cancel')),
       ),
-      TextButton(
+      FilledButton(
         onPressed: canSave ? () => run(save, close: true) : null,
         child: Text(t('save')),
       ),

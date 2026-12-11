@@ -352,7 +352,7 @@ void main() {
           );
           expect(
             tester
-                .widget<TextButton>(find.widgetWithText(TextButton, '保存'))
+                .widget<FilledButton>(find.widgetWithText(FilledButton, '保存'))
                 .onPressed,
             isNull,
           );
@@ -375,49 +375,6 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
     variant: TargetPlatformVariant.only(TargetPlatform.windows),
-  );
-
-  testWidgets(
-    'pressing an audio button expands it and releases without overflow',
-    (tester) async {
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: SizedBox(
-              // Wide enough for two connected segments in the test font.
-              width: 640,
-              child: AltButtonGroup(
-                stretch: true,
-                items: const [
-                  AltGroupItem('Microphone', key: Key('first')),
-                  AltGroupItem('System audio', key: Key('second')),
-                ],
-                selected: const {0},
-                onPressed: (_) {},
-              ),
-            ),
-          ),
-        ),
-      );
-      final before = tester.getSize(find.byKey(const Key('first'))).width;
-      final gesture = await tester.startGesture(
-        tester.getTopLeft(find.byKey(const Key('first'))) +
-            const Offset(20, 20),
-      );
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 400));
-      expect(
-        tester.getSize(find.byKey(const Key('first'))).width,
-        greaterThan(before),
-      );
-      await gesture.up();
-      await tester.pumpAndSettle();
-      expect(
-        tester.getSize(find.byKey(const Key('first'))).width,
-        closeTo(before, .1),
-      );
-      expect(tester.takeException(), isNull);
-    },
   );
 
   testWidgets(

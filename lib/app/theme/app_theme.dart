@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'package:altranscribe/shared/ui/expressive.dart';
+import 'package:altranscribe/shared/ui/tones.dart';
 
 enum AppPalette { amber, baseline }
 
@@ -116,13 +117,13 @@ ThemeData altranscribeTheme(
     displayMedium: style(45, 52, 500, 0, emphasized: true),
     displaySmall: style(36, 44, 500, 0, emphasized: true),
     headlineLarge: style(32, 40, 500, 0, emphasized: true),
-    headlineMedium: style(28, 36, 500, 0, emphasized: true),
+    headlineMedium: style(24, 32, 600, 0),
     headlineSmall: style(24, 32, 500, 0),
     titleLarge: style(22, 28, 700, 0, emphasized: true),
-    titleMedium: style(16, 24, 700, .15),
-    titleSmall: style(14, 20, 700, .1),
-    bodyLarge: style(16, 24, 400, .5),
-    bodyMedium: style(14, 20, 400, .25),
+    titleMedium: style(16, 24, 600, .15),
+    titleSmall: style(14, 20, 600, .1),
+    bodyLarge: style(16, 24, 400, .15),
+    bodyMedium: style(14, 20, 400, .1),
     bodySmall: style(12, 16, 400, .4),
     labelLarge: style(14, 20, 500, .1),
     labelMedium: style(12, 16, 500, .5),
@@ -137,11 +138,26 @@ ThemeData altranscribeTheme(
     scaffoldBackgroundColor: colors.surface,
     visualDensity: VisualDensity.standard,
     materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    // What is selected is a shade of grey; the accent is for main actions.
     navigationBarTheme: NavigationBarThemeData(
-      backgroundColor: colors.surfaceContainer,
-      indicatorColor: colors.secondaryContainer,
-      height: 80,
-      labelTextStyle: WidgetStatePropertyAll(type.labelMedium),
+      backgroundColor: colors.surface,
+      indicatorColor: colors.selectedTone,
+      height: 64,
+      labelTextStyle: WidgetStateProperty.resolveWith(
+        (states) => type.labelMedium!.copyWith(
+          color: states.contains(WidgetState.selected)
+              ? colors.onSurface
+              : colors.onSurfaceVariant,
+        ),
+      ),
+      iconTheme: WidgetStateProperty.resolveWith(
+        (states) => IconThemeData(
+          size: 24,
+          color: states.contains(WidgetState.selected)
+              ? colors.onSurface
+              : colors.onSurfaceVariant,
+        ),
+      ),
     ),
     cardTheme: CardThemeData(
       elevation: 0,
@@ -155,7 +171,7 @@ ThemeData altranscribeTheme(
       backgroundColor: colors.surfaceContainerHigh,
       surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
-      titleTextStyle: style(24, 32, 400, 0),
+      titleTextStyle: style(20, 28, 600, 0),
       contentTextStyle: type.bodyMedium?.copyWith(
         color: colors.onSurfaceVariant,
       ),
@@ -165,24 +181,49 @@ ThemeData altranscribeTheme(
       labelStyle: type.labelLarge!.copyWith(
         color: WidgetStateColor.resolveWith(
           (states) => states.contains(WidgetState.selected)
-              ? colors.onSecondaryContainer
+              ? colors.onSurface
               : colors.onSurfaceVariant,
         ),
       ),
       iconTheme: IconThemeData(color: colors.onSurfaceVariant, size: 18),
       padding: const EdgeInsets.symmetric(horizontal: 8),
       showCheckmark: true,
-      selectedColor: colors.secondaryContainer,
-      side: BorderSide(color: colors.outlineVariant),
+      checkmarkColor: colors.onSurface,
+      backgroundColor: Colors.transparent,
+      selectedColor: colors.selectedTone,
+      side: WidgetStateBorderSide.resolveWith(
+        // The border stays, clear once chosen, so the chip keeps its size.
+        (states) => BorderSide(
+          color: states.contains(WidgetState.selected)
+              ? Colors.transparent
+              : colors.hairlineTone,
+        ),
+      ),
     ),
     inputDecorationTheme: InputDecorationThemeData(
       filled: true,
-      fillColor: colors.surfaceContainerHighest,
-      border: const UnderlineInputBorder(),
-      enabledBorder: UnderlineInputBorder(
-        borderSide: BorderSide(color: colors.onSurfaceVariant),
+      fillColor: colors.fieldTone,
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(12),
+        borderSide: BorderSide.none,
       ),
-      contentPadding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(12),
+        borderSide: BorderSide.none,
+      ),
+      disabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(12),
+        borderSide: BorderSide.none,
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(12),
+        borderSide: BorderSide(color: colors.primary, width: 1.5),
+      ),
+      errorBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(12),
+        borderSide: BorderSide(color: colors.error),
+      ),
+      contentPadding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
@@ -197,6 +238,7 @@ ThemeData altranscribeTheme(
         minimumSize: const Size(32, 32),
         padding: const EdgeInsets.symmetric(horizontal: 12),
         textStyle: type.labelLarge,
+        foregroundColor: colors.onSurface,
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
       ),
     ),
@@ -205,24 +247,30 @@ ThemeData altranscribeTheme(
         minimumSize: const Size(40, 40),
         padding: const EdgeInsets.symmetric(horizontal: 16),
         textStyle: type.labelLarge,
-        side: BorderSide(color: colors.outline),
+        foregroundColor: colors.onSurface,
+        side: BorderSide(color: colors.hairlineTone),
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
       ),
+    ),
+    progressIndicatorTheme: ProgressIndicatorThemeData(
+      color: colors.primary,
+      linearTrackColor: colors.trackTone,
+      circularTrackColor: colors.trackTone,
     ),
     sliderTheme: SliderThemeData(
       // ignore: deprecated_member_use
       year2023: false,
-      trackHeight: 40,
+      trackHeight: 16,
       trackShape: const AltSliderTrack(),
       trackGap: 6,
       padding: const EdgeInsets.symmetric(vertical: 14),
       thumbSize: WidgetStateProperty.resolveWith(
-        (states) => Size(states.contains(WidgetState.pressed) ? 2 : 4, 68),
+        (states) => Size(states.contains(WidgetState.pressed) ? 2 : 4, 36),
       ),
       tickMarkShape: SliderTickMarkShape.noTickMark,
       activeTrackColor: colors.primary,
-      inactiveTrackColor: colors.secondaryContainer,
-      inactiveTickMarkColor: colors.onSecondaryContainer,
+      inactiveTrackColor: colors.trackTone,
+      inactiveTickMarkColor: colors.onSurfaceVariant,
     ),
   );
 }

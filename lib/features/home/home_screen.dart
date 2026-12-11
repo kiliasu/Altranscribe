@@ -1,5 +1,6 @@
 import 'package:altranscribe/features/records/record_detail_dialog.dart';
 import 'package:altranscribe/shared/ui/page_layout.dart';
+import 'package:altranscribe/shared/ui/tones.dart';
 import 'package:altranscribe/app/l10n/localized_issue.dart';
 import 'package:altranscribe/shared/ui/confirmation_dialog.dart';
 import 'package:altranscribe/shared/ui/elapsed_text.dart';
@@ -558,18 +559,25 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                   ),
                 ),
                 if (narrow)
-                  NavigationBar(
-                    selectedIndex: page,
-                    onDestinationSelected: selectPage,
-                    destinations: [
-                      for (var i = 0; i < pageKeys.length; i++)
-                        NavigationDestination(
-                          key: ValueKey('nav-$i'),
-                          icon: Icon(pageIcons[i], fill: 0),
-                          selectedIcon: Icon(pageIcons[i], fill: 1),
-                          label: t(pageKeys[i]),
-                        ),
-                    ],
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      border: Border(
+                        top: BorderSide(color: colors.hairlineTone),
+                      ),
+                    ),
+                    child: NavigationBar(
+                      selectedIndex: page,
+                      onDestinationSelected: selectPage,
+                      destinations: [
+                        for (var i = 0; i < pageKeys.length; i++)
+                          NavigationDestination(
+                            key: ValueKey('nav-$i'),
+                            icon: Icon(pageIcons[i], fill: 0),
+                            selectedIcon: Icon(pageIcons[i], fill: 1),
+                            label: t(pageKeys[i]),
+                          ),
+                      ],
+                    ),
                   ),
               ],
             ),
@@ -731,46 +739,47 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
               padding: const EdgeInsets.symmetric(horizontal: 28),
               child: Align(
                 alignment: Alignment.centerLeft,
-                child: Text(
-                  'Altranscribe',
-                  style: text.titleMedium?.copyWith(color: colors.primary),
-                ),
+                child: Text('Altranscribe', style: text.titleMedium),
               ),
             ),
           ),
           for (var i = 0; i < pageKeys.length; i++)
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
               child: Semantics(
                 selected: i == page,
+                // The page in view is a shade of grey, as in current desktop
+                // apps; the accent is kept for what the page asks one to do.
                 child: AnimatedContainer(
                   duration: navigationDuration,
                   curve: AltMotion.quickCurve,
                   decoration: BoxDecoration(
-                    color: i == page
-                        ? colors.secondaryContainer
-                        : Colors.transparent,
-                    borderRadius: BorderRadius.circular(28),
+                    color: i == page ? colors.selectedTone : Colors.transparent,
+                    borderRadius: BorderRadius.circular(10),
                   ),
                   child: TextButton(
                     key: ValueKey('nav-$i'),
                     onPressed: () => selectPage(i),
                     style: TextButton.styleFrom(
-                      minimumSize: const Size(0, 56),
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      minimumSize: const Size(0, 40),
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
                       backgroundColor: Colors.transparent,
                       foregroundColor: i == page
                           ? colors.onSurface
                           : colors.onSurfaceVariant,
+                      overlayColor: colors.onSurface,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
                     ),
                     child: Row(
                       children: [
                         Icon(
                           pageIcons[i],
-                          size: 24,
+                          size: 20,
                           fill: i == page ? 1 : 0,
                           color: i == page
-                              ? colors.onSecondaryContainer
+                              ? colors.onSurface
                               : colors.onSurfaceVariant,
                         ),
                         const SizedBox(width: 12),
