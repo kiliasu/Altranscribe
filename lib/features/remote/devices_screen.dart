@@ -8,7 +8,6 @@ import 'package:altranscribe/data/services/remote/paired_devices.dart';
 import 'package:altranscribe/data/services/remote/remote_protocol.dart';
 import 'package:altranscribe/shared/ui/alt_icons.dart';
 import 'package:altranscribe/shared/ui/confirmation_dialog.dart';
-import 'package:altranscribe/shared/ui/expressive.dart';
 import 'package:altranscribe/features/transcription/realtime_controller.dart';
 import 'package:altranscribe/shared/platform/mobile_platform.dart';
 import 'package:altranscribe/features/remote/remote_dialogs.dart';
@@ -197,401 +196,237 @@ class _DevicesScreenState extends State<DevicesScreen> {
     );
   }
 
-  Widget localCard(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final text = Theme.of(context).textTheme;
+  /// This computer, and whether it lets other devices use it.
+  Widget localSection(BuildContext context) {
     final sharing = live.sharedHost.running;
-    return pagePanel(
-      context,
-      pageStack([
-        Row(
-          children: [
-            AltBlob(
-              icon: MobilePlatform.android
-                  ? AltIcons.phoneAndroid
-                  : AltIcons.desktopWindows,
-              background: colors.secondary,
-              foreground: colors.onSecondary,
-            ),
-            const SizedBox(width: 20),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    MobilePlatform.android
-                        ? MobilePlatform.deviceName
-                        : t('local'),
-                    style: text.titleLarge?.copyWith(
-                      color: colors.onSecondaryContainer,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-        if (live.localInferenceAllowed)
-          pagePanel(
-            context,
-            Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(t('share'), style: text.bodyLarge),
-                      // Where it is reached and what it serves, once it is.
-                      if (sharing)
-                        pageHint(
-                          context,
-                          '${live.sharedHost.address} · ${live.sharedHost.info['model']}',
-                        ),
-                      if (sharing)
-                        TextButton(
-                          onPressed: sharingDialog,
-                          child: Text(t('sharingDetails')),
-                        ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 16),
-                Switch(
-                  key: const Key('sharing'),
-                  value: sharing,
-                  onChanged: live.sharedHost.busy
-                      ? null
-                      : (value) async {
-                          if (value) {
-                            await sharingDialog();
-                          } else {
-                            await live.sharedHost.stop();
-                          }
-                        },
-                ),
-              ],
-            ),
-            radius: altInnerRadius,
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-            color: colors.surface,
+    return AltSection(
+      title: t('local'),
+      children: [
+        AltRow(
+          name: t('share'),
+          // Where it is reached and what it serves, once it is.
+          value: sharing
+              ? '${live.sharedHost.address} · ${live.sharedHost.info['model']}'
+              : null,
+          control: Switch(
+            key: const Key('sharing'),
+            value: sharing,
+            onChanged: live.sharedHost.busy
+                ? null
+                : (value) async {
+                    if (value) {
+                      await sharingDialog();
+                    } else {
+                      await live.sharedHost.stop();
+                    }
+                  },
           ),
-      ], gap: 20),
-      radius: altHeroRadius,
-      padding: const EdgeInsets.all(24),
-      color: colors.secondaryContainer,
+        ),
+        if (sharing) AltRow(name: t('sharingDetails'), onTap: sharingDialog),
+      ],
     );
   }
 
   /// Devices allowed to use this computer, with a way to add and remove them.
-  Widget pairedPanel(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
+  Widget pairedSection(BuildContext context) {
     final devices = live.sharedHost.devices.devices;
-    return pagePanel(
-      context,
-      pageStack([
-        pagePanelHeader(
-          context,
-          t('pairedDevices'),
-          action: TextButton.icon(
-            key: const Key('add-device'),
-            onPressed: sharingDialog,
-            icon: const Icon(AltIcons.qrCode, size: AltIconSize.inline),
-            label: Text(t('addDevice')),
-          ),
-        ),
+    return AltSection(
+      title: t('pairedDevices'),
+      action: TextButton.icon(
+        key: const Key('add-device'),
+        onPressed: sharingDialog,
+        icon: const Icon(AltIcons.qrCode, size: AltIconSize.inline),
+        label: Text(t('addDevice')),
+      ),
+      children: [
         if (devices.isEmpty)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              altPanelInset,
-              0,
-              altPanelInset,
-              altPanelInset,
-            ),
-            child: pageHint(context, t('noPairedDevices')),
-          )
+          pageInset(pageHint(context, t('noPairedDevices')))
         else
           for (final device in devices)
-            ListTile(
+            AltRow(
               key: ValueKey('paired-${device.id}'),
-              contentPadding: const EdgeInsetsDirectional.only(
-                start: altPanelInset,
-                end: AltGap.m,
-              ),
-              leading: Icon(
-                device.platform == 'android'
-                    ? AltIcons.phoneAndroid
-                    : AltIcons.desktopWindows,
-                color: colors.onSurfaceVariant,
-              ),
-              title: Text(device.name),
-              subtitle: Text(seenText(device.lastSeen)),
-              trailing: IconButton(
+              name: device.name,
+              value: seenText(device.lastSeen),
+              control: IconButton(
                 tooltip: t('removeDevice'),
                 onPressed: () => revoke(device),
-                icon: const Icon(AltIcons.delete),
+                icon: const Icon(AltIcons.delete, size: AltIconSize.control),
               ),
             ),
-        const SizedBox(height: 4),
-      ], gap: 0),
+      ],
     );
   }
 
-  /// The host this device uses. While it answers, the card takes the colours
-  /// of this device's own card above, so the connected pair reads at a glance.
-  Widget hostCard(BuildContext context) {
+  /// The host this device uses: where it is, what it does for this device
+  /// and whether it answers.
+  Widget hostSection(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
     final connection = live.remoteConnection;
     final connected = hostConnected;
-    final foreground = connected
-        ? colors.onSecondaryContainer
-        : colors.onSurface;
     final address =
         Uri.tryParse(connection.address)?.authority ?? connection.address;
     // Where a connected host was also found: on this network.
     final place = hostNearby ? ' · ${t('sameNetwork')}' : '';
-    final (label, fill, ink) = switch (live.hostStatus) {
+    final (label, icon, tint) = switch (live.hostStatus) {
       HostStatus.online => (
         '${t('hostConnected')}$place',
-        colors.secondary,
-        colors.onSecondary,
+        AltIcons.checkCircle,
+        colors.primary,
       ),
       HostStatus.busy => (
         '${t('hostConnected')} · ${t('hostBusy')}$place',
-        colors.secondary,
-        colors.onSecondary,
+        AltIcons.checkCircle,
+        colors.primary,
       ),
       HostStatus.offline => (
         // After a restart the last sighting is unknown, not "never".
         live.hostSeen == null
             ? t('hostOffline')
             : '${t('hostOffline')} · ${seenText(live.hostSeen)}',
-        colors.errorContainer,
-        colors.onErrorContainer,
+        AltIcons.cloudOff,
+        colors.error,
       ),
       HostStatus.unknown => (
         t('hostChecking'),
-        colors.surfaceContainerHighest,
+        AltIcons.moreHoriz,
         colors.onSurfaceVariant,
       ),
     };
-    return pagePanel(
-      context,
-      Row(
+    return AltSection(
+      title: connection.name.isEmpty ? address : connection.name,
+      action: Row(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          AltBlob(
-            icon: AltIcons.desktopWindows,
-            background: connected
-                ? colors.secondary
-                : colors.surfaceContainerHighest,
-            foreground: connected
-                ? colors.onSecondary
-                : colors.onSurfaceVariant,
-          ),
-          const SizedBox(width: 20),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  connection.name.isEmpty ? address : connection.name,
-                  style: text.titleLarge?.copyWith(color: foreground),
-                ),
-                const SizedBox(height: 6),
-                DecoratedBox(
-                  key: const Key('host-status'),
-                  decoration: ShapeDecoration(
-                    color: fill,
-                    shape: const StadiumBorder(),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(8, 3, 12, 3),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          connected
-                              ? AltIcons.checkCircle
-                              : live.hostStatus == HostStatus.offline
-                              ? AltIcons.cloudOff
-                              : AltIcons.moreHoriz,
-                          size: 16,
-                          color: ink,
-                        ),
-                        const SizedBox(width: 6),
-                        Flexible(
-                          child: Text(
-                            label,
-                            style: text.labelLarge?.copyWith(color: ink),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  '$address\n$hostRole',
-                  style: text.bodyMedium?.copyWith(color: foreground),
-                ),
-              ],
+          if (!connected)
+            IconButton(
+              key: const Key('recheck-host'),
+              tooltip: t('recheckHost'),
+              onPressed: checking ? null : recheck,
+              icon: const Icon(AltIcons.refresh, size: AltIconSize.control),
             ),
-          ),
-          const SizedBox(width: 8),
-          Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              IconButton(
-                key: const Key('forget-host'),
-                tooltip: t('forgetHost'),
-                color: foreground,
-                onPressed: live.active ? null : forget,
-                icon: const Icon(AltIcons.linkOff),
-              ),
-              if (!connected)
-                IconButton(
-                  key: const Key('recheck-host'),
-                  tooltip: t('recheckHost'),
-                  color: foreground,
-                  onPressed: checking ? null : recheck,
-                  icon: const Icon(AltIcons.refresh),
-                ),
-            ],
+          IconButton(
+            key: const Key('forget-host'),
+            tooltip: t('forgetHost'),
+            onPressed: live.active ? null : forget,
+            icon: const Icon(AltIcons.linkOff, size: AltIconSize.control),
           ),
         ],
       ),
-      radius: altHeroRadius,
-      padding: const EdgeInsets.fromLTRB(24, 24, 12, 24),
-      color: connected ? colors.secondaryContainer : null,
+      children: [
+        AltRow(
+          name: address,
+          value: hostRole,
+          control: Row(
+            key: const Key('host-status'),
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: AltIconSize.inline, color: tint),
+              const SizedBox(width: AltGap.xs + 2),
+              Text(
+                label,
+                style: text.labelLarge?.copyWith(
+                  color: live.hostStatus == HostStatus.offline
+                      ? colors.error
+                      : colors.onSurface,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 
   /// Ways to reach a host: look for the hosts answering on this network,
   /// type an address, or, on a phone, scan the host's code. The saved host
   /// is not listed again.
-  Widget connectPanel(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final text = Theme.of(context).textTheme;
+  Widget connectSection(BuildContext context) {
     final saved = live.remoteConnection.hostId;
     final others = nearby
         ?.where((host) => saved.isEmpty || host.id != saved)
         .toList();
-    return pagePanel(
-      context,
-      Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+    return AltSection(
+      title: t(
+        live.remoteConnection.address.isEmpty ? 'connectHost' : 'otherHost',
+      ),
+      action: Row(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Padding(
-            padding: const EdgeInsetsDirectional.fromSTEB(
-              altPanelInset,
-              AltGap.m,
-              AltGap.s,
-              0,
-            ),
-            // The actions move under the title where the line is short.
-            child: Wrap(
-              alignment: WrapAlignment.spaceBetween,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Text(
-                  t(
-                    live.remoteConnection.address.isEmpty
-                        ? 'connectHost'
-                        : 'otherHost',
-                  ),
-                  style: text.titleMedium,
-                ),
-                ConstrainedBox(
-                  constraints: const BoxConstraints(minHeight: 40),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      TextButton.icon(
-                        key: const Key('find-hosts'),
-                        onPressed: searching ? null : search,
-                        icon: const Icon(AltIcons.refresh, size: 18),
-                        label: Text(t(searching ? 'searching' : 'findHosts')),
-                      ),
-                      TextButton.icon(
-                        key: const Key('connect-manually'),
-                        onPressed: pairing ? null : () => manual(),
-                        icon: const Icon(
-                          AltIcons.addLink,
-                          size: AltIconSize.inline,
-                        ),
-                        label: Text(t('remoteButton')),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
+          TextButton.icon(
+            key: const Key('find-hosts'),
+            onPressed: searching ? null : search,
+            icon: const Icon(AltIcons.refresh, size: AltIconSize.inline),
+            label: Text(t(searching ? 'searching' : 'findHosts')),
           ),
-          if (MobilePlatform.android)
+          TextButton.icon(
+            key: const Key('connect-manually'),
+            onPressed: pairing ? null : () => manual(),
+            icon: const Icon(AltIcons.addLink, size: AltIconSize.inline),
+            label: Text(t('remoteButton')),
+          ),
+        ],
+      ),
+      children: [
+        if (MobilePlatform.android)
+          pageInset(
             Padding(
-              padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+              padding: const EdgeInsets.only(bottom: AltGap.s),
               child: FilledButton.tonalIcon(
                 key: const Key('scan-to-pair'),
                 style: FilledButton.styleFrom(
                   minimumSize: const Size.fromHeight(48),
                 ),
                 onPressed: pairing ? null : scan,
-                icon: const Icon(AltIcons.qrCodeScanner, size: 20),
+                icon: const Icon(
+                  AltIcons.qrCodeScanner,
+                  size: AltIconSize.control,
+                ),
                 label: Text(t('scanToPair')),
               ),
             ),
-          if (pairing || searching)
-            const Padding(
-              padding: EdgeInsets.fromLTRB(20, 12, 20, 0),
-              child: LinearProgressIndicator(),
-            ),
-          AltReveal(
-            child: issue == null
-                ? null
-                : Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+          ),
+        if (pairing || searching) pageInset(const LinearProgressIndicator()),
+        AltReveal(
+          child: issue == null
+              ? null
+              : pageInset(
+                  Padding(
+                    padding: const EdgeInsets.only(top: AltGap.s),
                     child: AltNotice.error(issue!),
                   ),
+                ),
+        ),
+        if (others != null && others.isEmpty && !searching)
+          pageInset(
+            pageHint(
+              context,
+              t(nearby!.isEmpty ? 'noHostsFound' : 'noOtherHosts'),
+            ),
           ),
-          if (others != null && others.isEmpty && !searching)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
-              child: pageHint(
-                context,
-                t(nearby!.isEmpty ? 'noHostsFound' : 'noOtherHosts'),
-              ),
-            ),
-          for (final host in others ?? const <DiscoveredHost>[])
-            ListTile(
-              key: ValueKey('nearby-${host.id}'),
-              contentPadding: const EdgeInsetsDirectional.only(
-                start: 20,
-                end: 12,
-              ),
-              leading: Icon(
-                AltIcons.desktopWindows,
-                color: host.busy ? colors.tertiary : colors.primary,
-              ),
-              title: Text(host.name),
-              subtitle: Text(
+        for (final host in others ?? const <DiscoveredHost>[])
+          AltRow(
+            key: ValueKey('nearby-${host.id}'),
+            name: host.name,
+            value:
                 '${host.address} · ${t(host.busy ? 'hostBusy' : 'hostOnline')}',
-              ),
-              trailing: FilledButton.tonal(
-                onPressed: pairing ? null : () => manual(host.address),
-                child: Text(t('pairAction')),
-              ),
+            control: FilledButton.tonal(
+              onPressed: pairing ? null : () => manual(host.address),
+              child: Text(t('pairAction')),
             ),
-          const SizedBox(height: 12),
-        ],
-      ),
+          ),
+      ],
     );
   }
 
   @override
-  Widget build(BuildContext context) => pageStack([
-    localCard(context),
-    if (live.localInferenceAllowed) pairedPanel(context),
-    if (live.remoteConnection.address.isNotEmpty) hostCard(context),
-    connectPanel(context),
+  Widget build(BuildContext context) => pageStack(gap: AltGap.xxl, [
+    // A phone does not share; its own section would hold nothing.
+    if (live.localInferenceAllowed) ...[
+      localSection(context),
+      pairedSection(context),
+    ],
+    if (live.remoteConnection.address.isNotEmpty) hostSection(context),
+    connectSection(context),
   ]);
 }

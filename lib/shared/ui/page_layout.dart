@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'alt_icons.dart';
 import 'expressive.dart';
 import 'motion.dart';
+import 'tones.dart';
 
 /// The spacing scale. Every gap and inset on the pages is one of these
 /// steps, so what belongs together stands closer than what does not.
@@ -377,6 +378,188 @@ class _AltFoldState extends State<AltFold> {
               : null,
         ),
       ],
+    );
+  }
+}
+
+/// The width of what is read on a page: one column, centred right of the
+/// sidebar, with titles, rows and text on its left edge.
+const altContentWidth = 720.0;
+
+/// How far a row's hover and selection reach past the text on each side,
+/// so the fill is wider than what it holds.
+const altRowBleed = 12.0;
+
+/// A page's content in the column, with room for rows to reach past it.
+Widget pageColumn(Widget child) => Align(
+  alignment: Alignment.topCenter,
+  child: ConstrainedBox(
+    constraints: const BoxConstraints(
+      maxWidth: altContentWidth + 2 * altRowBleed,
+    ),
+    child: child,
+  ),
+);
+
+/// Content that is not a row, set on the column's text edge.
+Widget pageInset(Widget child) => Padding(
+  padding: const EdgeInsets.symmetric(horizontal: altRowBleed),
+  child: child,
+);
+
+/// The title over a group of rows: small, set apart by weight, not colour.
+TextStyle? pageSectionStyle(BuildContext context) =>
+    Theme.of(context).textTheme.labelLarge?.copyWith(
+      fontSize: 13,
+      height: 20 / 13,
+      fontWeight: FontWeight.w600,
+      color: Theme.of(context).colorScheme.onSurfaceVariant,
+    );
+
+/// A group of rows on the page's surface, without a card around it: a
+/// title with what can be done to the group at its end, then the rows,
+/// with a hairline between one row and the next.
+class AltSection extends StatelessWidget {
+  const AltSection({
+    super.key,
+    this.title,
+    this.action,
+    required this.children,
+  });
+  final String? title;
+  final Widget? action;
+  final List<Widget> children;
+  @override
+  Widget build(BuildContext context) {
+    final hairline = Divider(
+      height: 1,
+      thickness: 1,
+      indent: altRowBleed,
+      endIndent: altRowBleed,
+      color: Theme.of(context).colorScheme.hairlineTone,
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (title != null)
+          Padding(
+            padding: const EdgeInsetsDirectional.fromSTEB(
+              altRowBleed,
+              0,
+              0,
+              AltGap.xs,
+            ),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 32),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(title!, style: pageSectionStyle(context)),
+                  ),
+                  ?action,
+                ],
+              ),
+            ),
+          ),
+        for (var i = 0; i < children.length; i++) ...[
+          if (i > 0 && children[i - 1] is AltRow && children[i] is AltRow)
+            hairline,
+          children[i],
+        ],
+      ],
+    );
+  }
+}
+
+/// One setting or entry: its name at the start, what it is set to under
+/// the name, and its control at the end, or a chevron where the row opens
+/// something. Where the control needs the width, as a segmented control
+/// on a phone, the name stands above it instead.
+class AltRow extends StatelessWidget {
+  const AltRow({
+    super.key,
+    required this.name,
+    this.value,
+    this.control,
+    this.onTap,
+    this.footer,
+    this.stacked = false,
+  });
+  final String name;
+  final String? value;
+  final Widget? control;
+  final VoidCallback? onTap;
+
+  /// Something that belongs under the value, such as a download's progress.
+  final Widget? footer;
+  final bool stacked;
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+    final label = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(name, style: text.bodyLarge),
+        if (value != null)
+          Text(
+            value!,
+            style: text.bodyMedium?.copyWith(color: colors.onSurfaceVariant),
+          ),
+        ?footer,
+      ],
+    );
+    final content = stacked && control != null
+        ? Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              label,
+              const SizedBox(height: AltGap.s),
+              control!,
+            ],
+          )
+        : Row(
+            children: [
+              Expanded(child: label),
+              if (control != null) ...[
+                const SizedBox(width: AltGap.l),
+                control!,
+              ] else if (onTap != null) ...[
+                const SizedBox(width: AltGap.s),
+                Icon(
+                  AltIcons.chevronRight,
+                  size: AltIconSize.control,
+                  color: colors.onSurfaceVariant,
+                ),
+              ],
+            ],
+          );
+    final body = Padding(
+      padding: const EdgeInsets.symmetric(
+        horizontal: altRowBleed,
+        vertical: 10,
+      ),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 32),
+        child: Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: content,
+        ),
+      ),
+    );
+    if (onTap == null) return body;
+    return Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(10),
+        hoverColor: colors.hoverTone,
+        highlightColor: colors.pressedTone,
+        child: body,
+      ),
     );
   }
 }

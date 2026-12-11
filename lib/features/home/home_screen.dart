@@ -803,47 +803,51 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
     final quick = AltMotion.reduced(context) ? AltMotion.fade : AltMotion.quick;
     return Padding(
       padding: EdgeInsets.fromLTRB(narrow ? 16 : 24, 18, narrow ? 16 : 24, 6),
-      child: SizedBox(
-        height: 40,
-        child: Row(
-          children: [
-            AltReveal(
-              axis: Axis.horizontal,
-              child: showSession
-                  ? Padding(
-                      padding: const EdgeInsets.only(right: 12),
-                      child: IconButton(
-                        key: const Key('minimize-session'),
-                        tooltip: t('minimize'),
-                        onPressed: () => setState(() => minimized = true),
-                        icon: const Icon(AltIcons.arrowBack),
-                      ),
-                    )
-                  : null,
-            ),
-            Expanded(
-              child: AnimatedSwitcher(
-                duration: quick,
-                layoutBuilder: (current, previous) => Stack(
-                  alignment: Alignment.centerLeft,
-                  children: [...previous, ?current],
+      child: pageColumn(
+        pageInset(
+          SizedBox(
+            height: 40,
+            child: Row(
+              children: [
+                AltReveal(
+                  axis: Axis.horizontal,
+                  child: showSession
+                      ? Padding(
+                          padding: const EdgeInsets.only(right: 12),
+                          child: IconButton(
+                            key: const Key('minimize-session'),
+                            tooltip: t('minimize'),
+                            onPressed: () => setState(() => minimized = true),
+                            icon: const Icon(AltIcons.arrowBack),
+                          ),
+                        )
+                      : null,
                 ),
-                child: Text(
-                  t(pageKeys[page]),
-                  key: ValueKey(page),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: text.headlineMedium,
+                Expanded(
+                  child: AnimatedSwitcher(
+                    duration: quick,
+                    layoutBuilder: (current, previous) => Stack(
+                      alignment: Alignment.centerLeft,
+                      children: [...previous, ?current],
+                    ),
+                    child: Text(
+                      t(pageKeys[page]),
+                      key: ValueKey(page),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: text.headlineMedium,
+                    ),
+                  ),
                 ),
-              ),
+                AltPresence(
+                  distance: 0,
+                  child: showSession && !live.processingFiles
+                      ? captionToggle('session-captions')
+                      : null,
+                ),
+              ],
             ),
-            AltPresence(
-              distance: 0,
-              child: showSession && !live.processingFiles
-                  ? captionToggle('session-captions')
-                  : null,
-            ),
-          ],
+          ),
         ),
       ),
     );
@@ -882,7 +886,10 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                         padding: EdgeInsets.symmetric(
                           horizontal: math.max(
                             0,
-                            (constraints.crossAxisExtent - 960) / 2,
+                            (constraints.crossAxisExtent -
+                                    altContentWidth -
+                                    2 * altRowBleed) /
+                                2,
                           ),
                         ),
                         sliver: content,
@@ -894,13 +901,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
             : SingleChildScrollView(
                 key: PageStorageKey('page-$page'),
                 padding: pagePadding,
-                child: Align(
-                  alignment: Alignment.topCenter,
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 960),
-                    child: content,
-                  ),
-                ),
+                child: pageColumn(content),
               ),
       ),
     ),

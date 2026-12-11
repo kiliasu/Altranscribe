@@ -119,219 +119,197 @@ class SettingsScreen extends StatelessWidget {
       }
     }
 
-    final rows = [
-      AltEntryRow(
-        key: const ValueKey('settings-audioSettings'),
-        icon: AltIcons.headsetMic,
-        title: t('audioSettings'),
-        value: audioSummary,
-        onTap: audioSettings,
-      ),
-      AltEntryRow(
-        key: const ValueKey('settings-modelsEntry'),
-        icon: AltIcons.graphicEq,
-        title: t('modelsEntry'),
-        value: modelSummary,
-        onTap: modelSettings,
-      ),
-      AltEntryRow(
-        key: const ValueKey('settings-translationSettings'),
-        icon: AltIcons.translate,
-        title: t('translationSettings'),
-        value: llmSummary,
-        onTap: translationSettings,
-      ),
-    ];
+    final narrow = MediaQuery.sizeOf(context).width < 600;
     final link = TextButton.styleFrom(
       textStyle: text.bodySmall,
       visualDensity: VisualDensity.compact,
       padding: const EdgeInsets.symmetric(horizontal: 8),
     );
-    return pageStack([
-      pagePanel(
-        context,
-        pageStack([
-          pagePanelHeader(context, t('modelSettings')),
-          ...rows,
-          const SizedBox(height: AltGap.s),
-        ], gap: 0),
-      ),
-      pageColumns(
-        context,
-        pagePanel(
-          context,
-          // The way to the floating captions keeps to the foot of the panel
-          // when it stands beside a taller one.
-          Column(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              pagePanelHeader(context, t('captions')),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  altPanelInset,
-                  AltGap.s,
-                  altPanelInset,
-                  AltGap.s,
-                ),
-                child: pageStack([
-                  pagePanel(
-                    context,
-                    pageStack([
-                      Text(
-                        t('captionPreview'),
-                        style: text.bodyLarge?.copyWith(
-                          fontSize: captionSize,
-                          height: 1.45,
-                          letterSpacing: .2,
-                        ),
-                      ),
-                      Text(
-                        'Make the conversation clear.',
-                        style: text.bodyLarge?.copyWith(
-                          fontSize: captionSize,
-                          height: 1.45,
-                          letterSpacing: .2,
-                          fontWeight: FontWeight.w500,
-                          color: colors.primary,
-                        ),
-                      ),
-                    ], gap: 6),
-                    radius: altInnerRadius,
-                    padding: const EdgeInsets.all(altPanelInset),
-                    color: colors.surfaceContainerHighest,
-                  ),
-                  Row(
-                    children: [
-                      SizedBox(
-                        width: AltIconSize.lead,
-                        child: Icon(
-                          AltIcons.textDecrease,
-                          size: AltIconSize.control,
-                          color: colors.onSurfaceVariant,
-                        ),
-                      ),
-                      const SizedBox(width: AltGap.m),
-                      Expanded(
-                        child: sliderWithLocalOverlay(
-                          Slider(
-                            key: const Key('caption-size'),
-                            value: captionSize,
-                            min: 16,
-                            max: 36,
-                            divisions: 10,
-                            label: '${captionSize.round()}',
-                            onChanged: onCaptionSize,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: AltGap.m),
-                      SizedBox(
-                        width: AltIconSize.lead,
-                        child: Icon(
-                          AltIcons.textIncrease,
-                          size: AltIconSize.lead,
-                          color: colors.onSurfaceVariant,
-                        ),
-                      ),
-                      const SizedBox(width: AltGap.m),
-                      SizedBox(
-                        width: 28,
-                        child: Text(
-                          '${captionSize.round()}',
-                          textAlign: TextAlign.right,
-                          style: text.labelLarge?.copyWith(
-                            fontWeight: FontWeight.w700,
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ]),
-              ),
-              Padding(
-                padding: const EdgeInsets.only(bottom: AltGap.s),
-                child: AltEntryRow(
-                  key: const Key('caption-settings'),
-                  icon: AltIcons.subtitles,
-                  title: t('floatingCaptions'),
-                  onTap: captionSettings,
-                ),
-              ),
-            ],
+    final caption = text.bodyLarge?.copyWith(
+      fontSize: captionSize,
+      height: 1.45,
+      letterSpacing: .2,
+    );
+    return pageStack(gap: AltGap.xxl, [
+      AltSection(
+        title: t('modelSettings'),
+        children: [
+          AltRow(
+            key: const ValueKey('settings-audioSettings'),
+            name: t('audioSettings'),
+            value: audioSummary,
+            onTap: audioSettings,
           ),
-        ),
-        pagePanel(
-          context,
-          pageStack([
-            Text(t('appearance'), style: text.titleMedium),
-            pageStack([
-              pageFieldLabel(context, t('interfaceLanguage')),
-              AltButtonGroup(
-                items: const [
-                  AltGroupItem('简体中文', key: Key('interface-zh')),
-                  AltGroupItem('English', key: Key('interface-en')),
-                ],
-                selected: {english ? 1 : 0},
-                onPressed: (i) => onLocale(i == 1),
-              ),
-            ], gap: 8),
-            pageStack([
-              pageFieldLabel(context, t('themeLabel')),
-              AltButtonGroup(
-                items: [
-                  AltGroupItem(t('light'), icon: AltIcons.lightMode),
-                  AltGroupItem(t('dark'), icon: AltIcons.darkMode),
-                  AltGroupItem(t('system'), icon: AltIcons.brightnessAuto),
-                ],
-                selected: {
-                  themeMode == ThemeMode.light
-                      ? 0
-                      : themeMode == ThemeMode.dark
-                      ? 1
-                      : 2,
-                },
-                onPressed: (i) => onTheme(
-                  [ThemeMode.light, ThemeMode.dark, ThemeMode.system][i],
+          AltRow(
+            key: const ValueKey('settings-modelsEntry'),
+            name: t('modelsEntry'),
+            value: modelSummary,
+            onTap: modelSettings,
+          ),
+          AltRow(
+            key: const ValueKey('settings-translationSettings'),
+            name: t('translationSettings'),
+            value: llmSummary,
+            onTap: translationSettings,
+          ),
+        ],
+      ),
+      AltSection(
+        title: t('captions'),
+        children: [
+          // The one filled block of the page: what captions look like.
+          pageInset(
+            pagePanel(
+              context,
+              pageStack([
+                Text(t('captionPreview'), style: caption),
+                Text(
+                  'Make the conversation clear.',
+                  style: caption?.copyWith(
+                    fontWeight: FontWeight.w500,
+                    color: colors.primary,
+                  ),
                 ),
-              ),
-            ], gap: 8),
-            pageStack([
-              pageFieldLabel(context, t('palette')),
-              AltButtonGroup(
-                items: [
-                  AltGroupItem(t('amber'), key: const Key('palette-amber')),
-                  AltGroupItem(
-                    t('baseline'),
-                    key: const Key('palette-baseline'),
+              ], gap: 6),
+              radius: altInnerRadius,
+              padding: const EdgeInsets.all(altPanelInset),
+              color: colors.surfaceContainerHigh,
+            ),
+          ),
+          const SizedBox(height: AltGap.s),
+          AltRow(
+            name: t('subtitleSize'),
+            stacked: narrow,
+            control: SizedBox(
+              width: narrow ? null : 300,
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: AltIconSize.lead,
+                    child: Icon(
+                      AltIcons.textDecrease,
+                      size: AltIconSize.control,
+                      color: colors.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(width: AltGap.s),
+                  Expanded(
+                    child: sliderWithLocalOverlay(
+                      Slider(
+                        key: const Key('caption-size'),
+                        value: captionSize,
+                        min: 16,
+                        max: 36,
+                        divisions: 10,
+                        label: '${captionSize.round()}',
+                        onChanged: onCaptionSize,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: AltGap.s),
+                  SizedBox(
+                    width: AltIconSize.lead,
+                    child: Icon(
+                      AltIcons.textIncrease,
+                      size: AltIconSize.lead,
+                      color: colors.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(width: AltGap.s),
+                  SizedBox(
+                    width: 28,
+                    child: Text(
+                      '${captionSize.round()}',
+                      textAlign: TextAlign.right,
+                      style: text.labelLarge?.copyWith(
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
                   ),
                 ],
-                selected: {palette.index},
-                onPressed: (i) => onPalette(AppPalette.values[i]),
               ),
-            ], gap: 8),
-            Row(
-              children: [
-                Expanded(child: Text(t('reduceMotion'), style: text.bodyLarge)),
-                const SizedBox(width: 16),
-                Switch(
-                  key: const Key('reduce-motion'),
-                  value: reduceMotion,
-                  onChanged: onMotion,
+            ),
+          ),
+          AltRow(
+            key: const Key('caption-settings'),
+            name: t('floatingCaptions'),
+            onTap: captionSettings,
+          ),
+        ],
+      ),
+      AltSection(
+        title: t('appearance'),
+        children: [
+          AltRow(
+            name: t('interfaceLanguage'),
+            stacked: narrow,
+            control: AltButtonGroup(
+              stretch: narrow,
+              items: const [
+                AltGroupItem('简体中文', key: Key('interface-zh')),
+                AltGroupItem('English', key: Key('interface-en')),
+              ],
+              selected: {english ? 1 : 0},
+              onPressed: (i) => onLocale(i == 1),
+            ),
+          ),
+          AltRow(
+            name: t('themeLabel'),
+            stacked: narrow,
+            control: AltButtonGroup(
+              stretch: narrow,
+              items: [
+                // A phone has room for the three words, not for their icons.
+                AltGroupItem(
+                  t('light'),
+                  icon: narrow ? null : AltIcons.lightMode,
+                ),
+                AltGroupItem(
+                  t('dark'),
+                  icon: narrow ? null : AltIcons.darkMode,
+                ),
+                AltGroupItem(
+                  t('system'),
+                  icon: narrow ? null : AltIcons.brightnessAuto,
                 ),
               ],
+              selected: {
+                themeMode == ThemeMode.light
+                    ? 0
+                    : themeMode == ThemeMode.dark
+                    ? 1
+                    : 2,
+              },
+              onPressed: (i) => onTheme(
+                [ThemeMode.light, ThemeMode.dark, ThemeMode.system][i],
+              ),
             ),
-          ]),
-          padding: const EdgeInsets.all(altPanelInset),
-        ),
+          ),
+          AltRow(
+            name: t('palette'),
+            stacked: narrow,
+            control: AltButtonGroup(
+              stretch: narrow,
+              items: [
+                AltGroupItem(t('amber'), key: const Key('palette-amber')),
+                AltGroupItem(t('baseline'), key: const Key('palette-baseline')),
+              ],
+              selected: {palette.index},
+              onPressed: (i) => onPalette(AppPalette.values[i]),
+            ),
+          ),
+          AltRow(
+            name: t('reduceMotion'),
+            control: Switch(
+              key: const Key('reduce-motion'),
+              value: reduceMotion,
+              onChanged: onMotion,
+            ),
+          ),
+        ],
       ),
-      Padding(
-        padding: const EdgeInsetsDirectional.only(
-          start: altPanelInset,
-          end: AltGap.m,
-        ),
-        child: Wrap(
+      pageInset(
+        Wrap(
           crossAxisAlignment: WrapCrossAlignment.center,
           spacing: AltGap.s,
           children: [

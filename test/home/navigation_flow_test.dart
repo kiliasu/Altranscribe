@@ -191,6 +191,8 @@ void main() {
           expect(tester.takeException(), isNull, reason: name);
 
       Future<void> tap(Key key) async {
+        await tester.ensureVisible(find.byKey(key));
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(key));
         await tester.pumpAndSettle();
       }
@@ -332,7 +334,6 @@ void main() {
         Theme.of(tester.element(find.byType(Scaffold))).colorScheme,
         altranscribeTheme(Brightness.light).colorScheme,
       );
-      expect(panelHeight('外观'), panelHeight('字幕'));
       for (final entry in [
         ('audioSettings', '19-audio-dialog'),
         ('modelsEntry', '20-model-dialog'),

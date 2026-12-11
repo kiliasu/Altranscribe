@@ -2,6 +2,7 @@ import 'package:altranscribe/app/app.dart';
 import 'package:altranscribe/app/l10n/strings.dart';
 import 'package:altranscribe/data/models/transcript_record.dart';
 import 'package:altranscribe/features/records/record_detail_dialog.dart';
+import 'package:altranscribe/shared/ui/page_layout.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -76,14 +77,18 @@ void main() {
     await open(0);
     expect(find.text(strings['recent']![0]), findsOneWidget);
 
-    // The device's card is its name and its switch.
+    // The device's section is its name and its switch.
     await open(2);
-    final card = find.ancestor(
+    final section = find.ancestor(
       of: find.text(strings['local']![0]),
-      matching: find.byType(Column),
+      matching: find.byType(AltSection),
     );
     expect(
-      find.descendant(of: card.first, matching: find.byType(Text)),
+      find.descendant(of: section, matching: find.byType(Text)),
+      findsNWidgets(2),
+    );
+    expect(
+      find.descendant(of: section, matching: find.byType(Switch)),
       findsOneWidget,
     );
 
