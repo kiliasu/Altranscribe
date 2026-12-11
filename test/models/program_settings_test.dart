@@ -179,7 +179,8 @@ void main() {
 
       // The published builds are listed like models: size, state, license
       // and what they need. Nothing is on disk, so none can be chosen.
-      expect(find.text('Whisper 程序'), findsOneWidget);
+      // Without a program the fold that holds the programs stands open.
+      expect(find.text('程序与后端'), findsOneWidget);
       expect(find.text('NVIDIA GPU'), findsOneWidget);
       expect(find.text('675 MB · 未下载'), findsOneWidget);
       expect(find.text('9 MB · 未下载'), findsOneWidget);
@@ -254,8 +255,10 @@ void main() {
       expect(find.byKey(const Key('choose-program')), findsNothing);
 
       // Removing it asks first, names it as a program and leaves the
-      // engine without one.
+      // engine without one. With a program in use its fold starts closed.
       await tap(tester, find.text('转录模型'));
+      expect(find.byKey(const Key('program-custom')), findsNothing);
+      await tap(tester, find.byKey(const Key('program-fold')));
       expect(chosen(tester), cpu);
       await tap(tester, find.byKey(const Key('remove-$cpu')));
       expect(find.text('移除程序'), findsWidgets);
@@ -341,6 +344,7 @@ void main() {
         ..executable = catalog.programPath(catalog.package(cuda))!;
       await show(tester, live);
       await tap(tester, find.text('转录模型'));
+      await tap(tester, find.byKey(const Key('program-fold')));
 
       // The download in use is the one chosen; no path is asked for.
       expect(chosen(tester), cuda);
@@ -371,6 +375,7 @@ void main() {
       // It is what the panel shows the next time, and going back to the
       // download hides the path without forgetting it.
       await tap(tester, find.text('转录模型'));
+      await tap(tester, find.byKey(const Key('program-fold')));
       expect(chosen(tester), 'custom');
       expect(
         tester
@@ -397,6 +402,7 @@ void main() {
       live.executable = own.path;
       await live.saveSettings();
       await tap(tester, find.text('转录模型'));
+      await tap(tester, find.byKey(const Key('program-fold')));
       expect(chosen(tester), 'custom');
       await tap(tester, find.byKey(const Key('remove-$cuda')));
       await tap(tester, find.byKey(const Key('confirm-remove-model')));

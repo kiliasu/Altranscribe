@@ -2,8 +2,8 @@ import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:altranscribe/app/app.dart';
-import 'package:altranscribe/features/settings/context_settings_dialog.dart';
 import 'package:altranscribe/features/settings/caption_settings_dialog.dart';
+import 'package:altranscribe/features/settings/translation_settings_dialog.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -164,10 +164,15 @@ void main() {
         await tester.pumpAndSettle();
 
         await openDialog(
-          ContextSettingsDialog(controller: controller, english: true),
-          'open context',
+          TranslationSettingsDialog(controller: controller, english: true),
+          'open text model',
         );
+        binding.stage = 'open translation group';
+        await tester.tap(find.byKey(const Key('translation-group')));
+        await tester.pumpAndSettle();
         binding.stage = 'enable manual context';
+        await tester.ensureVisible(find.byKey(const Key('context-auto')));
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('context-auto')));
         await tester.pumpAndSettle();
         await adjust('context-count');

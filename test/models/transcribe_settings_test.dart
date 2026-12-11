@@ -5,6 +5,7 @@ import 'package:altranscribe/data/services/cloud/cloud_provider.dart';
 import 'package:altranscribe/data/services/models/model_catalog.dart';
 import 'package:altranscribe/data/services/translation/translation_service.dart';
 import 'package:altranscribe/features/settings/model_settings_dialog.dart';
+import 'package:altranscribe/features/settings/translation_settings_dialog.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -155,7 +156,7 @@ void main() {
       expect(status(), contains('停止转录后翻译'));
       expect(find.text('Ollama · test-model'), findsOneWidget);
       await tap(find.byKey(const Key('set-live-cloud')));
-      expect(find.text('翻译选择'), findsOneWidget);
+      expect(find.byType(TranslationSettingsDialog), findsOneWidget);
       await tap(find.byKey(const Key('provider-openAI')));
       await tap(find.byKey(const ValueKey('llm-model-test-model')));
       await save();
@@ -170,12 +171,12 @@ void main() {
       expect(find.text('OpenAI · test-model'), findsOneWidget);
 
       // Back to the local model, opened from the engines.
-      await tap(find.text('LLM'));
+      await tap(find.byKey(const Key('home-text-model')));
       await tap(find.byKey(const Key('provider-ollama')));
       await tap(find.byKey(const ValueKey('llm-model-test-model')));
       await save();
       expect(live.llmProvider, LlmProvider.ollama);
-      expect(status(), contains('转录完成后加载 LLM'));
+      expect(status(), contains('转录完成后准备文字模型'));
       expect(prepare, findsNothing);
       expect(find.text('Ollama · test-model'), findsOneWidget);
       await tap(find.text('实时'));
@@ -195,9 +196,9 @@ void main() {
       await tap(find.byKey(const Key('whisper-large-v3-turbo')));
       await save();
       expect(live.speechProvider, SpeechProvider.whisper);
-      expect(status(), contains('LLM 尚未准备'));
+      expect(status(), contains('文字模型未就绪'));
       await tap(prepare);
-      expect(status(), contains('LLM 已就绪'));
+      expect(status(), contains('文字模型已就绪'));
 
       // Back to Transcribe, which still keeps the model beside it.
       await tap(find.text('转录模型'));

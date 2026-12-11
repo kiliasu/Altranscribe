@@ -85,8 +85,10 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('设置').last);
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.text('模型选择'));
-      await tester.tap(find.text('模型选择'));
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('settings-modelsEntry')),
+      );
+      await tester.tap(find.byKey(const ValueKey('settings-modelsEntry')));
       await tester.pumpAndSettle();
       await tester.ensureVisible(find.byKey(const Key('download-tiny')));
       await tester.tap(find.byKey(const Key('download-tiny')));
@@ -148,8 +150,10 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('设置').last);
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.text('模型选择'));
-      await tester.tap(find.text('模型选择'));
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('settings-modelsEntry')),
+      );
+      await tester.tap(find.byKey(const ValueKey('settings-modelsEntry')));
       await tester.pumpAndSettle();
       await tester.ensureVisible(find.byKey(const Key('download-tiny')));
       await tester.tap(find.byKey(const Key('download-tiny')));
@@ -198,8 +202,10 @@ void main() {
       await tester.tap(find.text('设置').last);
       await tester.pumpAndSettle();
       Future<void> open() async {
-        await tester.ensureVisible(find.text('模型选择'));
-        await tester.tap(find.text('模型选择'));
+        await tester.ensureVisible(
+          find.byKey(const ValueKey('settings-modelsEntry')),
+        );
+        await tester.tap(find.byKey(const ValueKey('settings-modelsEntry')));
         await tester.pumpAndSettle();
       }
 

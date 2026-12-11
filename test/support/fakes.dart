@@ -123,13 +123,17 @@ class MemoryStore extends RecordStore {
 
 RealtimeController fakeController({ModelCatalog? catalog}) =>
     RealtimeController(
-      audio: FakeAudio(),
-      engine: FakeEngine(),
-      store: MemoryStore(),
-      translator: FakeTranslator(),
-      recordSummarizer: FakeTranslator(),
-      catalog: catalog ?? FakeModelCatalog(),
-    )..initialized = true;
+        audio: FakeAudio(),
+        engine: FakeEngine(),
+        store: MemoryStore(),
+        translator: FakeTranslator(),
+        recordSummarizer: FakeTranslator(),
+        catalog: catalog ?? FakeModelCatalog(),
+      )
+      ..initialized = true
+      // A speech model is chosen, as after a first run; tests of the first
+      // run clear it.
+      ..model = r'C:\models\ggml-large-v3-turbo.bin';
 
 class FakeModelCatalog extends ModelCatalog {
   FakeModelCatalog() : super(Directory('build/test-models'));

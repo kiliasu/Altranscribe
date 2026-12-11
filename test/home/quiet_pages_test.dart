@@ -95,14 +95,17 @@ void main() {
     final privacy = find.byKey(const ValueKey('settings-privacy'));
     await tester.ensureVisible(privacy);
     await tester.pumpAndSettle();
-    expect(tester.widget<ListTile>(privacy).subtitle, isNull);
+    expect(
+      find.descendant(of: privacy, matching: find.byType(Text)),
+      findsOneWidget,
+    );
     expect(find.textContaining(stored), findsNothing);
     await tester.tap(privacy);
     await tester.pumpAndSettle();
     expect(find.textContaining(stored), findsOneWidget);
     await tester.tap(find.text(strings['done']![0]));
     await tester.pumpAndSettle();
-    // The foot of Settings is the app's name and version.
+    // The foot of Settings also gives the app's name and version.
     expect(
       tester.widget<Text>(find.byKey(const Key('app-version'))).data,
       matches(RegExp(r'^Altranscribe \d+\.\d+\.\d+$')),

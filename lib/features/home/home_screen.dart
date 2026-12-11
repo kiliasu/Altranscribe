@@ -32,7 +32,6 @@ import 'package:altranscribe/features/transcription/realtime_controller.dart';
 import 'package:altranscribe/features/settings/audio_settings_dialog.dart';
 import 'package:altranscribe/features/settings/model_settings_dialog.dart';
 import 'package:altranscribe/features/settings/translation_settings_dialog.dart';
-import 'package:altranscribe/features/settings/context_settings_dialog.dart';
 import 'package:altranscribe/features/settings/caption_settings_dialog.dart';
 import 'package:altranscribe/features/files/file_import_panel.dart';
 import 'package:altranscribe/data/services/files/text_cleanup.dart';
@@ -443,12 +442,6 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
     context: context,
     builder: (_) =>
         CaptionSettingsDialog(controller: live, english: widget.english),
-  );
-
-  Future<void> contextSettings() => showAltDialog<void>(
-    context: context,
-    builder: (_) =>
-        ContextSettingsDialog(controller: live, english: widget.english),
   );
 
   Duration get navigationDuration =>
@@ -973,9 +966,9 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
   String get modelSummary {
     if (live.remoteProcessing) {
       if (live.remoteConnection.name.isEmpty) {
-        return 'Whisper · Remote · ${t('noRemote')}';
+        return 'Whisper · ${t('remoteHost')} · ${t('noRemote')}';
       }
-      return 'Whisper · Remote · ${live.remoteConnection.name.isEmpty ? t('noRemote') : live.remoteConnection.name} · ${live.sessionModel}';
+      return 'Whisper · ${t('remoteHost')} · ${live.remoteConnection.name.isEmpty ? t('noRemote') : live.remoteConnection.name} · ${live.sessionModel}';
     }
     if (live.speechProvider == SpeechProvider.nemotron) {
       return 'Nemotron · ${ModelCatalog.nemotron(live.nemotronModel)?.shortLabel ?? live.nemotronModel} · CPU';
@@ -1195,8 +1188,9 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                                 ),
                               ),
                               TextButton.icon(
+                                key: const Key('home-audio-devices'),
                                 onPressed: audioSettings,
-                                icon: const Icon(AltIcons.tune, size: 20),
+                                icon: const Icon(AltIcons.headsetMic, size: 20),
                                 label: Text(t('audioSettings')),
                               ),
                             ],
@@ -1320,20 +1314,63 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
             AltReveal(
               child: fileMode && fileOptions.any((v) => v)
                   ? Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
-                      child: TextFormField(
-                        key: const Key('preferred-spellings'),
-                        enabled: !session,
-                        initialValue: preferredSpellings,
-                        minLines: 2,
-                        maxLines: 4,
-                        maxLength: 1000,
-                        decoration: InputDecoration(
-                          labelText: t('preferredSpellings'),
-                          helperText: t('spellingsHint'),
-                          helperMaxLines: 3,
-                        ),
-                        onChanged: (value) => preferredSpellings = value,
+                      padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          // Each keeps its width as it turns on or off, so
+                          // the others stay where they are.
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              for (var i = 0; i < fileOptions.length; i++)
+                                FilterChip(
+                                  key: ValueKey('file-option-$i'),
+                                  visualDensity: altChipDensity,
+                                  avatarBoxConstraints: altChipIconBounds,
+                                  showCheckmark: false,
+                                  avatar: Icon(
+                                    fileOptions[i]
+                                        ? AltIcons.check
+                                        : AltIcons.add,
+                                    size: 18,
+                                  ),
+                                  label: Text(
+                                    t(
+                                      const [
+                                        'unifyNames',
+                                        'unifyTerms',
+                                        'correctWords',
+                                        'mergeSentences',
+                                      ][i],
+                                    ),
+                                  ),
+                                  selected: fileOptions[i],
+                                  onSelected: session
+                                      ? null
+                                      : (value) => setState(
+                                          () => fileOptions[i] = value,
+                                        ),
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          TextFormField(
+                            key: const Key('preferred-spellings'),
+                            enabled: !session,
+                            initialValue: preferredSpellings,
+                            minLines: 2,
+                            maxLines: 4,
+                            maxLength: 1000,
+                            decoration: InputDecoration(
+                              labelText: t('preferredSpellings'),
+                              helperText: t('spellingsHint'),
+                              helperMaxLines: 3,
+                            ),
+                            onChanged: (value) => preferredSpellings = value,
+                          ),
+                        ],
                       ),
                     )
                   : null,
@@ -1392,36 +1429,30 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
           context,
           pageStack([
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+              padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
               child: Text(t('engine'), style: text.titleMedium),
             ),
             ListenableBuilder(
               listenable: live.catalog,
-              builder: (context, _) => infoRow(
-                AltIcons.graphicEq,
-                t('model'),
-                localModelMissing
+              builder: (context, _) => AltEntryRow(
+                key: const Key('home-speech-model'),
+                icon: AltIcons.graphicEq,
+                title: t('modelsEntry'),
+                value: localModelMissing
                     ? '$modelSummary · ${t('model_missing')}'
                     : modelSummary,
-                modelSettings,
-                smallTitle: true,
+                onTap: modelSettings,
                 footer: AltReveal(child: downloadProgress()),
               ),
             ),
-            infoRow(
-              AltIcons.translate,
-              'LLM',
-              llmSummary,
-              translationSettings,
-              smallTitle: true,
+            AltEntryRow(
+              key: const Key('home-text-model'),
+              icon: AltIcons.translate,
+              title: t('translationSettings'),
+              value: llmSummary,
+              onTap: translationSettings,
             ),
-            infoRow(
-              AltIcons.headsetMic,
-              t('audio'),
-              audioSummary,
-              audioSettings,
-              smallTitle: true,
-            ),
+            const SizedBox(height: 8),
           ], gap: 0),
         ),
       ),
@@ -1469,63 +1500,13 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                 ),
               ),
       ),
-      AltReveal(
-        child: fileMode
-            ? Padding(
-                padding: const EdgeInsets.only(top: 16),
-                child: pagePanel(
-                  context,
-                  ExpansionTile(
-                    key: const PageStorageKey('file-processing-options'),
-                    title: Text(t('fileOptions')),
-                    shape: const Border(),
-                    children: [
-                      for (var i = 0; i < fileOptions.length; i++)
-                        CheckboxListTile(
-                          key: ValueKey('file-option-$i'),
-                          title: Text(
-                            t(
-                              [
-                                'unifyNames',
-                                'unifyTerms',
-                                'correctWords',
-                                'mergeSentences',
-                              ][i],
-                            ),
-                          ),
-                          value: fileOptions[i],
-                          onChanged: session
-                              ? null
-                              : (value) =>
-                                    setState(() => fileOptions[i] = value!),
-                        ),
-                    ],
-                  ),
-                ),
-              )
-            : null,
-      ),
     ],
   );
 
   Widget languageSection() => pagePanel(
     context,
     pageStack([
-      Row(
-        children: [
-          Text(t('languages'), style: text.titleMedium),
-          const SizedBox(width: 20),
-          Text(t('translationToggle'), style: text.bodyMedium),
-          const SizedBox(width: 8),
-          Switch(
-            key: const Key('translate'),
-            value: translate,
-            onChanged: session
-                ? null
-                : (value) => setState(() => translate = value),
-          ),
-        ],
-      ),
+      Text(t('languages'), style: text.titleMedium),
       Wrap(
         spacing: 8,
         runSpacing: 8,
@@ -1898,6 +1879,9 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
       !session &&
       live.initialized &&
       !live.removingModel &&
+      !modelUnconfigured &&
+      !localModelMissing &&
+      !live.programMissing &&
       (fileMode ? filePaths.isNotEmpty : microphone || systemAudio);
 
   /// Starts what the page is set up for: a live session or the file queue.

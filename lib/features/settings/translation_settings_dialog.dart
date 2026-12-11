@@ -4,6 +4,9 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:altranscribe/shared/ui/alt_icons.dart';
 import 'package:altranscribe/shared/ui/expressive.dart';
+import 'package:altranscribe/shared/ui/motion.dart';
+import 'package:altranscribe/shared/ui/page_layout.dart';
+import 'package:altranscribe/data/services/translation/translation_context.dart';
 import 'package:altranscribe/data/services/translation/translation_service.dart';
 import 'package:altranscribe/data/services/translation/translation_terms.dart';
 
@@ -48,6 +51,8 @@ class _TranslationSettingsState
     text: controller.translationModel,
   );
   late final rules = TextEditingController(text: controller.translationRules);
+  late bool automaticContext = controller.translationContext.automatic;
+  late int contextCount = controller.translationContext.count;
   String get selected => modelInput.text.trim();
   set selected(String value) => modelInput.text = value;
   final compatibleEditor = GlobalKey<CloudKeyEditorState>();
@@ -76,8 +81,13 @@ class _TranslationSettingsState
     super.dispose();
   }
 
+  /// Opening the dialog or switching services lists the models quietly:
+  /// without a saved key there is nothing to list yet, and the key field
+  /// already says so.
   @override
-  Future<void> load() async {
+  Future<void> load() => listModels(quietWithoutKey: true);
+
+  Future<void> listModels({bool quietWithoutKey = false}) async {
     if (mounted) {
       setState(() {
         connected = false;
@@ -106,6 +116,9 @@ class _TranslationSettingsState
       }
     } on SocketException {
       throw const FormatException('llmUnavailable');
+    } on StateError catch (e) {
+      if (quietWithoutKey && e.message == 'cloudKeyMissing') return;
+      rethrow;
     }
   }
 
@@ -283,38 +296,37 @@ class _TranslationSettingsState
           onChanged: (_) => setState(() => verified = false),
           decoration: InputDecoration(labelText: t('translationModel')),
         ),
-        TextButton(
-          key: const Key('llm-check-connection'),
-          onPressed: canSave ? () => run(checkConnection) : null,
-          child: Text(t('llmCheckConnection')),
-        ),
-        if (verified) Text(t('llmConnectionVerified')),
       ],
     ],
-    gap(),
-    Row(
+    const SizedBox(height: 4),
+    Wrap(
+      spacing: 8,
+      crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        Expanded(
-          child: connected
-              ? Text(
-                  t(models.isEmpty ? 'llmNoModels' : 'llmConnected'),
-                  style: Theme.of(context).textTheme.labelLarge
-                      ?.copyWith(color: Theme.of(context).colorScheme.primary),
-                )
-              : const SizedBox.shrink(),
-        ),
-        const SizedBox(width: 12),
         TextButton.icon(
-          onPressed: busy ? null : () => run(load),
+          key: const Key('llm-load-models'),
+          onPressed: busy ? null : () => run(listModels),
           icon: const Icon(AltIcons.refresh, size: 18),
-          label: Text(
-            t(
-              provider == LlmProvider.ollama
-                  ? 'loadLocalModels'
-                  : 'cloudCheckModels',
-            ),
-          ),
+          label: Text(t('loadModels')),
         ),
+        if (provider == LlmProvider.openAICompatible)
+          TextButton(
+            key: const Key('llm-check-connection'),
+            onPressed: canSave ? () => run(checkConnection) : null,
+            child: Text(t('llmCheckConnection')),
+          ),
+        if (verified || connected)
+          Text(
+            t(
+              verified
+                  ? 'llmConnectionVerified'
+                  : models.isEmpty
+                  ? 'llmNoModels'
+                  : 'llmConnected',
+            ),
+            style: Theme.of(context).textTheme.labelLarge
+                ?.copyWith(color: Theme.of(context).colorScheme.primary),
+          ),
       ],
     ),
     gap(),
@@ -356,19 +368,77 @@ class _TranslationSettingsState
     if (hostMode) ...[...sourceSection(), gap()],
     if (!usingHost) ...ownServiceSection(),
     gap(),
-    // The user's own additions; the translation instructions stay fixed.
-    TextField(
-      key: const Key('translation-rules'),
-      controller: rules,
-      enabled: editable,
-      minLines: 2,
-      maxLines: 6,
-      decoration: InputDecoration(
-        labelText: t('translationRules'),
-        hintText: t('translationRulesExample'),
-      ),
+    // Folded while it holds nothing of the user's own.
+    AltFold(
+      key: const Key('translation-group'),
+      title: t('translationToggle'),
+      open:
+          rules.text.trim().isNotEmpty ||
+          !automaticContext ||
+          !controller.translationContext.automatic,
+      children: [
+        // The user's own additions; the translation instructions stay fixed.
+        TextField(
+          key: const Key('translation-rules'),
+          controller: rules,
+          enabled: editable,
+          minLines: 2,
+          maxLines: 6,
+          decoration: InputDecoration(
+            labelText: t('translationRules'),
+            hintText: t('translationRulesExample'),
+          ),
+        ),
+        gap(),
+        Text(
+          t('translationContext'),
+          style: Theme.of(context).textTheme.labelLarge
+              ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
+        ),
+        SwitchListTile(
+          key: const Key('context-auto'),
+          contentPadding: EdgeInsets.zero,
+          title: Text(t('contextAuto')),
+          value: automaticContext,
+          onChanged: editable
+              ? (value) => setState(() => automaticContext = value)
+              : null,
+        ),
+        AltReveal(
+          child: automaticContext
+              ? null
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text('${t('contextCount')}: $contextCount'),
+                    sliderWithLocalOverlay(
+                      Slider(
+                        key: const Key('context-count'),
+                        value: contextCount.toDouble(),
+                        min: 0,
+                        max: 20,
+                        divisions: 20,
+                        label: '$contextCount',
+                        onChanged: editable
+                            ? (value) =>
+                                  setState(() => contextCount = value.round())
+                            : null,
+                      ),
+                    ),
+                  ],
+                ),
+        ),
+      ],
     ),
   ];
+
+  void saveTranslationChoices() {
+    controller.translationRules = normalizeTranslationRules(rules.text);
+    controller.translationContext = TranslationContextPolicy(
+      automatic: automaticContext,
+      count: contextCount,
+    );
+  }
 
   @override
   Future<void> save() async {
@@ -379,7 +449,7 @@ class _TranslationSettingsState
       }
       controller.hostLlm = true;
       controller.remoteLlmModel = hostModel;
-      controller.translationRules = normalizeTranslationRules(rules.text);
+      saveTranslationChoices();
       await controller.saveSettings();
       return;
     }
@@ -406,7 +476,7 @@ class _TranslationSettingsState
     controller.llmProvider = provider;
     controller.translationAddress = address.text.trim();
     controller.translationModel = selected;
-    controller.translationRules = normalizeTranslationRules(rules.text);
+    saveTranslationChoices();
     await controller.saveSettings();
   }
 }

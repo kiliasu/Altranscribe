@@ -9,6 +9,7 @@ import 'package:altranscribe/shared/platform/mobile_platform.dart';
 import 'package:altranscribe/shared/ui/confirmation_dialog.dart';
 import 'package:altranscribe/shared/ui/alt_icons.dart';
 import 'package:altranscribe/shared/ui/expressive.dart';
+import 'package:altranscribe/shared/ui/page_layout.dart';
 import 'package:altranscribe/data/services/cloud/cloud_api.dart';
 import 'package:altranscribe/data/services/cloud/cloud_provider.dart';
 import 'package:altranscribe/data/services/models/model_catalog.dart';
@@ -366,7 +367,6 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
   /// while that is the choice.
   List<Widget> programTiles(
     ProgramEngine engine,
-    String title,
     String? value,
     ValueChanged<String?> onChanged,
     TextEditingController path,
@@ -374,8 +374,6 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
   ) {
     final packages = controller.catalog.programsFor(engine);
     return [
-      Text(title, style: Theme.of(context).textTheme.titleSmall),
-      const SizedBox(height: 8),
       ...modelTiles(
         packages,
         'program',
@@ -426,6 +424,25 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
         ),
     ];
   }
+
+  /// An engine's programs, folded away while it has one to run. Once the
+  /// models on disk are known, a missing program opens the fold.
+  Widget programFold(
+    String title,
+    String? choice,
+    TextEditingController path,
+    List<Widget> children,
+  ) => AltFold(
+    key: const Key('program-fold'),
+    title: title,
+    open:
+        available.isNotEmpty &&
+        (choice == null ||
+            (choice == customProgram
+                ? path.text.trim().isEmpty
+                : available[choice] != ModelAvailability.available)),
+    children: children,
+  );
 
   /// The path of the program chosen for an engine: the executable of the
   /// download, or what was typed. With nothing chosen, the engine keeps
@@ -484,13 +501,14 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
     ],
   );
 
-  /// Picks among the hosted models for [task], where there is more than one.
-  List<Widget> cloudModelPicker(CloudTask task) {
+  /// Picks among the hosted models for [task], where there is more than one,
+  /// under the choice it belongs to.
+  List<Widget> cloudModelPicker(CloudTask task, {double indent = 40}) {
     final offered = provider.models(task);
     if (offered.length < 2) return const [];
     return [
       Padding(
-        padding: EdgeInsetsDirectional.only(start: 40, bottom: 12),
+        padding: EdgeInsetsDirectional.only(start: indent, bottom: 12),
         child: AltButtonGroup(
           key: Key('cloud-model-${task.name}'),
           height: 32,
@@ -518,6 +536,13 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
     ];
   }
 
+  /// An engine's name and where it runs; null stands for a remote host.
+  String engineLabel(SpeechProvider? option) => option == null
+      ? 'Whisper · ${t('remoteHost')}'
+      : option.isCloud
+      ? option.label
+      : '${option.label.split(' · ').first} · ${t('onDevice')}';
+
   /// Engines in display order; null stands for a remote Windows host.
   List<SpeechProvider?> get speechOptions => [
     if (controller.localInferenceAllowed) SpeechProvider.whisper,
@@ -543,7 +568,7 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
       items: [
         for (final option in speechOptions)
           AltGroupItem(
-            option?.label ?? 'Whisper · Remote',
+            engineLabel(option),
             key: Key('speech-provider-${option?.name ?? 'remote'}'),
           ),
       ],
@@ -611,13 +636,17 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
         label: 'modelPage',
       ),
       gap(),
-      ...programTiles(
-        ProgramEngine.transcribe,
+      programFold(
         t('transcribeProgram'),
         transcribeChoice,
-        (value) => setState(() => transcribeChoice = value),
         transcribeProgram,
-        'nemo-speech.exe',
+        programTiles(
+          ProgramEngine.transcribe,
+          transcribeChoice,
+          (value) => setState(() => transcribeChoice = value),
+          transcribeProgram,
+          'nemo-speech.exe',
+        ),
       ),
       // A local text model and Transcribe do not fit in the GPU together.
       if (controller.llmLocal) ...[
@@ -666,13 +695,17 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
         label: 'modelPage',
       ),
       gap(),
-      ...programTiles(
-        ProgramEngine.cohere,
+      programFold(
         t('cohereProgram'),
         cohereChoice,
-        (value) => setState(() => cohereChoice = value),
         cohereProgram,
-        'crispasr.exe',
+        programTiles(
+          ProgramEngine.cohere,
+          cohereChoice,
+          (value) => setState(() => cohereChoice = value),
+          cohereProgram,
+          'crispasr.exe',
+        ),
       ),
     ] else if (provider.isCloud) ...[
       Text(t('cloudAudioNotice')),
@@ -683,37 +716,49 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
         english: widget.english,
         enabled: editable,
       ),
-      Text(t('cloudLiveMode')),
-      for (final translate in [false, true]) ...[
-        CheckboxListTile(
-          key: Key('cloud-live-$translate'),
-          contentPadding: EdgeInsets.zero,
-          controlAffinity: ListTileControlAffinity.leading,
-          value: direct == translate,
-          title: Text(t(translate ? 'cloudDirect' : 'cloudAsr')),
-          subtitle: Text(
-            cloudChoice[(
-              provider,
-              translate ? CloudTask.translate : CloudTask.live,
-            )]!,
-          ),
-          onChanged: editable
-              ? (_) => setState(() => direct = translate)
-              : null,
+      Text(t('cloudLiveMode'), style: Theme.of(context).textTheme.titleSmall),
+      RadioGroup<bool>(
+        groupValue: direct,
+        onChanged: (value) {
+          if (value != null && editable) setState(() => direct = value);
+        },
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final translate in [false, true]) ...[
+              RadioListTile<bool>(
+                key: Key('cloud-live-$translate'),
+                contentPadding: EdgeInsets.zero,
+                controlAffinity: ListTileControlAffinity.leading,
+                value: translate,
+                title: Text(t(translate ? 'cloudDirect' : 'cloudAsr')),
+                subtitle: Text(
+                  cloudChoice[(
+                    provider,
+                    translate ? CloudTask.translate : CloudTask.live,
+                  )]!,
+                ),
+                enabled: editable,
+              ),
+              ...cloudModelPicker(
+                translate ? CloudTask.translate : CloudTask.live,
+              ),
+            ],
+          ],
         ),
-        ...cloudModelPicker(translate ? CloudTask.translate : CloudTask.live),
-      ],
+      ),
       Text(t('cloudDirectHint')),
       gap(),
-      CheckboxListTile(
-        contentPadding: EdgeInsets.zero,
-        controlAffinity: ListTileControlAffinity.leading,
-        value: true,
-        onChanged: null,
-        title: Text(t('cloudFileModel')),
-        subtitle: Text(cloudChoice[(provider, CloudTask.file)]!),
+      Text(t('cloudFileModel'), style: Theme.of(context).textTheme.titleSmall),
+      const SizedBox(height: 4),
+      Text(
+        cloudChoice[(provider, CloudTask.file)]!,
+        key: const Key('cloud-file-model'),
+        style: Theme.of(context).textTheme.bodyMedium
+            ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
       ),
-      ...cloudModelPicker(CloudTask.file),
+      const SizedBox(height: 8),
+      ...cloudModelPicker(CloudTask.file, indent: 0),
       CheckboxListTile(
         contentPadding: EdgeInsets.zero,
         controlAffinity: ListTileControlAffinity.leading,
@@ -723,20 +768,24 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
             ? (value) => setState(() => autoLanguage = value!)
             : null,
       ),
-      TextButton.icon(
-        onPressed: editable
-            ? () => run(() async {
-                final api = CloudApi(controller.credentials);
-                try {
-                  final values = await api.models(provider.cloud);
-                  if (mounted) setState(() => cloudModels = values);
-                } finally {
-                  api.close();
-                }
-              })
-            : null,
-        icon: const Icon(AltIcons.refresh),
-        label: Text(t('cloudCheckModels')),
+      Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: TextButton.icon(
+          key: const Key('cloud-load-models'),
+          onPressed: editable
+              ? () => run(() async {
+                  final api = CloudApi(controller.credentials);
+                  try {
+                    final values = await api.models(provider.cloud);
+                    if (mounted) setState(() => cloudModels = values);
+                  } finally {
+                    api.close();
+                  }
+                })
+              : null,
+          icon: const Icon(AltIcons.refresh),
+          label: Text(t('loadModels')),
+        ),
       ),
       if (cloudModels != null)
         for (final task in CloudTask.values)
@@ -753,41 +802,42 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
       ),
       folderRow(sourceUrl: ModelCatalog.sourceUrl),
       gap(),
-      ...programTiles(
-        ProgramEngine.whisper,
-        t('whisperProgram'),
-        whisperProgram,
-        (value) => setState(() => whisperProgram = value),
-        executable,
-        'whisper-server.exe',
-      ),
-      gap(),
-      Text(t('computeBackend')),
-      const SizedBox(height: 8),
-      AltButtonGroup(
-        height: 32,
-        items: [
-          AltGroupItem(t('automatic')),
-          const AltGroupItem('GPU'),
-          const AltGroupItem('CPU'),
-        ],
-        selected: {
-          [
-            ComputeMode.automatic,
-            ComputeMode.gpu,
-            ComputeMode.cpu,
-          ].indexOf(compute),
-        },
-        onPressed: editable
-            ? (i) => setState(
-                () => compute = [
-                  ComputeMode.automatic,
-                  ComputeMode.gpu,
-                  ComputeMode.cpu,
-                ][i],
-              )
-            : null,
-      ),
+      programFold(t('programAndBackend'), whisperProgram, executable, [
+        ...programTiles(
+          ProgramEngine.whisper,
+          whisperProgram,
+          (value) => setState(() => whisperProgram = value),
+          executable,
+          'whisper-server.exe',
+        ),
+        gap(),
+        Text(t('computeBackend')),
+        const SizedBox(height: 8),
+        AltButtonGroup(
+          height: 32,
+          items: [
+            AltGroupItem(t('automatic')),
+            const AltGroupItem('GPU'),
+            const AltGroupItem('CPU'),
+          ],
+          selected: {
+            [
+              ComputeMode.automatic,
+              ComputeMode.gpu,
+              ComputeMode.cpu,
+            ].indexOf(compute),
+          },
+          onPressed: editable
+              ? (i) => setState(
+                  () => compute = [
+                    ComputeMode.automatic,
+                    ComputeMode.gpu,
+                    ComputeMode.cpu,
+                  ][i],
+                )
+              : null,
+        ),
+      ]),
     ],
   ];
   @override

@@ -107,7 +107,7 @@ void main() {
       expect(live.interface['textSize'], 22);
 
       // A dialog over the page keeps the keys to itself.
-      await tester.tap(find.text('音频选择'));
+      await tester.tap(find.byKey(const Key('home-audio-devices')));
       await tester.pumpAndSettle();
       await press(tester, LogicalKeyboardKey.digit2);
       expect(find.byKey(const Key('record-search')), findsNothing);

@@ -43,16 +43,13 @@ void main() {
       addTearDown(controller.dispose);
       await tester.pumpWidget(AltranscribeApp(realtime: controller));
       await tester.pumpAndSettle();
-      expect(
-        tester.widget<Switch>(find.byKey(const Key('translate'))).value,
-        true,
-      );
+      bool translating() => tester
+          .widget<FilterChip>(find.byKey(const Key('translate-chip')))
+          .selected;
+      expect(translating(), true);
       await tester.tap(find.text('文件').first);
       await tester.pumpAndSettle();
-      expect(
-        tester.widget<Switch>(find.byKey(const Key('translate'))).value,
-        true,
-      );
+      expect(translating(), true);
       expect(
         tester.widget<FilledButton>(find.byKey(const Key('start'))).onPressed,
         isNull,
@@ -88,7 +85,7 @@ void main() {
         tester.widget<FilledButton>(find.byKey(const Key('start'))).onPressed,
         isNotNull,
       );
-      // Scrolling then returning used to make ExpansionTile read a double as bool.
+      // The queue stays as it was after scrolling away and changing pages.
       await tester.drag(
         find.byType(SingleChildScrollView).first,
         const Offset(0, -250),
@@ -102,20 +99,21 @@ void main() {
       await tester.tap(find.byKey(const Key('remove-file-0')));
       await tester.pumpAndSettle();
       expect(find.text('one.wav'), findsNothing);
-      final options = find.widgetWithText(ExpansionTile, '处理选项');
-      await tester.ensureVisible(options);
-      await tester.tap(options);
+      // The refinements show once refinement is turned on.
+      expect(find.byKey(const ValueKey('file-option-0')), findsNothing);
+      await tester.ensureVisible(find.byKey(const Key('refine')));
+      await tester.tap(find.byKey(const Key('refine')));
       await tester.pumpAndSettle();
       expect(find.text('区分讲者'), findsNothing);
       expect(find.text('人名统一'), findsOneWidget);
       expect(find.text('专业术语统一'), findsOneWidget);
       expect(find.text('错词修正'), findsOneWidget);
-      for (var i = 0; i < 3; i++) {
+      for (var i = 0; i < 4; i++) {
         expect(
           tester
-              .widget<CheckboxListTile>(find.byKey(ValueKey('file-option-$i')))
-              .value,
-          false,
+              .widget<FilterChip>(find.byKey(ValueKey('file-option-$i')))
+              .selected,
+          i < 3,
         );
       }
       expect(tester.takeException(), isNull);

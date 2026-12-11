@@ -6,9 +6,9 @@ Windows and Android support OpenAI and Google Gemini for speech and text, and An
 
 ## Setup
 
-1. Open **Settings → Speech models**, select OpenAI or Gemini, and enter and save your API key.
+1. Open **Settings → Speech model**, select OpenAI or Gemini, and enter and save your API key.
 2. Choose live transcription or direct live translation. File transcription uses the file model shown in the panel. Gemini offers two generations for each use, listed below.
-3. For text translation, titles, or summaries, choose a provider and text model under **Settings → Translation & LLM**: OpenAI, Gemini or Anthropic. The same provider reuses the saved key.
+3. For text translation, titles, or summaries, choose a provider and text model under **Settings → Text model**: OpenAI, Gemini or Anthropic. The same provider reuses the saved key.
 4. Save, return to the home screen, choose your audio sources and languages, and start.
 
 | Gemini use | Default | Also available |
@@ -43,6 +43,6 @@ API keys are encrypted with Windows DPAPI or Android Keystore and are not writte
 
 ## Online OpenAI-compatible services
 
-Under **Settings → Translation & LLM**, choose **OpenAI compatible**, enter the service's `https://` address including any documented prefix (for example `https://openrouter.ai/api/v1`), then enter its API key. Each address has its own saved key. Saving settings, loading models or testing the connection also saves the key you entered. Select a listed model or enter its name directly; **Test connection** can verify a model even when the service does not provide a model list. Saving settings alone does not call the chat API.
+Under **Settings → Text model**, choose **OpenAI compatible**, enter the service's `https://` address including any documented prefix (for example `https://openrouter.ai/api/v1`), then enter its API key. Each address has its own saved key. Saving settings, loading models or testing the connection also saves the key you entered. Select a listed model or enter its name directly; **Test connection** can verify a model even when the service does not provide a model list. Saving settings alone does not call the chat API.
 
 The key is sent only to its associated address; plain `http://` addresses are accepted only for a server on the same computer. Phones can use online services this way; local servers still need a Windows host. Requests ask the model not to reason (`reasoning_effort: none`, plus the service's own switch on DeepSeek, Zhipu, Bailian and similar). If the service refuses, the app moves up one level or leaves the setting out. A model that still reasons takes seconds longer per line, and the log says so. If a service explicitly rejects JSON Schema during text cleanup, the app retries once using JSON Object and retains local correction validation. Authentication and rate-limit errors do not trigger this retry.

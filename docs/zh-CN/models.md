@@ -2,7 +2,7 @@
 
 [English](../en/models.md) | 简体中文 · [首页](../../README.zh-CN.md)
 
-在「设置 → 模型选择」中下载模型，完成后选择并保存。下载进度也会显示在转录页，关闭面板后仍会继续；Android 上会在后台继续并显示通知。连接中断会从断点续传，应用关闭后再次下载也会接着下；取消会删除已下载的部分。模型旁的删除按钮可以移除已下载的文件。
+在「设置 → 转录模型」中下载模型，完成后选择并保存。下载进度也会显示在转录页，关闭面板后仍会继续；Android 上会在后台继续并显示通知。连接中断会从断点续传，应用关闭后再次下载也会接着下；取消会删除已下载的部分。模型旁的删除按钮可以移除已下载的文件。
 
 Windows 上的模型存放在 `%LOCALAPPDATA%\Altranscribe\models\`，也就是模型面板里显示的目录。
 
@@ -59,7 +59,7 @@ Windows 上的模型存放在 `%LOCALAPPDATA%\Altranscribe\models\`，也就是�
 
 模型是 NVFP4 版本，共约 21.3 GB，分两个文件：解码器和它指定的语音编码器。NVIDIA 没有发布 GGUF 文件（它自己的 NVFP4 权重只能在 Linux 上用 vLLM 运行），所以应用下载的是 [AtomicChat 的转换版本](https://huggingface.co/AtomicChat/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B-GGUF)，用 NVIDIA 的转换工具制作，从固定版本下载并做 SHA-256 校验。许可证：[OpenMDW 1.1](https://openmdw.ai/license/1-1/)。
 
-NVFP4 需要 Blackwell 显卡，转录长录音时模型约占 29 GB 显存，实际需要 RTX 5090 这类 32 GB 的显卡；应用启动前会检查，显存被本机 LLM 等占用时会提示。在 RTX 5090 上，模型 20 秒内加载完，58 分钟的讲座约 35 秒转完。文件会在停顿处切成最长 55 分钟的片段，每行保留自己那几个词的时间。本机文字模型和 Transcribe 无法同时放进显存，所以两者轮流使用。所选文件会先全部转录完，等 Transcribe 离开显卡后，再加载用于整理、翻译和摘要的文字模型；已经加载的本机模型会在 Transcribe 启动前卸载。实时转录时，Transcribe 按和 Whisper 相同的短窗口识别；本机文字模型在停止转录后再翻译并生成摘要，要边说边译，请在「设置 → 翻译选择」中改用云端模型。也可以在 Transcribe 的模型设置里让本机模型与它同时运行，这时 Transcribe 先加载，开始页会显示预计显存，可能不足时给出提示。Transcribe 不能在 Android 上运行。
+NVFP4 需要 Blackwell 显卡，转录长录音时模型约占 29 GB 显存，实际需要 RTX 5090 这类 32 GB 的显卡；应用启动前会检查，显存被本机 LLM 等占用时会提示。在 RTX 5090 上，模型 20 秒内加载完，58 分钟的讲座约 35 秒转完。文件会在停顿处切成最长 55 分钟的片段，每行保留自己那几个词的时间。本机文字模型和 Transcribe 无法同时放进显存，所以两者轮流使用。所选文件会先全部转录完，等 Transcribe 离开显卡后，再加载用于整理、翻译和摘要的文字模型；已经加载的本机模型会在 Transcribe 启动前卸载。实时转录时，Transcribe 按和 Whisper 相同的短窗口识别；本机文字模型在停止转录后再翻译并生成摘要，要边说边译，请在「设置 → 文字模型」中改用云端模型。也可以在 Transcribe 的模型设置里让本机模型与它同时运行，这时 Transcribe 先加载，开始页会显示预计显存，可能不足时给出提示。Transcribe 不能在 Android 上运行。
 
 ## Cohere Transcribe 2.0
 
@@ -70,7 +70,7 @@ NVFP4 需要 Blackwell 显卡，转录长录音时模型约占 29 GB 显存，�
 | [2B](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) | 2.31 GB | 更准确，建议用显卡运行 |
 | [Nano (0.45B)](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) | 504 MB | 体积小，可以在 CPU 上运行 |
 
-它在 Windows 上通过 [CrispASR](https://github.com/CrispStrobe/CrispASR) 运行，在「CrispASR 程序」中下载。显卡版找不到可用的显卡时会改用 CPU，处理引擎一栏会显示实际使用的设备。Cohere 没有发布 GGUF 文件，应用下载的是其模型页列出的 CrispASR 转换版本（[2B](https://huggingface.co/cstr/cohere-transcribe-2.0-GGUF)、[Nano](https://huggingface.co/cstr/cohere-transcribe-2.0-nano-GGUF)，8 位量化），从固定版本下载并做 SHA-256 校验。许可证：[Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0)。
+它在 Windows 上通过 [CrispASR](https://github.com/CrispStrobe/CrispASR) 运行，在「CrispASR 程序」中下载。显卡版找不到可用的显卡时会改用 CPU，开始页的「模型」一栏会显示实际使用的设备。Cohere 没有发布 GGUF 文件，应用下载的是其模型页列出的 CrispASR 转换版本（[2B](https://huggingface.co/cstr/cohere-transcribe-2.0-GGUF)、[Nano](https://huggingface.co/cstr/cohere-transcribe-2.0-nano-GGUF)，8 位量化），从固定版本下载并做 SHA-256 校验。许可证：[Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0)。
 
 在 RTX 5090 上用 Vulkan 版，58 分钟的英文讲座 Nano 约 31 秒转完，2B 约 44 秒；显存最多分别占用约 2.5 GB 和 6.1 GB。第一次识别要多等几秒，用来准备显卡程序。
 

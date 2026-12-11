@@ -465,8 +465,9 @@ class _DevicesScreenState extends State<DevicesScreen> {
     );
   }
 
-  /// Ways to reach a host: scan its code, type its address, or pick it from
-  /// the hosts answering on this network. The saved host is not listed again.
+  /// Ways to reach a host: look for the hosts answering on this network,
+  /// type an address, or, on a phone, scan the host's code. The saved host
+  /// is not listed again.
   Widget connectPanel(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
@@ -479,96 +480,82 @@ class _DevicesScreenState extends State<DevicesScreen> {
       Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            t(
-              live.remoteConnection.address.isEmpty
-                  ? 'connectHost'
-                  : 'otherHost',
-            ),
-            style: text.titleMedium,
-          ),
-          const SizedBox(height: 18),
-          Icon(AltIcons.devices, size: 40, color: colors.onSurfaceVariant),
-          const SizedBox(height: 10),
-          Text(
-            t('remoteConnectionGuide'),
-            style: text.bodyMedium?.copyWith(color: colors.onSurfaceVariant),
-            textAlign: TextAlign.center,
-          ),
-          const SizedBox(height: 16),
-          // Two actions of one size on one line, so neither sits higher.
-          if (MobilePlatform.android)
-            Row(
+          Padding(
+            padding: const EdgeInsetsDirectional.fromSTEB(20, 12, 8, 0),
+            // The actions move under the title where the line is short.
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                Expanded(
-                  child: FilledButton.tonalIcon(
-                    key: const Key('scan-to-pair'),
-                    style: FilledButton.styleFrom(
-                      minimumSize: const Size.fromHeight(48),
-                    ),
-                    onPressed: pairing ? null : scan,
-                    icon: const Icon(AltIcons.qrCodeScanner, size: 20),
-                    label: Text(t('scanToPair')),
+                Text(
+                  t(
+                    live.remoteConnection.address.isEmpty
+                        ? 'connectHost'
+                        : 'otherHost',
                   ),
+                  style: text.titleMedium,
                 ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    key: const Key('connect-manually'),
-                    style: OutlinedButton.styleFrom(
-                      minimumSize: const Size.fromHeight(48),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TextButton.icon(
+                      key: const Key('find-hosts'),
+                      onPressed: searching ? null : search,
+                      icon: const Icon(AltIcons.refresh, size: 18),
+                      label: Text(t(searching ? 'searching' : 'findHosts')),
                     ),
-                    onPressed: pairing ? null : () => manual(),
-                    icon: const Icon(AltIcons.radar, size: 20),
-                    label: Text(t('remoteButton')),
-                  ),
+                    TextButton.icon(
+                      key: const Key('connect-manually'),
+                      onPressed: pairing ? null : () => manual(),
+                      icon: const Icon(AltIcons.addLink, size: 18),
+                      label: Text(t('remoteButton')),
+                    ),
+                  ],
                 ),
               ],
-            )
-          else
-            Center(
+            ),
+          ),
+          if (MobilePlatform.android)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
               child: FilledButton.tonalIcon(
-                key: const Key('connect-manually'),
-                style: FilledButton.styleFrom(minimumSize: const Size(0, 48)),
-                onPressed: () => manual(),
-                icon: const Icon(AltIcons.radar, size: 20),
-                label: Text(t('remoteButton')),
+                key: const Key('scan-to-pair'),
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size.fromHeight(48),
+                ),
+                onPressed: pairing ? null : scan,
+                icon: const Icon(AltIcons.qrCodeScanner, size: 20),
+                label: Text(t('scanToPair')),
               ),
             ),
-          if (pairing) ...[
-            const SizedBox(height: 12),
-            const LinearProgressIndicator(),
-          ],
+          if (pairing || searching)
+            const Padding(
+              padding: EdgeInsets.fromLTRB(20, 12, 20, 0),
+              child: LinearProgressIndicator(),
+            ),
           AltReveal(
             child: issue == null
                 ? null
                 : Padding(
-                    padding: const EdgeInsets.only(top: 12),
+                    padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
                     child: AltNotice.error(issue!),
                   ),
           ),
-          const SizedBox(height: 20),
-          Row(
-            children: [
-              Expanded(child: Text(t('nearbyHosts'), style: text.titleSmall)),
-              TextButton.icon(
-                key: const Key('find-hosts'),
-                onPressed: searching ? null : search,
-                icon: const Icon(AltIcons.refresh, size: 18),
-                label: Text(t(searching ? 'searching' : 'findHosts')),
-              ),
-            ],
-          ),
-          if (searching) const LinearProgressIndicator(),
           if (others != null && others.isEmpty && !searching)
-            pageHint(
-              context,
-              t(nearby!.isEmpty ? 'noHostsFound' : 'noOtherHosts'),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+              child: pageHint(
+                context,
+                t(nearby!.isEmpty ? 'noHostsFound' : 'noOtherHosts'),
+              ),
             ),
           for (final host in others ?? const <DiscoveredHost>[])
             ListTile(
               key: ValueKey('nearby-${host.id}'),
-              contentPadding: EdgeInsets.zero,
+              contentPadding: const EdgeInsetsDirectional.only(
+                start: 20,
+                end: 12,
+              ),
               leading: Icon(
                 AltIcons.desktopWindows,
                 color: host.busy ? colors.tertiary : colors.primary,
@@ -582,9 +569,9 @@ class _DevicesScreenState extends State<DevicesScreen> {
                 child: Text(t('pairAction')),
               ),
             ),
+          const SizedBox(height: 12),
         ],
       ),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
     );
   }
 

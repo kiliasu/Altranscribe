@@ -114,7 +114,7 @@ void main() {
       expect(find.textContaining('OpenMDW'), findsOneWidget);
       // Whisper's compute toggle and its programs do not apply here.
       expect(find.text('GPU'), findsNothing);
-      expect(find.text('Whisper 程序'), findsNothing);
+      expect(find.text('程序与后端'), findsNothing);
       expect(find.byKey(const Key('program-custom')), findsNothing);
 
       // The English model is the default and already downloaded, so saving

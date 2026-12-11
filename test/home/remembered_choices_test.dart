@@ -96,14 +96,16 @@ void main() {
       Brightness.dark,
     );
     expect(
-      tester.widget<Switch>(find.byKey(const Key('translate'))).value,
+      tester
+          .widget<FilterChip>(find.byKey(const Key('translate-chip')))
+          .selected,
       isFalse,
     );
     expect(find.text('日本語'), findsOneWidget);
     expect(store.writes, 0);
 
     // Turning translation on and adding the microphone are written at once.
-    await tester.tap(find.byKey(const Key('translate')));
+    await tester.tap(find.byKey(const Key('translate-chip')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('microphone')));
     await tester.pumpAndSettle();
@@ -143,7 +145,9 @@ void main() {
       Brightness.light,
     );
     expect(
-      tester.widget<Switch>(find.byKey(const Key('translate'))).value,
+      tester
+          .widget<FilterChip>(find.byKey(const Key('translate-chip')))
+          .selected,
       isTrue,
     );
     await tester.pumpWidget(const SizedBox());

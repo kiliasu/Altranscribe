@@ -1,9 +1,11 @@
 import 'dart:io';
 
+import 'package:altranscribe/app/l10n/strings.dart';
 import 'package:altranscribe/data/repositories/record_store.dart';
 import 'package:altranscribe/data/services/translation/translation_service.dart';
 import 'package:altranscribe/features/settings/translation_settings_dialog.dart';
 import 'package:altranscribe/features/transcription/realtime_controller.dart';
+import 'package:altranscribe/shared/ui/notice.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -33,7 +35,58 @@ class UnlistedTranslator extends FakeTranslator {
   }
 }
 
+/// A hosted service whose key has not been saved yet.
+class KeylessTranslator extends FakeTranslator {
+  @override
+  Future<List<String>> models(
+    String address, {
+    LlmProvider provider = LlmProvider.ollama,
+  }) async => throw StateError('cloudKeyMissing');
+}
+
 void main() {
+  testWidgets('a hosted service without a key opens quietly and asks for '
+      'the key once models are loaded', (tester) async {
+    tester.view.physicalSize = const Size(900, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final live =
+        RealtimeController(
+            audio: FakeAudio(),
+            engine: FakeEngine(),
+            store: MemoryStore(),
+            translator: KeylessTranslator(),
+            recordSummarizer: FakeTranslator(),
+            catalog: FakeModelCatalog(),
+            credentials: NamedCredentials(),
+          )
+          ..initialized = true
+          ..llmProvider = LlmProvider.openAI;
+    addTearDown(live.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => showDialog<void>(
+              context: context,
+              builder: (_) =>
+                  TranslationSettingsDialog(controller: live, english: true),
+            ),
+            child: const Text('Open'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AltNotice), findsNothing);
+    await tester.tap(find.byKey(const Key('llm-load-models')));
+    await tester.pumpAndSettle();
+    expect(find.text(strings['cloudKeyMissing']![1]), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('manual model saves and checks the current endpoint key', (
     tester,
   ) async {
@@ -107,17 +160,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(translator.usedKey, 'replacement-test-key');
     expect(translator.calls.single, ('Hello.', 'en', 'zh'));
-    expect(
-      find.text('The model responded to the test request.'),
-      findsOneWidget,
-    );
+    expect(find.text('Test passed'), findsOneWidget);
     await tester.ensureVisible(find.byKey(const Key('llm-address')));
     await tester.enterText(
       find.byKey(const Key('llm-address')),
       'https://second.example/v1',
     );
     await tester.pumpAndSettle();
-    expect(find.text('The model responded to the test request.'), findsNothing);
+    expect(find.text('Test passed'), findsNothing);
     final second = LocalLlmService.compatibleCredentialName(
       'https://second.example/v1',
     );

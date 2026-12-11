@@ -15,7 +15,6 @@ import 'package:altranscribe/features/transcription/realtime_controller.dart';
 import 'package:altranscribe/features/settings/audio_settings_dialog.dart';
 import 'package:altranscribe/features/settings/model_settings_dialog.dart';
 import 'package:altranscribe/features/settings/translation_settings_dialog.dart';
-import 'package:altranscribe/features/settings/context_settings_dialog.dart';
 import 'package:altranscribe/features/settings/caption_settings_dialog.dart';
 
 import 'package:altranscribe/shared/ui/page_layout.dart';
@@ -79,11 +78,6 @@ class SettingsScreen extends StatelessWidget {
       builder: (_) => CaptionSettingsDialog(controller: live, english: english),
     );
 
-    Future<void> contextSettings() => showAltDialog<void>(
-      context: context,
-      builder: (_) => ContextSettingsDialog(controller: live, english: english),
-    );
-
     Future<void> privacyDialog() => showAltDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
@@ -125,20 +119,147 @@ class SettingsScreen extends StatelessWidget {
       }
     }
 
+    final rows = [
+      AltEntryRow(
+        key: const ValueKey('settings-audioSettings'),
+        icon: AltIcons.headsetMic,
+        title: t('audioSettings'),
+        value: audioSummary,
+        onTap: audioSettings,
+      ),
+      AltEntryRow(
+        key: const ValueKey('settings-modelsEntry'),
+        icon: AltIcons.graphicEq,
+        title: t('modelsEntry'),
+        value: modelSummary,
+        onTap: modelSettings,
+      ),
+      AltEntryRow(
+        key: const ValueKey('settings-translationSettings'),
+        icon: AltIcons.translate,
+        title: t('translationSettings'),
+        value: llmSummary,
+        onTap: translationSettings,
+      ),
+    ];
+    final label = text.labelLarge?.copyWith(color: colors.onSurfaceVariant);
+    final link = TextButton.styleFrom(
+      textStyle: text.bodySmall,
+      visualDensity: VisualDensity.compact,
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+    );
     return pageStack([
+      pagePanel(
+        context,
+        pageStack([
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
+            child: Text(t('modelSettings'), style: text.titleMedium),
+          ),
+          ...rows,
+          const SizedBox(height: 8),
+        ], gap: 0),
+      ),
       pageColumns(
         context,
+        pagePanel(
+          context,
+          // The way to the floating captions keeps to the foot of the panel
+          // when it stands beside a taller one.
+          Column(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
+                child: pageStack([
+                  Text(t('captions'), style: text.titleMedium),
+                  pagePanel(
+                    context,
+                    pageStack([
+                      Text(
+                        t('captionPreview'),
+                        style: text.bodyLarge?.copyWith(
+                          fontSize: captionSize,
+                          height: 1.45,
+                          letterSpacing: .2,
+                        ),
+                      ),
+                      Text(
+                        'Make the conversation clear.',
+                        style: text.bodyLarge?.copyWith(
+                          fontSize: captionSize,
+                          height: 1.45,
+                          letterSpacing: .2,
+                          fontWeight: FontWeight.w500,
+                          color: colors.primary,
+                        ),
+                      ),
+                    ], gap: 6),
+                    radius: altInnerRadius,
+                    padding: const EdgeInsets.all(20),
+                    color: colors.surfaceContainerHighest,
+                  ),
+                  Row(
+                    children: [
+                      Icon(
+                        AltIcons.textDecrease,
+                        size: 20,
+                        color: colors.onSurfaceVariant,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: sliderWithLocalOverlay(
+                          Slider(
+                            key: const Key('caption-size'),
+                            value: captionSize,
+                            min: 16,
+                            max: 36,
+                            divisions: 10,
+                            label: '${captionSize.round()}',
+                            onChanged: onCaptionSize,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Icon(
+                        AltIcons.textIncrease,
+                        color: colors.onSurfaceVariant,
+                      ),
+                      const SizedBox(width: 12),
+                      SizedBox(
+                        width: 28,
+                        child: Text(
+                          '${captionSize.round()}',
+                          textAlign: TextAlign.right,
+                          style: text.labelLarge?.copyWith(
+                            fontWeight: FontWeight.w700,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ]),
+              ),
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: AltEntryRow(
+                  key: const Key('caption-settings'),
+                  icon: AltIcons.subtitles,
+                  title: t('floatingCaptions'),
+                  onTap: captionSettings,
+                ),
+              ),
+            ],
+          ),
+        ),
         pagePanel(
           context,
           pageStack([
             Text(t('appearance'), style: text.titleMedium),
             pageStack([
-              Text(
-                t('interfaceLanguage'),
-                style: text.labelLarge?.copyWith(
-                  color: colors.onSurfaceVariant,
-                ),
-              ),
+              Text(t('interfaceLanguage'), style: label),
               AltButtonGroup(
                 items: const [
                   AltGroupItem('简体中文', key: Key('interface-zh')),
@@ -149,12 +270,7 @@ class SettingsScreen extends StatelessWidget {
               ),
             ], gap: 8),
             pageStack([
-              Text(
-                t('themeLabel'),
-                style: text.labelLarge?.copyWith(
-                  color: colors.onSurfaceVariant,
-                ),
-              ),
+              Text(t('themeLabel'), style: label),
               AltButtonGroup(
                 items: [
                   AltGroupItem(t('light'), icon: AltIcons.lightMode),
@@ -174,12 +290,7 @@ class SettingsScreen extends StatelessWidget {
               ),
             ], gap: 8),
             pageStack([
-              Text(
-                t('palette'),
-                style: text.labelLarge?.copyWith(
-                  color: colors.onSurfaceVariant,
-                ),
-              ),
+              Text(t('palette'), style: label),
               AltButtonGroup(
                 items: [
                   AltGroupItem(t('amber'), key: const Key('palette-amber')),
@@ -204,139 +315,34 @@ class SettingsScreen extends StatelessWidget {
               ],
             ),
           ]),
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.all(20),
         ),
-        pagePanel(
-          context,
-          pageStack([
-            Text(t('subtitleSize'), style: text.titleMedium),
-            pagePanel(
-              context,
-              pageStack([
-                Text(
-                  t('captionPreview'),
-                  style: text.bodyLarge?.copyWith(
-                    fontSize: captionSize,
-                    height: 1.45,
-                    letterSpacing: .2,
-                  ),
-                ),
-                Text(
-                  'Make the conversation clear.',
-                  style: text.bodyLarge?.copyWith(
-                    fontSize: captionSize,
-                    height: 1.45,
-                    letterSpacing: .2,
-                    fontWeight: FontWeight.w500,
-                    color: colors.primary,
-                  ),
-                ),
-              ], gap: 6),
-              radius: altInnerRadius,
-              padding: const EdgeInsets.all(20),
-              color: colors.surfaceContainerHighest,
-            ),
-            Row(
-              children: [
-                Icon(
-                  AltIcons.textDecrease,
-                  size: 20,
-                  color: colors.onSurfaceVariant,
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: sliderWithLocalOverlay(
-                    Slider(
-                      key: const Key('caption-size'),
-                      value: captionSize,
-                      min: 16,
-                      max: 36,
-                      divisions: 10,
-                      label: '${captionSize.round()}',
-                      onChanged: onCaptionSize,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Icon(AltIcons.textIncrease, color: colors.onSurfaceVariant),
-                const SizedBox(width: 12),
-                SizedBox(
-                  width: 40,
-                  child: Text(
-                    '${captionSize.round()}px',
-                    textAlign: TextAlign.right,
-                    style: text.labelLarge?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ]),
-          padding: const EdgeInsets.all(16),
-        ),
-      ),
-      pagePanel(
-        context,
-        pageStack([
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
-            child: Text(t('modelSettings'), style: text.titleMedium),
-          ),
-          for (final entry in [
-            ('audioSettings', AltIcons.graphicEq, audioSummary, audioSettings),
-            ('modelsEntry', AltIcons.memory, modelSummary, modelSettings),
-            (
-              'translationSettings',
-              AltIcons.translate,
-              llmSummary,
-              translationSettings,
-            ),
-            (
-              'contextSettings',
-              AltIcons.autoFixHigh,
-              live.translationContext.automatic
-                  ? t('contextAuto')
-                  : '${t('contextCount')}: ${live.translationContext.count}',
-              contextSettings,
-            ),
-            (
-              'floatingCaptions',
-              AltIcons.subtitles,
-              t('captionSettingsSummary'),
-              captionSettings,
-            ),
-            ('privacy', AltIcons.shield, null, privacyDialog),
-            if (AppLog.instance.directory != null)
-              (
-                'logs',
-                AltIcons.description,
-                MobilePlatform.android
-                    ? t('shareLog')
-                    : AppLog.instance.directory!.path,
-                openLogs,
-              ),
-          ])
-            ListTile(
-              key: entry.$1 == 'floatingCaptions'
-                  ? const Key('caption-settings')
-                  : ValueKey('settings-${entry.$1}'),
-              minTileHeight: 72,
-              contentPadding: const EdgeInsets.symmetric(horizontal: 16),
-              leading: Icon(entry.$2),
-              title: Text(t(entry.$1)),
-              subtitle: entry.$3 == null ? null : Text(entry.$3!),
-              trailing: const Icon(AltIcons.chevronRight),
-              onTap: entry.$4,
-            ),
-        ], gap: 0),
       ),
       Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        child: Text(
-          'Altranscribe $appVersion',
-          key: const Key('app-version'),
-          style: text.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+        padding: const EdgeInsetsDirectional.only(start: 20, end: 12),
+        child: Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 8,
+          children: [
+            Text(
+              'Altranscribe $appVersion',
+              key: const Key('app-version'),
+              style: text.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+            ),
+            TextButton(
+              key: const ValueKey('settings-privacy'),
+              style: link,
+              onPressed: privacyDialog,
+              child: Text(t('privacy')),
+            ),
+            if (AppLog.instance.directory != null)
+              TextButton(
+                key: const ValueKey('settings-logs'),
+                style: link,
+                onPressed: openLogs,
+                child: Text(t(MobilePlatform.android ? 'shareLog' : 'logs')),
+              ),
+          ],
         ),
       ),
     ]);

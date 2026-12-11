@@ -24,8 +24,8 @@ Get the app from [Releases](https://github.com/kiliasu/Altranscribe/releases):
 
 ## Getting started
 
-1. Under **Settings → Speech models**, choose how speech is recognized: a local model, a Windows host on your network, or OpenAI / Gemini. Local models are downloaded in the same panel, and on Windows so are the programs that run them.
-2. For translations, titles and summaries, choose a text model under **Settings → Translation & LLM**: a local or online OpenAI-compatible service such as Ollama, or OpenAI, Gemini or Anthropic.
+1. Under **Settings → Speech model**, choose how speech is recognized: a local model, a Windows host on your network, or OpenAI / Gemini. Local models are downloaded in the same panel, and on Windows so are the programs that run them.
+2. For translations, titles and summaries, choose a text model under **Settings → Text model**: a local or online OpenAI-compatible service such as Ollama, or OpenAI, Gemini or Anthropic.
 3. Pick the microphone, system audio or both, set the languages and start. For recordings, switch to **Files** and add one or more audio or video files.
 4. **Stop & save** moves the transcript to the **Library**; the last sentences, translations and the summary finish in the background.
 
@@ -49,7 +49,7 @@ A phone can use your computer's models: turn on sharing on the computer's **Devi
 - Floating captions show the original, the translation or both, with adjustable font, size, opacity and number of sentences.
 - Queue WAV, MP3, M4A, FLAC, OGG, Opus, AAC, WMA, MP4, MKV, WebM and MOV files for transcripts, translations, titles and summaries.
 - Search, copy, rename and delete transcripts; export them as TXT, Markdown, SRT subtitles or an HTML page (on Windows and Android also as WebVTT subtitles), and jump to the source file. On Windows and Android, several transcripts can be exported at once, in more than one format. An HTML page with the file's audio or video highlights the sentence being played and follows playback.
-- Names are translated the same way throughout. Add your own translation requirements, such as tone or preferred names, under Settings → Translation & LLM.
+- Names are translated the same way throughout. Add your own translation requirements, such as tone or preferred names, under Settings → Text model.
 - File processing can correct names, terms and misheard words and join sentences that recognition split. The originals and each change stay viewable.
 - English and Simplified Chinese interface, light and dark themes, amber or baseline colors.
 

@@ -230,7 +230,7 @@ void main() {
             ),
           )
           .height;
-      expect(panelHeight('处理引擎'), panelHeight('语言'));
+      expect(panelHeight('模型'), panelHeight('语言'));
       expect(tester.getSize(find.byKey(const Key('start'))).height, 96);
       expect(
         tester.getSize(find.byKey(const Key('generate-summary'))).height,
@@ -354,18 +354,18 @@ void main() {
         Theme.of(tester.element(find.byType(Scaffold))).colorScheme,
         altranscribeTheme(Brightness.light).colorScheme,
       );
-      expect(panelHeight('外观'), panelHeight('字幕字号'));
+      expect(panelHeight('外观'), panelHeight('字幕'));
       for (final entry in [
-        ('音频选择', '19-audio-dialog'),
-        ('模型选择', '20-model-dialog'),
-        ('翻译选择', '21-translation-dialog'),
+        ('audioSettings', '19-audio-dialog'),
+        ('modelsEntry', '20-model-dialog'),
+        ('translationSettings', '21-translation-dialog'),
       ]) {
-        final label = find.text(entry.$1);
-        await tester.ensureVisible(label);
-        await tester.tap(label);
+        final row = find.byKey(ValueKey('settings-${entry.$1}'));
+        await tester.ensureVisible(row);
+        await tester.tap(row);
         await tester.pumpAndSettle();
         await capture(entry.$2);
-        if (entry.$1 == '模型选择') {
+        if (entry.$1 == 'modelsEntry') {
           final originalProvider = controller.speechProvider;
           await tap(const Key('speech-provider-remote'));
           expect(

@@ -80,14 +80,9 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('refine')));
       await tester.pumpAndSettle();
-      await tester.ensureVisible(
-        find.byKey(const PageStorageKey('file-processing-options')),
-      );
-      await tester.tap(find.text('处理选项'));
-      await tester.pumpAndSettle();
       bool option(int index) => tester
-          .widget<CheckboxListTile>(find.byKey(ValueKey('file-option-$index')))
-          .value!;
+          .widget<FilterChip>(find.byKey(ValueKey('file-option-$index')))
+          .selected;
       expect(
         [option(0), option(1), option(2), option(3)],
         [true, true, true, false],
@@ -151,7 +146,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(source('microphone') && source('system-audio'), isTrue);
     expect(
-      tester.widget<Switch>(find.byKey(const Key('translate'))).value,
+      tester
+          .widget<FilterChip>(find.byKey(const Key('translate-chip')))
+          .selected,
       isTrue,
     );
     await tester.ensureVisible(find.byKey(const Key('generate-summary')));
@@ -248,7 +245,14 @@ void main() {
       await page('设置');
       await capture('06-settings');
       controller.translationModel = 'test-model';
-      await tester.tap(find.text('翻译选择').last);
+      await tester.tap(
+        find.byKey(const ValueKey('settings-translationSettings')),
+      );
+      await tester.pumpAndSettle();
+      // Translation's own choices are folded while they are the defaults.
+      expect(find.byKey(const Key('translation-rules')), findsNothing);
+      await tester.ensureVisible(find.byKey(const Key('translation-group')));
+      await tester.tap(find.byKey(const Key('translation-group')));
       await tester.pumpAndSettle();
       // The requirements start empty and show an example instead.
       expect(
@@ -328,7 +332,11 @@ void main() {
       await tester.tap(find.byKey(const Key('stop')));
       await tester.pumpAndSettle();
       await page('Settings');
+      await tester.ensureVisible(find.text('Light'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Light'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byKey(const Key('interface-zh')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('interface-zh')));
       await tester.pumpAndSettle();
@@ -356,13 +364,14 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('设置').last);
     await tester.pumpAndSettle();
-    Future<void> open(String title) async {
-      await tester.ensureVisible(find.text(title));
-      await tester.tap(find.text(title));
+    Future<void> open(String entry) async {
+      final row = find.byKey(ValueKey('settings-$entry'));
+      await tester.ensureVisible(row);
+      await tester.tap(row);
       await tester.pumpAndSettle();
     }
 
-    await open('音频选择');
+    await open('audioSettings');
     expect(find.text('GPU'), findsNothing);
     expect(find.byKey(const Key('llm-address')), findsNothing);
     expect(
@@ -374,7 +383,7 @@ void main() {
     );
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
-    await open('模型选择');
+    await open('modelsEntry');
     expect(find.byKey(const Key('llm-address')), findsNothing);
     expect(
       tester
@@ -392,7 +401,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(controller.computeMode, ComputeMode.gpu);
     expect(controller.model, endsWith('/ggml-large-v3.bin'));
-    await open('翻译选择');
+    await open('translationSettings');
     expect(find.text('GPU'), findsNothing);
     await tester.tap(find.byKey(const Key('provider-openAICompatible')));
     await tester.pumpAndSettle();
@@ -445,7 +454,9 @@ void main() {
       await tester.pumpWidget(AltranscribeApp(realtime: controller));
       await tester.pumpAndSettle();
       expect(
-        tester.widget<Switch>(find.byKey(const Key('translate'))).value,
+        tester
+            .widget<FilterChip>(find.byKey(const Key('translate-chip')))
+            .selected,
         isTrue,
       );
       await tester.tap(find.byKey(const Key('start')));
@@ -665,23 +676,23 @@ void main() {
         });
       }
 
-      expect(find.text('LLM 尚未准备'), findsOneWidget);
+      expect(find.text('文字模型未就绪'), findsOneWidget);
       await capture('19-llm-unprepared');
       await tester.tap(find.byKey(const Key('llm-prepare')));
       await tester.pumpAndSettle();
-      expect(find.text('正在准备 LLM…'), findsOneWidget);
+      expect(find.text('正在准备文字模型…'), findsOneWidget);
       expect(find.byKey(const Key('llm-prepare')), findsNothing);
       await capture('19-llm-checking');
       translator.response!.complete('你好');
       await tester.pumpAndSettle();
-      expect(find.text('LLM 已就绪'), findsOneWidget);
+      expect(find.text('文字模型已就绪'), findsOneWidget);
       expect(translator.calls, hasLength(1));
       await capture('19-llm-ready');
 
       translator.failure = 'llmUnavailable';
       await tester.tap(find.text('重新检查'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('LLM 不可用 · 无法连接 LLM'), findsOneWidget);
+      expect(find.textContaining('文字模型不可用 · 无法连接文字模型'), findsOneWidget);
       await capture('19-llm-failed');
       tester.view.physicalSize = const Size(390, 844);
       await tester.pumpAndSettle();
@@ -690,8 +701,8 @@ void main() {
       // Without translation or a summary nothing calls the model.
       await tester.tap(find.byKey(const Key('generate-summary')));
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.byKey(const Key('translate')));
-      await tester.tap(find.byKey(const Key('translate')));
+      await tester.ensureVisible(find.byKey(const Key('translate-chip')));
+      await tester.tap(find.byKey(const Key('translate-chip')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('llm-status')), findsNothing);
       expect(tester.takeException(), isNull);

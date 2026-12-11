@@ -27,6 +27,25 @@ class _CaptionSettingsState extends SettingsDialogState<CaptionSettingsDialog> {
   Future<void> save() => controller.setCaptionPreferences(value);
   @override
   List<Widget> contents() => [
+    // The sample answers each change from where the eye starts.
+    Container(
+      key: const Key('caption-sample'),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surfaceContainerLowest,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Text(
+        t('captionSample'),
+        style: TextStyle(
+          fontFamily: value.font,
+          fontFamilyFallback: const ['NotoSansSC'],
+          fontSize: value.fontSize,
+          height: 1.4,
+        ),
+      ),
+    ),
+    gap(),
     Text('${t('captionSentences')}: ${value.sentences}'),
     sliderWithLocalOverlay(
       Slider(
@@ -106,23 +125,6 @@ class _CaptionSettingsState extends SettingsDialogState<CaptionSettingsDialog> {
       onChanged: editable
           ? (font) => setState(() => value = value.copyWith(font: font))
           : null,
-    ),
-    gap(),
-    Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surfaceContainerLowest,
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: Text(
-        t('captionSample'),
-        style: TextStyle(
-          fontFamily: value.font,
-          fontFamilyFallback: const ['NotoSansSC'],
-          fontSize: value.fontSize,
-          height: 1.4,
-        ),
-      ),
     ),
   ];
 }
