@@ -18,6 +18,11 @@ String localizedIssue(String value, bool english) {
         .replaceFirst('{free}', memory[1]!)
         .replaceFirst('{needed}', memory[2]!);
   }
+  // The model follows the key.
+  final model = RegExp(r'^cloudModelUnavailable: (\S+)$').firstMatch(key);
+  if (model != null) {
+    return t('cloudModelUnavailable').replaceFirst('{model}', model[1]!);
+  }
   // Needed and total gigabytes follow the key.
   final short = RegExp(r'^gpuMemoryShort: (\S+) (\S+)$').firstMatch(key);
   if (short != null) {

@@ -42,6 +42,19 @@ class CloudFileEngine implements SpeechEngine {
 
   @override
   Future<String> transcribe(Uint8List wave, String language) async {
+    try {
+      return await _transcribe(wave, language);
+    } on StateError catch (error) {
+      // The model is named in the request alone: a provider that does not
+      // find what was asked for does not have the model.
+      if (error.message == 'cloudHttp404') {
+        throw StateError('cloudModelUnavailable: $model');
+      }
+      rethrow;
+    }
+  }
+
+  Future<String> _transcribe(Uint8List wave, String language) async {
     if (_cancelled) throw StateError('cloudCancelled');
     if (wave.length > 24 * 1000 * 1000) throw StateError('cloudFileTooLarge');
     if (provider == CloudProvider.openAI) {

@@ -232,7 +232,15 @@ class CloudLive {
         onError: (Object _) => _fail('cloudConnectionFailed'),
         onDone: () {
           if (_cancelled || _closedByServer) return;
-          if (provider == SpeechProvider.gemini &&
+          final refusal = closeIssue(
+            _socket?.closeCode,
+            _socket?.closeReason,
+            model,
+            setup: !_ready.isCompleted,
+          );
+          if (refusal != null) {
+            _fail(refusal);
+          } else if (provider == SpeechProvider.gemini &&
               _finishing &&
               _generationCompleted) {
             // A completed drain may be followed immediately by server expiry.
@@ -436,13 +444,12 @@ class CloudLive {
     if (_eventIds.length > 4096) _eventIds.remove(_eventIds.first);
     if (event['type'] == 'error' || event['error'] != null) {
       final code = (event['error'] as Map?)?['code'];
-      _fail(
-        code == 'insufficient_quota' ||
-                code == 'rate_limit_exceeded' ||
-                code == 429
-            ? 'cloudHttp429'
-            : 'cloudResponseFailed',
-      );
+      _fail(switch (code) {
+        'insufficient_quota' || 'rate_limit_exceeded' || 429 => 'cloudHttp429',
+        'invalid_api_key' || 401 => 'cloudHttp401',
+        'model_not_found' || 404 => 'cloudModelUnavailable: $model',
+        _ => 'cloudResponseFailed',
+      });
       return;
     }
     if (event['type'] == 'session.updated' ||
@@ -564,6 +571,31 @@ class CloudLive {
       }
     }
     _signal();
+  }
+
+  /// What a closed connection says about why, where it says something the
+  /// user can act on: a key that is refused, quota that ran out, a model
+  /// that is not offered. [setup] is a close before the connection was
+  /// ready, which is otherwise a connection that could not be made. Null
+  /// leaves the close to the usual handling. The reason is only matched
+  /// here, never shown or logged: it may echo the request.
+  static String? closeIssue(
+    int? code,
+    String? reason,
+    String model, {
+    required bool setup,
+  }) {
+    final text = (reason ?? '').toLowerCase();
+    bool says(List<String> words) => words.any(text.contains);
+    if (says(['api key', 'api_key', 'unauthenticated'])) return 'cloudHttp401';
+    if (says(['quota', 'resource_exhausted', 'rate limit'])) {
+      return 'cloudHttp429';
+    }
+    if (says(['permission', 'denied'])) return 'cloudHttp403';
+    if (says(['not found', 'not supported', 'unknown model'])) {
+      return 'cloudModelUnavailable: $model';
+    }
+    return setup ? 'cloudConnectionFailed' : null;
   }
 
   /// Voice from the last few seconds that no completion has answered. Older

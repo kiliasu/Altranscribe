@@ -318,6 +318,10 @@ const strings = <String, List<String>>{
     '云端模型或接口不可用。',
     'The cloud model or endpoint is unavailable.',
   ],
+  'cloudModelUnavailable': [
+    '云端模型 {model} 不可用：账户可能没有它的使用权限，或它已停用。请在「模型选择」中换用其他模型。',
+    'The cloud model {model} is not available: your account may not have access to it, or it was retired. Choose another model under Speech models.',
+  ],
   'cloudHttp429': [
     '云端额度不足或请求过于频繁。',
     'Cloud quota exhausted or rate limit reached.',
@@ -949,10 +953,7 @@ const strings = <String, List<String>>{
     "For transcribing files in 14 languages, including English, Chinese, Japanese and Korean, with word timing. 2B is more accurate; Nano is small enough for a CPU.",
   ],
   "cohereProgram": ["CrispASR 程序", "CrispASR program"],
-  "cohereModelMissing": [
-    "请先下载一个 Cohere 模型。",
-    "Download a Cohere model first.",
-  ],
+  "cohereModelMissing": ["请先下载一个 Cohere 模型。", "Download a Cohere model first."],
   "cohereProgramMissing": [
     "找不到 crispasr.exe。请下载 CrispASR 程序，或填写它的路径。",
     "crispasr.exe was not found. Download the CrispASR program or enter its path.",
