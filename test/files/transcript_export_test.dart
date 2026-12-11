@@ -73,6 +73,41 @@ void main() {
     );
   });
 
+  test('WebVTT has the same cues, with its header, dots and escaped text', () {
+    expect(
+      exporter.vtt(record),
+      'WEBVTT\n\n'
+      '1\n00:00:00.000 --> 00:00:02.000\nGood &lt;morning&gt;\n大家早上好。\n\n'
+      '2\n01:02:05.000 --> 01:02:10.000\nLater\n\n',
+    );
+    // An arrow in the text cannot end the timing line early.
+    final arrow = TranscriptRecord(
+      id: 'r4',
+      createdAt: DateTime(2026, 1, 1),
+      language: 'en',
+      sources: ['file'],
+      lines: [
+        TranscriptLine(
+          source: 'file',
+          startMs: 5000,
+          endMs: 5000,
+          text: 'A --> B & C\nnext',
+        ),
+        TranscriptLine(source: 'file', startMs: 6000, endMs: 7000, text: ' '),
+      ],
+    );
+    expect(
+      exporter.vtt(arrow),
+      'WEBVTT\n\n1\n00:00:05.000 --> 00:00:06.000\nA --&gt; B &amp; C next\n\n',
+    );
+    expect(ExportFormat.vtt.extension, 'vtt');
+    expect(ExportFormat.vtt.mimeType, 'text/vtt');
+    expect(
+      TranscriptExporter.fileName(record, ExportFormat.vtt),
+      'Solar panels intro.vtt',
+    );
+  });
+
   test('markdown keeps hard line breaks between original and translation', () {
     final markdown = exporter.markdown(record);
     expect(markdown, startsWith('# Solar / panels: intro?\n'));

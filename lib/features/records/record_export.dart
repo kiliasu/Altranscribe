@@ -97,6 +97,8 @@ Future<Uint8List> exportBytes(
       content = exporter.markdown(record);
     case ExportFormat.srt:
       content = exporter.srt(record);
+    case ExportFormat.vtt:
+      content = exporter.vtt(record);
     case ExportFormat.html:
       String? source;
       var mime = 'audio/mpeg';
@@ -161,6 +163,7 @@ const exportFormats = [
   (ExportFormat.markdown, 'exportMarkdown'),
   (ExportFormat.html, 'exportHtml'),
   (ExportFormat.srt, 'exportSrt'),
+  (ExportFormat.vtt, 'exportVtt'),
 ];
 
 /// Whether a web page carries a player for the record's file, and how. A

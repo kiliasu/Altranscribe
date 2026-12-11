@@ -48,7 +48,7 @@ A phone can use your computer's models: turn on sharing on the computer's **Devi
 - Transcribe the microphone and system audio separately or together, with live translation.
 - Floating captions show the original, the translation or both, with adjustable font, size, opacity and number of sentences.
 - Queue WAV, MP3, M4A, FLAC, OGG, Opus, AAC, WMA, MP4, MKV, WebM and MOV files for transcripts, translations, titles and summaries.
-- Search, copy, rename and delete transcripts; export them as TXT, Markdown, SRT subtitles or an HTML page, and jump to the source file. On Windows and Android, several transcripts can be exported at once, in more than one format. An HTML page with the file's audio or video highlights the sentence being played and follows playback.
+- Search, copy, rename and delete transcripts; export them as TXT, Markdown, SRT subtitles or an HTML page (on Windows and Android also as WebVTT subtitles), and jump to the source file. On Windows and Android, several transcripts can be exported at once, in more than one format. An HTML page with the file's audio or video highlights the sentence being played and follows playback.
 - Names are translated the same way throughout. Add your own translation requirements, such as tone or preferred names, under Settings → Translation & LLM.
 - File processing can correct names, terms and misheard words and join sentences that recognition split. The originals and each change stay viewable.
 - English and Simplified Chinese interface, light and dark themes, amber or baseline colors.
@@ -57,7 +57,7 @@ A phone can use your computer's models: turn on sharing on the computer's **Devi
 
 ![A saved transcript with its AI title and summary](docs/images/record-en.png)
 
-Recognition and translation can contain errors, timestamps marked "≈" are estimates, and whether a file opens depends on its actual encoding. Speaker labels, WebVTT export and playback inside the app are not available.
+Recognition and translation can contain errors, timestamps marked "≈" are estimates, and whether a file opens depends on its actual encoding. Speaker labels and playback inside the app are not available.
 
 ## macOS
 

@@ -69,7 +69,12 @@ void main() {
         final progress = <(int, int)>[];
         final result = await exportRecords(
           records,
-          {ExportFormat.srt, ExportFormat.text, ExportFormat.markdown},
+          {
+            ExportFormat.srt,
+            ExportFormat.text,
+            ExportFormat.markdown,
+            ExportFormat.vtt,
+          },
           ExportMedia.none,
           true,
           folder.path,
@@ -78,22 +83,25 @@ void main() {
             return true;
           },
         );
-        expect(result.files, 6);
+        expect(result.files, 8);
         expect(result.failures, isEmpty);
         expect(names(), [
           'Review.md',
           'Review.srt',
           'Review.txt',
+          'Review.vtt',
           'Team plan.md',
           'Team plan.srt',
           'Team plan.txt',
+          'Team plan.vtt',
         ]);
-        expect(progress.first, (0, 6));
-        expect(progress.last, (6, 6));
+        expect(progress.first, (0, 8));
+        expect(progress.last, (8, 8));
         final exporter = TranscriptExporter(exportLabels(true));
         expect(read('Review.txt'), exporter.text(records.last));
         expect(read('Review.md'), exporter.markdown(records.last));
         expect(read('Review.srt'), exporter.srt(records.last));
+        expect(read('Review.vtt'), exporter.vtt(records.last));
       },
     );
 

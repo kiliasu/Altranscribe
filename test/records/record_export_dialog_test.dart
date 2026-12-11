@@ -37,6 +37,7 @@ void main() {
   ) async {
     await open(tester, record(inputFile: r'C:\audio\talk.wav'));
     expect(find.byKey(const ValueKey('export-text')), findsOneWidget);
+    expect(find.text('Subtitles (WebVTT)'), findsOneWidget);
     expect(find.byKey(const ValueKey('export-media-none')), findsNothing);
     await tester.tap(find.byKey(const ValueKey('export-html')));
     await tester.pumpAndSettle();

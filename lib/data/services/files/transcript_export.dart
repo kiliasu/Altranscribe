@@ -4,7 +4,7 @@ import 'dart:typed_data';
 import 'package:altranscribe/data/models/transcript_record.dart';
 import 'package:altranscribe/data/services/files/media_paths.dart';
 
-enum ExportFormat { text, markdown, html, srt }
+enum ExportFormat { text, markdown, html, srt, vtt }
 
 extension ExportFormatInfo on ExportFormat {
   String get extension => switch (this) {
@@ -12,12 +12,14 @@ extension ExportFormatInfo on ExportFormat {
     ExportFormat.markdown => 'md',
     ExportFormat.html => 'html',
     ExportFormat.srt => 'srt',
+    ExportFormat.vtt => 'vtt',
   };
   String get mimeType => switch (this) {
     ExportFormat.text => 'text/plain',
     ExportFormat.markdown => 'text/markdown',
     ExportFormat.html => 'text/html',
     ExportFormat.srt => 'application/x-subrip',
+    ExportFormat.vtt => 'text/vtt',
   };
 }
 
@@ -128,34 +130,60 @@ class TranscriptExporter {
     return out.toString();
   }
 
-  /// SubRip subtitles: one cue per line, its translation on the line below,
-  /// so a player shows both languages together.
-  String srt(TranscriptRecord record) {
-    String time(int ms) {
-      String two(int value) => value.toString().padLeft(2, '0');
-      final total = ms < 0 ? 0 : ms;
-      return '${two(total ~/ 3600000)}:${two(total ~/ 60000 % 60)}:'
-          '${two(total ~/ 1000 % 60)},${(total % 1000).toString().padLeft(3, '0')}';
-    }
-
+  /// Subtitle cues: one per line, from its start to its end, with the
+  /// original above its translation, so a player shows both languages
+  /// together.
+  Iterable<({int start, int end, List<String> text})> _cues(
+    TranscriptRecord record,
+  ) sync* {
     String flat(String value) =>
         value.trim().replaceAll(RegExp(r'\s*\n\s*'), ' ');
-    final out = StringBuffer();
-    var cue = 0;
     for (final line in record.lines) {
-      final original = flat(line.displayText);
-      final translation = flat(line.displayTranslation ?? '');
-      if (original.isEmpty && translation.isEmpty) continue;
+      final text = [
+        flat(line.displayText),
+        flat(line.displayTranslation ?? ''),
+      ].where((part) => part.isNotEmpty).toList();
+      if (text.isEmpty) continue;
       // A cue needs a length; an instant line stays a second.
       final end = line.endMs > line.startMs ? line.endMs : line.startMs + 1000;
+      yield (start: line.startMs, end: end, text: text);
+    }
+  }
+
+  /// Hours, minutes, seconds and milliseconds, the last after [separator].
+  static String _cueTime(int ms, String separator) {
+    String two(int value) => value.toString().padLeft(2, '0');
+    final total = ms < 0 ? 0 : ms;
+    return '${two(total ~/ 3600000)}:${two(total ~/ 60000 % 60)}:'
+        '${two(total ~/ 1000 % 60)}$separator${(total % 1000).toString().padLeft(3, '0')}';
+  }
+
+  /// SubRip subtitles.
+  String srt(TranscriptRecord record) {
+    final out = StringBuffer();
+    for (final (i, cue) in _cues(record).indexed) {
       out
-        ..writeln(++cue)
-        ..writeln('${time(line.startMs)} --> ${time(end)}')
-        ..writeln(original.isEmpty ? translation : original);
-      if (original.isNotEmpty && translation.isNotEmpty) {
-        out.writeln(translation);
-      }
-      out.writeln();
+        ..writeln(i + 1)
+        ..writeln('${_cueTime(cue.start, ',')} --> ${_cueTime(cue.end, ',')}')
+        ..writeln(cue.text.join('\n'))
+        ..writeln();
+    }
+    return out.toString();
+  }
+
+  /// WebVTT subtitles, the same cues as SubRip's. Their text is escaped, as
+  /// a cue may carry markup.
+  String vtt(TranscriptRecord record) {
+    final escape = const HtmlEscape(HtmlEscapeMode.element).convert;
+    final out = StringBuffer()
+      ..writeln('WEBVTT')
+      ..writeln();
+    for (final (i, cue) in _cues(record).indexed) {
+      out
+        ..writeln(i + 1)
+        ..writeln('${_cueTime(cue.start, '.')} --> ${_cueTime(cue.end, '.')}')
+        ..writeln(cue.text.map(escape).join('\n'))
+        ..writeln();
     }
     return out.toString();
   }
