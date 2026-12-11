@@ -895,7 +895,12 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
       return 'Transcribe · NVFP4 · GPU';
     }
     if (live.cloudSpeech) {
-      return '${live.speechProvider.label} · ${fileMode ? live.speechProvider.fileModel : live.speechProvider.liveModel(directTranslation)}';
+      final task = fileMode
+          ? CloudTask.file
+          : directTranslation
+          ? CloudTask.translate
+          : CloudTask.live;
+      return '${live.speechProvider.label} · ${live.cloudModel(task)}';
     }
     final filename = live.model.split(RegExp(r'[/\\]')).last;
     final model = ModelCatalog.models

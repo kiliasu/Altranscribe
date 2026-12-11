@@ -180,24 +180,33 @@ void main() {
       });
 
       for (final provider in CloudProvider.values) {
-        await check('${provider.name}.file', () async {
-          final engine = CloudFileEngine(CloudApi(credentials), provider);
-          try {
-            await engine.start('', '', output);
-            final result = await engine.transcribe(
-              pcmToWave(pcm[16000]!),
-              'auto',
+        final speech = provider == CloudProvider.openAI
+            ? SpeechProvider.openAI
+            : SpeechProvider.gemini;
+        for (final model in speech.models(CloudTask.file)) {
+          await check('${provider.name}.file.${model.id}', () async {
+            final engine = CloudFileEngine(
+              CloudApi(credentials),
+              provider,
+              model: model.id,
             );
-            expect(result.toLowerCase(), contains('meeting'));
-            return {
-              'model': engine.model,
-              'text': result,
-              'cleanupWarning': engine.cleanupWarning,
-            };
-          } finally {
-            await engine.stop();
-          }
-        });
+            try {
+              await engine.start('', '', output);
+              final result = await engine.transcribe(
+                pcmToWave(pcm[16000]!),
+                'auto',
+              );
+              expect(result.toLowerCase(), contains('meeting'));
+              return {
+                'model': engine.model,
+                'text': result,
+                'cleanupWarning': engine.cleanupWarning,
+              };
+            } finally {
+              await engine.stop();
+            }
+          });
+        }
         await check('${provider.name}.text', () async {
           final llm = LocalLlmService(cloudApi: CloudApi(credentials));
           final selected = provider == CloudProvider.openAI
@@ -231,21 +240,30 @@ void main() {
             llm.stop();
           }
         });
-        for (final direct in [false, true]) {
-          await check('${provider.name}.live.$direct', () async {
+        for (final (direct, model) in [
+          for (final direct in [false, true])
+            for (final model in speech.models(
+              direct ? CloudTask.translate : CloudTask.live,
+            ))
+              (direct, model.id),
+        ]) {
+          await check('${provider.name}.live.$direct.$model', () async {
             final wire = <Object?>[];
             final updates = <String, CloudLiveText>{};
             final errors = <String>[];
             final renewalCheck =
                 provider == CloudProvider.gemini &&
                 Platform.environment['ALTRANSCRIBE_CLOUD_RENEWAL_SMOKE'] == '1';
+            // Longer than the 120 seconds Google waits for audio.
+            final pauseCheck =
+                provider == CloudProvider.gemini &&
+                Platform.environment['ALTRANSCRIBE_CLOUD_PAUSE_SMOKE'] == '1';
             var renewals = 0;
             var connections = 0;
             final connection = CloudLiveSession(
               credentials: credentials,
-              provider: provider == CloudProvider.openAI
-                  ? SpeechProvider.openAI
-                  : SpeechProvider.gemini,
+              provider: speech,
+              model: model,
               directTranslation: direct,
               source: 'test',
               language: 'auto',
@@ -253,12 +271,8 @@ void main() {
               onText: (update) => updates[update.id] = update,
               onError: errors.add,
               onRenewed: () => renewals++,
-              renewAfter: renewalCheck
-                  ? const Duration(seconds: 12)
-                  : const Duration(minutes: 9),
-              renewBy: renewalCheck
-                  ? const Duration(seconds: 30)
-                  : const Duration(minutes: 9, seconds: 30),
+              renewAfter: renewalCheck ? const Duration(seconds: 12) : null,
+              renewBy: renewalCheck ? const Duration(seconds: 30) : null,
               connect: (uri, headers) async => ObservedSocket(
                 await WebSocket.connect(uri.toString(), headers: headers),
                 wire,
@@ -296,6 +310,13 @@ void main() {
                 }
                 await feed(original);
               }
+              if (pauseCheck) {
+                await feed(Uint8List(connection.sampleRate * 2));
+                await Future<void>.delayed(const Duration(seconds: 130));
+                expect(errors, isEmpty);
+                await feed(original);
+                expect(connections, 2);
+              }
               // Exercise graceful close immediately after speech, without a
               // pre-close delay that could hide lost final words.
               await connection.finish();
@@ -304,6 +325,8 @@ void main() {
               expect(text.toLowerCase(), contains('report'));
               if (renewalCheck) {
                 expect(renewals, greaterThanOrEqualTo(1));
+              }
+              if (renewalCheck || pauseCheck) {
                 expect(
                   RegExp(
                     'report',
@@ -322,6 +345,7 @@ void main() {
               return {
                 'text': text,
                 'translation': translated,
+                'model': model,
                 'segments': updates.length,
                 'renewals': renewals,
                 'connections': connections,
@@ -332,7 +356,7 @@ void main() {
             } finally {
               connection.cancel();
               await File(
-                '${output.path}/${provider.name}-live-$direct-events.json',
+                '${output.path}/${provider.name}-live-$model-events.json',
               ).writeAsString(const JsonEncoder.withIndent('  ').convert(wire));
             }
           });
@@ -348,6 +372,6 @@ void main() {
       );
     },
     skip: Platform.environment['ALTRANSCRIBE_CLOUD_SMOKE'] != '1',
-    timeout: const Timeout(Duration(minutes: 10)),
+    timeout: const Timeout(Duration(minutes: 20)),
   );
 }

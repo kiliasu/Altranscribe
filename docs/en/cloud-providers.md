@@ -7,9 +7,17 @@ Windows and Android support OpenAI and Google Gemini for speech and text, and An
 ## Setup
 
 1. Open **Settings → Speech models**, select OpenAI or Gemini, and enter and save your API key.
-2. Choose live transcription or direct live translation. File transcription uses the file model shown in the panel.
+2. Choose live transcription or direct live translation. File transcription uses the file model shown in the panel. Gemini offers two generations for each use, listed below.
 3. For text translation, titles, or summaries, choose a provider and text model under **Settings → Translation & LLM**: OpenAI, Gemini or Anthropic. The same provider reuses the saved key.
 4. Save, return to the home screen, choose your audio sources and languages, and start.
+
+| Gemini use | Default | Also available |
+| --- | --- | --- |
+| Live transcription | `gemini-transcribe-live-1` | `gemini-3.5-transcribe-live` |
+| Direct live translation | `gemini-4-live-translate` | `gemini-3.5-live-translate-preview` |
+| Files | `gemini-transcribe-1` | `gemini-3.5-transcribe` |
+
+A use you never changed follows the app's default; one you changed keeps your choice.
 
 Transcription can be followed by a separate text translation step. Direct live translation returns both source text and translation, but titles and summaries still need a text model. Turning translation off switches live audio to transcription mode. Cloud processing detects the source language automatically by default; direct live translation only takes a target language.
 
@@ -17,7 +25,7 @@ Successfully listing models does not mean your account can call every model. For
 
 ## Usage and charges
 
-- Microphone and system audio use separate connections and are billed separately. Pausing stops new audio uploads.
+- Microphone and system audio use separate connections and are billed separately. Pausing stops new audio uploads. After about 90 seconds of pause the app ends a Gemini connection; it reconnects when you resume and also sends what was captured while connecting.
 - Direct live translation may generate translated speech. The provider may charge for it even though the app does not play it.
 - Long files are submitted in sections; the original file is unchanged. Gemini file transcription temporarily uploads audio. The app attempts to delete it when the task ends and reports deletion failures.
 - After **Stop & save**, final text, translations, and summaries continue processing. Wait for them to finish before starting another session.
@@ -27,7 +35,7 @@ Successfully listing models does not mean your account can call every model. For
 
 ## Known limitations
 
-Long Gemini sessions switch to new connections automatically. Switching can split words, so uninterrupted recognition is not guaranteed. The preview translation API may not send final confirmation; the transcript is marked unconfirmed in that case. Waiting after stopping cannot guarantee that all delayed final words arrive.
+Long Gemini sessions switch to new connections automatically: `gemini-4-live-translate` allows up to 60 minutes per connection, the other live models about 10. Switching can split words, so uninterrupted recognition is not guaranteed. The preview translation API may not send final confirmation; the transcript is marked unconfirmed in that case. Waiting after stopping cannot guarantee that all delayed final words arrive.
 
 Timestamps and the grouping of source text and translations may be approximate. Review model output. Long-running capture from both audio sources depends on network stability and service limits.
 

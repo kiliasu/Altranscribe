@@ -64,6 +64,13 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
         : '',
   );
   late bool direct = controller.cloudDirectTranslation;
+
+  /// The hosted model picked for each service and task, until it is saved.
+  late final cloudChoice = {
+    for (final service in [SpeechProvider.openAI, SpeechProvider.gemini])
+      for (final task in CloudTask.values)
+        (service, task): controller.cloudModel(task, service),
+  };
   late bool autoLanguage = controller.cloudAutoLanguage;
   List<String>? cloudModels;
   late String? selected = ModelCatalog.models
@@ -462,6 +469,35 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
     ],
   );
 
+  /// Picks among the hosted models for [task], where there is more than one.
+  List<Widget> cloudModelPicker(CloudTask task) {
+    final offered = provider.models(task);
+    if (offered.length < 2) return const [];
+    return [
+      Padding(
+        padding: EdgeInsetsDirectional.only(start: 40, bottom: 12),
+        child: AltButtonGroup(
+          key: Key('cloud-model-${task.name}'),
+          height: 32,
+          items: [
+            for (final model in offered)
+              AltGroupItem(model.label, key: Key('cloud-model-${model.id}')),
+          ],
+          selected: {
+            offered.indexWhere(
+              (model) => model.id == cloudChoice[(provider, task)],
+            ),
+          },
+          onPressed: editable
+              ? (i) => setState(
+                  () => cloudChoice[(provider, task)] = offered[i].id,
+                )
+              : null,
+        ),
+      ),
+    ];
+  }
+
   /// Engines in display order; null stands for a remote Windows host.
   List<SpeechProvider?> get speechOptions => [
     if (controller.localInferenceAllowed) SpeechProvider.whisper,
@@ -604,18 +640,25 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
         enabled: editable,
       ),
       Text(t('cloudLiveMode')),
-      for (final translate in [false, true])
+      for (final translate in [false, true]) ...[
         CheckboxListTile(
           key: Key('cloud-live-$translate'),
           contentPadding: EdgeInsets.zero,
           controlAffinity: ListTileControlAffinity.leading,
           value: direct == translate,
           title: Text(t(translate ? 'cloudDirect' : 'cloudAsr')),
-          subtitle: Text(provider.liveModel(translate)),
+          subtitle: Text(
+            cloudChoice[(
+              provider,
+              translate ? CloudTask.translate : CloudTask.live,
+            )]!,
+          ),
           onChanged: editable
               ? (_) => setState(() => direct = translate)
               : null,
         ),
+        ...cloudModelPicker(translate ? CloudTask.translate : CloudTask.live),
+      ],
       Text(t('cloudDirectHint')),
       gap(),
       CheckboxListTile(
@@ -624,8 +667,9 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
         value: true,
         onChanged: null,
         title: Text(t('cloudFileModel')),
-        subtitle: Text(provider.fileModel),
+        subtitle: Text(cloudChoice[(provider, CloudTask.file)]!),
       ),
+      ...cloudModelPicker(CloudTask.file),
       Text(t('cloudFileHint')),
       CheckboxListTile(
         contentPadding: EdgeInsets.zero,
@@ -653,14 +697,11 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
         label: Text(t('cloudCheckModels')),
       ),
       if (cloudModels != null)
-        for (final name in [
-          provider.liveModel(false),
-          provider.liveModel(true),
-          provider.fileModel,
-        ])
-          Text(
-            '$name · ${t(cloudModels!.contains(name) ? 'cloudListed' : 'cloudNotListed')}',
-          ),
+        for (final task in CloudTask.values)
+          for (final model in provider.models(task))
+            Text(
+              '${model.id} · ${t(cloudModels!.contains(model.id) ? 'cloudListed' : 'cloudNotListed')}',
+            ),
       Text(t('cloudAvailabilityHint')),
     ] else ...[
       ...modelTiles(
@@ -762,6 +803,13 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
       controller.useRemote = false;
       controller.speechProvider = provider;
       controller.cloudDirectTranslation = direct;
+      for (final task in CloudTask.values) {
+        controller.chooseCloudModel(
+          provider,
+          task,
+          cloudChoice[(provider, task)]!,
+        );
+      }
       controller.cloudAutoLanguage = autoLanguage;
       await controller.saveSettings();
       return;

@@ -53,16 +53,27 @@ class CloudLive {
     required this.targetLanguage,
     required this.onText,
     required this.onError,
+    String? model,
     this.onExpiring,
     CloudSocketConnector? connect,
     this.drainTimeout = const Duration(seconds: 20),
-  }) : connect =
+  }) : model =
+           model ??
+           provider
+               .modelFor(
+                 directTranslation ? CloudTask.translate : CloudTask.live,
+               )
+               .id,
+       connect =
            connect ??
            ((uri, headers) =>
                WebSocket.connect(uri.toString(), headers: headers));
   final CredentialStore credentials;
   final SpeechProvider provider;
   final bool directTranslation;
+
+  /// The hosted model this connection speaks to, by the provider's name.
+  final String model;
   final String source, language;
   final String? targetLanguage;
   final void Function(CloudLiveText) onText;
@@ -90,6 +101,11 @@ class CloudLive {
   int _unansweredRuns = 0, _lastVoiceMs = -1;
   bool _turnText = false;
   DateTime _lastEventAt = DateTime.now();
+  final _sinceAudio = Stopwatch();
+
+  /// How long the open connection has had no audio to send. The provider
+  /// counts this too; the pings that keep the socket open do not.
+  Duration get idle => _sinceAudio.elapsed;
 
   /// How long the server must stay quiet after the stream end before a stop
   /// gives up on text it may still owe.
@@ -107,7 +123,7 @@ class CloudLive {
   Uri endpoint(String key) => provider == SpeechProvider.openAI
       ? Uri.parse(
           directTranslation
-              ? 'wss://api.openai.com/v1/realtime/translations?model=gpt-realtime-translate'
+              ? 'wss://api.openai.com/v1/realtime/translations?model=$model'
               : 'wss://api.openai.com/v1/realtime?intent=transcription',
         )
       : Uri.https(
@@ -135,7 +151,7 @@ class CloudLive {
                   'input': {
                     'format': {'type': 'audio/pcm', 'rate': 24000},
                     'transcription': {
-                      'model': 'gpt-live-transcribe',
+                      'model': model,
                       if (language != 'auto') 'languages': [language],
                     },
                     // Commit at a quiet boundary (or 20 s); deltas still arrive live.
@@ -147,7 +163,7 @@ class CloudLive {
     }
     return {
       'setup': {
-        'model': 'models/${provider.liveModel(directTranslation)}',
+        'model': 'models/$model',
         'generationConfig': directTranslation
             ? {
                 'responseModalities': ['AUDIO'],
@@ -221,6 +237,7 @@ class CloudLive {
       if (!await _ready.future.timeout(const Duration(seconds: 15))) {
         throw StateError(_failure ?? 'cloudCancelled');
       }
+      _sinceAudio.start();
     } catch (e) {
       cancel();
       if (e is StateError) rethrow;
@@ -239,6 +256,7 @@ class CloudLive {
 
   void add(Uint8List pcm, int startMs, int endMs) {
     if (_cancelled || _finishing || _failure != null) return;
+    _sinceAudio.reset();
     if (_firstMs < 0) {
       _firstMs = startMs;
       _windowStart = startMs;
@@ -601,7 +619,9 @@ class CloudLive {
               ? drainStarted
               : _lastTranscriptAt!;
           if (now.difference(quietFrom) >= const Duration(seconds: 2) &&
-              (_firstMs < 0 || (_input.isNotEmpty && _output.isNotEmpty))) {
+              // Nothing was said, or both texts have come to rest.
+              ((_lastVoiceMs < 0 && _input.isEmpty) ||
+                  (_input.isNotEmpty && _output.isNotEmpty))) {
             break;
           }
           if (now.isAfter(deadline)) throw TimeoutException('drain');

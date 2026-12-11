@@ -501,8 +501,32 @@ class RealtimeController extends ChangeNotifier {
   bool cloudDirectTranslation = true;
   bool cloudAutoLanguage = true;
   bool get cloudSpeech => speechProvider.isCloud;
+
+  /// The hosted models chosen in place of a default, by provider and task.
+  /// Where nothing is noted the default applies, also once it changes.
+  final _cloudModels = <String, String>{};
+  static String _cloudTask(SpeechProvider provider, CloudTask task) =>
+      '${provider.name}.${task.name}';
+
+  /// The hosted model [provider] uses for [task].
+  String cloudModel(CloudTask task, [SpeechProvider? provider]) {
+    final service = provider ?? speechProvider;
+    return service.modelFor(task, _cloudModels[_cloudTask(service, task)]).id;
+  }
+
+  void chooseCloudModel(SpeechProvider provider, CloudTask task, String id) {
+    final key = _cloudTask(provider, task);
+    if (provider.modelFor(task, id).id == provider.modelFor(task).id) {
+      _cloudModels.remove(key);
+    } else {
+      _cloudModels[key] = id;
+    }
+  }
+
+  String _liveCloudModel(bool direct) =>
+      cloudModel(direct ? CloudTask.translate : CloudTask.live);
   String get speechBackend => cloudSpeech
-      ? '${speechProvider.label} · ${record?.speechModel ?? (processingFiles ? speechProvider.fileModel : speechProvider.liveModel(cloudDirectTranslation))}'
+      ? '${speechProvider.label} · ${record?.speechModel ?? (processingFiles ? cloudModel(CloudTask.file) : _liveCloudModel(cloudDirectTranslation))}'
       : engine.backend;
 
   /// The text model a session uses, as its engine chip names it: the chosen
@@ -653,6 +677,12 @@ class RealtimeController extends ChangeNotifier {
       cloudDirectTranslation =
           settings['cloudDirectTranslation'] as bool? ?? true;
       cloudAutoLanguage = settings['cloudAutoLanguage'] as bool? ?? true;
+      _cloudModels
+        ..clear()
+        ..addAll(
+          (settings['cloudSpeechModels'] as Map? ?? const {})
+              .cast<String, String>(),
+        );
       useRemote = settings['useRemote'] == true;
       remoteLlmModel = settings['remoteLlmModel'] as String? ?? '';
       if (!localInferenceAllowed &&
@@ -845,6 +875,7 @@ class RealtimeController extends ChangeNotifier {
     'speechProvider': speechProvider.name,
     'cloudDirectTranslation': cloudDirectTranslation,
     'cloudAutoLanguage': cloudAutoLanguage,
+    'cloudSpeechModels': Map.of(_cloudModels),
     'useRemote': useRemote,
     'hostLlm': hostLlm,
     'remoteLlmModel': remoteLlmModel,
@@ -1416,6 +1447,7 @@ class RealtimeController extends ChangeNotifier {
         ? (_cloudFile = CloudFileEngine(
             CloudApi(credentials),
             speechProvider.cloud,
+            model: cloudModel(CloudTask.file),
           ))
         : engine;
     final needsLlm =
@@ -1460,7 +1492,7 @@ class RealtimeController extends ChangeNotifier {
           speechProvider: remoteProcessing
               ? 'whisperRemote'
               : speechProvider.name,
-          speechModel: cloudSpeech ? speechProvider.fileModel : sessionModel,
+          speechModel: cloudSpeech ? cloudModel(CloudTask.file) : sessionModel,
           targetLanguage: targetLanguage,
           translationModel: targetLanguage == null ? null : sessionLlmModel,
           translationRules: translationRules,
@@ -1717,7 +1749,7 @@ class RealtimeController extends ChangeNotifier {
             ? 'whisperRemote'
             : speechProvider.name,
         speechModel: cloudSpeech
-            ? speechProvider.liveModel(_directForSession)
+            ? _liveCloudModel(_directForSession)
             : sessionModel,
         directTranslation: _directForSession,
         translationRules: translationRules,
@@ -1725,7 +1757,7 @@ class RealtimeController extends ChangeNotifier {
         translationModel: targetLanguage == null
             ? null
             : _directForSession
-            ? speechProvider.liveModel(true)
+            ? _liveCloudModel(true)
             : sessionLlmModel,
         summaryStatus: generateSummary ? 'pending' : 'none',
         summaryLanguage: generateSummary ? summaryLanguage : null,
@@ -1762,6 +1794,7 @@ class RealtimeController extends ChangeNotifier {
           final connection = CloudLiveSession(
             credentials: credentials,
             provider: speechProvider,
+            model: _liveCloudModel(_directForSession),
             directTranslation: _directForSession,
             source: source,
             language: language,

@@ -10,16 +10,23 @@ import 'package:altranscribe/data/services/cloud/cloud_provider.dart';
 /// Full, non-streaming requests. File decoding groups up to ten minutes of
 /// lossless PCM (19.2 MB), below OpenAI's 25 MB upload and Gemini's one-hour limit.
 class CloudFileEngine implements SpeechEngine {
-  CloudFileEngine(this.api, this.provider);
+  CloudFileEngine(this.api, this.provider, {String? model})
+    : model =
+          model ??
+          (provider == CloudProvider.openAI
+                  ? SpeechProvider.openAI
+                  : SpeechProvider.gemini)
+              .modelFor(CloudTask.file)
+              .id;
   final CloudApi api;
   final CloudProvider provider;
+
+  /// The hosted model that transcribes, by the provider's name.
+  final String model;
   bool _cancelled = false;
   String? cleanupWarning;
   @override
   String get backend => '${provider.label} · $model';
-  String get model => provider == CloudProvider.openAI
-      ? 'gpt-transcribe'
-      : 'gemini-3.5-transcribe';
 
   @override
   Future<void> start(

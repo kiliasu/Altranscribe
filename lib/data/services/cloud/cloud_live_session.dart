@@ -7,6 +7,10 @@ import 'package:altranscribe/data/services/cloud/credential_store.dart';
 
 /// Keeps one recording across Gemini connection limits. Each captured frame is
 /// sent to exactly one connection; the retiring connection only drains its tail.
+///
+/// Google also closes a connection that has had no audio for 120 seconds, as
+/// in a long pause, without a notice. Such a connection is ended here before
+/// that, and the next one opens when audio comes again.
 class CloudLiveSession {
   CloudLiveSession({
     required this.credentials,
@@ -17,10 +21,12 @@ class CloudLiveSession {
     required this.targetLanguage,
     required this.onText,
     required this.onError,
+    this.model,
     this.onRenewed,
     this.connect,
-    this.renewAfter = const Duration(minutes: 9),
-    this.renewBy = const Duration(minutes: 9, seconds: 30),
+    this._renewAfter,
+    this._renewBy,
+    this.restAfter = const Duration(seconds: 90),
     this.drainTimeout = const Duration(seconds: 20),
   });
 
@@ -33,14 +39,43 @@ class CloudLiveSession {
   final void Function(String) onError;
   final void Function()? onRenewed;
   final CloudSocketConnector? connect;
-  final Duration renewAfter, renewBy, drainTimeout;
+
+  /// The hosted model to use; the provider's default when null.
+  final String? model;
+  final Duration? _renewAfter, _renewBy;
+
+  /// When the next connection is opened, by the age of the one in use, and
+  /// when it takes over even if nobody has stopped speaking.
+  late final Duration renewAfter =
+      _renewAfter ??
+      provider
+          .modelFor(
+            directTranslation ? CloudTask.translate : CloudTask.live,
+            model,
+          )
+          .renewAfter;
+  late final Duration renewBy =
+      _renewBy ?? renewAfter + const Duration(seconds: 30);
+
+  /// How long a connection may go without audio before it is ended.
+  final Duration restAfter;
+  final Duration drainTimeout;
   int get sampleRate => provider == SpeechProvider.openAI ? 24000 : 16000;
 
   CloudLive? _active, _candidate;
   Stopwatch _age = Stopwatch();
   Stopwatch? _candidateAge;
   final _retiring = <CloudLive, Future<void>>{};
-  Timer? _prepareTimer, _switchTimer, _expiryTimer;
+  Timer? _prepareTimer, _switchTimer, _expiryTimer, _restTimer;
+
+  /// Connections ended for want of audio. Whatever they still owed came long
+  /// before, so how they close decides nothing about the recording.
+  final _rested = <CloudLive>{};
+
+  /// Audio that arrived while no connection was open, and the one being
+  /// opened for it.
+  final _held = <(Uint8List, int, int)>[];
+  Future<void>? _waking;
   Duration? _expiryAt;
   bool _candidateReady = false, _urgent = false;
   bool _stopping = false, _cancelled = false;
@@ -54,6 +89,7 @@ class CloudLiveSession {
     connection = CloudLive(
       credentials: credentials,
       provider: provider,
+      model: model,
       directTranslation: directTranslation,
       source: source,
       language: language,
@@ -82,7 +118,9 @@ class CloudLiveSession {
           ),
         );
       },
-      onError: _fail,
+      onError: (message) {
+        if (!_rested.contains(connection)) _fail(message);
+      },
       onExpiring: (remaining) {
         if (_stopping || _cancelled || _retiring.containsKey(connection)) {
           return;
@@ -136,6 +174,61 @@ class CloudLiveSession {
         _switchIfReady();
       }
     });
+    _watchIdle();
+  }
+
+  void _watchIdle() {
+    _restTimer?.cancel();
+    final left = restAfter - _active!.idle;
+    if (left <= Duration.zero) {
+      _rest();
+    } else {
+      _restTimer = Timer(left, _watchIdle);
+    }
+  }
+
+  void _rest() {
+    if (_stopping || _cancelled || _failure != null) return;
+    final previous = _active!;
+    _active = null;
+    _cancelTimers();
+    _candidate?.cancel();
+    _candidate = null;
+    _candidateReady = _urgent = false;
+    _rested.add(previous);
+    _retiring[previous] = Future<void>.microtask(previous.finish)
+        .catchError((Object _) {})
+        .whenComplete(() {
+          _retiring.remove(previous);
+          _rested.remove(previous);
+        });
+  }
+
+  /// Opens a connection for audio that came after a rest. What is captured
+  /// meanwhile is held, so the first words are not lost.
+  Future<void> _wake() async {
+    final age = Stopwatch()..start();
+    final next = _candidate = _create();
+    try {
+      await next.start();
+    } catch (e) {
+      if (!_cancelled) {
+        _fail(e is StateError ? e.message : 'cloudConnectionFailed');
+      }
+      return;
+    }
+    if (_cancelled || _failure != null) {
+      next.cancel();
+      return;
+    }
+    _candidate = null;
+    _active = next;
+    _age = age;
+    for (final (pcm, startMs, endMs) in _held) {
+      next.add(pcm, startMs, endMs);
+    }
+    _held.clear();
+    if (!_stopping) _schedule();
   }
 
   Future<void> _prepare() async {
@@ -157,13 +250,22 @@ class CloudLiveSession {
       _candidateReady = true;
       _switchIfReady();
     } catch (_) {
-      if (!_stopping && !_cancelled) _fail('cloudSessionRenewalFailed');
+      // One given up for a rest is no failed renewal.
+      if (!_stopping && !_cancelled && _candidate == next) {
+        _fail('cloudSessionRenewalFailed');
+      }
     }
   }
 
   void add(Uint8List pcm, int startMs, int endMs) {
     if (_stopping || _cancelled || _failure != null) return;
-    _active?.add(pcm, startMs, endMs);
+    final active = _active;
+    if (active == null) {
+      _held.add((pcm, startMs, endMs));
+      _waking ??= _wake().whenComplete(() => _waking = null);
+      return;
+    }
+    active.add(pcm, startMs, endMs);
     _switchIfReady();
   }
 
@@ -201,7 +303,12 @@ class CloudLiveSession {
     if (_cancelled) return;
     _stopping = true;
     _cancelTimers();
-    _candidate?.cancel();
+    // A connection still opening has audio waiting for it.
+    if (_waking != null) {
+      await _waking;
+    } else {
+      _candidate?.cancel();
+    }
     try {
       await Future.wait([
         if (_active != null) _active!.finish(),
@@ -217,6 +324,7 @@ class CloudLiveSession {
     _prepareTimer?.cancel();
     _switchTimer?.cancel();
     _expiryTimer?.cancel();
+    _restTimer?.cancel();
     _expiryTimer = null;
     _expiryAt = null;
   }
