@@ -10,7 +10,10 @@ let package = Package(
     platforms: [.macOS(.v26)],
     products: [.executable(name: "Altranscribe", targets: ["Altranscribe"])],
     dependencies: [
-        .package(url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.17.7", traits: [])
+        .package(url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.17.7", traits: []),
+        .package(url: "https://github.com/Blaizzy/mlx-audio-swift.git", exact: "0.2.2"),
+        // Pinned here as well: scripts/bootstrap-mlx.sh fetches the shader library made for this version.
+        .package(url: "https://github.com/ml-explore/mlx-swift.git", exact: "0.33.1")
     ],
     targets: [
         .binaryTarget(
@@ -33,7 +36,9 @@ let package = Package(
             ]
         ),
         .target(name: "AltranscribeCore", dependencies: ["WhisperBridge", "SherpaOnnxMacOS", "OnnxruntimeMacOS",
-                                                       .product(name: "FluidAudio", package: "FluidAudio")],
+                                                       .product(name: "FluidAudio", package: "FluidAudio"),
+                                                       .product(name: "MLXAudioSTT", package: "mlx-audio-swift"),
+                                                       .product(name: "MLX", package: "mlx-swift")],
                 resources: [.process("Resources")],
                 linkerSettings: [.linkedFramework("CoreML")]),
         .executableTarget(name: "Altranscribe", dependencies: ["AltranscribeCore"]),

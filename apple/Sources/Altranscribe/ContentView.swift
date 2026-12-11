@@ -360,7 +360,7 @@ struct SessionInspector: View {
             Section(L("Recognition")) {
                 // The section's title says what the engine is for; the short label leaves room for its name.
                 Picker(L("Engine"), selection: $model.settings.speechProvider) {
-                    ForEach(SpeechProvider.allCases) { Text($0.title).tag($0) }
+                    ForEach(SpeechProvider.choices(live: live, current: settings.speechProvider)) { Text($0.title).tag($0) }
                 }
                 speechModel
                 if settings.usesCloudLive && live {
@@ -372,11 +372,11 @@ struct SessionInspector: View {
                     .pickerStyle(.segmented)
                 }
                 if settings.offersLanguageChoice(live: live) {
-                    Picker(L("Language"), selection: $model.settings.sourceLanguage) {
-                        ForEach(AppSettings.languages, id: \.0) { Text($0.1).tag($0.0) }
+                    Picker(L("Language"), selection: $model.settings.spokenLanguage) {
+                        ForEach(settings.languageChoices, id: \.0) { Text($0.1).tag($0.0) }
                     }
                 }
-                if let issue = model.modelIssue {
+                if let issue = model.modelIssue(live: live) {
                     Label(issue.text, systemImage: "exclamationmark.triangle.fill")
                         .font(.callout)
                         .foregroundStyle(.orange)

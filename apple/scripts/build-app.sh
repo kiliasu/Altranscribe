@@ -5,8 +5,9 @@ CONFIGURATION="${1:-release}"
 if [ ! -f "$ROOT/.build/native/libAltranscribeWhisper.a" ]; then
     bash "$ROOT/apple/scripts/bootstrap-whisper.sh"
 fi
-swift build --package-path "$ROOT/apple" -c "$CONFIGURATION"
-BIN="$(swift build --package-path "$ROOT/apple" -c "$CONFIGURATION" --show-bin-path)"
+source "$ROOT/apple/scripts/mlx-build.sh"
+"${BUILD[@]}" -c "$CONFIGURATION"
+BIN="$("${BUILD[@]}" -c "$CONFIGURATION" --show-bin-path)"
 APP="$ROOT/build/macos/Altranscribe.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN/Altranscribe" "$APP/Contents/MacOS/Altranscribe"
@@ -19,6 +20,18 @@ cp -R "$BIN/FluidAudio_FluidAudio.bundle" "$APP/Contents/Resources/"
 install -m 644 "$ROOT/apple/.build/checkouts/FluidAudio/LICENSE" "$APP/Contents/Resources/Licenses/FluidAudio-LICENSE"
 mkdir -p "$APP/Contents/Resources/Licenses/FluidAudio"
 cp -fR "$ROOT/apple/.build/checkouts/FluidAudio/ThirdPartyLicenses/." "$APP/Contents/Resources/Licenses/FluidAudio/"
+install_mlx_library "$APP/Contents/Resources" "$BIN"
+# The packages Cohere Transcribe brings in, each under its own name, and the code MLX itself includes.
+CHECKOUTS="$ROOT/apple/.build/checkouts"
+for PACKAGE in mlx-audio-swift mlx-swift swift-transformers swift-huggingface swift-jinja swift-collections \
+               swift-crypto swift-asn1 swift-numerics EventSource yyjson zstd; do
+    for FILE in "$CHECKOUTS/$PACKAGE"/LICENSE* "$CHECKOUTS/$PACKAGE"/NOTICE*; do
+        [ -f "$FILE" ] && install -m 644 "$FILE" "$APP/Contents/Resources/Licenses/$PACKAGE-$(basename "$FILE")"
+    done
+done
+for PART in mlx/LICENSE mlx-c/LICENSE metal-cpp/LICENSE.txt fmt/LICENSE json/LICENSE.MIT; do
+    install -m 644 "$CHECKOUTS/mlx-swift/Source/Cmlx/$PART" "$APP/Contents/Resources/Licenses/mlx-swift-${PART/\//-}"
+done
 for LANGUAGE in en zh-Hans; do
     cp -R "$ROOT/apple/Resources/$LANGUAGE.lproj" "$APP/Contents/Resources/"
 done

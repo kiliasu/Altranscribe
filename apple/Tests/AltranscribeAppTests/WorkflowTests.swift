@@ -538,13 +538,13 @@ private final class ResponseGate: @unchecked Sendable {
         let base = app.paths.models.appendingPathComponent("ggml-base.bin").path
         app.selectedSpeechModel = base
         XCTAssertEqual(app.settings.modelPath, base)
-        XCTAssertTrue(app.modelReady); XCTAssertNil(app.modelIssue)
+        XCTAssertTrue(app.modelReady); XCTAssertNil(app.modelIssue(live: true))
         let custom = root.appendingPathComponent("custom.bin")
         try Data([0]).write(to: custom)
         app.settings.modelPath = custom.path
         XCTAssertEqual(app.speechModelChoices.last?.id, custom.path, "A model chosen from disk stays selectable")
         app.settings.speechProvider = .nemotron
-        XCTAssertTrue(app.speechModelChoices.isEmpty); XCTAssertNotNil(app.modelIssue)
+        XCTAssertTrue(app.speechModelChoices.isEmpty); XCTAssertNotNil(app.modelIssue(live: true))
         app.settings.speechProvider = .compatible; app.settings.speechModelOverride = "my-model"
         XCTAssertEqual(app.speechModelChoices.count, OpenAITranscriptionModel.allCases.count)
         app.selectedSpeechModel = "whisper-1"
@@ -555,6 +555,38 @@ private final class ResponseGate: @unchecked Sendable {
         XCTAssertEqual(app.speechModelChoices.map(\.id), ["gemini-transcribe-1", "gemini-3.5-transcribe"])
         app.selectedSpeechModel = "gemini-transcribe-1"
         XCTAssertEqual(app.settings.effectiveGeminiSpeechModel, "gemini-transcribe-1")
+    }
+
+    func testCohereIsOfferedForFilesAndNotForLiveSessions() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = app(at: root)
+        XCTAssertFalse(SpeechProvider.choices(live: true, current: .nemotron).contains(.cohere))
+        XCTAssertTrue(SpeechProvider.choices(live: true, current: .cohere).contains(.cohere), "The engine in use is never missing from its picker")
+        XCTAssertEqual(SpeechProvider.choices(live: false, current: .nemotron), SpeechProvider.allCases)
+
+        app.settings.speechProvider = .cohere
+        XCTAssertFalse(app.canStart(live: false))
+        XCTAssertEqual(app.modelIssue(live: false)?.rendered(language: .english), "The selected model is not downloaded yet.")
+        XCTAssertTrue(app.speechModelChoices.isEmpty)
+        // Files of the right sizes stand in for the model.
+        let folder = CohereModel.pinned.directory(in: app.paths.models)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for file in CohereModel.pinned.files {
+            let url = folder.appendingPathComponent(file.name)
+            XCTAssertTrue(FileManager.default.createFile(atPath: url.path, contents: nil))
+            let handle = try FileHandle(forWritingTo: url)
+            try handle.truncate(atOffset: UInt64(file.bytes)); try handle.close()
+        }
+        XCTAssertTrue(app.canStart(live: false)); XCTAssertNil(app.modelIssue(live: false))
+        XCTAssertEqual(app.speechModelChoices.map(\.id), [app.selectedSpeechModel])
+        XCTAssertFalse(app.canStart(live: true))
+        XCTAssertNotNil(app.modelIssue(live: true))
+        // The menu's shortcut starts a session without asking canStart.
+        app.startLive()
+        try await waitUntil { !app.busy }
+        XCTAssertEqual(app.error?.rendered(language: .english), "Cohere Transcribe works on files only. Choose another engine for live sessions.")
+        XCTAssertTrue(app.records.isEmpty)
     }
 
     func testInterimTextIsWrittenLazilyAndFinalTextImmediately() async throws {
@@ -581,7 +613,7 @@ private final class ResponseGate: @unchecked Sendable {
         defer { try? FileManager.default.removeItem(at: root) }
         let app = app(at: root)
         app.settings.speechProvider = .compatible; app.settings.speechBaseURL = "https://api.openai.com/v1"
-        XCTAssertTrue(app.canStart(live: true)); XCTAssertNil(app.modelIssue)
+        XCTAssertTrue(app.canStart(live: true)); XCTAssertNil(app.modelIssue(live: true))
         app.settings.summarize = true; app.settings.textModel = ""
         XCTAssertFalse(app.canStart(live: true), "A summary needs a text model before the session starts")
         app.settings.summarize = false; app.settings.translate = true
@@ -591,9 +623,9 @@ private final class ResponseGate: @unchecked Sendable {
         XCTAssertTrue(app.canStart(live: false))
         app.settings.speechProvider = .whisper; app.settings.modelPath = ""
         XCTAssertFalse(app.canStart(live: true))
-        XCTAssertEqual(app.modelIssue?.rendered(language: .english), "No Whisper model is selected.")
+        XCTAssertEqual(app.modelIssue(live: true)?.rendered(language: .english), "No Whisper model is selected.")
         app.settings.modelPath = root.appendingPathComponent("missing.bin").path
-        XCTAssertEqual(app.modelIssue?.rendered(language: .english), "The selected Whisper model file is missing.")
+        XCTAssertEqual(app.modelIssue(live: true)?.rendered(language: .english), "The selected Whisper model file is missing.")
         app.settings.speechProvider = .compatible; app.settings.textProvider = .apple
         app.settings.cloudDirectTranslation = false
         XCTAssertEqual(app.canStart(live: true), NativeAppleText.availabilityIssue == nil)

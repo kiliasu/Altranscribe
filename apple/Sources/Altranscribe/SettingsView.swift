@@ -162,33 +162,36 @@ struct SettingsView: View {
                 }
                 if model.settings.offersLanguageChoice {
                     Picker(model.settings.offersLanguageChoice(live: true) ? L("Language") : L("File Transcription Language"),
-                           selection: $model.settings.sourceLanguage) {
-                        ForEach(AppSettings.languages, id: \.0) { Text($0.1).tag($0.0) }
+                           selection: $model.settings.spokenLanguage) {
+                        ForEach(model.settings.languageChoices, id: \.0) { Text($0.1).tag($0.0) }
                     }
                 }
             }
-            Section {
-                if model.settings.usesBatchLiveAudio {
-                    Picker(L("Live Audio Chunks"), selection: Binding(get: { model.settings.liveChunkMode ?? .automatic },
-                        set: { model.settings.liveChunkMode = $0 })) {
-                        ForEach(LiveChunkMode.allCases) { Text($0.title).tag($0) }
+            if model.settings.speechProvider.supportsLive {
+                Section {
+                    if model.settings.usesBatchLiveAudio {
+                        Picker(L("Live Audio Chunks"), selection: Binding(get: { model.settings.liveChunkMode ?? .automatic },
+                            set: { model.settings.liveChunkMode = $0 })) {
+                            ForEach(LiveChunkMode.allCases) { Text($0.title).tag($0) }
+                        }
+                        Text(L("Automatic cuts at pauses and waits at most 4 seconds. Shorter chunks respond faster but have less context."))
+                            .font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        Label(L("Continuous streaming · No audio slicing"), systemImage: "waveform")
+                            .foregroundStyle(.secondary)
                     }
-                    Text(L("Automatic cuts at pauses and waits at most 4 seconds. Shorter chunks respond faster but have less context."))
-                        .font(.caption).foregroundStyle(.secondary)
-                } else {
-                    Label(L("Continuous streaming · No audio slicing"), systemImage: "waveform")
-                        .foregroundStyle(.secondary)
-                }
-                Toggle(L("Adaptive gain for quiet speech"), isOn: Binding(get: { model.settings.adaptiveInputGain ?? true },
-                    set: { model.settings.adaptiveInputGain = $0 }))
-                Toggle(L("Apple microphone voice processing"), isOn: Binding(get: { model.settings.microphoneVoiceProcessing ?? false },
-                    set: { model.settings.microphoneVoiceProcessing = $0 }))
-            } header: { Text(L("Live Audio")) }
-              footer: { Text(L("Gain helps quiet or distant voices. Apple's microphone processing reduces noise but may suppress distant speakers; leave it off for lectures or virtual inputs. It only processes microphone input and may lower other apps' audio.")) }
+                    Toggle(L("Adaptive gain for quiet speech"), isOn: Binding(get: { model.settings.adaptiveInputGain ?? true },
+                        set: { model.settings.adaptiveInputGain = $0 }))
+                    Toggle(L("Apple microphone voice processing"), isOn: Binding(get: { model.settings.microphoneVoiceProcessing ?? false },
+                        set: { model.settings.microphoneVoiceProcessing = $0 }))
+                } header: { Text(L("Live Audio")) }
+                  footer: { Text(L("Gain helps quiet or distant voices. Apple's microphone processing reduces noise but may suppress distant speakers; leave it off for lectures or virtual inputs. It only processes microphone input and may lower other apps' audio.")) }
+            }
             switch model.settings.speechProvider {
             case .whisper: whisper
             case .nemotron: nemotron
             case .fluidAudio: fluidAudio
+            case .cohere: cohere
             case .appleSpeech: appleSpeech
             case .compatible, .gemini: cloudSpeech
             }
@@ -295,6 +298,25 @@ struct SettingsView: View {
             }
         }
         chunkedLocalNote
+    }
+
+    @ViewBuilder private var cohere: some View {
+        let installed = cohereInstalled
+        Section {
+            LabeledContent(L("Compute"), value: "MLX · GPU")
+            ModelRow(title: CohereModel.title, detail: Localization.byteCount(CohereModel.pinned.bytes), symbol: "cpu",
+                     link: CohereModel.modelCard, inUse: installed) {
+                if model.downloadID == CohereModel.id {
+                    DownloadStatus(model: model)
+                } else if installed {
+                    Button(role: .destructive) { removeModel = CohereModel.pinned.directory(in: model.paths.models) } label: { Image(systemName: "trash") }
+                        .buttonStyle(.borderless).help(L("Delete Model")).disabled(model.downloadID != nil)
+                } else {
+                    Button(L("Download"), systemImage: "arrow.down.circle") { model.downloadCohere() }.disabled(model.downloadID != nil)
+                }
+            }
+        } header: { Text(L("File Transcription")) }
+          footer: { Text(L("Transcribes files on this Mac's GPU and times every sentence. It does not transcribe live audio. It recognizes 14 languages, Chinese and English among them, and needs about 3 GB of memory while it works.")) }
     }
 
     @ViewBuilder private var appleSpeech: some View {
@@ -494,6 +516,10 @@ struct SettingsView: View {
     private func installed(_ item: NemotronModel) -> Bool {
         _ = model.modelRevision
         return item.isInstalled(in: model.paths.models)
+    }
+    private var cohereInstalled: Bool {
+        _ = model.modelRevision
+        return CohereModel.pinned.isInstalled(in: model.paths.models)
     }
     private func chooseModel() {
         let panel = NSOpenPanel()

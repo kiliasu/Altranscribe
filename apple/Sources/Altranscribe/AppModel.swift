@@ -94,6 +94,7 @@ private actor RecordWriter {
     private let whisper = NativeWhisper()
     private let nemotron = NativeNemotron()
     private let fluidAudio = NativeFluidAudio()
+    private let cohere = NativeCohere()
     private let appleSpeech = NativeAppleSpeech()
     private let api: APIClient
     private let capture = AudioCapture()
@@ -220,6 +221,7 @@ private actor RecordWriter {
         case .whisper: return FileManager.default.fileExists(atPath: settings.effectiveModelPath)
         case .nemotron: return settings.nemotronModel.isInstalled(in: paths.models)
         case .fluidAudio: return settings.fluidAudioModel.isInstalled(in: paths.models)
+        case .cohere: return CohereModel.pinned.isInstalled(in: paths.models)
         case .appleSpeech: return appleSpeechStatus == .installed
         default: return true
         }
@@ -229,7 +231,7 @@ private actor RecordWriter {
     }
     /// A session can begin only with a usable speech model and, where translation or a summary
     /// needs it, a text model. The home page explains whichever is missing.
-    func canStart(live: Bool) -> Bool { modelReady && textIssue(live: live) == nil }
+    func canStart(live: Bool) -> Bool { modelReady && (!live || settings.speechProvider.supportsLive) && textIssue(live: live) == nil }
     func textIssue(live: Bool) -> LocalizedText? {
         guard settings.needsTextModel(live: live) else { return nil }
         if settings.textModelMissing(live: live) { return LocalizedText("Translation or summary needs a text model.") }
@@ -256,6 +258,8 @@ private actor RecordWriter {
             }
         case .fluidAudio:
             return FluidAudioModel.allCases.filter { $0.isInstalled(in: models) }.map { SpeechModelChoice(id: $0.id, title: $0.title) }
+        case .cohere:
+            return CohereModel.pinned.isInstalled(in: models) ? [SpeechModelChoice(id: CohereModel.id, title: CohereModel.title)] : []
         case .appleSpeech:
             return appleSpeechLocales.map {
                 SpeechModelChoice(id: $0, title: InterfaceLanguage.current.locale.localizedString(forIdentifier: $0) ?? $0)
@@ -277,6 +281,7 @@ private actor RecordWriter {
             case .whisper: settings.effectiveModelPath
             case .nemotron: settings.nemotronModel.id
             case .fluidAudio: settings.fluidAudioModel.id
+            case .cohere: CohereModel.id
             case .appleSpeech: settings.appleSpeechLocale
             case .compatible: settings.effectiveSpeechModel
             case .gemini: settings.effectiveGeminiSpeechModel
@@ -287,13 +292,17 @@ private actor RecordWriter {
             case .whisper: settings.modelPath = newValue
             case .nemotron: settings.nemotronModelID = newValue
             case .fluidAudio: settings.fluidAudioModelID = newValue
+            case .cohere: break
             case .appleSpeech: settings.appleSpeechLocaleID = newValue
             case .compatible: settings.speechModel = newValue; settings.speechModelOverride = nil
             case .gemini: settings.geminiSpeechModel = newValue
             }
         }
     }
-    var modelIssue: LocalizedText? {
+    func modelIssue(live: Bool) -> LocalizedText? {
+        if live, !settings.speechProvider.supportsLive {
+            return LocalizedText("Cohere Transcribe works on files only. Choose another engine for live sessions.")
+        }
         guard !modelReady else { return nil }
         switch settings.speechProvider {
         case .whisper:
@@ -305,6 +314,9 @@ private actor RecordWriter {
     }
 
     private func prepare(_ configuration: AppSettings, live: Bool = false) async throws -> (speechKey: String, textKey: String) {
+        if live, !configuration.speechProvider.supportsLive {
+            throw AppError("Cohere Transcribe works on files only. Choose another engine for live sessions.")
+        }
         var speechKey = ""
         var textKey = ""
         if (configuration.translate && !(live && configuration.usesDirectSpeechTranslation)) || configuration.summarize {
@@ -326,6 +338,8 @@ private actor RecordWriter {
             try await nemotron.load(model: model, directory: model.directory(in: paths.models), language: configuration.recognitionLanguage, live: live)
         } else if configuration.speechProvider == .fluidAudio {
             try await fluidAudio.load(model: configuration.fluidAudioModel, models: paths.models, live: live)
+        } else if configuration.speechProvider == .cohere {
+            try await cohere.load(directory: CohereModel.pinned.directory(in: paths.models), language: configuration.recognitionLanguage)
         } else if configuration.speechProvider == .appleSpeech {
             try await appleSpeech.load(locale: configuration.appleSpeechLocale)
         } else {
@@ -351,6 +365,7 @@ private actor RecordWriter {
         case .whisper: speechModel = URL(fileURLWithPath: configuration.effectiveModelPath).deletingPathExtension().lastPathComponent
         case .nemotron: speechModel = configuration.nemotronModel.id
         case .fluidAudio: speechModel = configuration.fluidAudioModel.id
+        case .cohere: speechModel = CohereModel.id
         case .appleSpeech: speechModel = "Apple SpeechTranscriber · " + configuration.appleSpeechLocale
         case .gemini: speechModel = configuration.effectiveGeminiSpeechModel
         case .compatible: speechModel = configuration.effectiveSpeechModel
@@ -477,6 +492,7 @@ private actor RecordWriter {
             await whisper.unload()
             await nemotron.unload()
             await fluidAudio.unload()
+            await cohere.unload()
             await appleSpeech.unload()
             if discard, let recordID { deleteRecord(recordID) }
             if saved { sessionSavedAt = .now }
@@ -516,6 +532,8 @@ private actor RecordWriter {
             segments = update.finalized; partial = update.partial
         } else if configuration.speechProvider == .fluidAudio {
             segments = try await fluidAudio.transcribe(chunk)
+        } else if configuration.speechProvider == .cohere {
+            segments = try await cohere.accept(chunk)
         } else if configuration.speechProvider == .appleSpeech {
             segments = try await appleSpeech.transcribe(chunk, vocabulary: configuration.vocabulary)
         } else {
@@ -803,6 +821,9 @@ private actor RecordWriter {
         if configuration.speechProvider == .nemotron {
             let tail = try await nemotron.finish()
             try await saveSegments(tail.finalized, recordID: id, configuration: configuration, textKey: textKey)
+        } else if configuration.speechProvider == .cohere {
+            let tail = try await cohere.finish()
+            try await saveSegments(tail, recordID: id, configuration: configuration, textKey: textKey)
         }
         if !translationTasks.isEmpty { status = LocalizedText("Translating…") }
         let unanswered = await drainTranslations(finishing: id)
@@ -965,6 +986,7 @@ private actor RecordWriter {
                         status = LocalizedText(verbatim: queue[index].url.lastPathComponent)
                         let duration = try await decoder.open(queue[index].url)
                         if configuration.speechProvider == .nemotron { await nemotron.beginStream() }
+                        if configuration.speechProvider == .cohere { await cohere.beginStream() }
                         let id = try createRecord(source: .file, file: queue[index].url, duration: duration > 0 ? duration : nil,
                                                   configuration: configuration)
                         recordID = id; queue[index].recordID = id
@@ -998,6 +1020,7 @@ private actor RecordWriter {
             await whisper.unload()
             await nemotron.unload()
             await fluidAudio.unload()
+            await cohere.unload()
             await appleSpeech.unload()
             fileRun = nil
             phase = .idle; queueRunning = false; work = nil; status = LocalizedText("Ready")
@@ -1087,6 +1110,18 @@ private actor RecordWriter {
             do {
                 try await model.download(to: paths.models, progress: downloadReport(model.id))
                 settings.fluidAudioModelID = model.id; saveSettings(); modelRevision += 1
+            } catch is CancellationError { }
+            catch { if !Task.isCancelled { self.error = LocalizedText(error: error) } }
+            downloadID = nil; downloadTask = nil; downloadProgress = nil
+        }
+    }
+    func downloadCohere() {
+        guard downloadTask == nil else { return }
+        downloadID = CohereModel.id; downloadProgress = nil
+        downloadTask = Task {
+            do {
+                _ = try await CohereModel.pinned.download(to: paths.models, progress: downloadReport(CohereModel.id))
+                modelRevision += 1
             } catch is CancellationError { }
             catch { if !Task.isCancelled { self.error = LocalizedText(error: error) } }
             downloadID = nil; downloadTask = nil; downloadProgress = nil

@@ -23,19 +23,26 @@ public enum AudioSource: String, Codable, CaseIterable, Identifiable, Sendable {
 }
 
 public enum SpeechProvider: String, Codable, CaseIterable, Identifiable, Sendable {
-    case whisper, nemotron, fluidAudio, appleSpeech, compatible, gemini
+    case whisper, nemotron, fluidAudio, cohere, appleSpeech, compatible, gemini
     public var id: String { rawValue }
     public var title: String {
         switch self {
         case .whisper: L("Whisper · On Device")
         case .nemotron: L("Nemotron · On Device")
         case .fluidAudio: L("FluidAudio · On Device")
+        case .cohere: L("Cohere Transcribe · On Device")
         case .appleSpeech: "Apple SpeechTranscriber"
         case .compatible: "OpenAI"
         case .gemini: "Google Gemini"
         }
     }
     public var isLocal: Bool { self != .compatible && self != .gemini }
+    /// Cohere Transcribe only takes whole passages, so it transcribes files and not live audio.
+    public var supportsLive: Bool { self != .cohere }
+    /// The engines to offer for live sessions or files, with `current` kept in the list while it is selected.
+    public static func choices(live: Bool, current: SpeechProvider) -> [SpeechProvider] {
+        allCases.filter { !live || $0.supportsLive || $0 == current }
+    }
 }
 
 public enum TextProvider: String, Codable, CaseIterable, Identifiable, Sendable {
@@ -93,7 +100,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var captionSentenceCount: Int?
 
     public var usesBatchLiveAudio: Bool {
-        !usesCloudLive && ![SpeechProvider.nemotron, .appleSpeech].contains(speechProvider)
+        !usesCloudLive && ![SpeechProvider.nemotron, .appleSpeech, .cohere].contains(speechProvider)
     }
     public var liveChunkSeconds: Double {
         if usesCloudLive || speechProvider == .appleSpeech { return 0.1 }
@@ -118,8 +125,18 @@ public struct AppSettings: Codable, Equatable, Sendable {
         case .nemotron where !nemotronModel.multilingual: "en"
         case .fluidAudio: fluidAudioModel == .english ? "en" : "auto"
         case .appleSpeech: Locale(identifier: appleSpeechLocale).language.languageCode?.identifier ?? "en"
+        case .cohere: spokenLanguage
         default: sourceLanguage
         }
+    }
+    /// The spoken languages the engine can be told, in the order they are listed.
+    public var languageChoices: [(String, String)] {
+        speechProvider == .cohere ? Self.languages.filter { $0.0 == "auto" || CohereModel.languages.contains($0.0) } : Self.languages
+    }
+    /// The spoken language as the engine's pickers show it. One the engine does not know is detected instead.
+    public var spokenLanguage: String {
+        get { languageChoices.contains { $0.0 == sourceLanguage } ? sourceLanguage : "auto" }
+        set { sourceLanguage = newValue }
     }
     public var fluidAudioModel: FluidAudioModel { FluidAudioModel(rawValue: fluidAudioModelID ?? "") ?? .english }
     public var appleSpeechLocale: String { appleSpeechLocaleID ?? "en-US" }
@@ -155,7 +172,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     }
     public var supportsVocabulary: Bool {
         switch speechProvider {
-        case .nemotron, .fluidAudio: false
+        case .nemotron, .fluidAudio, .cohere: false
         case .compatible: openAITranscriptionModel?.supportsVocabulary ?? false
         default: true
         }
@@ -210,6 +227,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
             return WhisperModel.catalog.first { $0.filename == file }?.title ?? file
         case .nemotron: return nemotronModel.multilingual ? L("Nemotron 3.5 · Multilingual") : L("Nemotron · English")
         case .fluidAudio: return fluidAudioModel.title
+        case .cohere: return CohereModel.title
         case .appleSpeech: return InterfaceLanguage.current.locale.localizedString(forIdentifier: appleSpeechLocale) ?? appleSpeechLocale
         case .gemini: return live ? liveSpeechModel : effectiveGeminiSpeechModel
         case .compatible: return live && usesCloudLive ? liveSpeechModel : effectiveSpeechModel
@@ -219,7 +237,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public func speechSummary(live: Bool) -> String {
         switch speechProvider {
         case .whisper: "Whisper · " + speechModelTitle(live: live)
-        case .nemotron, .fluidAudio: speechModelTitle(live: live)
+        case .nemotron, .fluidAudio, .cohere: speechModelTitle(live: live)
         case .appleSpeech: "Apple · " + speechModelTitle(live: live)
         case .compatible, .gemini: speechServiceTitle + " · " + speechModelTitle(live: live)
         }
@@ -230,6 +248,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
             return nemotron.multilingual ? L("Nemotron 3.5 · Multilingual") : L("Nemotron · English")
         }
         if let fluid = FluidAudioModel(rawValue: stored) { return fluid.title }
+        if stored == CohereModel.id { return CohereModel.title }
         return stored
     }
     public var textServiceTitle: String {
@@ -240,11 +259,12 @@ public struct AppSettings: Codable, Equatable, Sendable {
     }
     /// Engines whose spoken language the user picks; the others fix it through the chosen model or locale.
     public var offersLanguageChoice: Bool {
-        speechProvider == .whisper || !speechProvider.isLocal || (speechProvider == .nemotron && nemotronModel.multilingual)
+        speechProvider == .whisper || speechProvider == .cohere || !speechProvider.isLocal || (speechProvider == .nemotron && nemotronModel.multilingual)
     }
-    /// Direct speech translation is not told the source language, so a live session has none to choose.
+    /// Direct speech translation is not told the source language, so a live session has none to choose,
+    /// and neither has an engine that only takes files.
     public func offersLanguageChoice(live: Bool) -> Bool {
-        offersLanguageChoice && !(live && usesDirectSpeechTranslation)
+        offersLanguageChoice && !(live && (usesDirectSpeechTranslation || !speechProvider.supportsLive))
     }
     /// Translation of files and summaries always need the text service; live direct translation does not.
     public func needsTextModel(live: Bool) -> Bool { (translate && !(live && usesDirectSpeechTranslation)) || summarize }

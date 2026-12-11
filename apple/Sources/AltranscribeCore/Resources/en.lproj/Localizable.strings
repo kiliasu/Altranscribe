@@ -115,8 +115,6 @@
 "Nemotron 3.5 · Multilingual" = "Nemotron 3.5 · Multilingual";
 "Nemotron Models" = "Nemotron Models";
 "Nemotron is not loaded." = "Nemotron is not loaded.";
-"Nemotron model checksum failed. The download was not installed." = "Nemotron model checksum failed. The download was not installed.";
-"Nemotron model download failed. Please try again." = "Nemotron model download failed. Please try again.";
 "Nemotron · English" = "Nemotron · English";
 "Nemotron · On Device" = "Nemotron · On Device";
 "No Results" = "No Results";
@@ -520,3 +518,10 @@
 "This deletes the transcript." = "This deletes the transcript.";
 "Transcription Model" = "Transcription Model";
 "Direct Translation Model" = "Direct Translation Model";
+"Cohere Transcribe · On Device" = "Cohere Transcribe · On Device";
+"%@ model download failed. Please try again." = "%@ model download failed. Please try again.";
+"%@ model checksum failed. The download was not installed." = "%@ model checksum failed. The download was not installed.";
+"Download Cohere Transcribe in Settings first." = "Download Cohere Transcribe in Settings first.";
+"Could not load Cohere Transcribe. Download the model again and retry." = "Could not load Cohere Transcribe. Download the model again and retry.";
+"Cohere Transcribe works on files only. Choose another engine for live sessions." = "Cohere Transcribe works on files only. Choose another engine for live sessions.";
+"Transcribes files on this Mac's GPU and times every sentence. It does not transcribe live audio. It recognizes 14 languages, Chinese and English among them, and needs about 3 GB of memory while it works." = "Transcribes files on this Mac's GPU and times every sentence. It does not transcribe live audio. It recognizes 14 languages, Chinese and English among them, and needs about 3 GB of memory while it works.";

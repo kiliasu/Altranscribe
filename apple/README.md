@@ -1,6 +1,6 @@
 # Altranscribe for macOS
 
-基于 `origin/dev` 的 `e90c412`，独立实现的原生 macOS 应用。界面使用 SwiftUI / AppKit，音频使用 AVFoundation / Core Audio。本地支持 Nemotron 流式识别（sherpa-onnx / CPU）、Whisper（whisper.cpp / Metal）、FluidAudio（Parakeet / Core ML）和系统 Apple SpeechTranscriber。不包含 Flutter、WebView 或本地 HTTP 推理服务器。
+基于 `origin/dev` 的 `e90c412`，独立实现的原生 macOS 应用。界面使用 SwiftUI / AppKit，音频使用 AVFoundation / Core Audio。本地支持 Nemotron 流式识别（sherpa-onnx / CPU）、Whisper（whisper.cpp / Metal）、FluidAudio（Parakeet / Core ML）、Cohere Transcribe 2.0（MLX / GPU，仅文件）和系统 Apple SpeechTranscriber。不包含 Flutter、WebView 或本地 HTTP 推理服务器。
 
 最低系统 macOS 26；本机使用 Xcode 27、Swift 6.4、macOS 27.0.1 / Apple Silicon 开发。界面按 macOS 26 设计规范实现：侧栏按日期列出全部记录并可搜索，工具栏、检查器、表单、菜单、对话框和文件选择器均为系统控件；实时与文件转写的控制条以及悬浮字幕使用系统 Liquid Glass。动效遵循同一套规则：新内容由下方升起，原位状态交叉淡化，页面之间淡化并轻微模糊、保持原尺寸（页面上的文本框、分段控件、开关和进度指示由 AppKit 绘制，缩放会每帧改变它们的尺寸），控制条在各阶段之间形变，完成的任务以绘制的对勾收尾；开启「减弱动态效果」后只保留淡入淡出。Intel Mac 未验证。
 
@@ -26,7 +26,15 @@ open /Applications/Altranscribe.app
 
 只想构建不安装时运行 `bash apple/scripts/build-app.sh`，应用位于 `build/macos/Altranscribe.app`，默认 ad-hoc 签名，没有发布、公证或上传；它适合临时查看，日常使用请安装，避免留下第二份。
 
-首次会从 whisper.cpp 官方仓库下载固定提交的源代码。Swift Package Manager 下载并校验固定的 sherpa-onnx 1.13.8 和 ONNX Runtime 1.28.1 macOS 静态 XCFramework，并解析固定的 FluidAudio 0.17.7。构建缓存均放在被 Git 忽略的 `.build` 目录中；依赖齐全后可以离线构建。
+首次会从 whisper.cpp 官方仓库下载固定提交的源代码。Swift Package Manager 下载并校验固定的 sherpa-onnx 1.13.8 和 ONNX Runtime 1.28.1 macOS 静态 XCFramework，并解析固定的 FluidAudio 0.17.7、mlx-audio-swift 0.2.2 和 mlx-swift 0.33.1。构建缓存均放在被 Git 忽略的 `.build` 目录中；依赖齐全后可以离线构建。
+
+MLX 的 Metal 着色器随包一起编译，需要 Xcode 的 Metal 工具链，它是单独下载的 Xcode 组件：
+
+```sh
+xcodebuild -downloadComponent MetalToolchain
+```
+
+没有安装时，直接运行 `swift build`、`swift test` 或用 Xcode 构建都会在着色器处失败；`build-app.sh`、`install-app.sh` 和 `test.sh` 则改用 SwiftPM 的原生构建系统，并从 PyPI 下载 MLX 官方发布的同版本着色器库（固定地址与 SHA-256，约 46 MB，缓存在 `.build/native`）。这条备用路径能用，但着色器库完整版让应用增大约 146 MB，而且 SwiftPM 已宣布弃用原生构建系统，所以建议安装工具链。工具链这条路径尚未在本机验证。升级 mlx-swift 时，`scripts/mlx-build.sh` 里的版本、地址和校验值要一起改。
 
 可以用 Xcode 打开 `apple/Package.swift` 阅读、编辑和调试。测试可通过 Swift Package 运行；麦克风和系统声音的实际使用请启动打包后的 `.app`，保证权限说明和应用身份完整。
 
@@ -38,8 +46,8 @@ Whisper 提供 Tiny、Base、Small、Medium、Large v3 Turbo 和完整版 Large 
 
 | 功能 | macOS 实现 |
 | --- | --- |
-| 本地语音识别 | 默认 Nemotron 英语版；可选 Nemotron 3.5 多语言、Whisper / Metal、FluidAudio Parakeet v2 / v3 / Ultra、Apple SpeechTranscriber |
-| 模型管理 | Nemotron / Whisper 下载、SHA-256 校验、删除；FluidAudio 下载与删除；下载时显示百分比进度；Apple 语言模型安装和状态刷新；Whisper 可选择已有 GGML 文件 |
+| 本地语音识别 | 默认 Nemotron 英语版；可选 Nemotron 3.5 多语言、Whisper / Metal、FluidAudio Parakeet v2 / v3 / Ultra、Apple SpeechTranscriber；文件转录另可选 Cohere Transcribe 2.0 / MLX |
+| 模型管理 | Nemotron / Whisper / Cohere 下载、SHA-256 校验、删除；FluidAudio 下载与删除；下载时显示百分比进度；Apple 语言模型安装和状态刷新；Whisper 可选择已有 GGML 文件 |
 | 麦克风 | AVAudioEngine；开始前选择输入设备，默认跟随系统，支持虚拟麦克风；多声道输入的所有声道混合后识别 |
 | 系统声音 | Core Audio 进程音频捕获（process tap）；只需要「仅系统录音」权限，不涉及屏幕画面，排除本应用的声音；没有声音播放时也持续计时，输出设备或采样率改变、睡眠唤醒后自动接续 |
 | 实时转写 | Nemotron / Apple / 云端保持连续流；Whisper / Parakeet 默认自动按停顿切片（最长 4 秒），可选固定 2 / 4 / 8 秒；暂停、继续、停止并保存、丢弃 |
@@ -67,6 +75,8 @@ Whisper 提供 Tiny、Base、Small、Medium、Large v3 Turbo 和完整版 Large 
 Nemotron 英语版固定识别英语；多语言版使用右侧的语言选择。模型使用 dev 分支相同的固定 ONNX 导出和 SHA-256 值，四个文件全部校验后才安装，取消或失败不激活不完整模型。实时采集每 320 ms 送入一次音频，模型采用 560 ms 分块；这两个数字均不是最终字幕延迟。临时文本原位更新，最多每秒写盘一次；实时定稿依据句末标点、系统句子分词与真实音频停顿，短片段和悬空词尾等待更久，无标点连续发言约 18 秒保留一次词边界。已出现的短句和译文可以继续修订，迟到子词不再被拆成新行。停止和文件结尾排空模型尾段；超过一分钟后的自然静音处释放旧识别流。Nemotron 暂不提供词汇提示或 GPU 加速。
 
 FluidAudio 默认提供 Parakeet v2 英语版，使用 Core ML 的 CPU / Neural Engine；可选 v3 和 Ultra 自动识别 25 种欧洲语言，不支持中文。Ultra 是在 v3 基础上继续训练的版本，沿用同一套本地模型管理与转写流程。本应用不启用 FluidAudio 的额外词汇模型，首次请在语音设置里显式下载模型，之后识别只从本地加载。
+
+Cohere Transcribe 2.0 是 2026 年 12 月发布的 20 亿参数开源模型（Apache 2.0），在本机 GPU 上通过 MLX 运行，不调用 Cohere 的云端 API。应用使用 mlx-community 的 8-bit 转换版，固定版本并逐个文件校验 SHA-256，下载约 2.57 GB，运行时约占 3 GB 内存，需要 Apple 芯片。它只接受完整片段，因此只用于文件转录：实时页不列出它；已选中它时，实时页会提示换用其他引擎。支持阿拉伯语、德语、希腊语、英语、西班牙语、法语、意大利语、日语、韩语、荷兰语、波兰语、葡萄牙语、越南语和中文，可指定或自动检测；不支持词汇提示。文件按最长 35 秒切段，切点取最后 5 秒里最安静的位置；文稿按句分行，时间来自模型的逐词对齐，个别片段无法对齐时保留文字并标为约值。
 
 Apple SpeechTranscriber 默认英语（美国），在语音设置里从系统实际支持的语言中选择，按需安装并刷新状态。模型由 macOS 管理，不放在应用的 `Models/` 目录中；可用性与资产下载取决于设备及系统。没有使用旧的 SFSpeechRecognizer，也不需要语音 API 密钥。Apple 实时使用持续运行的 SpeechAnalyzer 和快速临时结果，停止时排空尾句。Apple、Nemotron 和云端转录的临时文本可以先翻译当前草稿，最多每 4 秒一次；非 Gemini 文本服务才启用此额外请求。界面保留并标注「暂定译文」，后续原文会触发修订，磁盘仅保存定稿译文。
 
@@ -141,14 +151,14 @@ macOS 记录格式版本 2 保存可随界面语言切换的应用错误及摘�
 OpenAI、Gemini、Anthropic 的真实云端验证、协议依据、十分钟边界及服务可用性限制见 [云服务验证记录](CLOUD_VALIDATION.md)。真实云端测试默认跳过，必须显式提供本地凭据与公开音频才运行。云端会话的无文本活动、活动上限、长静音后的首句、`goAway`、替换连接重试、退役连接失败、密钥被拒绝和连接无应答等路径另有 15 项离线回归，使用脚本化的假连接，不访问网络：
 
 ```sh
-swift test --package-path apple --filter CloudSessionTests
+bash apple/scripts/test.sh --filter CloudSessionTests
 ```
 
 系统声音的采集测试需要运行测试的进程本身拥有（或确定没有）「仅系统录音」权限，默认跳过。`allowed` 会以约 −66 dBFS 播放一段听不到的测试音并检查它被采到；`refused` 用于没有该权限、也无法被询问的终端，检查开始时给出权限提示而不是录下静音：
 
 ```sh
-ALTRANSCRIBE_TEST_SYSTEM_AUDIO=allowed swift test --package-path apple --filter SystemAudioTests
-ALTRANSCRIBE_TEST_SYSTEM_AUDIO=refused swift test --package-path apple --filter SystemAudioTests
+ALTRANSCRIBE_TEST_SYSTEM_AUDIO=allowed bash apple/scripts/test.sh --filter SystemAudioTests
+ALTRANSCRIBE_TEST_SYSTEM_AUDIO=refused bash apple/scripts/test.sh --filter SystemAudioTests
 ```
 
 早期 FluidAudio / Apple 组合测试覆盖文件与旧版 8 秒采集分块、停止尾段、取消、文件队列和持久保存；旧设置兼容与 i18n 复用已有测试。只读取公开英语文件，不播放到扬声器，也不采集麦克风：
@@ -158,7 +168,7 @@ mkdir -p "$HOME/Library/Application Support/Altranscribe/Models" .build/addition
 [ -e .build/additional-speech-validation/Models ] || ln -s "$HOME/Library/Application Support/Altranscribe/Models" .build/additional-speech-validation/Models
 ALTRANSCRIBE_TEST_ADDITIONAL_ROOT="$PWD/.build/additional-speech-validation" \
 ALTRANSCRIBE_TEST_AUDIO="$PWD/.build/whisper-src/samples/jfk.wav" \
-swift test --package-path apple --filter 'AdditionalSpeechTests|testEnglishDefaultAndExistingSettings|LocalizationTests'
+bash apple/scripts/test.sh --filter 'AdditionalSpeechTests|testEnglishDefaultAndExistingSettings|LocalizationTests'
 ```
 
 该可选测试会复用标准目录中的 FluidAudio v2、v3、Ultra，缺失时下载到同一目录，并为测试进程安装 Apple 英语语言资产。可额外设置 `ALTRANSCRIBE_TEST_QUIET_AUDIO` 指向同一语音的低音量版本，验证开启增强后的文件转写与持久保存。实际执行结果见 [验证记录](VALIDATION.md)。
@@ -168,7 +178,7 @@ swift test --package-path apple --filter 'AdditionalSpeechTests|testEnglishDefau
 ```sh
 ALTRANSCRIBE_REALTIME_MODELS="$HOME/Library/Application Support/Altranscribe/Models" \
 ALTRANSCRIBE_TEST_AUDIO="$PWD/.build/whisper-src/bindings/go/samples/jfk.wav" \
-swift test --package-path apple --filter RealtimeSpeechTests
+bash apple/scripts/test.sh --filter RealtimeSpeechTests
 ```
 
 采集与流式实现依据：[SpeechAnalyzer 连续识别](https://developer.apple.com/videos/play/wwdc2025/277/)、[快速临时结果](https://developer.apple.com/documentation/speech/speechtranscriber/reportingoption/fastresults)、[AVAudioEngine 原生语音处理](https://developer.apple.com/documentation/avfaudio/avaudioionode/setvoiceprocessingenabled(_:))。实际虚拟麦克风、暂定翻译及后台检查结果另见 [验证记录](VALIDATION.md)。
@@ -176,13 +186,13 @@ swift test --package-path apple --filter RealtimeSpeechTests
 i18n 仅新增 2 项测试：双语资源完整性、格式占位符、旧记录兼容和导出；摘要语言不受翻译目标语言影响。复用 3 项工作流回归，共 5 项：
 
 ```sh
-swift test --package-path apple --filter 'LocalizationTests|testSummaryUsesCapturedInterfaceLanguageInsteadOfTranslationTarget|WorkflowTests'
+bash apple/scripts/test.sh --filter 'LocalizationTests|testSummaryUsesCapturedInterfaceLanguageInsteadOfTranslationTarget|WorkflowTests'
 ```
 
 细节修复仅新增 3 项回归测试，覆盖慢翻译与有界队列、补标点保留译文、源语言、重新翻译失败/取消及设置损坏时的记录恢复：
 
 ```sh
-swift test --package-path apple --filter WorkflowTests
+bash apple/scripts/test.sh --filter WorkflowTests
 ```
 
 Nemotron 接入仅新增两项测试：英语默认值与旧设置兼容；真实模型的流式结果、尾句、文件队列和保存。使用公开 JFK 样本，模型不存在时通过链接下载到标准模型目录：
@@ -193,20 +203,27 @@ mkdir -p "$HOME/Library/Application Support/Altranscribe/Models" .build/nemotron
 ALTRANSCRIBE_TEST_NEMOTRON_ROOT="$PWD/.build/nemotron-validation" \
 ALTRANSCRIBE_TEST_AUDIO="$PWD/.build/whisper-src/samples/jfk.wav" \
 ALTRANSCRIBE_TEST_MULTILINGUAL=1 \
-swift test --package-path apple --filter NemotronTests
+bash apple/scripts/test.sh --filter NemotronTests
 ```
 
 以下为原有迁移测试，按需运行；本次 Nemotron 接入不重复运行整套测试：
 
 ```sh
-swift test --package-path apple
+bash apple/scripts/test.sh
 
 # 包含真实 Metal 推理的集成验证，使用 whisper.cpp 随附的 JFK 测试音频：
 ALTRANSCRIBE_TEST_MODEL="$HOME/Library/Application Support/Altranscribe/Models/ggml-tiny.bin" \
 ALTRANSCRIBE_TEST_AUDIO="$PWD/.build/whisper-src/samples/jfk.wav" \
-swift test --package-path apple
+bash apple/scripts/test.sh
 ```
 
 测试覆盖端点边界、认证请求、API 结果和错误处理、实时音频重采样、暂停/停止尾段保留、采集队列过载、存储恢复、搜索、HTML 转义、增量媒体解码、延迟音轨对齐与真实 Whisper 推理。没有 API 凭证时使用协议替身验证接口，不进行付费调用。本机已完成静音条件下的实际系统音频转写、暂停/恢复和保存，以及真实麦克风的启动、暂停和停止；麦克风真人语音识别按用户要求留待稍后。此次本地结果见 [验证记录](VALIDATION.md)。
 
-设计与接口依据：[Apple SwiftUI 新设计](https://developer.apple.com/videos/play/wwdc2025/323/)、[Core Audio 进程音频捕获](https://developer.apple.com/documentation/coreaudio/capturing-system-audio-with-core-audio-taps)、[whisper.cpp](https://github.com/ggml-org/whisper.cpp)、[Nemotron / sherpa-onnx](https://k2-fsa.github.io/sherpa/onnx/nemo/nemotron-streaming.html)、[OpenAI 音频 API](https://developers.openai.com/api/reference/resources/audio/subresources/transcriptions/methods/create)、[Gemini 音频](https://ai.google.dev/gemini-api/docs/audio)、[Anthropic Messages](https://platform.claude.com/docs/en/api/messages/create)。应用内附带 Whisper、sherpa-onnx、ONNX Runtime、FluidAudio 的许可证及相关第三方声明；模型许可见设置中的对应模型卡。
+Cohere Transcribe 的真实模型测试需要手动开启。指定一个数据目录（缺少模型时会下载到其中）和用冒号分隔的音频文件：
+
+```sh
+ALTRANSCRIBE_TEST_COHERE_ROOT=/path/to/data ALTRANSCRIBE_TEST_COHERE_AUDIO=/path/a.wav:/path/b.m4a \
+  bash apple/scripts/test.sh --filter CohereQueueTests
+```
+
+设计与接口依据：[Apple SwiftUI 新设计](https://developer.apple.com/videos/play/wwdc2025/323/)、[Core Audio 进程音频捕获](https://developer.apple.com/documentation/coreaudio/capturing-system-audio-with-core-audio-taps)、[whisper.cpp](https://github.com/ggml-org/whisper.cpp)、[Cohere Transcribe 2.0](https://huggingface.co/CohereLabs/cohere-transcribe-2.0)、[mlx-audio-swift](https://github.com/Blaizzy/mlx-audio-swift)、[Nemotron / sherpa-onnx](https://k2-fsa.github.io/sherpa/onnx/nemo/nemotron-streaming.html)、[OpenAI 音频 API](https://developers.openai.com/api/reference/resources/audio/subresources/transcriptions/methods/create)、[Gemini 音频](https://ai.google.dev/gemini-api/docs/audio)、[Anthropic Messages](https://platform.claude.com/docs/en/api/messages/create)。应用内附带 Whisper、sherpa-onnx、ONNX Runtime、FluidAudio、MLX 及其 Swift 依赖的许可证及相关第三方声明；模型许可见设置中的对应模型卡。

@@ -4,7 +4,7 @@ import XCTest
 final class LocalizationTests: XCTestCase {
     func testLanguageCoverageSwitchingAndLegacyRecords() throws {
         func catalog(_ language: String) throws -> [String: String] {
-            let folder = try XCTUnwrap(Localization.resources.url(forResource: language, withExtension: "lproj"))
+            let folder = try XCTUnwrap(Localization.folder(language))
             let data = try Data(contentsOf: folder.appendingPathComponent("Localizable.strings"))
             return try XCTUnwrap(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: String])
         }

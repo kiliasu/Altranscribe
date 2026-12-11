@@ -399,7 +399,7 @@ private struct QueueBar: View {
 
     /// The first thing that keeps the queue from starting, with the settings page that fixes it.
     private var blocker: (text: String, action: String, page: SettingsPage)? {
-        if let issue = model.modelIssue {
+        if let issue = model.modelIssue(live: false) {
             return (issue.text, model.settings.speechProvider.isLocal ? L("Manage Models…") : L("Speech Settings…"), .speech)
         }
         if let issue = model.textIssue(live: false) {

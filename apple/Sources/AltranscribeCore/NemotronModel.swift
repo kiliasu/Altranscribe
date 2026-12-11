@@ -1,19 +1,17 @@
 import Foundation
-import CryptoKit
 
 public struct NemotronModel: Identifiable, Sendable {
-    public struct File: Sendable {
-        public let name: String
-        public let bytes: Int64
-        public let sha256: String
-    }
+    public typealias File = PinnedModel.File
     public let id: String
     public let title: String
     public let repository: String
     public let revision: String
     public let multilingual: Bool
     public let files: [File]
-    public var bytes: Int64 { files.reduce(0) { $0 + $1.bytes } }
+    public var bytes: Int64 { pinned.bytes }
+    private var pinned: PinnedModel {
+        PinnedModel(id: id, name: "Nemotron", repository: repository, revision: revision, files: files)
+    }
     public var modelCard: URL {
         URL(string: "https://huggingface.co/nvidia/" + (multilingual ? "nemotron-3.5-asr-streaming-0.6b" : "nemotron-speech-streaming-en-0.6b"))!
     }
@@ -38,51 +36,12 @@ public struct NemotronModel: Identifiable, Sendable {
             ])
     ]
 
-    public func directory(in models: URL) -> URL { models.appendingPathComponent(id, isDirectory: true) }
-    public func isInstalled(in models: URL) -> Bool { isComplete(at: directory(in: models)) }
-    public func isComplete(at directory: URL) -> Bool {
-        files.allSatisfy {
-            let size = try? directory.appendingPathComponent($0.name).resourceValues(forKeys: [.fileSizeKey]).fileSize
-            return size.map(Int64.init) == $0.bytes
-        }
-    }
+    public func directory(in models: URL) -> URL { pinned.directory(in: models) }
+    public func isInstalled(in models: URL) -> Bool { pinned.isInstalled(in: models) }
+    public func isComplete(at directory: URL) -> Bool { pinned.isComplete(at: directory) }
 
     /// `progress` receives the part of the model's files that has arrived, from 0 to 1.
     public func download(to models: URL, progress: (@Sendable (Double) -> Void)? = nil) async throws -> URL {
-        let target = directory(in: models)
-        if isComplete(at: target) { return target }
-        let staging = models.appendingPathComponent(".\(id)-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: staging) }
-        let total = Double(max(1, bytes))
-        var finished: Int64 = 0
-        for file in files {
-            try Task.checkCancellation()
-            let url = URL(string: "https://huggingface.co/\(repository)/resolve/\(revision)/\(file.name)")!
-            let earlier = finished
-            var received: (@Sendable (Int64) -> Void)?
-            if let progress { received = { bytes in progress(min(1, Double(earlier + bytes) / total)) } }
-            let (temporary, response) = try await FileDownload.fetch(url, expected: file.bytes, received: received)
-            finished += file.bytes
-            defer { try? FileManager.default.removeItem(at: temporary) }
-            guard (response as? HTTPURLResponse)?.statusCode == 200 else {
-                throw AppError("Nemotron model download failed. Please try again.")
-            }
-            let hash = try await Task.detached {
-                let input = try FileHandle(forReadingFrom: temporary)
-                defer { try? input.close() }
-                var hash = SHA256()
-                while let data = try input.read(upToCount: 1_048_576), !data.isEmpty { hash.update(data: data) }
-                return hash.finalize().map { String(format: "%02x", $0) }.joined()
-            }.value
-            try Task.checkCancellation()
-            guard hash == file.sha256 else {
-                throw AppError("Nemotron model checksum failed. The download was not installed.")
-            }
-            try FileManager.default.moveItem(at: temporary, to: staging.appendingPathComponent(file.name))
-        }
-        if FileManager.default.fileExists(atPath: target.path) { try FileManager.default.removeItem(at: target) }
-        try FileManager.default.moveItem(at: staging, to: target)
-        return target
+        try await pinned.download(to: models, progress: progress)
     }
 }

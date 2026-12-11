@@ -140,7 +140,7 @@ private struct SessionSetup: View {
         let title = settings.speechSummary(live: true)
         return Menu {
             Picker(L("Speech Engine"), selection: $model.settings.speechProvider) {
-                ForEach(SpeechProvider.allCases) { Text($0.title).tag($0) }
+                ForEach(SpeechProvider.choices(live: true, current: settings.speechProvider)) { Text($0.title).tag($0) }
             }
             .pickerStyle(.inline)
             // Installed models switch in place; a live cloud session's model follows its translation choice.
@@ -221,8 +221,8 @@ private struct SessionSetup: View {
 
     /// One line for the first thing that keeps the session from starting.
     private var notice: SetupNotice? {
-        if let issue = model.modelIssue {
-            return SetupNotice(text: issue.text, action: model.settings.speechProvider == .appleSpeech ? L("Speech Settings…") : L("Manage Models…")) { open(.speech) }
+        if let issue = model.modelIssue(live: true) {
+            return SetupNotice(text: issue.text, action: model.settings.speechProvider == .appleSpeech || !model.settings.speechProvider.supportsLive ? L("Speech Settings…") : L("Manage Models…")) { open(.speech) }
         }
         if let issue = model.textIssue(live: true) {
             return SetupNotice(text: issue.text, action: L("Text Model Settings…")) { open(.text) }
