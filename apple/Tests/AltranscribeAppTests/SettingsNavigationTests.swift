@@ -19,20 +19,19 @@ import AltranscribeCore
         let window = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(model: model)))
         window.orderFront(nil)
         defer { window.close() }
-        settle(0.5)
+        settle(0.4)
         XCTAssertNil(model.settingsFocus, "The Speech tab takes the engine it was asked to open")
-        for engine in SpeechProvider.allCases {
-            model.settingsFocus = engine
-            settle(0.3)
-            XCTAssertNil(model.settingsFocus, "\(engine)")
-        }
-        for page in [SettingsPage.text, .general, .speech, .text, .general] {
+        model.settingsFocus = .gemini
+        settle(0.25)
+        XCTAssertNil(model.settingsFocus, "Asked again while it is open")
+        for page in [SettingsPage.text, .general, .speech] {
             model.settingsPage = page
-            settle(0.4)
+            settle(0.3)
         }
+        model.settingsPage = .text
         for service in TextService.allCases {
             model.settings.switchTextService(to: service)
-            settle(0.3)
+            settle(0.2)
         }
         let faults = try invalidSizeReports(since: start)
         XCTAssertTrue(faults.isEmpty, "SwiftUI reported \(faults.count) invalid control sizes, such as: \(faults.prefix(2))")

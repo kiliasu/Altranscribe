@@ -13,8 +13,7 @@ final class CaptureTests: XCTestCase, @unchecked Sendable {
     }
 
     func testPauseResumeAndStopKeepTailWithoutCapturingPausedAudio() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
+        let root = temporaryRoot()
         let paths = AppPaths(root: root, recordings: root.appendingPathComponent("Documents/Recordings", isDirectory: true))
         let store = RecordStore(paths: paths)
         var record = TranscriptRecord(title: "Capture", source: .microphone, language: "en", speechModel: "test")
@@ -112,8 +111,7 @@ final class CaptureTests: XCTestCase, @unchecked Sendable {
     }
 
     func testEveryChannelOfAnInputIsHeard() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
+        let root = temporaryRoot()
         func tone(_ format: AVAudioFormat, on channels: [Int]) -> AVAudioPCMBuffer {
             let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 48_000)!
             buffer.frameLength = 48_000

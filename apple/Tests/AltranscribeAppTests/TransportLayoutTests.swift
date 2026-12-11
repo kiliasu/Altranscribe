@@ -5,13 +5,12 @@ import AltranscribeCore
 
 @MainActor final class TransportLayoutTests: XCTestCase {
     func testAudioSourceTransitionKeepsSelectionFocusAndGeometry() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
+        let root = temporaryRoot()
         let model = AppModel(paths: AppPaths(root: root))
         let window = NSWindow(contentViewController: NSHostingController(rootView: TransportBar(model: model).padding(20)))
         window.makeKeyAndOrderFront(nil)
         defer { window.close() }
-        RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+        settle(0.15)
         func findPicker(_ view: NSView) -> NSSegmentedControl? {
             (view as? NSSegmentedControl) ?? view.subviews.compactMap(findPicker).first
         }
@@ -27,11 +26,11 @@ import AltranscribeCore
             let fade = try XCTUnwrap(control.layer?.animation(forKey: kCATransition) as? CATransition)
             XCTAssertEqual(fade.type, .fade)
             XCTAssertEqual(fade.duration, duration)
-            RunLoop.main.run(until: Date().addingTimeInterval(0.04))
+            settle(0.04)
             XCTAssertTrue(window.firstResponder === responder, "Changing source must keep keyboard focus on the existing control")
             XCTAssertEqual(control.frame, frame, "The source transition must not resize native controls")
         }
-        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        settle(0.3)
         XCTAssertNil(control.layer?.animation(forKey: kCATransition))
         let coordinator = try XCTUnwrap(control.target as? AudioSourcePicker.Coordinator)
         coordinator.reduceMotion = true
@@ -40,7 +39,7 @@ import AltranscribeCore
         XCTAssertEqual(control.layer?.animation(forKey: kCATransition)?.duration, 0.1)
         model.queueRunning = true
         model.phase = .files
-        RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+        settle(0.15)
         XCTAssertFalse(control.isEnabled, "A busy file queue must still lock the live source selector")
         XCTAssertEqual(control.accessibilityLabel(), L("Audio Source"))
     }
@@ -89,8 +88,7 @@ import AltranscribeCore
     }
 
     func testRecordingControlsFitTheMinimumDetailColumn() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
+        let root = temporaryRoot()
         let model = AppModel(paths: AppPaths(root: root))
         model.settings.translate = true
         model.phase = .recording

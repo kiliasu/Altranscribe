@@ -41,12 +41,12 @@ private struct StreamingFixtureView: View {
             window.contentView = host
             window.orderFront(nil)
             defer { window.close() }
-            wait(0.2)
+            settle(0.2)
             let frame = window.frame
             fixture.text = "Stable words"
-            wait(0.04)
+            settle(0.04)
             let early = try snapshot(host)
-            wait(0.22)
+            settle(0.22)
             let final = try snapshot(host)
             XCTAssertEqual(window.frame, frame, "Streaming must not resize the native window")
             XCTAssertEqual(early.size, final.size, "Animation must not change the layout's measured size")
@@ -56,40 +56,39 @@ private struct StreamingFixtureView: View {
 
             // Revisions can arrive before an earlier animation completes; no queued typing may restore stale text.
             fixture.text = "Stable words that were wrong"
-            wait(0.03)
+            settle(0.03)
             fixture.text = "Stable corrected 中文 👨‍👩‍👧‍👦"
-            wait(0.03)
+            settle(0.03)
             fixture.text = "Stable final"
-            wait(0.25)
+            settle(0.25)
             let latest = try snapshot(host)
-            wait(0.25)
+            settle(0.25)
             XCTAssertEqual(try pixels(latest), try pixels(snapshot(host)), "An older update must not reappear")
 
             // A window may stop rendering while hidden. Returning must not replay an old suffix.
             fixture.text = "Stable background words"
-            wait(0.03)
+            settle(0.03)
             window.orderOut(nil)
-            wait(0.3)
+            settle(0.3)
             window.orderFront(nil)
             NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
-            wait(0.02)
+            settle(0.02)
             let returned = try snapshot(host)
-            wait(0.22)
+            settle(0.22)
             XCTAssertEqual(try pixels(returned), try pixels(snapshot(host)), "Returning from the background must show settled text")
             fixture.visible = false
-            wait(0.03)
+            settle(0.03)
             fixture.visible = true
-            wait(0.02)
+            settle(0.02)
             let reappeared = try snapshot(host)
-            wait(0.22)
+            settle(0.22)
             XCTAssertEqual(try pixels(reappeared), try pixels(snapshot(host)), "Recycled transcript rows must not replay their entrance")
         }
     }
 
     func testLiveAndCaptionWindowsHandleRevisionsTranslationsAndRollover() throws {
         _ = NSApplication.shared
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
+        let root = temporaryRoot()
         let model = AppModel(paths: AppPaths(root: root))
         model.settings.translate = false; model.settings.captionSize = 22
         model.phase = .recording; model.status = LocalizedText("Listening")
@@ -104,13 +103,13 @@ private struct StreamingFixtureView: View {
         captions.show()
         let panel = try XCTUnwrap(NSApp.windows.first { $0 is NSPanel && $0.title == L("Altranscribe Captions") })
         defer { main.close(); panel.close(); model.captions = nil }
-        wait(0.4)
+        settle(0.4)
         let frame = main.frame
         model.records[0].segments[0].text = "We are testing live captions."
-        wait(0.04)
+        settle(0.04)
         model.records[0].segments[0].translation = "我们正在测试"
         model.records[0].segments[0].translationIsProvisional = true
-        wait(0.1)
+        settle(0.1)
         model.records[0].segments[0].translation = "我们正在测试实时字幕。"
         model.records[0].segments[0].translationIsProvisional = nil
         for (i, text) in ["New words arrive while the previous sentence stays steady.",
@@ -119,22 +118,21 @@ private struct StreamingFixtureView: View {
             var line = TranscriptSegment(start: Double(i + 1) * 3, end: Double(i + 2) * 3, text: text)
             line.translation = ["新文字出现时，前面的内容保持稳定。", "悬浮字幕保留最近三个片段。", "修订立即出现，无需等待逐字播放。"][i]
             model.records[0].segments.append(line)
-            wait(0.08)
+            settle(0.08)
         }
-        wait(0.5)
+        settle(0.5)
         XCTAssertEqual(main.frame, frame)
         XCTAssertEqual(model.captionSegments.count, 3)
         panel.setContentSize(NSSize(width: 420, height: 200))
         model.settings.captionSize = 36; model.settings.captionTranslationOnly = true
         model.phase = .paused; model.status = LocalizedText("Paused")
-        wait(0.4)
+        settle(0.4)
         XCTAssertEqual(panel.frame.width, 420, accuracy: 1)
         model.phase = .idle
-        wait(0.5)
+        settle(0.5)
         XCTAssertTrue(model.captionSegments.isEmpty)
     }
 
-    private func wait(_ duration: Double) { RunLoop.main.run(until: Date().addingTimeInterval(duration)) }
 
     private func snapshot(_ view: NSView) throws -> NSBitmapImageRep {
         let image = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))

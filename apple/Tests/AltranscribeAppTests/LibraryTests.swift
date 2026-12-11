@@ -4,16 +4,15 @@ import SwiftUI
 import AltranscribeCore
 
 /// The library around a session: what a dropped folder adds, what the search keeps, what a transcript's
-/// commands need before they run, and how the welcome page's controls wrap.
+/// commands need before they run, and how the notice above Start wraps.
 @MainActor final class LibraryTests: XCTestCase {
     private func temporaryModel() -> (AppModel, URL) {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let root = temporaryRoot()
         return (AppModel(paths: AppPaths(root: root)), root)
     }
 
     func testDroppedFolderAddsItsAudioAndVideoInOrder() throws {
         let (model, root) = temporaryModel()
-        defer { try? FileManager.default.removeItem(at: root) }
         let folder = root.appendingPathComponent("Lectures", isDirectory: true)
         let nested = folder.appendingPathComponent("Week 2", isDirectory: true)
         try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
@@ -35,7 +34,6 @@ import AltranscribeCore
 
     func testOlderImportsRecoverTheMediaDurationAndKeepItWhenTheSourceIsMoved() async throws {
         let (model, root) = temporaryModel()
-        defer { try? FileManager.default.removeItem(at: root) }
         let audio = root.appendingPathComponent("speech-with-trailing-silence.wav")
         try WaveEncoder.encode([Float](repeating: 0, count: 48_000)).write(to: audio)
         var legacy = TranscriptRecord(title: "Lecture", source: .file, language: "en", speechModel: "tiny")
@@ -63,8 +61,7 @@ import AltranscribeCore
     /// Typing on narrows the search to what matched before; any other change searches everything again. A
     /// transcript that gains the words while the search narrows is still found.
     func testTypingOnNarrowsTheSearchWithoutLosingAnything() {
-        let (model, root) = temporaryModel()
-        defer { try? FileManager.default.removeItem(at: root) }
+        let (model, _) = temporaryModel()
         let lines = ["the transistor switches", "a transformer steps the voltage", "nothing here"]
         model.records = (0..<90).map { index in
             var record = TranscriptRecord(title: "Lecture \(index)", source: .file, language: "en", speechModel: "tiny")
@@ -90,8 +87,7 @@ import AltranscribeCore
     }
 
     func testSearchFollowsATranscriptWhoseTextChanges() {
-        let (model, root) = temporaryModel()
-        defer { try? FileManager.default.removeItem(at: root) }
+        let (model, _) = temporaryModel()
         var first = TranscriptRecord(title: "Networks", source: .microphone, language: "en", speechModel: "tiny")
         first.segments = [TranscriptSegment(start: 0, end: 4, text: "A subnet mask marks the dividing line")]
         var second = TranscriptRecord(title: "Weekly sync", source: .system, language: "en", speechModel: "tiny")
@@ -130,8 +126,7 @@ import AltranscribeCore
     }
 
     func testOpenSidebarRegroupsOnDayChangeAndWake() throws {
-        let (model, root) = temporaryModel()
-        defer { try? FileManager.default.removeItem(at: root) }
+        let (model, _) = temporaryModel()
         // Change only this test process's calendar. At 18:00 both records are from today;
         // at 06:00 the older one is from yesterday and the sidebar needs another section.
         let now = Date.now, previousZone = NSTimeZone.default
@@ -149,27 +144,25 @@ import AltranscribeCore
         let window = NSWindow(contentViewController: NSHostingController(rootView: ContentView(model: model)))
         window.setContentSize(NSSize(width: 1240, height: 800)); window.orderFront(nil)
         defer { window.close() }
-        func settle() { RunLoop.main.run(until: Date().addingTimeInterval(0.3)) }
         func table(in view: NSView) -> NSTableView? {
             if let list = view as? NSTableView { return list }
             return view.subviews.lazy.compactMap { table(in: $0) }.first
         }
-        settle()
+        settle(0.3)
         let list = try XCTUnwrap(window.contentView.flatMap { table(in: $0) })
         let initialRows = list.numberOfRows
         NSTimeZone.default = zone(at: 6)
         NotificationCenter.default.post(name: .NSCalendarDayChanged, object: nil)
-        settle()
+        settle(0.3)
         XCTAssertEqual(list.numberOfRows, initialRows + 1)
         NSTimeZone.default = zone(at: 18)
         NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didWakeNotification, object: nil)
-        settle()
+        settle(0.3)
         XCTAssertEqual(list.numberOfRows, initialRows)
     }
 
     func testTranslatingOrSummarizingAgainNamesWhatIsMissing() {
-        let (model, root) = temporaryModel()
-        defer { try? FileManager.default.removeItem(at: root) }
+        let (model, _) = temporaryModel()
         var record = TranscriptRecord(title: "Lecture", source: .microphone, language: "en", speechModel: "tiny")
         record.segments = [TranscriptSegment(start: 0, end: 4, text: "A line")]
         model.records = [record]
@@ -211,28 +204,16 @@ import AltranscribeCore
         XCTAssertNil(SearchHighlight.firstLine(with: "", in: record))
     }
 
-    func testBalancedRowsAreAboutAsLongAsEachOther() {
-        // The welcome page's four controls in a column that holds three of them: two and two, not three and one.
-        let chips: [CGFloat] = [181, 160, 105, 142]
-        XCTAssertEqual(FlowLayout.rowLengths(chips, in: 580, spacing: 8, balanced: false), [3, 1])
-        XCTAssertEqual(FlowLayout.rowLengths(chips, in: 580, spacing: 8, balanced: true), [2, 2])
-        XCTAssertEqual(FlowLayout.rowLengths(chips, in: 640, spacing: 8, balanced: true), [4], "One row stays one row")
-        XCTAssertEqual(FlowLayout.rowLengths([150, 150, 100, 140, 140], in: 580, spacing: 8, balanced: false), [4, 1])
-        XCTAssertEqual(FlowLayout.rowLengths([150, 150, 100, 140, 140], in: 580, spacing: 8, balanced: true), [2, 3])
-        XCTAssertEqual(FlowLayout.rowLengths(chips, in: 150, spacing: 8, balanced: true), [1, 1, 1, 1], "Narrower than an item: one to a row")
-        XCTAssertEqual(FlowLayout.rowLengths(chips, in: .infinity, spacing: 8, balanced: true), [4])
-        XCTAssertEqual(FlowLayout.rowLengths([], in: 580, spacing: 8, balanced: true), [0])
-        for width in stride(from: CGFloat(200), through: 700, by: 7) {
-            let plain = FlowLayout.rowLengths(chips, in: width, spacing: 8, balanced: false)
-            let balanced = FlowLayout.rowLengths(chips, in: width, spacing: 8, balanced: true)
-            XCTAssertEqual(balanced.count, plain.count, "Balancing never adds a row (width \(width))")
-            XCTAssertEqual(balanced.reduce(0, +), chips.count)
-        }
+    /// The notice above Start wraps like words: rows fill up in turn, and an item wider than a row has one of its own.
+    func testFlowRowsFillUpInTurn() {
+        XCTAssertEqual(FlowLayout.rowLengths([181, 160, 105, 142], in: 580, spacing: 8), [3, 1])
+        XCTAssertEqual(FlowLayout.rowLengths([181, 160, 105, 142], in: 150, spacing: 8), [1, 1, 1, 1])
+        XCTAssertEqual(FlowLayout.rowLengths([181, 160], in: .infinity, spacing: 8), [2])
+        XCTAssertEqual(FlowLayout.rowLengths([], in: 580, spacing: 8), [0])
     }
 
     func testIdleBarStandsOnOneLineInTheDefaultWindow() {
-        let (model, root) = temporaryModel()
-        defer { try? FileManager.default.removeItem(at: root) }
+        let (model, _) = temporaryModel()
         let bar = NSHostingController(rootView: TransportBar(model: model).padding(.horizontal, 20))
         let wide = bar.sizeThatFits(in: CGSize(width: 1_000, height: 300))
         // The default 1,240-point window, less its 240-point sidebar and 280-point inspector.

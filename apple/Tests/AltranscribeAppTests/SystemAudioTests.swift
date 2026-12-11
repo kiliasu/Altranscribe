@@ -74,8 +74,7 @@ final class SystemAudioTests: XCTestCase, @unchecked Sendable {
     }
 
     func testTheRecordingKeepsItsFormatWhenSystemAudioChangesRate() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
+        let root = temporaryRoot()
         let url = root.appendingPathComponent("Recordings/session.m4a")
         let sink = CaptureSink(chunkSeconds: 0.5, recordingURL: url) { _, _ in }
         // The sound moves from a 48 kHz output to a 44.1 kHz one and back in the middle of a session.
@@ -165,8 +164,7 @@ final class SystemAudioTests: XCTestCase, @unchecked Sendable {
     @MainActor func testASystemAudioSessionRunsFromStartToASavedRecording() async throws {
         try XCTSkipUnless(mode == "allowed", "Needs the System Audio Recording Only permission; set ALTRANSCRIBE_TEST_SYSTEM_AUDIO=allowed")
         KeychainStore.service = "app.altranscribe.mac.api.tests"
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
+        let root = temporaryRoot()
         let model = AppModel(paths: AppPaths(root: root))
         // A local speech service is only asked about chunks that hold speech, and nothing is playing.
         model.settings.speechProvider = .compatible; model.settings.speechBaseURL = "http://127.0.0.1:9/v1"
@@ -202,8 +200,7 @@ final class SystemAudioTests: XCTestCase, @unchecked Sendable {
     @MainActor func testASessionThatCannotStartLeavesNoEmptyTranscript() async throws {
         try XCTSkipUnless(mode == "refused", "Needs a host macOS refuses without asking; set ALTRANSCRIBE_TEST_SYSTEM_AUDIO=refused")
         KeychainStore.service = "app.altranscribe.mac.api.tests"
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
+        let root = temporaryRoot()
         let model = AppModel(paths: AppPaths(root: root))
         var earlier = TranscriptRecord(title: "Earlier", source: .microphone, language: "en", speechModel: "test")
         earlier.status = .completed

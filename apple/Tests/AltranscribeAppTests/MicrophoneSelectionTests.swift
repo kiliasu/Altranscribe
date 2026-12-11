@@ -15,8 +15,7 @@ import AltranscribeCore
                        settings.microphoneDeviceUID)
         XCTAssertThrowsError(try MicrophoneDevice.resolve(settings.microphoneDeviceUID), "A missing selection must never fall back to the default microphone")
 
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
+        let root = temporaryRoot()
         let model = AppModel(paths: AppPaths(root: root))
         let selection = Binding(get: { model.settings.microphoneDeviceUID }, set: { model.settings.microphoneDeviceUID = $0 })
         let picker = NSHostingController(rootView: MicrophonePicker(selection: selection).disabled(false))
@@ -24,7 +23,7 @@ import AltranscribeCore
         window.isReleasedWhenClosed = false
         window.makeKeyAndOrderFront(nil)
         defer { window.close() }
-        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        settle(0.1)
         func popup(in view: NSView) -> NSPopUpButton? {
             (view as? NSPopUpButton) ?? view.subviews.compactMap { popup(in: $0) }.first
         }
@@ -57,16 +56,16 @@ import AltranscribeCore
                 let fade = try XCTUnwrap(control.layer?.animation(forKey: kCATransition) as? CATransition)
                 XCTAssertEqual(fade.type, .fade)
                 XCTAssertEqual(fade.duration, reduceMotion ? 0.1 : 0.24)
-                RunLoop.main.run(until: Date().addingTimeInterval(0.04))
+                settle(0.04)
                 XCTAssertTrue(popup(in: picker.view) === control, "Selection changes must retain the native control")
                 XCTAssertTrue(window.firstResponder === responder)
                 XCTAssertEqual(control.frame, frame, "Fade the contents without resizing the native control")
             }
         }
-        RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+        settle(0.15)
         XCTAssertNil(control.layer?.animation(forKey: kCATransition))
         picker.rootView = MicrophonePicker(selection: selection).disabled(true)
-        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        settle(0.05)
         XCTAssertFalse(control.isEnabled)
 
         let view = NSHostingController(rootView: TransportBar(model: model).padding(.horizontal, 20))

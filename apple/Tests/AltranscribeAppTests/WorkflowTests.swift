@@ -398,8 +398,7 @@ private final class ResponseGate: @unchecked Sendable {
     }
 
     func testCaptionsAreEmptyWhenIdleAndNeverShowFiles() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
+        let root = temporaryRoot()
         let app = app(at: root)
         var live = TranscriptRecord(title: "Live", source: .microphone, language: "en", speechModel: "nemotron-en-0.6b")
         live.segments = [TranscriptSegment(start: 0, end: 1, text: "Last words of the session")]
@@ -527,8 +526,7 @@ private final class ResponseGate: @unchecked Sendable {
     }
 
     func testInspectorListsInstalledModelsAndSwitchesInPlace() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
+        let root = temporaryRoot()
         let app = app(at: root)
         try app.paths.prepare()
         for name in ["ggml-tiny.bin", "ggml-base.bin"] { try Data([0]).write(to: app.paths.models.appendingPathComponent(name)) }
@@ -596,8 +594,7 @@ private final class ResponseGate: @unchecked Sendable {
     }
 
     func testCohereIsOfferedForFilesAndNotForLiveSessions() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
+        let root = temporaryRoot()
         let app = app(at: root)
         XCTAssertFalse(SpeechProvider.choices(live: true, current: .nemotron).contains(.cohere))
         XCTAssertTrue(SpeechProvider.choices(live: true, current: .cohere).contains(.cohere), "The engine in use is never missing from its picker")
@@ -630,8 +627,7 @@ private final class ResponseGate: @unchecked Sendable {
     }
 
     func testInterimTextIsWrittenLazilyAndFinalTextImmediately() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
+        let root = temporaryRoot()
         let app = app(at: root)
         let record = TranscriptRecord(title: "Live", source: .microphone, language: "en", speechModel: "gpt-live-transcribe")
         app.records = [record]; app.activeRecordID = record.id; try app.store.save(record)
@@ -649,8 +645,7 @@ private final class ResponseGate: @unchecked Sendable {
     }
 
     func testAMissingKeyIsNamedBeforeTheSessionStarts() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
+        let root = temporaryRoot()
         let app = app(at: root)
         app.settings.speechProvider = .gemini
         try await KeychainStore.save("", endpoint: app.settings.speechEndpoint)
@@ -674,8 +669,7 @@ private final class ResponseGate: @unchecked Sendable {
     }
 
     func testStartWaitsForTheModelsTheSessionNeeds() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
+        let root = temporaryRoot()
         let app = app(at: root)
         app.settings.speechProvider = .compatible; app.settings.speechBaseURL = "https://api.openai.com/v1"
         XCTAssertTrue(app.canStart(live: true)); XCTAssertNil(app.blocker(live: true))
@@ -702,8 +696,7 @@ private final class ResponseGate: @unchecked Sendable {
 
     func testDirectTranslationIsSavedLineByLineAndSurvivesASessionThatEndsBadly() async throws {
         for provider in [SpeechProvider.compatible, .gemini] {
-            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-            defer { try? FileManager.default.removeItem(at: root) }
+            let root = temporaryRoot()
             let app = app(at: root)
             let record = TranscriptRecord(title: "Direct", source: .microphone, language: "en", speechModel: "live")
             app.records = [record]; try app.store.save(record)
@@ -741,8 +734,7 @@ private final class ResponseGate: @unchecked Sendable {
         // The connection being retired is still sending the end of its sentence while the new one starts the
         // next: first with that sentence still open, then with it finished before the new one begins.
         for finishedFirst in [false, true] {
-            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-            defer { try? FileManager.default.removeItem(at: root) }
+            let root = temporaryRoot()
             let app = app(at: root)
             let record = TranscriptRecord(title: "Direct", source: .system, language: "en", speechModel: "gemini-4-live-translate")
             app.records = [record]; try app.store.save(record)
@@ -863,8 +855,7 @@ private final class ResponseGate: @unchecked Sendable {
     }
 
     func testBrokenSettingsDoNotHideSavedTranscripts() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
+        let root = temporaryRoot()
         let store = RecordStore(paths: AppPaths(root: root))
         let record = TranscriptRecord(title: "Retained", source: .file, language: "en", speechModel: "nemotron-en-0.6b")
         try store.save(record)

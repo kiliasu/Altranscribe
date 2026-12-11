@@ -8,8 +8,6 @@ struct FlowLayout: Layout {
     var alignment: HorizontalAlignment = .leading
     var spacing: CGFloat = 8
     var lineSpacing: CGFloat = 8
-    /// Rows of about the same length, instead of full rows followed by a short one.
-    var balanced = false
 
     private struct Row { var items: [(index: Int, size: CGSize)] = []; var width: CGFloat = 0; var height: CGFloat = 0 }
 
@@ -48,7 +46,7 @@ struct FlowLayout: Layout {
             return size
         }
         var rows: [Row] = [], index = 0
-        for count in Self.rowLengths(sizes.map(\.width), in: width, spacing: spacing, balanced: balanced) {
+        for count in Self.rowLengths(sizes.map(\.width), in: width, spacing: spacing) {
             let items = sizes[index..<index + count]
             rows.append(Row(items: items.enumerated().map { (index + $0.offset, $0.element) },
                             width: items.reduce(0) { $0 + $1.width } + spacing * CGFloat(count - 1),
@@ -58,26 +56,15 @@ struct FlowLayout: Layout {
         return rows
     }
 
-    /// How many items each row holds. Rows fill up in turn; balanced rows are as narrow as they can be
-    /// without needing a further row, which makes them about as long as each other.
-    static func rowLengths(_ widths: [CGFloat], in width: CGFloat, spacing: CGFloat, balanced: Bool) -> [Int] {
-        func fill(_ width: CGFloat) -> [Int] {
-            var rows = [0], used: CGFloat = 0
-            for item in widths {
-                if rows[rows.count - 1] > 0 && used + spacing + item > width { rows.append(0); used = 0 }
-                used += (rows[rows.count - 1] > 0 ? spacing : 0) + item
-                rows[rows.count - 1] += 1
-            }
-            return rows
+    /// How many items each row holds: rows fill up in turn.
+    static func rowLengths(_ widths: [CGFloat], in width: CGFloat, spacing: CGFloat) -> [Int] {
+        var rows = [0], used: CGFloat = 0
+        for item in widths {
+            if rows[rows.count - 1] > 0 && used + spacing + item > width { rows.append(0); used = 0 }
+            used += (rows[rows.count - 1] > 0 ? spacing : 0) + item
+            rows[rows.count - 1] += 1
         }
-        let rows = fill(width)
-        guard balanced, rows.count > 1, width.isFinite else { return rows }
-        var narrow = widths.max() ?? 0, wide = width
-        while wide - narrow > 1 {
-            let middle = (narrow + wide) / 2
-            if fill(middle).count > rows.count { narrow = middle } else { wide = middle }
-        }
-        return fill(wide)
+        return rows
     }
 }
 
