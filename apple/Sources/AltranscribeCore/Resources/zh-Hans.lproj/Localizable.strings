@@ -525,3 +525,12 @@
 "Could not load Cohere Transcribe. Download the model again and retry." = "无法载入 Cohere Transcribe。请重新下载模型后再试。";
 "Cohere Transcribe works on files only. Choose another engine for live sessions." = "Cohere Transcribe 仅支持文件转录。实时转写请选择其他引擎。";
 "Transcribes files on this Mac's GPU and times every sentence. It does not transcribe live audio. It recognizes 14 languages, Chinese and English among them, and needs about 3 GB of memory while it works." = "在本机 GPU 上转录文件，并为每句标注时间；不支持实时转写。可识别包括中文和英语在内的 14 种语言，运行时约占用 3 GB 内存。";
+"Export Transcripts" = "导出文稿";
+"Select All" = "全选";
+"Deselect All" = "取消全选";
+"Format" = "格式";
+"%@ selected" = "已选择 %@ 项";
+"Export…" = "导出…";
+"Export Multiple…" = "批量导出…";
+"Choose a folder. Each transcript becomes a file of its own; files already there are kept." = "选择一个文件夹。每份文稿导出为一个文件，文件夹中已有的文件会保留。";
+"%@ of %@ transcripts were exported. Not exported: %@. %@" = "已导出 %@ 份，共 %@ 份。未导出：%@。%@";

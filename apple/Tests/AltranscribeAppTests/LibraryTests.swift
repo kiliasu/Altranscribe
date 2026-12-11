@@ -214,4 +214,39 @@ import AltranscribeCore
         XCTAssertLessThanOrEqual(narrow.width, 270)
         XCTAssertGreaterThan(narrow.height, wide.height, "Two lines where one does not fit")
     }
+
+    func testBatchExportStartsFromWhatIsSelectedAndWritesCurrentText() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let folder = root.appendingPathComponent("Export")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = AppModel(paths: AppPaths(root: root))
+        app.records = ["Biology", "Chemistry", "Biology"].map { title in
+            var record = TranscriptRecord(title: title, source: .microphone, language: "en", speechModel: "test")
+            record.segments = [TranscriptSegment(start: 0, end: 1, text: "About \(title)")]
+            return record
+        }
+        let ids = app.records.map(\.id)
+        app.chooseBatchExport()
+        XCTAssertEqual(app.batchExport?.items.map(\.id), ids); XCTAssertEqual(app.batchExport?.selection, [])
+        app.destination = .transcript(ids[1]); app.chooseBatchExport()
+        XCTAssertEqual(app.batchExport?.selection, [ids[1]], "The transcript on screen is the first one chosen")
+        app.chooseBatchExport(including: ids[2])
+        XCTAssertEqual(app.batchExport?.selection, [ids[2]])
+        app.search = "biology"; app.chooseBatchExport()
+        XCTAssertEqual(app.batchExport?.selection, [ids[0], ids[2]], "A search chooses what it found")
+        XCTAssertEqual(app.batchExport?.items.count, 3)
+
+        // The list was taken when the sheet opened; the text is the transcript's own at the moment of writing.
+        app.records[0].segments[0].text = "Edited since"
+        app.records.remove(at: 1)
+        let files = await app.export(ids, format: .text, into: folder, reveal: false)
+        XCTAssertNil(app.error)
+        XCTAssertEqual(files.map(\.lastPathComponent), ["Biology.txt", "Biology 2.txt"])
+        XCTAssertTrue(try String(contentsOf: files[0], encoding: .utf8).contains("Edited since"))
+
+        let missing = await app.export([ids[0]], format: .text, into: root.appendingPathComponent("Gone"), reveal: false)
+        XCTAssertTrue(missing.isEmpty)
+        XCTAssertTrue(app.error?.rendered(language: .english).hasPrefix("0 of 1 transcripts were exported. Not exported: Biology.") == true)
+    }
 }

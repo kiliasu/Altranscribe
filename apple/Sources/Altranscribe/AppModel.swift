@@ -81,6 +81,8 @@ private actor RecordWriter {
     private(set) var postProcessingID: UUID?
     var renamingRecordID: UUID?
     var pendingDeletion: UUID?
+    /// Set while the sheet that exports several transcripts is open.
+    var batchExport: BatchExportRequest?
     /// When the last live session ended through Stop and Save, set in the same update that returns to idle.
     var sessionSavedAt: Date?
     private(set) var pendingTranslations = 0
@@ -1068,12 +1070,44 @@ private actor RecordWriter {
         panel.prompt = L("Save")
         panel.nameFieldLabel = L("Save As:")
         panel.allowedContentTypes = [UTType(filenameExtension: format.rawValue) ?? .plainText]
-        let safeTitle = record.title.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
-        panel.nameFieldStringValue = "\(safeTitle).\(format.rawValue)"
+        panel.nameFieldStringValue = "\(TranscriptExport.filename(for: record.title)).\(format.rawValue)"
         if panel.runModal() == .OK, let url = panel.url {
-            do { try TranscriptExport.render(record, as: format).write(to: url, atomically: true, encoding: .utf8) }
+            do { try TranscriptExport.write(record, as: format, to: url) }
             catch { self.error = LocalizedText(error: error) }
         }
+    }
+    /// Opens the sheet that exports several transcripts. It starts with the given one selected, or with
+    /// everything a search in the sidebar has found, or with the transcript on screen.
+    func chooseBatchExport(including id: UUID? = nil) {
+        var selection: Set<UUID> = []
+        if let id { selection = [id] }
+        else if !search.isEmpty { selection = Set(filteredRecords.map(\.id)) }
+        else if case .transcript(let id) = destination { selection = [id] }
+        batchExport = BatchExportRequest(records: records, selection: selection.intersection(records.map(\.id)))
+    }
+    func chooseExportFolder() -> URL? {
+        let panel = NSOpenPanel()
+        panel.title = L("Export Transcripts")
+        panel.prompt = L("Export")
+        panel.message = L("Choose a folder. Each transcript becomes a file of its own; files already there are kept.")
+        panel.canChooseFiles = false; panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false; panel.canCreateDirectories = true
+        return panel.runModal() == .OK ? panel.url : nil
+    }
+    /// Writes the transcripts as they are now and shows the files in Finder.
+    @discardableResult
+    func export(_ ids: [UUID], format: ExportFormat, into folder: URL, reveal: Bool = true) async -> [URL] {
+        let chosen = ids.compactMap { id in records.first { $0.id == id } }
+        let language = InterfaceLanguage.current
+        do {
+            let result = try await Task.detached { try TranscriptExport.write(chosen, as: format, into: folder, language: language) }.value
+            if !result.failed.isEmpty {
+                error = LocalizedText("%@ of %@ transcripts were exported. Not exported: %@. %@", String(result.files.count), String(chosen.count),
+                                      result.failed.prefix(5).joined(separator: ", ") + (result.failed.count > 5 ? "…" : ""), result.reason?.text ?? "")
+            }
+            if reveal, !result.files.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(result.files) }
+            return result.files
+        } catch { self.error = LocalizedText(error: error); return [] }
     }
     func copy(_ record: TranscriptRecord) {
         NSPasteboard.general.clearContents()

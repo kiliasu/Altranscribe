@@ -82,6 +82,8 @@ import AltranscribeCore
                     }
                 }
                 .disabled(selectedTranscript == nil)
+                Button(L("Export Multiple…")) { model.chooseBatchExport() }
+                    .keyboardShortcut("e", modifiers: [.command, .shift])
                 Divider()
                 Button(L("Rename…")) { model.renamingRecordID = selectedTranscript }
                     .disabled(selectedTranscript == nil || model.busy)

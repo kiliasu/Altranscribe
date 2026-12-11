@@ -420,6 +420,7 @@ struct RecordActions: View {
         if includesSharing {
             Button(L("Copy Transcript"), systemImage: "doc.on.doc") { model.copy(record) }
             ExportMenu(model: model, record: record)
+            Button(L("Export Multiple…"), systemImage: "square.and.arrow.up.on.square") { model.chooseBatchExport(including: record.id) }
             Divider()
         }
         Button(L("Rename…"), systemImage: "pencil") {

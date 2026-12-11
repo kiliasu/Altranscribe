@@ -48,6 +48,7 @@ struct ContentView: View {
                             presenting: model.pendingDeletion) { id in
             Button(L("Delete"), role: .destructive) { model.deleteRecord(id) }
         } message: { id in Text(deletionMessage(model.records.first { $0.id == id })) }
+        .sheet(item: $model.batchExport) { BatchExportView(model: model, request: $0) }
         .onChange(of: model.destination) { _, destination in
             if destination == .settings { settingsHidInspector = .now }
         }
