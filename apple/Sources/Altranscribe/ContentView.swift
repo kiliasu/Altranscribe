@@ -446,7 +446,7 @@ struct SessionInspector: View {
     @ViewBuilder private var speechModel: some View {
         let settings = model.settings
         if settings.usesCloudLive && live {
-            LabeledContent(L("Model"), value: settings.liveSpeechModel)
+            LiveSpeechModelPicker(model: model, direct: settings.usesDirectSpeechTranslation)
         } else if model.speechModelChoices.isEmpty {
             LabeledContent(settings.speechProvider == .appleSpeech ? L("Language") : L("Model")) {
                 Text(settings.speechProvider == .appleSpeech ? settings.speechModelTitle(live: live) : L("Not downloaded"))

@@ -550,6 +550,11 @@ private final class ResponseGate: @unchecked Sendable {
         app.selectedSpeechModel = "whisper-1"
         XCTAssertEqual(app.settings.effectiveSpeechModel, "whisper-1")
         XCTAssertNil(app.settings.speechModelOverride, "Choosing a listed model clears a custom name")
+        app.settings.speechProvider = .gemini
+        XCTAssertEqual(app.selectedSpeechModel, "gemini-3.5-transcribe")
+        XCTAssertEqual(app.speechModelChoices.map(\.id), ["gemini-transcribe-1", "gemini-3.5-transcribe"])
+        app.selectedSpeechModel = "gemini-transcribe-1"
+        XCTAssertEqual(app.settings.effectiveGeminiSpeechModel, "gemini-transcribe-1")
     }
 
     func testInterimTextIsWrittenLazilyAndFinalTextImmediately() async throws {

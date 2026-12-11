@@ -10,11 +10,25 @@ extension AppSettings {
         speechProvider == .gemini || (speechProvider == .compatible && URL(string: speechEndpoint)?.host?.lowercased() == "api.openai.com")
     }
     public var usesDirectSpeechTranslation: Bool { usesCloudLive && translate && (cloudDirectTranslation ?? true) }
-    public var liveSpeechModel: String { Self.liveSpeechModel(provider: speechProvider, direct: usesDirectSpeechTranslation) }
-    /// The fixed Realtime / Live API models. File transcription models are chosen separately.
-    public static func liveSpeechModel(provider: SpeechProvider, direct: Bool) -> String {
-        if provider == .gemini { return direct ? "gemini-3.5-live-translate-preview" : "gemini-3.5-transcribe-live" }
+    public var liveSpeechModel: String { liveSpeechModel(direct: usesDirectSpeechTranslation) }
+    /// The Realtime / Live API model for a mode. File transcription models are chosen separately.
+    public func liveSpeechModel(direct: Bool) -> String {
+        if speechProvider == .gemini {
+            return direct ? geminiLiveTranslationModel ?? GeminiSpeechModels.defaultLiveTranslation
+                          : geminiLiveModel ?? GeminiSpeechModels.defaultLiveTranscription
+        }
         return direct ? "gpt-realtime-translate" : "gpt-live-transcribe"
+    }
+    /// What a live session can switch to in that mode; a service with one model offers no choice.
+    public func liveSpeechModelChoices(direct: Bool) -> [String] {
+        guard speechProvider == .gemini else { return [] }
+        let models = direct ? GeminiSpeechModels.liveTranslation : GeminiSpeechModels.liveTranscription
+        let current = liveSpeechModel(direct: direct)
+        return models.contains(current) ? models : models + [current]
+    }
+    public mutating func selectLiveSpeechModel(_ model: String, direct: Bool) {
+        guard speechProvider == .gemini else { return }
+        if direct { geminiLiveTranslationModel = model } else { geminiLiveModel = model }
     }
 
     func cloudSetup() throws -> [String: Any] {

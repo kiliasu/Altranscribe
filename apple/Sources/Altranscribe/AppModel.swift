@@ -265,7 +265,9 @@ private actor RecordWriter {
                 SpeechModelChoice(id: $0.rawValue, title: $0.isDeprecated ? $0.rawValue + " · " + L("legacy") : $0.rawValue)
             }
         case .gemini:
-            return [SpeechModelChoice(id: settings.effectiveGeminiSpeechModel, title: settings.effectiveGeminiSpeechModel)]
+            let current = settings.effectiveGeminiSpeechModel
+            let models = GeminiSpeechModels.file
+            return (models.contains(current) ? models : models + [current]).map { SpeechModelChoice(id: $0, title: $0) }
         }
     }
     /// The current engine's model, as one of `speechModelChoices`.

@@ -15,12 +15,21 @@ final class CloudServiceSmokeTests: XCTestCase, @unchecked Sendable {
         return (keys, try XCTUnwrap(decoded))
     }
 
+    /// ALTRANSCRIBE_CLOUD_GEMINI=new runs the Gemini cases with the newer models instead of the 3.5 ones.
+    private func useNewGeminiModels(_ settings: inout AppSettings) {
+        guard settings.speechProvider == .gemini, ProcessInfo.processInfo.environment["ALTRANSCRIBE_CLOUD_GEMINI"] == "new" else { return }
+        settings.geminiSpeechModel = GeminiSpeechModels.file[0]
+        settings.geminiLiveModel = GeminiSpeechModels.liveTranscription[0]
+        settings.geminiLiveTranslationModel = GeminiSpeechModels.liveTranslation[0]
+    }
+
     func testRealFileTranscriptionAndTextServices() async throws {
         let (keys, audio) = try await inputs()
         let api = APIClient()
         for provider in [SpeechProvider.compatible, .gemini] {
             if !selected("\(provider.rawValue):file") { continue }
             var settings = AppSettings(); settings.speechProvider = provider; settings.sourceLanguage = "en"
+            useNewGeminiModels(&settings)
             settings.vocabulary = "America, country"
             let lines = try await api.transcribe(audio, settings: settings, key: keys[provider == .gemini ? "gemini" : "openai"]!)
             let transcript = lines.map(\.text).joined(separator: " ")
@@ -102,6 +111,7 @@ final class CloudServiceSmokeTests: XCTestCase, @unchecked Sendable {
                 let name = "\(provider.rawValue):\(direct ? "translate" : "transcribe")"
                 if !selected(name) { continue }
                 var settings = AppSettings(); settings.speechProvider = provider; settings.sourceLanguage = "en"
+                useNewGeminiModels(&settings)
                 settings.translate = direct; settings.targetLanguage = "zh"
                 let result = LiveResult()
                 let renewal = provider == .gemini && ProcessInfo.processInfo.environment["ALTRANSCRIBE_CLOUD_NO_RENEW"] != "1"
@@ -146,7 +156,7 @@ final class CloudServiceSmokeTests: XCTestCase, @unchecked Sendable {
     func testRealGeminiAcrossTenMinuteBoundary() async throws {
         guard ProcessInfo.processInfo.environment["ALTRANSCRIBE_CLOUD_LONG"] == "1" else { throw XCTSkip("Long cloud test is explicitly opt-in.") }
         let (keys, audio) = try await inputs()
-        var settings = AppSettings(); settings.speechProvider = .gemini; settings.sourceLanguage = "en"
+        var settings = AppSettings(); settings.speechProvider = .gemini; settings.sourceLanguage = "en"; useNewGeminiModels(&settings)
         let result = LiveResult()
         let speech = CloudSpeechSession(settings: settings, key: keys["gemini"]!, onUpdate: { await result.accept($0) })
         do {
@@ -179,7 +189,7 @@ final class CloudServiceSmokeTests: XCTestCase, @unchecked Sendable {
     func testRealGeminiNoiseOnlyTurnsRetainSpeechAndBoundTheStop() async throws {
         let (keys, audio) = try await inputs()
         guard selected("gemini:noise") else { throw XCTSkip("Not selected") }
-        var settings = AppSettings(); settings.speechProvider = .gemini; settings.sourceLanguage = "en"
+        var settings = AppSettings(); settings.speechProvider = .gemini; settings.sourceLanguage = "en"; useNewGeminiModels(&settings)
         let result = LiveResult()
         let speech = CloudSpeechSession(settings: settings, key: keys["gemini"]!, onUpdate: { await result.accept($0) })
         do {

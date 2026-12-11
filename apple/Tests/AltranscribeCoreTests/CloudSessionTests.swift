@@ -173,11 +173,13 @@ final class CloudSessionTests: XCTestCase {
     }
     private func session(_ server: FakeSpeechServer, capture: Capture,
                          renewAfter: Duration = .seconds(600), renewBy: Duration = .seconds(630),
-                         drainTimeout: Duration = .seconds(5)) -> CloudSpeechSession {
+                         drainTimeout: Duration = .seconds(5), settings: AppSettings? = nil,
+                         idleLimit: Duration = .seconds(90), pausedLoss: Duration = .seconds(30)) -> CloudSpeechSession {
         var tuning = CloudSpeechTuning()
+        tuning.idleLimit = idleLimit; tuning.pausedLoss = pausedLoss
         tuning.trailingSilenceFrames = 1
         tuning.directSettle = .milliseconds(200); tuning.directSegmentGap = .milliseconds(50)
-        return CloudSpeechSession(settings: gemini(), key: "test-key", renewAfter: renewAfter, renewBy: renewBy,
+        return CloudSpeechSession(settings: settings ?? gemini(), key: "test-key", renewAfter: renewAfter, renewBy: renewBy,
                                   drainTimeout: drainTimeout, tuning: tuning, session: nil, makeSocket: server.factory,
                                   onUpdate: { capture.accept($0) }, onFailure: { capture.fail($0) })
     }
@@ -528,5 +530,105 @@ final class CloudSessionTests: XCTestCase {
         XCTAssertEqual(output.segment.id, next.segment.id)
         XCTAssertEqual(output.segment.translation, "第二句。")
         XCTAssertEqual(state.lines.count, 2)
+    }
+
+    // MARK: Long pauses. The Live API closes a session that was sent nothing for 120 seconds.
+
+    func testALongPauseGivesUpTheConnectionAndTheNextAudioOpensANewOne() async throws {
+        let server = FakeSpeechServer(), capture = Capture()
+        let speech = session(server, capture: capture, idleLimit: .milliseconds(300))
+        try await speech.start()
+        var at = try await feed(speech, seconds: 1, voice: true, from: 0)
+        try await wait(for: { server.socket(1).isClosed })
+        XCTAssertEqual(server.connectionCount, 1, "A paused recording must not hold or open a connection")
+        XCTAssertEqual(capture.text, "turn 1 on 1", "The words before the pause are handed over first")
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertEqual(server.connectionCount, 1)
+
+        at = try await feed(speech, seconds: 1, voice: true, from: at)
+        let confirmed = try await speech.finish()
+        XCTAssertTrue(confirmed)
+        XCTAssertEqual(server.connectionCount, 2)
+        XCTAssertEqual(capture.text, "turn 1 on 1 turn 1 on 2")
+        XCTAssertEqual(capture.failureCount, 0)
+        let resumes = await speech.resumeCount, warning = await speech.warning
+        XCTAssertEqual(resumes, 1); XCTAssertNil(warning)
+    }
+
+    func testAPauseThatEndsWithStopNeedsNoNewConnection() async throws {
+        let server = FakeSpeechServer(), capture = Capture()
+        let speech = session(server, capture: capture, idleLimit: .milliseconds(200))
+        try await speech.start()
+        try await feed(speech, seconds: 1, voice: true, from: 0)
+        try await wait(for: { server.socket(1).isClosed })
+        let confirmed = try await speech.finish()
+        XCTAssertTrue(confirmed)
+        XCTAssertEqual(server.connectionCount, 1)
+        XCTAssertEqual(capture.text, "turn 1 on 1")
+    }
+
+    func testResumingRetriesAFailedConnectionAndAQuietRoomIsNotAPause() async throws {
+        let server = FakeSpeechServer(.init(failConnections: [2])), capture = Capture()
+        let speech = session(server, capture: capture, idleLimit: .milliseconds(300))
+        try await speech.start()
+        // Silence is still audio that is sent, for longer than the limit.
+        for step in 0..<10 {
+            try await feed(speech, seconds: 0.1, voice: false, from: Double(step) / 10)
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertFalse(server.socket(1).isClosed)
+        try await wait(for: { server.socket(1).isClosed })
+        try await feed(speech, seconds: 1, voice: true, from: 1)
+        let confirmed = try await speech.finish()
+        XCTAssertTrue(confirmed)
+        XCTAssertEqual(server.connectionCount, 3)
+        XCTAssertTrue(capture.text.hasSuffix("turn 1 on 3"), capture.text)
+        XCTAssertEqual(capture.failureCount, 0)
+    }
+
+    func testDirectTranslationKeepsItsLinesAcrossALongPause() async throws {
+        var settings = gemini(); settings.translate = true; settings.geminiLiveTranslationModel = "gemini-4-live-translate"
+        let server = FakeSpeechServer(), capture = Capture()
+        let speech = session(server, capture: capture, settings: settings, idleLimit: .milliseconds(400))
+        try await speech.start()
+        for index in 1...2 {
+            try await feed(speech, seconds: 1, voice: true, from: Double(index))
+            server.socket(index).push(["serverContent": ["inputTranscription": ["text": "Part \(index)."], "outputTranscription": ["text": "第\(index)部分。"]]])
+            server.socket(index).push(["serverContent": ["generationComplete": true]])
+            let expected = index
+            try await wait(for: { capture.text.contains("Part \(expected).") })
+            if index == 1 { try await wait(for: { server.socket(1).isClosed }) }
+        }
+        _ = try await speech.finish()
+        XCTAssertEqual(server.connectionCount, 2)
+        XCTAssertEqual(capture.text, "Part 1. Part 2.")
+        XCTAssertEqual(capture.finalizedCount, 2)
+        XCTAssertEqual(capture.failureCount, 0)
+    }
+
+    /// A Mac that slept through a pause finds the socket closed before the session could give it up itself.
+    func testAConnectionClosedDuringAPauseDoesNotEndTheRecording() async throws {
+        let server = FakeSpeechServer(), capture = Capture()
+        let speech = session(server, capture: capture, pausedLoss: .milliseconds(200))
+        try await speech.start()
+        try await feed(speech, seconds: 1, voice: true, from: 0)
+        try await feed(speech, seconds: 0.7, voice: false, from: 1)
+        try await wait(for: { capture.finalizedCount == 1 })
+        try await Task.sleep(for: .milliseconds(300))
+        server.socket(1).drop()
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(capture.failureCount, 0)
+        try await feed(speech, seconds: 1, voice: true, from: 2)
+        let confirmed = try await speech.finish()
+        XCTAssertTrue(confirmed)
+        XCTAssertEqual(capture.text, "turn 1 on 1 turn 1 on 2")
+        // Audio was being sent a moment ago: there a lost connection is still an error.
+        let live = FakeSpeechServer(), other = Capture()
+        let active = session(live, capture: other)
+        try await active.start()
+        try await feed(active, seconds: 1, voice: true, from: 0)
+        live.socket(1).drop()
+        try await wait(for: { other.failureCount == 1 })
+        await active.cancel()
     }
 }

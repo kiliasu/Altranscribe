@@ -287,7 +287,7 @@
 
 "Files use chunks of up to ten minutes. Live cloud sessions renew before expiry. Timestamps are estimates; paid requests are not replayed automatically." = "文件按不超过十分钟分段处理。实时云端会话在到期前续接。时间戳为估算值，付费请求不会自动重发。";
 
-"Gemini live translation is a preview. If the service does not confirm finalization, the saved record asks you to review the last sentence." = "Gemini 实时翻译为预览版。如果服务未确认收尾，保存的记录会提醒你核对最后一句。";
+"The selected Gemini live translation model is a preview. If the service does not confirm finalization, the saved record asks you to review the last sentence." = "所选 Gemini 实时翻译模型为预览版。如果服务未确认收尾，保存的记录会提醒你核对最后一句。";
 
 "Live Speech" = "实时语音";
 
@@ -518,3 +518,5 @@
 "The transcript and its saved audio move to the Trash." = "文稿及其保存的录音将移到废纸篓。";
 "The transcript moves to the Trash." = "文稿将移到废纸篓。";
 "This deletes the transcript." = "这会删除该文稿。";
+"Transcription Model" = "转录模型";
+"Direct Translation Model" = "直接翻译模型";

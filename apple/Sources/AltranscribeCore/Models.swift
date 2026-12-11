@@ -63,7 +63,11 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var speechBaseURL = "https://api.openai.com/v1"
     public var speechModel = "gpt-transcribe"
     public var speechModelOverride: String?
-    public var geminiSpeechModel = "gemini-3.5-transcribe"
+    public var geminiSpeechModel = GeminiSpeechModels.defaultFile
+    /// The Gemini models for live sessions, chosen apart from the file model. Nil is the model used
+    /// before there was a choice.
+    public var geminiLiveModel: String?
+    public var geminiLiveTranslationModel: String?
     public var cloudDirectTranslation: Bool?
     public var textProvider: TextProvider = .compatible
     public var textBaseURL = "http://127.0.0.1:11434/v1"
@@ -125,7 +129,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var openAITranscriptionModel: OpenAITranscriptionModel? { OpenAITranscriptionModel(rawValue: effectiveSpeechModel) }
     public var effectiveGeminiSpeechModel: String {
         // Earlier versions used a general-purpose model with a transcription prompt.
-        ["gemini-2.5-flash", "gemini-2.5-pro"].contains(geminiSpeechModel) ? "gemini-3.5-transcribe" :
+        ["gemini-2.5-flash", "gemini-2.5-pro"].contains(geminiSpeechModel) ? GeminiSpeechModels.defaultFile :
             geminiSpeechModel.trimmingCharacters(in: .whitespacesAndNewlines)
     }
     public var vocabularyTerms: [String] {

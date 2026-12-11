@@ -48,6 +48,15 @@ struct CloudSpeechTuning: Sendable {
     /// How often a connection is pinged, and how long its answer may take before it counts as lost.
     var pingInterval: Duration = .seconds(15)
     var pongTimeout: Duration = .seconds(10)
+    /// The Live API closes a session that has been sent nothing for 120 seconds, without notice, and pings
+    /// do not count. A recording paused for this long gives up its connection first and opens a new one
+    /// when sound returns.
+    var idleLimit: Duration = .seconds(90)
+    /// A connection lost after this long without audio belongs to a paused recording, such as one on a Mac
+    /// that slept. Nothing was on its way, so the recording goes on with a new connection.
+    var pausedLoss: Duration = .seconds(30)
+    /// How long a resumed recording keeps trying to connect. Capture holds 64 seconds of audio meanwhile.
+    var resumeLimit: Duration = .seconds(40)
 }
 
 /// One recording across socket lifetimes. Each frame goes to exactly one connection;
@@ -56,6 +65,8 @@ public actor CloudSpeechSession {
     private final class Connection {
         let id = UUID(), socket: any CloudSpeechSocket
         let created = ContinuousClock.now
+        /// When the service last received audio or a turn signal, or finished the setup.
+        var lastInput = ContinuousClock.now
         var state: CloudSpeechState
         var delivering = 0
         var sending = false, activityOpen = false
@@ -84,11 +95,15 @@ public actor CloudSpeechSession {
     private var connections: [UUID: Connection] = [:]
     private var active: UUID?, candidate: UUID?
     private var retiring: [UUID: Task<Bool, Error>] = [:]
-    private var renewTimer: Task<Void, Never>?, replacement: Task<Void, Never>?
+    private var renewTimer: Task<Void, Never>?, replacement: Task<Void, Never>?, idleWatch: Task<Void, Never>?
+    /// No connection is open because the recording is paused; the next audio opens one.
+    private var parked = false
     private var renewalDeadline: ContinuousClock.Instant?
     private var failure: AppError?
     private var stopping = false, cancelled = false, allConfirmed = true
     public private(set) var renewalCount = 0
+    /// How many times a connection was opened again after a long pause.
+    public private(set) var resumeCount = 0
     /// A renewed connection ended before confirming its final text. The recording continued on the new one.
     public private(set) var warning: AppError?
 
@@ -110,8 +125,10 @@ public actor CloudSpeechSession {
          onUpdate: @escaping @Sendable (CloudSpeechUpdate) async throws -> Void,
          onFailure: @escaping @Sendable (AppError) -> Void) {
         self.settings = settings; self.key = key; self.onUpdate = onUpdate; self.onFailure = onFailure
-        self.renewAfter = renewAfter ?? .seconds(settings.speechProvider == .gemini ? 540 : 3300)
-        self.renewBy = renewBy ?? .seconds(settings.speechProvider == .gemini ? 570 : 3330)
+        let renewal = settings.speechProvider == .gemini ? GeminiSpeechModels.renewal(of: settings.liveSpeechModel)
+                                                         : (after: .seconds(3300), by: .seconds(3330))
+        self.renewAfter = renewAfter ?? renewal.after
+        self.renewBy = renewBy ?? renewal.by
         self.drainTimeout = drainTimeout; self.tuning = tuning
         self.session = session; self.makeSocket = makeSocket
     }
@@ -124,6 +141,7 @@ public actor CloudSpeechSession {
             try check()
             active = id; scheduleRenewal()
             handleExpiry(id) // A GoAway that arrived during setup.
+            watchForIdleness()
         } catch { cancel(); throw error }
     }
 
@@ -164,6 +182,7 @@ public actor CloudSpeechSession {
                 guard ContinuousClock.now < deadline else { throw AppError("The cloud speech connection did not become ready.") }
                 try await Task.sleep(for: .milliseconds(50))
             }
+            connection.lastInput = .now
             let patience = tuning.pongTimeout, interval = tuning.pingInterval
             connection.ping = Task { [weak self] in
                 while !Task.isCancelled {
@@ -187,7 +206,9 @@ public actor CloudSpeechSession {
 
     public func accept(_ chunk: AudioChunk) async throws {
         try check()
-        guard !stopping, let id = active, let connection = connections[id], !chunk.samples.isEmpty else { return }
+        guard !stopping, !chunk.samples.isEmpty else { return }
+        if parked { try await resume() }
+        guard let id = active, let connection = connections[id] else { return }
         connection.sending = true
         defer { connection.sending = false }
         connection.state.accept(chunk)
@@ -271,7 +292,10 @@ public actor CloudSpeechSession {
         try check()
         guard let connection = connections[id] else { throw CancellationError() }
         let data = try JSONSerialization.data(withJSONObject: event)
-        do { try await connection.socket.send(String(decoding: data, as: UTF8.self)) }
+        do {
+            try await connection.socket.send(String(decoding: data, as: UTF8.self))
+            connection.lastInput = .now
+        }
         catch {
             if Task.isCancelled || cancelled { throw CancellationError() }
             throw Self.ended(connection.socket)
@@ -340,7 +364,88 @@ public actor CloudSpeechSession {
             if state.finishing, state.provider == .compatible, !state.direct, !connection.sending,
                !state.completed.isEmpty, connection.transcriptionAcknowledged { return }
         }
+        if id == active, status == nil || status == 101, isIdle(connection, for: tuning.pausedLoss) {
+            park(id, alive: false)
+            return
+        }
         reject(id, with: Self.ended(connection.socket))
+    }
+
+    // MARK: Long pauses
+
+    private func isIdle(_ connection: Connection, for limit: Duration) -> Bool {
+        settings.speechProvider == .gemini && !connection.sending && connection.lastInput.duration(to: .now) >= limit
+    }
+
+    private func watchForIdleness() {
+        guard settings.speechProvider == .gemini else { return }
+        idleWatch = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let next = await self?.parkIfIdle() else { return }
+                guard (try? await ContinuousClock().sleep(until: next)) != nil else { return }
+            }
+        }
+    }
+
+    /// Gives up the connection of a recording that has been paused for long. Returns when to look again.
+    private func parkIfIdle() -> ContinuousClock.Instant? {
+        guard !stopping, !cancelled, failure == nil else { return nil }
+        guard let active, let connection = connections[active] else { return .now.advanced(by: tuning.idleLimit) }
+        guard isIdle(connection, for: tuning.idleLimit) else {
+            return max(connection.lastInput.advanced(by: tuning.idleLimit), .now.advanced(by: .milliseconds(20)))
+        }
+        // A renewal that is under way switches at once while it is quiet; the new connection is looked at next.
+        guard replacement == nil else { return .now.advanced(by: .milliseconds(200)) }
+        park(active, alive: true)
+        return .now.advanced(by: tuning.idleLimit)
+    }
+
+    /// Ends the live connection without ending the recording. One that is still open hands over its last words first.
+    private func park(_ id: UUID, alive: Bool) {
+        guard let connection = connections[id] else { return }
+        active = nil; parked = true
+        renewTimer?.cancel(); renewalDeadline = nil
+        guard connection.state.first != nil else { close(id); return }
+        if alive { retiring[id] = Task { try await drain(id) } }
+        else {
+            retiring[id] = Task {
+                defer { close(id) }
+                try await finalizeLines(of: connection)
+                let state = connection.state
+                if state.direct { return state.generationComplete }
+                if state.awaitingOutput || state.mayOweText { throw Self.connectionLost }
+                return true
+            }
+        }
+        Task { [weak self] in await self?.finishRetiring(id) }
+    }
+
+    private func resume() async throws {
+        let limit = ContinuousClock.now.advanced(by: tuning.resumeLimit)
+        while true {
+            do {
+                let id = try await connect()
+                try check()
+                active = id; parked = false; resumeCount += 1
+                scheduleRenewal()
+                handleExpiry(id)
+                return
+            } catch let error as AppError {
+                guard !error.message.key.hasPrefix("HTTP"), ContinuousClock.now.advanced(by: .seconds(1)) < limit else {
+                    fail(error); throw error
+                }
+                try await Task.sleep(for: .seconds(1))
+            }
+        }
+    }
+
+    /// Hands over every line a direct translation received as final. Its protocol never marks one.
+    private func finalizeLines(of connection: Connection) async throws {
+        guard connection.state.direct else { return }
+        for key in connection.state.lines.keys.sorted() {
+            let range = (connection.state.lines[key]!.start, connection.state.lines[key]!.end)
+            try await onUpdate(connection.state.emit(key, finalized: true, range: range))
+        }
     }
 
     private func scheduleRenewal() {
@@ -416,7 +521,7 @@ public actor CloudSpeechSession {
     }
 
     public func finish() async throws -> Bool {
-        stopping = true; renewTimer?.cancel(); replacement?.cancel()
+        stopping = true; renewTimer?.cancel(); replacement?.cancel(); idleWatch?.cancel()
         if let candidate { close(candidate); self.candidate = nil }
         defer { cancel() }
         try check()
@@ -466,10 +571,7 @@ public actor CloudSpeechSession {
                 let line = state.lines[state.directKey]
                 let hasText = !state.hasVoice || (!(line?.text.isEmpty ?? true) && !(line?.translation?.isEmpty ?? true))
                 if hasText && max(ended, state.lastText).duration(to: .now) >= tuning.directSettle {
-                    for key in connection.state.lines.keys.sorted() {
-                        let range = (connection.state.lines[key]!.start, connection.state.lines[key]!.end)
-                        try await onUpdate(connection.state.emit(key, finalized: true, range: range))
-                    }
+                    try await finalizeLines(of: connection)
                     return state.generationComplete
                 }
             } else if !state.awaitingOutput && !state.mayOweText {
@@ -487,10 +589,7 @@ public actor CloudSpeechSession {
                 if settings.speechProvider == .gemini && settings.usesDirectSpeechTranslation && connection.delivering == 0 {
                     // Sound that was never speech, or a last sentence whose translation did not arrive:
                     // the lines received so far are the session's result, with a note, not a failure.
-                    for key in connection.state.lines.keys.sorted() {
-                        let range = (connection.state.lines[key]!.start, connection.state.lines[key]!.end)
-                        try await onUpdate(connection.state.emit(key, finalized: true, range: range))
-                    }
+                    try await finalizeLines(of: connection)
                     warning = incomplete
                     return false
                 }
@@ -507,11 +606,11 @@ public actor CloudSpeechSession {
     }
     private func fail(_ error: AppError) {
         guard failure == nil, !cancelled else { return }
-        failure = error; renewTimer?.cancel(); replacement?.cancel(); onFailure(error)
+        failure = error; renewTimer?.cancel(); replacement?.cancel(); idleWatch?.cancel(); onFailure(error)
     }
     private func close(_ id: UUID) { connections.removeValue(forKey: id)?.close() }
     public func cancel() {
-        cancelled = true; renewTimer?.cancel(); replacement?.cancel()
+        cancelled = true; renewTimer?.cancel(); replacement?.cancel(); idleWatch?.cancel()
         for connection in connections.values { connection.close() }
         connections.removeAll()
         for task in retiring.values { task.cancel() }

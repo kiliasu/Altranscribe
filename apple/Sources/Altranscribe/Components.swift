@@ -466,6 +466,25 @@ struct ExportMenu: View {
     }
 }
 
+/// The model a live cloud session uses in one mode. Services with a single model only name it.
+struct LiveSpeechModelPicker: View {
+    @Bindable var model: AppModel
+    let direct: Bool
+    var title = L("Model")
+
+    var body: some View {
+        let choices = model.settings.liveSpeechModelChoices(direct: direct)
+        if choices.isEmpty {
+            LabeledContent(title, value: model.settings.liveSpeechModel(direct: direct))
+        } else {
+            Picker(title, selection: Binding(get: { model.settings.liveSpeechModel(direct: direct) },
+                                             set: { model.settings.selectLiveSpeechModel($0, direct: direct) })) {
+                ForEach(choices, id: \.self) { Text($0).tag($0) }
+            }
+        }
+    }
+}
+
 /// Opens the Settings window on one page and leaves the main window where it is, so adjusting a setting
 /// never takes the person away from the page they were working on. Closing Settings returns them there.
 struct OpenSettingsButton: View {

@@ -287,7 +287,7 @@
 
 "Files use chunks of up to ten minutes. Live cloud sessions renew before expiry. Timestamps are estimates; paid requests are not replayed automatically." = "Files use chunks of up to ten minutes. Live cloud sessions renew before expiry. Timestamps are estimates; paid requests are not replayed automatically.";
 
-"Gemini live translation is a preview. If the service does not confirm finalization, the saved record asks you to review the last sentence." = "Gemini live translation is a preview. If the service does not confirm finalization, the saved record asks you to review the last sentence.";
+"The selected Gemini live translation model is a preview. If the service does not confirm finalization, the saved record asks you to review the last sentence." = "The selected Gemini live translation model is a preview. If the service does not confirm finalization, the saved record asks you to review the last sentence.";
 
 "Live Speech" = "Live Speech";
 
@@ -518,3 +518,5 @@
 "The transcript and its saved audio move to the Trash." = "The transcript and its saved audio move to the Trash.";
 "The transcript moves to the Trash." = "The transcript moves to the Trash.";
 "This deletes the transcript." = "This deletes the transcript.";
+"Transcription Model" = "Transcription Model";
+"Direct Translation Model" = "Direct Translation Model";

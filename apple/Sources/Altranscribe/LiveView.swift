@@ -150,6 +150,8 @@ private struct SessionSetup: View {
                     ForEach(model.speechModelChoices) { Text($0.title).tag($0.id) }
                 }
                 .pickerStyle(.inline)
+            } else if settings.usesCloudLive, !settings.liveSpeechModelChoices(direct: settings.usesDirectSpeechTranslation).isEmpty {
+                LiveSpeechModelPicker(model: model, direct: settings.usesDirectSpeechTranslation).pickerStyle(.inline)
             }
             Divider()
             Button(settings.speechProvider.isLocal ? L("Manage Models…") : L("Speech Settings…")) { open(.speech) }
@@ -186,7 +188,7 @@ private struct SessionSetup: View {
                 // How a live session translates is a translation choice, so it lives here rather than with the engine.
                 Picker(L("Live Translation"), selection: Binding(get: { settings.cloudDirectTranslation ?? true },
                                                                  set: { model.settings.cloudDirectTranslation = $0 })) {
-                    Text(L("Directly from audio") + " · " + AppSettings.liveSpeechModel(provider: settings.speechProvider, direct: true)).tag(true)
+                    Text(L("Directly from audio") + " · " + settings.liveSpeechModel(direct: true)).tag(true)
                     Text(L("Transcribe, then use the text model")).tag(false)
                 }
                 .pickerStyle(.inline)

@@ -355,6 +355,10 @@ struct SettingsView: View {
                     Label(model.settings.liveSpeechModel, systemImage: "checkmark.circle.fill")
                         .foregroundStyle(.tint)
                 }
+                if provider == .gemini {
+                    LiveSpeechModelPicker(model: model, direct: false, title: L("Transcription Model"))
+                    LiveSpeechModelPicker(model: model, direct: true, title: L("Direct Translation Model"))
+                }
                 if (model.settings.cloudDirectTranslation ?? true) && !model.settings.translate {
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
                         Label(L("Translation is off, so live sessions transcribe. Turn on Translate to translate directly from audio."), systemImage: "info.circle")
@@ -365,7 +369,7 @@ struct SettingsView: View {
                 }
             } header: { Text(L("Live Speech")) }
               footer: { Text(L("Transcription uses %@. Direct translation uses %@, returns both the original and translated text, and needs only the speech key. Generated audio is never played, but the service still bills it.",
-                               AppSettings.liveSpeechModel(provider: provider, direct: false), AppSettings.liveSpeechModel(provider: provider, direct: true))) }
+                               model.settings.liveSpeechModel(direct: false), model.settings.liveSpeechModel(direct: true))) }
         }
         Section(L("File Transcription")) {
             if provider == .compatible {
@@ -381,7 +385,10 @@ struct SettingsView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
             } else {
-                LabeledContent(L("File Transcription Model"), value: model.settings.effectiveGeminiSpeechModel)
+                Picker(L("File Transcription Model"), selection: Binding(get: { model.selectedSpeechModel },
+                                                                         set: { model.selectedSpeechModel = $0 })) {
+                    ForEach(model.speechModelChoices) { Text($0.title).tag($0.id) }
+                }
             }
         }
         Section {
@@ -389,8 +396,8 @@ struct SettingsView: View {
                  L("Files use chunks of up to ten minutes. Live cloud sessions renew before expiry. Timestamps are estimates; paid requests are not replayed automatically.") :
                  L("Custom endpoints use the live chunk setting above and chunks of up to ten minutes for files."))
                 .font(.caption).foregroundStyle(.secondary)
-            if provider == .gemini {
-                Text(L("Gemini live translation is a preview. If the service does not confirm finalization, the saved record asks you to review the last sentence."))
+            if provider == .gemini, model.settings.liveSpeechModel(direct: true).hasSuffix("-preview") {
+                Text(L("The selected Gemini live translation model is a preview. If the service does not confirm finalization, the saved record asks you to review the last sentence."))
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
