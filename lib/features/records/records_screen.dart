@@ -28,6 +28,8 @@ class RecordsScreen extends StatefulWidget {
     required this.onQueryChanged,
     required this.onTranscribe,
     this.searchFocus,
+    this.selected,
+    this.onSelect,
   });
   final RealtimeController controller;
   final bool english;
@@ -37,6 +39,12 @@ class RecordsScreen extends StatefulWidget {
 
   /// Lets a keyboard shortcut put the cursor in the search field.
   final FocusNode? searchFocus;
+
+  /// The ids of the records picked to be exported together, or null while
+  /// none are being picked. Whoever shows the page keeps them, and offers
+  /// what can be done with them.
+  final Set<String>? selected;
+  final ValueChanged<Set<String>>? onSelect;
   @override
   State<RecordsScreen> createState() => _RecordsScreenState();
 }
@@ -137,13 +145,30 @@ class _RecordsScreenState extends State<RecordsScreen> {
         .toList();
   }
 
+  void toggle(TranscriptRecord record) {
+    final selected = {...?widget.selected};
+    if (!selected.remove(record.id)) selected.add(record.id);
+    widget.onSelect?.call(selected);
+  }
+
   /// One transcript: the whole row opens it, and what else can be done
   /// with it sits at its end, behind one button where the row is narrow.
+  /// While records are being picked, the row picks instead.
   Widget recordRow(TranscriptRecord record, bool compact) {
     final editable = live.canEditRecord(record);
     final summarizing = live.updatingRecordId == record.id;
+    final selecting = widget.selected != null;
+    // A transcript without text has nothing to export.
+    final exportable = record.lines.isNotEmpty;
     return InkWell(
-      onTap: () => showRecord(record),
+      onTap: !selecting
+          ? () => showRecord(record)
+          : exportable
+          ? () => toggle(record)
+          : null,
+      onLongPress: !selecting && exportable && widget.onSelect != null
+          ? () => toggle(record)
+          : null,
       child: Padding(
         padding: EdgeInsets.fromLTRB(16, 10, compact ? 4 : 8, 10),
         child: Row(
@@ -194,7 +219,14 @@ class _RecordsScreenState extends State<RecordsScreen> {
               ),
             ),
             const SizedBox(width: 8),
-            if (compact)
+            if (selecting)
+              Checkbox(
+                key: ValueKey('select-${record.id}'),
+                semanticLabel: record.displayTitle,
+                value: widget.selected!.contains(record.id),
+                onChanged: exportable ? (_) => toggle(record) : null,
+              )
+            else if (compact)
               summarizing
                   ? const Padding(
                       padding: EdgeInsets.all(10),
@@ -268,35 +300,14 @@ class _RecordsScreenState extends State<RecordsScreen> {
     shownQuery = query;
     return pageStack([
       if (live.records.isNotEmpty)
-        SizedBox(
-          height: 56,
-          child: TextFormField(
-            key: const Key('record-search'),
-            focusNode: widget.searchFocus,
-            initialValue: widget.query,
-            onChanged: widget.onQueryChanged,
-            decoration: InputDecoration(
-              hintText: t('searchRecords'),
-              prefixIcon: const Icon(AltIcons.search),
-              fillColor: colors.surfaceContainerHigh,
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(999),
-                borderSide: BorderSide.none,
-              ),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(999),
-                borderSide: BorderSide.none,
-              ),
-              focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(999),
-                borderSide: BorderSide(color: colors.primary),
-              ),
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: 16,
-                vertical: 16,
-              ),
-            ),
-          ),
+        Row(
+          children: [
+            Expanded(child: searchField()),
+            if (widget.onSelect != null) ...[
+              const SizedBox(width: 8),
+              selectButton(records),
+            ],
+          ],
         ),
       if (live.records.isNotEmpty)
         pagePanel(
@@ -335,4 +346,65 @@ class _RecordsScreenState extends State<RecordsScreen> {
         ),
     ]);
   }
+
+  /// Starts picking records; then picks all that are shown, or none of
+  /// them, so a search can gather what belongs together.
+  Widget selectButton(List<TranscriptRecord> shown) {
+    final selected = widget.selected;
+    final ids = {
+      for (final record in shown)
+        if (record.lines.isNotEmpty) record.id,
+    };
+    final all = selected != null && ids.isNotEmpty && selected.containsAll(ids);
+    return TextButton(
+      key: const Key('select-records'),
+      onPressed: selected == null
+          ? () => widget.onSelect!({})
+          : ids.isEmpty
+          ? null
+          : () => widget.onSelect!(
+              all ? selected.difference(ids) : selected.union(ids),
+            ),
+      child: Text(
+        t(
+          selected == null
+              ? 'selectRecords'
+              : all
+              ? 'selectNone'
+              : 'selectAll',
+        ),
+      ),
+    );
+  }
+
+  Widget searchField() => SizedBox(
+    height: 56,
+    child: TextFormField(
+      key: const Key('record-search'),
+      focusNode: widget.searchFocus,
+      initialValue: widget.query,
+      onChanged: widget.onQueryChanged,
+      decoration: InputDecoration(
+        hintText: t('searchRecords'),
+        prefixIcon: const Icon(AltIcons.search),
+        fillColor: colors.surfaceContainerHigh,
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(999),
+          borderSide: BorderSide.none,
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(999),
+          borderSide: BorderSide.none,
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(999),
+          borderSide: BorderSide(color: colors.primary),
+        ),
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 16,
+          vertical: 16,
+        ),
+      ),
+    ),
+  );
 }

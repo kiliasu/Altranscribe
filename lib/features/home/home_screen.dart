@@ -7,6 +7,7 @@ import 'package:altranscribe/shared/ui/motion.dart';
 import 'package:altranscribe/shared/ui/notice.dart';
 import 'package:altranscribe/shared/ui/transcript_tile.dart';
 import 'package:altranscribe/shared/ui/transcript_scroll_controller.dart';
+import 'package:altranscribe/features/records/batch_export.dart';
 import 'package:altranscribe/features/records/records_screen.dart';
 import 'package:altranscribe/features/records/record_labels.dart';
 import 'package:altranscribe/features/remote/devices_screen.dart';
@@ -74,6 +75,10 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
   int sessionShape = math.Random().nextInt(AltLoading.shapeCount);
   bool get confirmingDiscard => live.discardConfirmationPending;
   String recordQuery = '';
+
+  /// The records picked in the library to be exported together, by id; null
+  /// while none are being picked.
+  Set<String>? picked;
   bool get showSession =>
       session && !live.backgroundFinishing && !minimized && page == 0;
   bool get narrow => MediaQuery.sizeOf(context).width < 840;
@@ -379,7 +384,10 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
   }
 
   void selectPage(int value) {
-    setState(() => page = value);
+    setState(() {
+      if (value != page) picked = null;
+      page = value;
+    });
     scheduleFollow();
   }
 
@@ -512,6 +520,8 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
           fileMode = false;
         }),
         searchFocus: searchFocus,
+        selected: picked,
+        onSelect: (value) => setState(() => picked = value),
       ),
       2 => DevicesScreen(live: live, english: widget.english),
       _ => SettingsScreen(
@@ -583,6 +593,17 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
               child: Center(child: jumpToLatestButton()),
             ),
             Positioned(
+              left: 16,
+              right: 16,
+              // Above the corner a running session is kept in.
+              bottom: bottom + (session ? 76 : 0),
+              child: Center(
+                child: AltPresence(
+                  child: page == 1 && picked != null ? selectionBar() : null,
+                ),
+              ),
+            ),
+            Positioned(
               right: narrow ? 16 : 24,
               bottom: bottom,
               child: miniDock(),
@@ -595,7 +616,9 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
       canPop: !MobilePlatform.android || (!showSession && page == 0),
       onPopInvokedWithResult: (didPop, _) {
         if (didPop || !MobilePlatform.android) return;
-        if (showSession) {
+        if (page == 1 && picked != null) {
+          setState(() => picked = null);
+        } else if (showSession) {
           setState(() => minimized = true);
         } else {
           selectPage(0);
@@ -627,6 +650,9 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
         !live.processingFiles &&
         (paused || live.phase == SessionPhase.listening);
     return {
+      if (page == 1 && picked != null)
+        const SingleActivator(LogicalKeyboardKey.escape): () =>
+            setState(() => picked = null),
       for (final (i, key) in const [
         LogicalKeyboardKey.digit1,
         LogicalKeyboardKey.digit2,
@@ -839,7 +865,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                   narrow ? 16 : 24,
                   8,
                   narrow ? 16 : 24,
-                  session ? 120 : 32,
+                  (session ? 120 : 32) + (page == 1 && picked != null ? 76 : 0),
                 ),
                 child: Align(
                   alignment: Alignment.topCenter,
@@ -873,6 +899,69 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
       ),
     ],
   );
+
+  /// What the records picked in the library are for, within reach however
+  /// far down the list the picking has got.
+  Widget selectionBar() {
+    final records = [
+      for (final record in live.records)
+        if (picked?.contains(record.id) ?? false) record,
+    ];
+    return DecoratedBox(
+      key: const Key('selection-bar'),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(999),
+        boxShadow: altFloatingShadow,
+      ),
+      child: Material(
+        color: colors.primaryContainer,
+        borderRadius: BorderRadius.circular(999),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 8, 8, 8),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(
+                child: Text(
+                  t('recordsSelected')
+                      .replaceFirst('{count}', '${records.length}'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: text.labelLarge?.copyWith(
+                    color: colors.onPrimaryContainer,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 16),
+              FilledButton.icon(
+                key: const Key('export-selected'),
+                onPressed: records.isEmpty
+                    ? null
+                    : () async {
+                        final done = await showBatchExportDialog(
+                          context,
+                          records,
+                          widget.english,
+                        );
+                        if (done && mounted) setState(() => picked = null);
+                      },
+                icon: const Icon(AltIcons.download, size: 20),
+                label: Text(t('exportRecord')),
+              ),
+              const SizedBox(width: 4),
+              IconButton(
+                key: const Key('end-selection'),
+                tooltip: t('endSelection'),
+                onPressed: () => setState(() => picked = null),
+                color: colors.onPrimaryContainer,
+                icon: const Icon(AltIcons.close),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
   /// A session that runs while another page is open, in the corner.
   Widget miniDock() => AltPresence(

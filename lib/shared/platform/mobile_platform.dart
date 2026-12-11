@@ -55,6 +55,25 @@ class MobilePlatform {
       }) ??
       false;
 
+  /// Lets the user pick a folder to save into; null when they cancel. The
+  /// app may write there until it is closed.
+  static Future<String?> chooseFolder() =>
+      channel.invokeMethod<String>('chooseFolder');
+
+  /// Saves [bytes] as a new document in a [folder] picked before. A name
+  /// that is taken there is numbered by the system.
+  static Future<void> createDocument(
+    String folder,
+    String name,
+    String mimeType,
+    Uint8List bytes,
+  ) => channel.invokeMethod<void>('createDocument', {
+    'folder': folder,
+    'name': name,
+    'mime': mimeType,
+    'bytes': bytes,
+  });
+
   /// Opens a stored document URI in the system viewer.
   static Future<void> openDocument(String uri) =>
       channel.invokeMethod<void>('openDocument', {'uri': uri});

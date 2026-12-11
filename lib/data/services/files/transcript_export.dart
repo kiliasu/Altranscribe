@@ -74,17 +74,20 @@ class TranscriptExporter {
         : '$minutes:${two(seconds)}';
   }
 
-  static String fileName(TranscriptRecord record, ExportFormat format) {
+  static String fileName(TranscriptRecord record, ExportFormat format) =>
+      '${fileStem(record)}.${format.extension}';
+
+  /// A record's title as a file name, without an extension.
+  static String fileStem(TranscriptRecord record) {
     final base = record.displayTitle
         .replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1f]'), ' ')
         .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
-    final stem = base.isEmpty
+    return base.isEmpty
         ? 'transcript'
         : base.length > 80
         ? base.substring(0, 80).trim()
         : base;
-    return '$stem.${format.extension}';
   }
 
   String _time(TranscriptLine line) =>
