@@ -53,7 +53,7 @@ void main() {
 
       await tester.tap(find.byKey(const Key('speech-provider-transcribe')));
       await tester.pumpAndSettle();
-      expect(find.textContaining('整段识别录音'), findsOneWidget);
+      expect(find.text('需要 32 GB 显存'), findsOneWidget);
       expect(
         find.byKey(const Key('transcribe-nemotron-transcribe-nvfp4')),
         findsOneWidget,

@@ -212,10 +212,10 @@ void main() {
     }
 
     final noKey = await session(NoKeys());
-    expect(localizedIssue(noKey!, false), '请先在模型或翻译设置中保存该提供商的 API Key。');
+    expect(localizedIssue(noKey!, false), '请先保存该提供商的 API Key。');
     expect(
       localizedIssue((await session(NoKeys(), files: true))!, true),
-      'Save this provider’s API key in model or translation settings first.',
+      "Save this provider's API key first.",
     );
     expect(
       localizedIssue((await session(MemoryCredentials()))!, false),
@@ -231,7 +231,7 @@ void main() {
     );
     expect(
       localizedIssue(issue, true),
-      startsWith('The cloud model gemini-4-live-translate is not available'),
+      startsWith('Cloud model gemini-4-live-translate is unavailable'),
     );
   });
 }

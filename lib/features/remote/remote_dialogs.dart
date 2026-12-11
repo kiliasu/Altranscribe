@@ -95,8 +95,6 @@ class _RemoteConnectionState extends State<RemoteConnectionDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(t('remoteProcessingHint')),
-            const SizedBox(height: 16),
             TextField(
               key: const Key('remote-address'),
               controller: address,
@@ -466,11 +464,10 @@ class _SharedHostState extends State<SharedHostDialog> {
                 CheckboxListTile(
                   contentPadding: EdgeInsets.zero,
                   title: Text(t('shareTranslation')),
-                  isThreeLine: !widget.controller.llmProvider.isCloud,
                   subtitle: Text(
                     widget.controller.llmProvider.isCloud
                         ? t('remoteLocalOnly')
-                        : '${widget.controller.llmProvider.label} · ${widget.controller.translationModel}\n${t('shareTranslationHint')}',
+                        : '${widget.controller.llmProvider.label} · ${widget.controller.translationModel}',
                   ),
                   value: translation,
                   onChanged:

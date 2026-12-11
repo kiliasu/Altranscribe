@@ -1852,10 +1852,6 @@ class RealtimeController extends ChangeNotifier {
             language: language,
             targetLanguage: targetLanguage,
             onText: _cloudText,
-            onRenewed: () {
-              warning ??= 'cloudSessionRenewed';
-              _notify();
-            },
             connect: cloudSocketConnector,
             onError: (message) {
               error ??= message;

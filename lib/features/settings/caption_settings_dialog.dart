@@ -27,8 +27,6 @@ class _CaptionSettingsState extends SettingsDialogState<CaptionSettingsDialog> {
   Future<void> save() => controller.setCaptionPreferences(value);
   @override
   List<Widget> contents() => [
-    Text(t('captionSettingsHint')),
-    gap(),
     Text('${t('captionSentences')}: ${value.sentences}'),
     sliderWithLocalOverlay(
       Slider(

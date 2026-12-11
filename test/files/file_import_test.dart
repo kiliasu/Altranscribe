@@ -109,7 +109,7 @@ void main() {
       expect(find.text('区分讲者'), findsNothing);
       expect(find.text('人名统一'), findsOneWidget);
       expect(find.text('专业术语统一'), findsOneWidget);
-      expect(find.text('错误词汇修正（仅高置信度）'), findsOneWidget);
+      expect(find.text('错词修正'), findsOneWidget);
       for (var i = 0; i < 3; i++) {
         expect(
           tester

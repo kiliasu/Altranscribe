@@ -157,7 +157,6 @@ class _TranslationSettingsState
           contentPadding: const EdgeInsets.symmetric(horizontal: 8),
           controlAffinity: ListTileControlAffinity.leading,
           title: Text(t('llmOwnService')),
-          subtitle: Text(t('llmOwnServiceHint')),
           enabled: editable,
         ),
       ]),
@@ -266,7 +265,6 @@ class _TranslationSettingsState
       ),
       if (provider == LlmProvider.openAICompatible) ...[
         gap(),
-        Text(t('compatibleKeyHint')),
         if (credentialName != null)
           CloudKeyEditor(
             key: compatibleEditor,
@@ -283,11 +281,7 @@ class _TranslationSettingsState
           controller: modelInput,
           enabled: editable,
           onChanged: (_) => setState(() => verified = false),
-          decoration: InputDecoration(
-            labelText: t('translationModel'),
-            helperText: t('compatibleModelHint'),
-            helperMaxLines: 3,
-          ),
+          decoration: InputDecoration(labelText: t('translationModel')),
         ),
         TextButton(
           key: const Key('llm-check-connection'),
@@ -372,8 +366,6 @@ class _TranslationSettingsState
       decoration: InputDecoration(
         labelText: t('translationRules'),
         hintText: t('translationRulesExample'),
-        helperText: t('translationRulesHint'),
-        helperMaxLines: 2,
       ),
     ),
   ];

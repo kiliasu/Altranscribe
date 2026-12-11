@@ -76,7 +76,7 @@ void main() {
     expect(statusIcon(tester), AltIcons.info);
     MobilePlatform.importedFiles.value = ['talk.wav', 'notes.mp3'];
     await tester.pumpAndSettle();
-    expect(find.text('2 个文件待处理 · 按队列逐个处理'), findsOneWidget);
+    expect(find.text('2 个文件待处理'), findsOneWidget);
     expect(statusIcon(tester), AltIcons.checkCircle);
     await tester.tap(find.text('实时').first);
     await tester.pumpAndSettle();

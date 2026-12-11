@@ -1071,7 +1071,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
 
   String get llmSummary => live.remoteLlm
       ? 'Remote · ${live.sessionLlmModel.isEmpty ? t('remoteHostLlm') : live.sessionLlmModel}'
-      : '${live.llmProvider.label} · ${live.translationModel.isEmpty ? t('translationModelMissing') : live.translationModel}';
+      : '${live.llmProvider.label} · ${live.translationModel.isEmpty ? t('noModelConfigured') : live.translationModel}';
 
   String get audioSummary =>
       live.microphoneDevice.isEmpty && live.systemDevice.isEmpty
@@ -1244,25 +1244,22 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                 spacing: 8,
                 runSpacing: 8,
                 children: [
-                  Tooltip(
-                    message: t(fileMode ? 'fileSummaryHint' : 'summaryHint'),
-                    child: FilterChip(
-                      visualDensity: altChipDensity,
-                      avatarBoxConstraints: altChipIconBounds,
-                      key: const Key('generate-summary'),
-                      showCheckmark: false,
-                      avatar: Icon(
-                        live.generateSummary
-                            ? AltIcons.check
-                            : AltIcons.autoAwesome,
-                        size: 18,
-                      ),
-                      label: Text(t('summaryShort')),
-                      selected: live.generateSummary,
-                      onSelected: live.initialized && !session
-                          ? live.setGenerateSummary
-                          : null,
+                  FilterChip(
+                    visualDensity: altChipDensity,
+                    avatarBoxConstraints: altChipIconBounds,
+                    key: const Key('generate-summary'),
+                    showCheckmark: false,
+                    avatar: Icon(
+                      live.generateSummary
+                          ? AltIcons.check
+                          : AltIcons.autoAwesome,
+                      size: 18,
                     ),
+                    label: Text(t('summaryShort')),
+                    selected: live.generateSummary,
+                    onSelected: live.initialized && !session
+                        ? live.setGenerateSummary
+                        : null,
                   ),
                   // Like the summary: on or off, with what it does once on.
                   FilterChip(
@@ -1691,7 +1688,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
               AltIcons.checkCircle,
               colors.primary,
               fileMode
-                  ? '${filePaths.length} ${t('filesInQueue')} · ${t('fileQueueOrder')}'
+                  ? '${filePaths.length} ${t('filesInQueue')}'
                   : modelSummary,
             );
       final problem = tint == colors.error;
@@ -1852,20 +1849,17 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
           ),
           if (state != LlmCheckState.checking) ...[
             const SizedBox(width: 4),
-            Tooltip(
-              message: t('llmPrepareHint'),
-              child: TextButton(
-                key: const Key('llm-prepare'),
-                style: TextButton.styleFrom(visualDensity: altChipDensity),
-                onPressed: session || !live.initialized ? null : live.checkLlm,
-                child: Text(
-                  t(
-                    state == null
-                        ? 'llmPrepare'
-                        : failed
-                        ? 'llmRetry'
-                        : 'llmCheckAgain',
-                  ),
+            TextButton(
+              key: const Key('llm-prepare'),
+              style: TextButton.styleFrom(visualDensity: altChipDensity),
+              onPressed: session || !live.initialized ? null : live.checkLlm,
+              child: Text(
+                t(
+                  state == null
+                      ? 'llmPrepare'
+                      : failed
+                      ? 'llmRetry'
+                      : 'llmCheckAgain',
                 ),
               ),
             ),

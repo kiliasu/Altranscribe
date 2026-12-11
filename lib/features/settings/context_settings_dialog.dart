@@ -28,12 +28,10 @@ class _ContextSettingsState extends SettingsDialogState<ContextSettingsDialog> {
       t('translationContext'),
       style: Theme.of(context).textTheme.titleMedium,
     ),
-    Text(t('translationContextHint')),
     SwitchListTile(
       key: const Key('context-auto'),
       contentPadding: EdgeInsets.zero,
       title: Text(t('contextAuto')),
-      subtitle: Text(t('contextAutoHint')),
       value: automaticContext,
       onChanged: editable
           ? (value) => setState(() => automaticContext = value)

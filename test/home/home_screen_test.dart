@@ -157,10 +157,7 @@ void main() {
     await tester.ensureVisible(find.byKey(const Key('generate-summary')));
     expect(controller.generateSummary, isTrue);
     await tap('start');
-    expect(
-      find.text('Waiting for transcription. Speak or play speech.'),
-      findsOneWidget,
-    );
+    expect(find.text('Waiting for speech…'), findsOneWidget);
     (controller.audio as FakeAudio).events.add(chunk('system', 0));
     await tester.pump(const Duration(milliseconds: 200));
     await tester.pumpAndSettle();

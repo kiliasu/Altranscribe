@@ -218,7 +218,6 @@ void main() {
       expect(find.text('9 MB · 下载中'), findsOneWidget);
       expect(find.byKey(const Key('model-download-progress')), findsOneWidget);
       expect(find.byKey(const Key('cancel-model-download')), findsOneWidget);
-      expect(find.textContaining('关闭面板后仍会继续下载'), findsOneWidget);
       // One download at a time: the other build waits.
       expect(
         tester
@@ -264,7 +263,7 @@ void main() {
         find.textContaining('whisper.cpp 1.9.4 · CPU\n9 MB'),
         findsOneWidget,
       );
-      expect(find.textContaining('程序文件会从这台设备上删除'), findsOneWidget);
+      expect(find.textContaining('文件将从这台设备删除'), findsOneWidget);
       await tap(tester, find.byKey(const Key('confirm-remove-model')));
       expect(File(program).existsSync(), isFalse);
       expect(live.executable, isEmpty);

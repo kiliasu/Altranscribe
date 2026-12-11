@@ -138,7 +138,7 @@ void main() {
       await tester.pumpWidget(AltranscribeApp(realtime: live));
       await tester.pumpAndSettle();
       await openTranslation(tester);
-      expect(find.textContaining('主机没有共享文字模型'), findsOneWidget);
+      expect(find.textContaining('主机未共享文字模型'), findsOneWidget);
       await tester.tap(find.text('取消'));
       await tester.pumpAndSettle();
 

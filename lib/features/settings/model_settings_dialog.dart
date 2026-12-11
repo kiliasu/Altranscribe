@@ -350,10 +350,6 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
         ]),
       ),
       // What a download says is said under the list it belongs to.
-      if (models.contains(catalog.downloadingModel)) ...[
-        const SizedBox(height: 8),
-        Text(t('modelDownloadBackground')),
-      ],
       if (catalog.downloadError case final downloadError?
           when models.contains(catalog.lastDownload)) ...[
         const SizedBox(height: 8),
@@ -485,10 +481,6 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
           ),
         ],
       ),
-      SelectableText(
-        controller.catalog.directory.path,
-        style: Theme.of(context).textTheme.bodySmall,
-      ),
     ],
   );
 
@@ -574,11 +566,8 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
     ),
     gap(),
     if (remotePreview) ...[
-      Text(
-        t('remoteProcessingHint'),
-        key: const Key('remote-connection-summary'),
-      ),
       ListTile(
+        key: const Key('remote-connection-summary'),
         contentPadding: EdgeInsets.zero,
         title: Text(
           controller.remoteConnection.name.isEmpty
@@ -601,8 +590,6 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
             : null,
       ),
     ] else if (provider == SpeechProvider.nemotron) ...[
-      Text(t('nemotronHint')),
-      gap(),
       ...modelTiles(
         ModelCatalog.nemotronModels,
         'nemotron',
@@ -665,8 +652,6 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
         ),
       ],
     ] else if (provider == SpeechProvider.cohere) ...[
-      Text(t('cohereHint')),
-      gap(),
       ...modelTiles(
         ModelCatalog.cohereModels,
         'cohere',
@@ -729,12 +714,10 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
         subtitle: Text(cloudChoice[(provider, CloudTask.file)]!),
       ),
       ...cloudModelPicker(CloudTask.file),
-      Text(t('cloudFileHint')),
       CheckboxListTile(
         contentPadding: EdgeInsets.zero,
         controlAffinity: ListTileControlAffinity.leading,
         title: Text(t('cloudAutoLanguage')),
-        subtitle: Text(t('cloudLanguageHint')),
         value: autoLanguage,
         onChanged: editable
             ? (value) => setState(() => autoLanguage = value!)
@@ -761,7 +744,6 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
             Text(
               '${model.id} · ${t(cloudModels!.contains(model.id) ? 'cloudListed' : 'cloudNotListed')}',
             ),
-      Text(t('cloudAvailabilityHint')),
     ] else ...[
       ...modelTiles(
         ModelCatalog.models,
@@ -806,8 +788,6 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
               )
             : null,
       ),
-      gap(),
-      Text(t('gpuHint')),
     ],
   ];
   @override

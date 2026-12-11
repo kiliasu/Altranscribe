@@ -97,7 +97,6 @@ void main() {
 
       await tester.tap(find.byKey(const Key('speech-provider-nemotron')));
       await tester.pumpAndSettle();
-      expect(find.textContaining('在本地 CPU 上实时识别'), findsOneWidget);
       expect(
         find.byKey(const Key('nemotron-nemotron-en-0.6b')),
         findsOneWidget,
@@ -179,7 +178,7 @@ void main() {
       // Backing out of the question keeps the files.
       await tester.tap(find.byKey(const Key('remove-nemotron-en-0.6b')));
       await tester.pumpAndSettle();
-      expect(find.textContaining('需要时可以重新下载'), findsOneWidget);
+      expect(find.textContaining('文件将从这台设备删除'), findsOneWidget);
       await tester.tap(find.text('取消').last);
       await tester.pumpAndSettle();
       expect(catalog.present, contains('nemotron-en-0.6b'));

@@ -675,12 +675,20 @@ void main() {
 
   test('a translated session keeps each text once across a renewal', () async {
     final heard = <WebSocket, int>{};
+    // Silence the retiring connection is given once it has been replaced.
+    var draining = false;
     final fixture = await SocketFixture.start((socket, event) {
       if (event.containsKey('setup')) {
         heard[socket] = 0;
         send(socket, {'setupComplete': {}});
       }
       final audio = event['realtimeInput']?['audio'];
+      if (audio != null &&
+          heard.keys.first == socket &&
+          heard.length == 2 &&
+          base64Decode(audio['data'] as String).every((byte) => byte == 0)) {
+        draining = true;
+      }
       final part = 'part-${heard.keys.toList().indexOf(socket)}';
       if (audio != null &&
           base64Decode(audio['data'] as String).any((byte) => byte != 0) &&
@@ -737,7 +745,7 @@ void main() {
       'goAway': {'timeLeft': '50s'},
     });
     await until(() => fixture.sockets.length == 2);
-    await until(() => controller.warning == 'cloudSessionRenewed');
+    await until(() => draining);
     frame(2000);
     await until(
       () => controller.record!.lines.length == 2,

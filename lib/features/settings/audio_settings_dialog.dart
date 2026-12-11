@@ -134,7 +134,6 @@ class _AudioSettingsState extends SettingsDialogState<AudioSettingsDialog> {
             ? (value) => setState(() => microphoneDenoise = value!)
             : null,
         title: Text(t('audioDenoise')),
-        subtitle: Text(t('audioDenoiseHint')),
       ),
       CheckboxListTile(
         key: const Key('microphone-auto-gain'),
@@ -143,7 +142,6 @@ class _AudioSettingsState extends SettingsDialogState<AudioSettingsDialog> {
             ? (value) => setState(() => microphoneAutoGain = value!)
             : null,
         title: Text(t('audioAutoGain')),
-        subtitle: Text(t('audioAutoGainHint')),
       ),
     ]),
     gap(),
@@ -160,7 +158,6 @@ class _AudioSettingsState extends SettingsDialogState<AudioSettingsDialog> {
             ? (value) => setState(() => systemDenoise = value!)
             : null,
         title: Text(t('audioDenoise')),
-        subtitle: Text(t('systemDenoiseHint')),
       ),
       CheckboxListTile(
         key: const Key('system-auto-gain'),
@@ -169,7 +166,6 @@ class _AudioSettingsState extends SettingsDialogState<AudioSettingsDialog> {
             ? (value) => setState(() => systemAutoGain = value!)
             : null,
         title: Text(t('audioAutoGain')),
-        subtitle: Text(t('audioAutoGainHint')),
       ),
     ]),
     gap(),

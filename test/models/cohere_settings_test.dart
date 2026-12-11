@@ -139,7 +139,6 @@ void main() {
       Future<void> open() => tap(find.text('转录模型'));
       await open();
       await tap(find.byKey(const Key('speech-provider-cohere')));
-      expect(find.textContaining('适合转录文件'), findsOneWidget);
       expect(find.textContaining('2.31 GB · 未下载'), findsOneWidget);
       expect(find.textContaining('504 MB · 未下载'), findsOneWidget);
       expect(find.text('许可证: Apache 2.0'), findsNWidgets(2));
