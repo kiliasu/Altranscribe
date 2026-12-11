@@ -109,6 +109,11 @@ class CloudLive {
   /// next begins, so rows, their times and subtitle cues stay short. After
   /// two minutes without such an end the row closes at the next pause.
   int _rows = 0, _rowStartMs = -1, _rowClosedMs = -1, _lastTextMs = -1;
+
+  /// The row closed last, which a translation that is still coming in joins
+  /// until the next row has speech of its own.
+  String _closedId = '', _closedInput = '', _closedOutput = '';
+  (int, int) _closedRange = (0, 0);
   static const _rowMinMs = 30000, _rowMaxMs = 120000, _rowPauseMs = 1000;
   static final _sentenceEnd = RegExp(r'''[.!?。！？…][\s"'”’」』）)\]]*$''');
   DateTime? _lastTranscriptAt;
@@ -421,22 +426,28 @@ class CloudLive {
         _sentenceEnd.hasMatch(_input.trimRight()) &&
         _sentenceEnd.hasMatch(_output.trimRight());
     if (!whole && age < _rowMaxMs) return;
-    _emit(
-      _rowId,
-      _input,
-      translation: _output,
-      continuous: true,
-      finalized: true,
-      // Both came to rest in the pause; what follows belongs to the next row.
-      serverConfirmed: true,
-      range: (start, max(start, _lastVoiceMs)),
-    );
+    _closedId = _rowId;
+    _closedInput = _input;
+    _closedOutput = _output;
+    _closedRange = (start, max(start, _lastVoiceMs));
+    _emitClosed();
     _rows++;
     _input = '';
     _output = '';
     _rowClosedMs = _lastMs;
     _rowStartMs = -1;
   }
+
+  // Both came to rest in the pause; what follows belongs to the next row.
+  void _emitClosed() => _emit(
+    _closedId,
+    _closedInput,
+    translation: _closedOutput,
+    continuous: true,
+    finalized: true,
+    serverConfirmed: true,
+    range: _closedRange,
+  );
 
   void _translationDelta(Map<String, dynamic> event, {required bool input}) {
     final delta = event['delta'] as String;
@@ -580,12 +591,21 @@ class CloudLive {
             (content['outputTranscription'] as Map?)?['text'] as String?;
         if (directTranslation) {
           if (input != null) _input += input;
-          if (output != null) _output += output;
+          // Translation lags the speech: until the new row has speech of its
+          // own, what arrives finishes the translation of the row before.
+          final lagging =
+              output != null && _rows > 0 && _input.isEmpty && _closedId != '';
+          if (lagging) {
+            _closedOutput += output;
+            _emitClosed();
+          } else if (output != null) {
+            _output += output;
+          }
           if (input?.isNotEmpty == true || output?.isNotEmpty == true) {
             _lastTranscriptAt = DateTime.now();
             _lastTextMs = _lastMs;
           }
-          if (input != null || output != null) _continuous();
+          if (input != null || (output != null && !lagging)) _continuous();
         } else {
           if (interim != null || input != null) _turnText = true;
           if (interim != null) {
@@ -729,9 +749,11 @@ class CloudLive {
               ? drainStarted
               : _lastTranscriptAt!;
           if (now.difference(quietFrom) >= const Duration(seconds: 2) &&
-              // Nothing was said since the last row closed, or both texts
-              // have come to rest.
-              ((_lastVoiceMs <= _rowClosedMs && _input.isEmpty) ||
+              // Rows came and closed, nothing was said, or both texts have
+              // come to rest: quiet ends the wait. Only voice that never
+              // became text waits for the deadline.
+              (_rows > 0 ||
+                  (_lastVoiceMs < 0 && _input.isEmpty) ||
                   (_input.isNotEmpty && _output.isNotEmpty))) {
             break;
           }

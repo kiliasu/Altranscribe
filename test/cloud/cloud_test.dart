@@ -255,7 +255,10 @@ void main() {
         });
       }
 
-      Iterable<CloudLiveText> closed() => texts.where((text) => text.finalized);
+      // The latest of each row that was closed.
+      Iterable<CloudLiveText> closed() => {
+        for (final text in texts.where((text) => text.finalized)) text.id: text,
+      }.values;
 
       // A pause within the first half minute keeps the row open.
       audio(0, 10000, speaking: true);
@@ -273,6 +276,16 @@ void main() {
       expect(first.translation, '第一部分。第二部分。');
       expect(first.serverConfirmed, isTrue);
       expect((first.startMs, first.endMs), (0, 32000));
+      // Translation that comes after the close, before new speech, still
+      // belongs to the row it translates.
+      live.handle({
+        'serverContent': {
+          'outputTranscription': {'text': '（完）'},
+        },
+      });
+      expect(texts.last.id, 'microphone:stream');
+      expect(texts.last.translation, '第一部分。第二部分。（完）');
+      expect(texts.last.finalized, isTrue);
       // What follows is a row of its own, from where the voice resumed.
       audio(33500, 36000, speaking: true);
       say('Third part', '第三部分');
@@ -288,9 +301,13 @@ void main() {
       expect(closed(), hasLength(2));
       expect(closed().last.text, 'Third part goes on');
       expect((closed().last.startMs, closed().last.endMs), (33500, 160000));
-      // Nothing said since: stopping ends at once, with no empty row.
+      // A cough after the close is no reason to wait for text: stopping ends
+      // with the quiet, without an empty row.
+      audio(161500, 161700, speaking: true);
       final count = texts.length;
+      final stopping = Stopwatch()..start();
       await live.finish();
+      expect(stopping.elapsed, lessThan(const Duration(seconds: 10)));
       expect(texts, hasLength(count));
     },
   );
