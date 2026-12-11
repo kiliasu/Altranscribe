@@ -27,6 +27,8 @@ import 'package:altranscribe/data/services/cloud/credential_store.dart';
 import 'package:altranscribe/data/services/audio/audio_service.dart';
 import 'package:altranscribe/data/services/transcription/chinese_script.dart';
 import 'package:altranscribe/data/repositories/record_store.dart';
+import 'package:altranscribe/data/services/transcription/cohere_service.dart';
+import 'package:altranscribe/data/services/transcription/local_speech_server.dart';
 import 'package:altranscribe/data/services/transcription/nemotron_engine.dart';
 import 'package:altranscribe/data/services/transcription/transcribe_service.dart';
 import 'package:altranscribe/data/services/transcription/whisper_service.dart';
@@ -75,11 +77,13 @@ class RealtimeController extends ChangeNotifier {
     SharedHost? sharedHost,
     NemotronEngine? nemotron,
     SpeechEngine? transcribe,
+    SpeechEngine? cohere,
     SpeechDetector? speechDetector,
   }) : localEngine = engine,
        _providedHost = sharedHost,
        _providedNemotron = nemotron,
        _providedTranscribe = transcribe,
+       _providedCohere = cohere,
        _providedDetector = speechDetector,
        credentials = credentials ?? WindowsCredentialStore(store.directory),
        localTranslator =
@@ -142,35 +146,56 @@ class RealtimeController extends ChangeNotifier {
 
   /// The NeMo-Speech.cpp program that serves Transcribe.
   String transcribeExecutable = '';
+  final SpeechEngine? _providedCohere;
+
+  /// Cohere Transcribe 2 in a CrispASR server; Windows only.
+  late final SpeechEngine cohereEngine =
+      _providedCohere ?? CohereService(audio);
+
+  /// Which Cohere model a session uses, by catalog id.
+  String cohereModel = ModelCatalog.cohereModels.first.id;
+
+  /// The CrispASR program that serves Cohere Transcribe.
+  String cohereExecutable = '';
   SpeechEngine get engine => remoteProcessing
       ? remoteEngine
-      : speechProvider == SpeechProvider.nemotron
-      ? nemotronEngine
-      : speechProvider == SpeechProvider.transcribe
-      ? transcribeEngine
-      : localEngine;
+      : switch (speechProvider) {
+          SpeechProvider.nemotron => nemotronEngine,
+          SpeechProvider.transcribe => transcribeEngine,
+          SpeechProvider.cohere => cohereEngine,
+          _ => localEngine,
+        };
   bool get nemotronSpeech =>
       !remoteProcessing && speechProvider == SpeechProvider.nemotron;
   bool get transcribeSpeech =>
       !remoteProcessing && speechProvider == SpeechProvider.transcribe;
+  bool get cohereSpeech =>
+      !remoteProcessing && speechProvider == SpeechProvider.cohere;
 
-  /// The model argument for `engine.start`: a Whisper file, a Nemotron
-  /// folder or the Transcribe decoder.
+  /// The model argument for `engine.start`: a Whisper or Cohere file, a
+  /// Nemotron folder or the Transcribe decoder.
   String get engineModel => nemotronSpeech
       ? catalog.folder(
           ModelCatalog.nemotron(nemotronModel) ??
               ModelCatalog.nemotronModels.first,
         )
       : transcribeSpeech
-      ? catalog.decoderPath(
+      ? catalog.mainFile(
           ModelCatalog.transcribe(transcribeModel) ??
               ModelCatalog.transcribeModels.first,
+        )
+      : cohereSpeech
+      ? catalog.mainFile(
+          ModelCatalog.cohere(cohereModel) ?? ModelCatalog.cohereModels.first,
         )
       : model;
 
   /// The program argument for `engine.start`.
-  String get engineExecutable =>
-      transcribeSpeech ? transcribeExecutable : executable;
+  String get engineExecutable => transcribeSpeech
+      ? transcribeExecutable
+      : cohereSpeech
+      ? cohereExecutable
+      : executable;
 
   /// The engine in use starts a program of its own, and that program is not
   /// on disk: none was downloaded or entered yet, or it has been moved
@@ -181,7 +206,7 @@ class RealtimeController extends ChangeNotifier {
     final current = engine;
     programMissing =
         !cloudSpeech &&
-        (current is WhisperService || current is TranscribeService) &&
+        (current is WhisperService || current is LocalSpeechServer) &&
         !File(engineExecutable).existsSync();
   }
 
@@ -200,9 +225,14 @@ class RealtimeController extends ChangeNotifier {
       transcribeExecutable,
       ProgramEngine.transcribe,
     );
-    final changed = whisper != executable || transcribe != transcribeExecutable;
+    final cohere = _programOr(cohereExecutable, ProgramEngine.cohere);
+    final changed =
+        whisper != executable ||
+        transcribe != transcribeExecutable ||
+        cohere != cohereExecutable;
     executable = whisper;
     transcribeExecutable = transcribe;
+    cohereExecutable = cohere;
     return changed;
   }
 
@@ -223,8 +253,9 @@ class RealtimeController extends ChangeNotifier {
 
   /// How a file is cut for the session's engine: Whisper hears 30 seconds
   /// at a time, Transcribe up to an hour (55 minutes, as NVIDIA cuts long
-  /// recordings). Both end each piece in a pause; other engines keep their
-  /// fixed windows.
+  /// recordings). Cohere's program takes any length; two minutes at a time
+  /// show progress where it runs on the CPU. Each piece ends in a pause;
+  /// other engines keep their fixed windows.
   PauseCutter? get _fileCutter => cloudSpeech || nemotronSpeech
       ? null
       : transcribeSpeech
@@ -233,6 +264,8 @@ class RealtimeController extends ChangeNotifier {
           searchMs: 5 * 60000,
           detector: _detectSpeech,
         )
+      : cohereSpeech
+      ? PauseCutter(maxMs: 120000, searchMs: 30000, detector: _detectSpeech)
       : PauseCutter(maxMs: 30000, searchMs: 12000, detector: _detectSpeech);
   final RecordStore store;
   final TranslationService localTranslator;
@@ -311,6 +344,8 @@ class RealtimeController extends ChangeNotifier {
       ? (ModelCatalog.nemotron(nemotronModel)?.label ?? nemotronModel)
       : transcribeSpeech
       ? (ModelCatalog.transcribe(transcribeModel)?.label ?? transcribeModel)
+      : cohereSpeech
+      ? (ModelCatalog.cohere(cohereModel)?.label ?? cohereModel)
       : model.split(RegExp(r'[/\\]')).last;
   String get sessionLlmModel => remoteLlm
       ? (remoteLlmModel.isNotEmpty ? remoteLlmModel : hostLlmModel ?? '')
@@ -687,7 +722,8 @@ class RealtimeController extends ChangeNotifier {
       remoteLlmModel = settings['remoteLlmModel'] as String? ?? '';
       if (!localInferenceAllowed &&
           (speechProvider == SpeechProvider.whisper ||
-              speechProvider == SpeechProvider.transcribe)) {
+              speechProvider == SpeechProvider.transcribe ||
+              speechProvider == SpeechProvider.cohere)) {
         speechProvider = SpeechProvider.whisper;
         useRemote = true;
       }
@@ -751,6 +787,13 @@ class RealtimeController extends ChangeNotifier {
           (savedTranscribe.isNotEmpty
               ? savedTranscribe
               : TranscribeService.installedProgram() ?? '');
+      cohereModel =
+          ModelCatalog.cohere(settings['cohereModel'] as String? ?? '')?.id ??
+          cohereModel;
+      cohereExecutable =
+          environmentValue('ALTRANSCRIBE_CRISPASR_EXECUTABLE') ??
+          settings['cohereExecutable'] as String? ??
+          '';
       _adoptPrograms();
       translationAddress =
           settings['translationAddress'] as String? ?? translationAddress;
@@ -858,6 +901,8 @@ class RealtimeController extends ChangeNotifier {
     'transcribeModel': transcribeModel,
     'transcribeExecutable': transcribeExecutable,
     'liveLocalLlm': liveLocalLlm,
+    'cohereModel': cohereModel,
+    'cohereExecutable': cohereExecutable,
     'translationAddress': translationAddress,
     'translationModel': translationModel,
     'llmProvider': llmProvider.name,
@@ -1217,6 +1262,7 @@ class RealtimeController extends ChangeNotifier {
     try {
       final ranWhisper = catalog.programAt(executable) == model;
       final ranTranscribe = catalog.programAt(transcribeExecutable) == model;
+      final ranCohere = catalog.programAt(cohereExecutable) == model;
       await catalog.remove(model);
       final available = catalog.availability;
       bool ready(SpeechModel item) =>
@@ -1224,9 +1270,10 @@ class RealtimeController extends ChangeNotifier {
       if (model is ProgramPackage) {
         // The engine that ran it runs another downloaded build, or none.
         final other = catalog.installedProgram(model.engine) ?? '';
-        if (ranWhisper || ranTranscribe) {
+        if (ranWhisper || ranTranscribe || ranCohere) {
           if (ranWhisper) executable = other;
           if (ranTranscribe) transcribeExecutable = other;
+          if (ranCohere) cohereExecutable = other;
           await saveSettings();
         } else {
           _checkProgram();
@@ -1235,6 +1282,12 @@ class RealtimeController extends ChangeNotifier {
         final other = ModelCatalog.nemotronModels.where(ready).firstOrNull;
         if (other != null) {
           nemotronModel = other.id;
+          await saveSettings();
+        }
+      } else if (model is CohereModel && cohereModel == model.id) {
+        final other = ModelCatalog.cohereModels.where(ready).firstOrNull;
+        if (other != null) {
+          cohereModel = other.id;
           await saveSettings();
         }
       } else if (model is WhisperModel && this.model == catalog.path(model)) {
@@ -1667,7 +1720,7 @@ class RealtimeController extends ChangeNotifier {
     AppLog.instance.info(
       'session',
       'Start: microphone=$microphone system=$system $language→${targetLanguage ?? '-'} '
-          'engine=${cloudSpeech || transcribeSpeech
+          'engine=${cloudSpeech || transcribeSpeech || cohereSpeech
               ? speechProvider.name
               : remoteProcessing
               ? 'remote'
@@ -1867,6 +1920,7 @@ class RealtimeController extends ChangeNotifier {
     if (!localInferenceAllowed &&
         ((!remoteProcessing && speechProvider == SpeechProvider.whisper) ||
             transcribeSpeech ||
+            cohereSpeech ||
             (!remoteLlm && llmProvider == LlmProvider.ollama))) {
       throw const FormatException('mobileRemoteOnly');
     }

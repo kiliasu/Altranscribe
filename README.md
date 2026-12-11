@@ -38,6 +38,7 @@ A phone can use your computer's models: turn on sharing on the computer's **Devi
 | Local Whisper | CPU / NVIDIA GPU | No | Yes |
 | Local Nemotron streaming models (CPU) | Yes | Yes | Yes |
 | Local Nemotron 3.5 Transcribe | A 32 GB GPU such as the RTX 5090 | No | No |
+| Local Cohere Transcribe 2.0 | CPU / GPU | No | No |
 | Local Parakeet, Apple SpeechTranscriber | No | No | Yes |
 | Local Ollama or another OpenAI-compatible text service | Yes | Through a Windows host | Yes |
 | Apple Intelligence text model on the device | No | No | Yes |

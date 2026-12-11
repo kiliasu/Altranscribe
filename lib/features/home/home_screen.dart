@@ -894,6 +894,9 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
     if (live.transcribeSpeech) {
       return 'Transcribe · NVFP4 · GPU';
     }
+    if (live.cohereSpeech) {
+      return 'Cohere Transcribe 2.0 · ${ModelCatalog.cohere(live.cohereModel)?.shortLabel ?? live.cohereModel}';
+    }
     if (live.cloudSpeech) {
       final task = fileMode
           ? CloudTask.file
@@ -921,6 +924,9 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
     if (live.transcribeSpeech) {
       return available[live.transcribeModel] != ModelAvailability.available;
     }
+    if (live.cohereSpeech) {
+      return available[live.cohereModel] != ModelAvailability.available;
+    }
     final model = ModelCatalog.models
         .where((item) => live.model == live.catalog.path(item))
         .firstOrNull;
@@ -942,6 +948,8 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
         ? 'Nemotron · ${model.shortLabel}'
         : model is TranscribeModel
         ? 'Transcribe · NVFP4'
+        : model is CohereModel
+        ? model.label
         : model is ProgramPackage
         ? model.label
         : 'Whisper · ${model.label}';
@@ -1542,6 +1550,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
       !live.remoteProcessing &&
       !live.cloudSpeech &&
       !live.transcribeSpeech &&
+      !live.cohereSpeech &&
       live.speechProvider != SpeechProvider.nemotron &&
       live.model.isEmpty;
 
@@ -1582,6 +1591,8 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
               t(
                 live.transcribeSpeech
                     ? 'noTranscribeProgram'
+                    : live.cohereSpeech
+                    ? 'noCohereProgram'
                     : 'noWhisperProgram',
               ),
             )

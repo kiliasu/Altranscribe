@@ -39,3 +39,7 @@ Local Whisper runs in [whisper.cpp](https://github.com/ggml-org/whisper.cpp) (MI
 ## NeMo-Speech.cpp and Nemotron 3.5 Transcribe
 
 Nemotron 3.5 Transcribe runs in NVIDIA's [NeMo-Speech.cpp](https://github.com/NVIDIA/NeMo-Speech.cpp) (Apache 2.0), started by the app as a local server. It is not part of the app: its Windows build is downloaded on request from the project's GitHub release, with NVIDIA's CUDA runtime libraries and their license, or installed separately. The model is downloaded on request under [OpenMDW 1.1](https://openmdw.ai/license/1-1/): AtomicChat's GGUF conversion of NVIDIA's checkpoint, as listed in the [model guide](models.md#nemotron-35-transcribe).
+
+## CrispASR and Cohere Transcribe 2.0
+
+Cohere Transcribe 2.0 runs in [CrispASR](https://github.com/CrispStrobe/CrispASR) (MIT), which the app starts as a local service. It is not distributed with the app: the Windows program is downloaded on request from the project's GitHub releases, or you can supply your own. The build for NVIDIA GPUs includes NVIDIA's CUDA runtime libraries, which keep NVIDIA's license. The models are downloaded on request under [Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0); they are the CrispASR author's GGUF conversions of Cohere's weights, see [Speech models](models.md#cohere-transcribe-20).

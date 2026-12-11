@@ -39,6 +39,7 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
   late SpeechProvider provider = controller.speechProvider;
   late String? nemotronSelected = controller.nemotronModel;
   late String? transcribeSelected = controller.transcribeModel;
+  late String? cohereSelected = controller.cohereModel;
 
   /// Run the local text model beside Transcribe in live sessions anyway.
   late bool keepLocal = controller.liveLocalLlm;
@@ -62,6 +63,10 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
     text: transcribeChoice == customProgram
         ? controller.transcribeExecutable
         : '',
+  );
+  late String? cohereChoice = programChoice(controller.cohereExecutable);
+  late final cohereProgram = TextEditingController(
+    text: cohereChoice == customProgram ? controller.cohereExecutable : '',
   );
   late bool direct = controller.cloudDirectTranslation;
 
@@ -102,10 +107,14 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
     final whisper = whisperProgram ?? programChoice(controller.executable);
     final transcribe =
         transcribeChoice ?? programChoice(controller.transcribeExecutable);
-    if (whisper != whisperProgram || transcribe != transcribeChoice) {
+    final cohere = cohereChoice ?? programChoice(controller.cohereExecutable);
+    if (whisper != whisperProgram ||
+        transcribe != transcribeChoice ||
+        cohere != cohereChoice) {
       setState(() {
         whisperProgram = whisper;
         transcribeChoice = transcribe;
+        cohereChoice = cohere;
       });
     }
   }
@@ -129,11 +138,16 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
           nemotronSelected = model.id;
         } else if (model is TranscribeModel) {
           transcribeSelected = model.id;
+        } else if (model is CohereModel) {
+          cohereSelected = model.id;
         } else if (model is ProgramPackage) {
-          if (model.engine == ProgramEngine.whisper) {
-            whisperProgram = model.id;
-          } else {
-            transcribeChoice = model.id;
+          switch (model.engine) {
+            case ProgramEngine.whisper:
+              whisperProgram = model.id;
+            case ProgramEngine.transcribe:
+              transcribeChoice = model.id;
+            case ProgramEngine.cohere:
+              cohereChoice = model.id;
           }
         } else {
           selected = model.id;
@@ -168,6 +182,11 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
               : null;
         }
         if (!ready(transcribeSelected)) transcribeSelected = null;
+        if (!ready(cohereSelected)) {
+          cohereSelected = ready(controller.cohereModel)
+              ? controller.cohereModel
+              : null;
+        }
         if (!ready(selected)) {
           selected = ModelCatalog.models
               .where(
@@ -186,6 +205,9 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
         if (transcribeChoice != customProgram && !ready(transcribeChoice)) {
           transcribeChoice = programChoice(controller.transcribeExecutable);
         }
+        if (cohereChoice != customProgram && !ready(cohereChoice)) {
+          cohereChoice = programChoice(controller.cohereExecutable);
+        }
       });
     });
   }
@@ -196,6 +218,7 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
     controller.removeListener(programsChanged);
     executable.dispose();
     transcribeProgram.dispose();
+    cohereProgram.dispose();
     super.dispose();
   }
 
@@ -426,7 +449,7 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
             '';
 
   /// Links to the model source, a rescan and the folder on disk.
-  Widget folderRow({String? sourceUrl}) => Column(
+  Widget folderRow({String? sourceUrl, String label = 'modelSource'}) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       Wrap(
@@ -441,7 +464,7 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
                 ]);
               }),
               icon: const Icon(AltIcons.openInNew),
-              label: Text(t('modelSource')),
+              label: Text(t(label)),
             ),
           TextButton.icon(
             onPressed: busy ? null : () => run(load),
@@ -502,7 +525,10 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
   List<SpeechProvider?> get speechOptions => [
     if (controller.localInferenceAllowed) SpeechProvider.whisper,
     SpeechProvider.nemotron,
-    if (controller.localInferenceAllowed) SpeechProvider.transcribe,
+    if (controller.localInferenceAllowed) ...[
+      SpeechProvider.transcribe,
+      SpeechProvider.cohere,
+    ],
     null,
     SpeechProvider.openAI,
     SpeechProvider.gemini,
@@ -588,7 +614,10 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
         transcribeSelected,
         (value) => setState(() => transcribeSelected = value),
       ),
-      folderRow(sourceUrl: ModelCatalog.transcribeModels.first.sourceUrl),
+      folderRow(
+        sourceUrl: ModelCatalog.transcribeModels.first.sourceUrl,
+        label: 'modelPage',
+      ),
       gap(),
       ...programTiles(
         ProgramEngine.transcribe,
@@ -630,6 +659,31 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
           ]),
         ),
       ],
+    ] else if (provider == SpeechProvider.cohere) ...[
+      Text(t('cohereHint')),
+      gap(),
+      ...modelTiles(
+        ModelCatalog.cohereModels,
+        'cohere',
+        cohereSelected,
+        (value) => setState(() => cohereSelected = value),
+      ),
+      folderRow(
+        sourceUrl:
+            (ModelCatalog.cohere(cohereSelected ?? '') ??
+                    ModelCatalog.cohereModels.first)
+                .modelCard,
+        label: 'modelPage',
+      ),
+      gap(),
+      ...programTiles(
+        ProgramEngine.cohere,
+        t('cohereProgram'),
+        cohereChoice,
+        (value) => setState(() => cohereChoice = value),
+        cohereProgram,
+        'crispasr.exe',
+      ),
     ] else if (provider.isCloud) ...[
       Text(t('cloudAudioNotice')),
       CloudKeyEditor(
@@ -794,6 +848,28 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
       controller.transcribeModel = chosen;
       controller.transcribeExecutable = program;
       controller.liveLocalLlm = keepLocal;
+      controller.useRemote = false;
+      controller.speechProvider = provider;
+      await controller.saveSettings();
+      return;
+    }
+    if (provider == SpeechProvider.cohere) {
+      final result = await controller.catalog.scan();
+      final chosen = cohereSelected;
+      if (chosen == null || result[chosen] != ModelAvailability.available) {
+        throw const FormatException('cohereModelMissing');
+      }
+      // As with Whisper, the start page says so while there is no program.
+      final program = chosenProgram(
+        cohereChoice,
+        cohereProgram,
+        controller.cohereExecutable,
+      );
+      if (cohereChoice == customProgram && !File(program).existsSync()) {
+        throw const FormatException('cohereProgramMissing');
+      }
+      controller.cohereModel = chosen;
+      controller.cohereExecutable = program;
       controller.useRemote = false;
       controller.speechProvider = provider;
       await controller.saveSettings();

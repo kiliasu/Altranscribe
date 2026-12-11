@@ -39,3 +39,7 @@ Nemotron 流式识别通过 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)
 ## NeMo-Speech.cpp 与 Nemotron 3.5 Transcribe
 
 Nemotron 3.5 Transcribe 在 NVIDIA 的 [NeMo-Speech.cpp](https://github.com/NVIDIA/NeMo-Speech.cpp)（Apache 2.0）中运行，由应用作为本机服务启动。它不随应用分发：Windows 版程序按需从该项目的 GitHub 发布页下载，附带 NVIDIA 的 CUDA 运行库及其许可，也可以另行安装。模型按需下载，采用 [OpenMDW 1.1](https://openmdw.ai/license/1-1/)，是 AtomicChat 对 NVIDIA 权重的 GGUF 转换，见[模型说明](models.md#nemotron-35-transcribe)。
+
+## CrispASR 与 Cohere Transcribe 2.0
+
+Cohere Transcribe 2.0 在 [CrispASR](https://github.com/CrispStrobe/CrispASR)（MIT）中运行，由应用作为本机服务启动。它不随应用分发：Windows 版程序按需从该项目的 GitHub 发布页下载，也可以由用户自备。NVIDIA GPU 版附带 NVIDIA 的 CUDA 运行库，这些库沿用 NVIDIA 的许可。模型按需下载，采用 [Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0)，是 CrispASR 作者对 Cohere 权重的 GGUF 转换，见[模型说明](models.md#cohere-transcribe-20)。

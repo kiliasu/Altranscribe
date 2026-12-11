@@ -433,6 +433,10 @@ const strings = <String, List<String>>{
     "尚未安装 Transcribe 程序",
     "The Transcribe program is not installed",
   ],
+  "noCohereProgram": [
+    "尚未安装 Cohere 的运行程序",
+    "The program that runs Cohere is not installed",
+  ],
   "chooseProgram": ["选择程序", "Choose a program"],
   "unifyNames": ["人名统一", "Unify person names"],
   "unifyTerms": ["专业术语统一", "Unify technical terms"],
@@ -612,6 +616,7 @@ const strings = <String, List<String>>{
   "modelDownloading": ["下载中", "Downloading"],
   "cancelDownload": ["取消下载", "Cancel download"],
   "modelSource": ["官方 GitHub", "Official GitHub"],
+  "modelPage": ["模型页面", "Model page"],
   "modelDownloadBackground": [
     "关闭面板后仍会继续下载；连接中断会自动续传，取消则删除已下载的部分。",
     "Downloading continues when this panel is closed and resumes by itself if the connection drops. Cancelling deletes what was downloaded.",
@@ -923,6 +928,23 @@ const strings = <String, List<String>>{
   "transcribeOutOfMemory": [
     "显存不足，Transcribe 没能加载。请先关闭占用显存的程序，例如本机 LLM。",
     "Transcribe ran out of GPU memory while loading. Close what is using it, such as a local LLM.",
+  ],
+  "cohereHint": [
+    "适合转录文件，支持中文、英文、日文、韩文等 14 种语言，提供逐词时间。2B 更准确；Nano 体积小，适合在 CPU 上运行。",
+    "For transcribing files in 14 languages, including English, Chinese, Japanese and Korean, with word timing. 2B is more accurate; Nano is small enough for a CPU.",
+  ],
+  "cohereProgram": ["CrispASR 程序", "CrispASR program"],
+  "cohereModelMissing": [
+    "请先下载一个 Cohere 模型。",
+    "Download a Cohere model first.",
+  ],
+  "cohereProgramMissing": [
+    "找不到 crispasr.exe。请下载 CrispASR 程序，或填写它的路径。",
+    "crispasr.exe was not found. Download the CrispASR program or enter its path.",
+  ],
+  "cohereOutOfMemory": [
+    "显存不足，Cohere 模型没能加载。请先关闭占用显存的程序，或改用 Nano 模型。",
+    "The Cohere model ran out of GPU memory while loading. Close what is using it, or choose the Nano model.",
   ],
   "nemotronEnglishOnly": [
     "英文 Nemotron 模型只识别英语，其他语言请改用多语言模型。",

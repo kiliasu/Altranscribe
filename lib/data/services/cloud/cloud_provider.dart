@@ -1,6 +1,6 @@
 enum CloudProvider { openAI, gemini, anthropic }
 
-enum SpeechProvider { whisper, nemotron, transcribe, openAI, gemini }
+enum SpeechProvider { whisper, nemotron, transcribe, cohere, openAI, gemini }
 
 /// What a hosted speech model is used for: live text, live translation
 /// beside the source text, or files.
@@ -36,6 +36,7 @@ extension SpeechProviderInfo on SpeechProvider {
     SpeechProvider.whisper => 'Whisper · Local',
     SpeechProvider.nemotron => 'Nemotron · Local',
     SpeechProvider.transcribe => 'Transcribe · Local',
+    SpeechProvider.cohere => 'Cohere · Local',
     SpeechProvider.openAI => 'OpenAI',
     SpeechProvider.gemini => 'Google Gemini',
   };

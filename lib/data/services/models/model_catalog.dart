@@ -115,13 +115,30 @@ class TranscribeModel extends FolderModel {
   final String id;
   @override
   final String label;
+}
 
-  /// The file passed to the server; the others sit beside it.
-  String get decoder => files.first.name;
+/// Cohere Transcribe 2 as one GGUF file for CrispASR.
+class CohereModel extends FolderModel {
+  const CohereModel(
+    this.id,
+    this.label,
+    this.shortLabel, {
+    required super.repo,
+    required super.revision,
+    required super.files,
+    required super.licenseName,
+    required super.licenseUrl,
+    required super.modelCard,
+  });
+  @override
+  final String id;
+  @override
+  final String label;
+  final String shortLabel;
 }
 
 /// The engine a program serves.
-enum ProgramEngine { whisper, transcribe }
+enum ProgramEngine { whisper, transcribe, cohere }
 
 /// A program an engine runs, as its project publishes it for Windows: one
 /// zip from a release, unpacked into a folder of its own. It is not a
@@ -348,6 +365,49 @@ class ModelCatalog extends ChangeNotifier {
   static TranscribeModel? transcribe(String id) =>
       transcribeModels.where((model) => model.id == id).firstOrNull;
 
+  // The conversions made for CrispASR, in the 8-bit form its author
+  // recommends. Cohere publishes no GGUF itself; its model card links to
+  // these. Sizes and SHA-256 values are the pinned revisions' LFS metadata.
+  static const cohereModels = [
+    CohereModel(
+      'cohere-transcribe-2-q8',
+      'Cohere Transcribe 2.0 · 2B',
+      '2B',
+      repo: 'cstr/cohere-transcribe-2.0-GGUF',
+      revision: '22225efed010d41d55c7b6e188111088fab07be4',
+      files: [
+        ModelFile(
+          'cohere-transcribe-2-q8_0.gguf',
+          2313732064,
+          '4f9e7fa9b5af1f4f993d6984f2218ffa38502a8578dc821f99aecefbea561820',
+        ),
+      ],
+      licenseName: 'Apache 2.0',
+      licenseUrl: 'https://www.apache.org/licenses/LICENSE-2.0',
+      modelCard: 'https://huggingface.co/CohereLabs/cohere-transcribe-2.0',
+    ),
+    CohereModel(
+      'cohere-transcribe-2-nano-q8',
+      'Cohere Transcribe 2.0 · Nano (0.45B)',
+      'Nano',
+      repo: 'cstr/cohere-transcribe-2.0-nano-GGUF',
+      revision: 'e6ea048e799a67d0d41085ccb48d72f34a6aaecb',
+      files: [
+        ModelFile(
+          'cohere-transcribe-2-nano-q8_0.gguf',
+          504498240,
+          '190d17c4cc5eb57cea55d4b8dae41ec1c033c6f7e8a7bd1efcd526d0cc4e9037',
+        ),
+      ],
+      licenseName: 'Apache 2.0',
+      licenseUrl: 'https://www.apache.org/licenses/LICENSE-2.0',
+      modelCard: 'https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano',
+    ),
+  ];
+
+  static CohereModel? cohere(String id) =>
+      cohereModels.where((model) => model.id == id).firstOrNull;
+
   // The builds the app is tested against, from each project's own release
   // page. Sizes and SHA-256 values are those GitHub reports for the files;
   // whisper.cpp publishes the binaries of 1.9.4 under its build tag b5130.
@@ -395,6 +455,49 @@ class ModelCatalog extends ChangeNotifier {
       sourceUrl:
           'https://github.com/NVIDIA/NeMo-Speech.cpp/releases/tag/v0.3.0',
     ),
+    // Built with CUDA 12.8, which covers GeForce GTX 10 to RTX 50.
+    ProgramPackage(
+      'crispasr-0.8.59-cuda',
+      name: 'CrispASR',
+      version: '0.8.59',
+      variant: 'NVIDIA GPU',
+      engine: ProgramEngine.cohere,
+      url: 'https://github.com/CrispStrobe/CrispASR/releases/download/v0.8.59/crispasr-windows-x86_64-cuda.zip',
+      bytes: 839084353,
+      sha256:
+          'ad27af31e45de64c5511e78d7587872bb6a72196c0866f22dd6a7bcdb79aefed',
+      executable: 'crispasr.exe',
+      licenseName: 'MIT',
+      sourceUrl: 'https://github.com/CrispStrobe/CrispASR/releases/tag/v0.8.59',
+    ),
+    ProgramPackage(
+      'crispasr-0.8.59-vulkan',
+      name: 'CrispASR',
+      version: '0.8.59',
+      variant: 'GPU · Vulkan',
+      engine: ProgramEngine.cohere,
+      url: 'https://github.com/CrispStrobe/CrispASR/releases/download/v0.8.59/crispasr-windows-x86_64-vulkan.zip',
+      bytes: 38182166,
+      sha256:
+          '08c555326f17cef477829241e02f81687072869ec77db4f99964fef4daf93392',
+      executable: 'crispasr.exe',
+      licenseName: 'MIT',
+      sourceUrl: 'https://github.com/CrispStrobe/CrispASR/releases/tag/v0.8.59',
+    ),
+    ProgramPackage(
+      'crispasr-0.8.59-cpu',
+      name: 'CrispASR',
+      version: '0.8.59',
+      variant: 'CPU',
+      engine: ProgramEngine.cohere,
+      url: 'https://github.com/CrispStrobe/CrispASR/releases/download/v0.8.59/crispasr-windows-x86_64-cpu.zip',
+      bytes: 9998643,
+      sha256:
+          'e1e5ecb3e3bf11abedc8480a55238b98b39b2b9cf9cc60916dd550e4108a27dd',
+      executable: 'crispasr.exe',
+      licenseName: 'MIT',
+      sourceUrl: 'https://github.com/CrispStrobe/CrispASR/releases/tag/v0.8.59',
+    ),
   ];
 
   /// The folder a program is unpacked into.
@@ -434,8 +537,8 @@ class ModelCatalog extends ChangeNotifier {
   /// The executable of [package] if it is installed.
   String? programPath(ProgramPackage package) => programPaths[package.id];
 
-  /// The installed program an engine can run, the one for an NVIDIA GPU
-  /// before the one for the CPU.
+  /// The installed program an engine can run, one for a GPU before the one
+  /// for the CPU.
   String? installedProgram(ProgramEngine engine) =>
       programsFor(engine).map(programPath).nonNulls.firstOrNull;
 
@@ -445,12 +548,13 @@ class ModelCatalog extends ChangeNotifier {
 
   String path(WhisperModel model) => '${directory.path}/${model.filename}';
 
-  /// The folder a Nemotron or Transcribe model's files live in.
+  /// The folder a model of several files, or with a revision, lives in.
   String folder(FolderModel model) => '${directory.path}/${model.id}';
 
-  /// The decoder file the Transcribe server loads.
-  String decoderPath(TranscribeModel model) =>
-      '${folder(model)}/${model.decoder}';
+  /// The file a server is given to load, the first of the model's; any
+  /// others sit beside it.
+  String mainFile(FolderModel model) =>
+      '${folder(model)}/${model.files.first.name}';
 
   /// What the last [scan] found, by model id. Downloads and removals scan
   /// again, so listeners see a model appear or go.
@@ -1035,7 +1139,11 @@ class ModelCatalog extends ChangeNotifier {
         await handle.close();
       }
     }
-    for (final model in <FolderModel>[...nemotronModels, ...transcribeModels]) {
+    for (final model in <FolderModel>[
+      ...nemotronModels,
+      ...transcribeModels,
+      ...cohereModels,
+    ]) {
       var present = 0;
       var complete = 0;
       for (final entry in model.files) {

@@ -38,6 +38,7 @@ Windows、Android 和 macOS 上的实时转录与翻译应用：把麦克风、�
 | 本地 Whisper | CPU / NVIDIA GPU | 不支持 | 支持 |
 | 本地 Nemotron 流式模型（CPU） | 支持 | 支持 | 支持 |
 | 本地 Nemotron 3.5 Transcribe | RTX 5090 等 32 GB 显卡 | 不支持 | 不支持 |
+| 本地 Cohere Transcribe 2.0 | CPU / GPU | 不支持 | 不支持 |
 | 本地 Parakeet、Apple SpeechTranscriber | 不支持 | 不支持 | 支持 |
 | 本地 Ollama 等 OpenAI 兼容文字服务 | 支持 | 通过 Windows 主机使用 | 支持 |
 | 设备端 Apple Intelligence 文字模型 | 不支持 | 不支持 | 支持 |
