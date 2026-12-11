@@ -468,110 +468,113 @@ struct ExportMenu: View {
 }
 
 /// The model a live cloud session uses in one mode. Services with a single model only name it.
-struct LiveSpeechModelPicker: View {
+/// The language translations are made into.
+struct TargetLanguagePicker: View {
     @Bindable var model: AppModel
-    let direct: Bool
-    var title = L("Model")
-
     var body: some View {
-        let choices = model.settings.liveSpeechModelChoices(direct: direct)
-        if choices.isEmpty {
-            LabeledContent(title, value: model.settings.liveSpeechModel(direct: direct))
-        } else {
-            Picker(title, selection: Binding(get: { model.settings.liveSpeechModel(direct: direct) },
-                                             set: { model.settings.selectLiveSpeechModel($0, direct: direct) })) {
-                ForEach(choices, id: \.self) { Text(GeminiSpeechModels.title($0)).tag($0) }
-            }
+        Picker(L("To"), selection: $model.settings.targetLanguage) {
+            ForEach(AppSettings.languages.filter { $0.0 != "auto" }, id: \.0) { Text($0.1).tag($0.0) }
         }
     }
 }
 
-/// Opens the Settings window on one page and leaves the main window where it is, so adjusting a setting
-/// never takes the person away from the page they were working on. Closing Settings returns them there.
-struct OpenSettingsButton: View {
-    let title: String
-    let page: SettingsPage
+/// The text model of the service chosen in Settings, chosen in place. Its last item opens Settings ▸ Text,
+/// where the service, its other models and its key are set up.
+struct TextModelPicker: View {
+    @Bindable var model: AppModel
+    @Environment(\.openSettings) private var openSettings
+    private static let settingsTag = "\u{1}settings"
+
+    var body: some View {
+        let settings = model.settings
+        let current = settings.effectiveTextModel
+        let options = settings.textModelPresets
+        Picker(L("Text Model"), selection: Binding(get: { current }, set: { value in
+            if value == Self.settingsTag {
+                model.settingsPage = .text
+                openSettings()
+            } else {
+                model.settings.textModel = value
+                model.settings.textModelOverride = nil
+            }
+        })) {
+            if current.isEmpty { Text(L("Choose…")).tag("") }
+            else if !options.contains(current) { Text(current).tag(current) }
+            ForEach(options, id: \.self) { Text($0).tag($0) }
+            Divider()
+            Text(L("Text Settings…")).tag(Self.settingsTag)
+        }
+    }
+}
+
+/// The inspector's toolbar button. One symbol in one place on every page; its name says what the column holds.
+struct InspectorToggle: ToolbarContent {
+    @Binding var isPresented: Bool
+    var title = L("Options")
+    var body: some ToolbarContent {
+        ToolbarItem {
+            Button { withAnimation(Motion.content) { isPresented.toggle() } } label: {
+                Label(title, systemImage: "sidebar.trailing")
+            }
+            .help(title + " ⌃⌘I")
+        }
+    }
+}
+
+/// The symbol a page starts from, alone: no backing shape and no words around it.
+struct HeroSymbol: View {
+    let name: String
+    var active = false
+
+    var body: some View {
+        Image(systemName: name)
+            .font(.system(size: 56, weight: .light))
+            .symbolRenderingMode(.hierarchical)
+            .foregroundStyle(.tint)
+            .contentTransition(.symbolEffect(.replace))
+            .symbolEffect(.breathe, isActive: active)
+            // A speaker carries its weight on the left: move it so it looks centred.
+            .offset(x: name.hasPrefix("speaker") ? 2 : 0)
+            .accessibilityHidden(true)
+    }
+}
+
+/// The one sentence that says why Start is unavailable, with the one action that fixes it. It stands just above
+/// the button it explains.
+struct BlockerNotice: View {
+    let blocker: Blocker
     let model: AppModel
     @Environment(\.openSettings) private var openSettings
 
     var body: some View {
-        Button(title) {
+        FlowLayout(alignment: .center, spacing: 6, lineSpacing: 4) {
+            if blocker.working {
+                ProgressView().controlSize(.small)
+            } else {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            }
+            Text(blocker.text.text).foregroundStyle(.secondary)
+            if let title = blocker.actionTitle {
+                Button(title, action: perform).buttonStyle(.link)
+            }
+        }
+        .font(.callout)
+        .multilineTextAlignment(.center)
+    }
+
+    private func perform() {
+        switch blocker.action {
+        case .settings(let page, let engine):
             model.settingsPage = page
+            model.settingsFocus = engine
             openSettings()
+        case .downloadLanguage: model.installAppleSpeech()
+        case .cancelDownload: model.downloadTask?.cancel()
+        case nil: break
         }
     }
 }
 
-/// Shared quick choices in the home page and transcription inspector.
-struct TextModelMenuContent: View {
-    @Bindable var model: AppModel
-
-    var body: some View {
-        let settings = model.settings
-        Section(L("Text Service")) {
-            Picker(L("Text Service"), selection: Binding(get: { settings.textProvider }, set: {
-                model.settings.switchTextService(provider: $0)
-            })) {
-                ForEach(TextProvider.allCases) { provider in
-                    Text(serviceTitle(provider)).tag(provider)
-                }
-            }
-            .pickerStyle(.inline).labelsHidden()
-        }
-        if !settings.textModelPresets.isEmpty {
-            Section(L("Model")) {
-                Picker(L("Model"), selection: Binding(get: { settings.effectiveTextModel }, set: {
-                    model.settings.textModel = $0; model.settings.textModelOverride = nil
-                })) {
-                    if !settings.textModelPresets.contains(settings.effectiveTextModel) {
-                        Text(settings.effectiveTextModel.isEmpty ? L("Select Model") : settings.effectiveTextModel)
-                            .tag(settings.effectiveTextModel)
-                    }
-                    ForEach(settings.textModelPresets, id: \.self) { Text($0).tag($0) }
-                }
-                .pickerStyle(.inline).labelsHidden()
-            }
-        }
-        Divider()
-        OpenSettingsButton(title: L("Text Model Settings…"), page: .text, model: model)
-    }
-
-    private func serviceTitle(_ provider: TextProvider) -> String {
-        var settings = model.settings
-        settings.textProvider = provider
-        return settings.textServiceTitle
-    }
-}
-
-struct TextModelPicker: View {
-    @Bindable var model: AppModel
-
-    var body: some View {
-        LabeledContent(L("Text Model")) {
-            Menu { TextModelMenuContent(model: model) } label: {
-                Text(model.settings.effectiveTextModel.isEmpty ? L("Not configured") : model.settings.effectiveTextModel)
-                    .lineLimit(1).truncationMode(.middle)
-            }
-            .tint(model.settings.effectiveTextModel.isEmpty ? .orange : nil)
-            .help(model.settings.textServiceTitle)
-        }
-    }
-}
-
-/// Shows or hides the inspector. Every page ends its toolbar with it, as Apple's apps do.
-struct InspectorToggle: ToolbarContent {
-    @Binding var isPresented: Bool
-    var body: some ToolbarContent {
-        ToolbarItem {
-            Button { withAnimation(Motion.content) { isPresented.toggle() } } label: {
-                Label(L("Transcription Options"), systemImage: "sidebar.trailing")
-            }
-            .help((isPresented ? L("Hide Transcription Options") : L("Show Transcription Options")) + " ⌃⌘I")
-        }
-    }
-}
-
-/// Minutes and seconds the way Voice Memos shows a length: 0:42, 3:05, 1:02:10.
 func durationText(_ seconds: Double) -> String {
     let value = Duration.seconds(max(0, seconds.isFinite ? seconds : 0))
     return value.formatted(.time(pattern: seconds >= 3600 ? .hourMinuteSecond : .minuteSecond))
@@ -589,24 +592,30 @@ extension AudioSource {
 }
 
 /// The same caption controls are available in Settings and directly on the floating panel.
+/// How the floating captions look. They are set on the caption panel itself, where the result shows.
 struct CaptionControls: View {
     @Bindable var model: AppModel
 
     var body: some View {
-        LabeledContent(L("Text Size")) {
-            HStack(spacing: 10) {
+        LabeledContent(L("Size")) {
+            HStack(spacing: 8) {
+                Image(systemName: "textformat.size.smaller").foregroundStyle(.secondary)
                 Slider(value: $model.settings.captionSize, in: 16...60, step: 1)
-                    .accessibilityLabel(L("Text Size"))
-                    .frame(maxWidth: 220)
-                Text("\(Int(model.settings.captionSize)) pt")
-                    .monospacedDigit().foregroundStyle(.secondary)
-                    .frame(width: 40, alignment: .trailing)
+                    .accessibilityLabel(L("Size"))
+                    .accessibilityValue("\(Int(model.settings.captionSize)) pt")
+                Image(systemName: "textformat.size.larger").foregroundStyle(.secondary)
             }
+            .frame(maxWidth: 200)
         }
-        Stepper(L("Visible Sentences") + " · " + String(model.settings.visibleCaptionCount),
-                value: Binding(get: { model.settings.visibleCaptionCount }, set: { model.settings.captionSentenceCount = $0 }), in: 1...8)
-            .accessibilityLabel(L("Visible Sentences"))
-            .accessibilityValue(String(model.settings.visibleCaptionCount))
-        Toggle(L("Show only translation when available"), isOn: $model.settings.captionTranslationOnly)
+        LabeledContent(L("Sentences")) {
+            HStack(spacing: 8) {
+                Text(String(model.settings.visibleCaptionCount)).monospacedDigit()
+                Stepper(L("Sentences"), value: Binding(get: { model.settings.visibleCaptionCount },
+                                                       set: { model.settings.captionSentenceCount = $0 }), in: 1...8)
+                    .labelsHidden()
+            }
+            .accessibilityElement(children: .combine)
+        }
+        Toggle(L("Translation Only"), isOn: $model.settings.captionTranslationOnly)
     }
 }

@@ -64,32 +64,43 @@ struct TranscriptScroll<Header: View>: View {
         }
     }
 
+    /// The timestamp column: wide enough for the longest time in the transcript at the current text size, so the
+    /// times start on the same edge as the title above them and the text starts on one edge of its own.
+    private var stampWidth: CGFloat {
+        let size = SegmentRow.stampSize(textSize)
+        let hours = (record.segments.last?.start ?? 0) >= 3600
+        let estimated = record.segments.contains { $0.estimated }
+        let width = size * ((hours ? 3.6 : 2.7) + (estimated ? 1 : 0)) + 12
+        return (width / 4).rounded(.up) * 4
+    }
+
     private var transcript: some View {
-        ScrollView {
+        let stamp = stampWidth
+        return ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 header(record)
                 if let summary = record.summary {
                     SummaryCard(summary: summary, textSize: textSize, highlight: highlight)
-                        .padding(.bottom, 20)
+                        .padding(.bottom, 24)
                 }
                 ForEach(record.segments) { segment in
-                    SegmentRow(segment: segment, textSize: textSize,
+                    SegmentRow(segment: segment, textSize: textSize, stampWidth: stamp,
                                streaming: live != nil && appearsActive && segment.id == record.segments.last?.id,
                                current: following ? segment.id == record.segments.last?.id : nil,
                                highlight: highlight).equatable()
                 }
                 if record.segments.isEmpty && live == nil {
-                    Text(L("No speech was transcribed."))
+                    Text(L("No Speech"))
                         .font(.system(size: textSize))
                         .foregroundStyle(.tertiary)
                         .padding(.top, 8)
                 }
                 if let live, live != .finishing {
-                    ListeningIndicator(state: live, textSize: textSize)
+                    ListeningIndicator(state: live, textSize: textSize, stampWidth: stamp)
                 }
             }
-            .frame(maxWidth: 760, alignment: .leading)
-            .padding(.horizontal, 36)
+            .frame(maxWidth: 680, alignment: .leading)
+            .padding(.horizontal, 32)
             .frame(maxWidth: .infinity)
         }
         .contentMargins(.top, 28, for: .scrollContent)
@@ -153,9 +164,12 @@ struct TranscriptScroll<Header: View>: View {
                 if live != nil && !follow {
                     // The latest line can be thousands of lines away, most of them never laid out: go there at once.
                     Button { follow = true; position.scrollTo(edge: .bottom) } label: {
-                        Label(L("Jump to Latest"), systemImage: "arrow.down")
+                        Label(L("Jump to Latest"), systemImage: "arrow.down").labelStyle(.iconOnly)
                     }
                     .buttonStyle(.glass)
+                    .buttonBorderShape(.circle)
+                    .controlSize(.large)
+                    .help(L("Jump to Latest"))
                     .transition(.rise)
                 }
             }
@@ -175,6 +189,7 @@ private final class Surroundings {
 struct SegmentRow: View, Equatable {
     let segment: TranscriptSegment
     let textSize: Double
+    var stampWidth: CGFloat = 44
     var streaming = false
     var current: Bool?
     var highlight = ""
@@ -185,25 +200,26 @@ struct SegmentRow: View, Equatable {
         else { Text(SearchHighlight.marked(text, highlight)) }
     }
 
+    static func stampSize(_ textSize: Double) -> Double { max(10, textSize - 4) }
+
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 18) {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
             Text((segment.estimated ? "≈ " : "") + timestamp(segment.start))
-                .font(.system(size: max(10, textSize - 4)).monospacedDigit())
+                .font(.system(size: Self.stampSize(textSize)).monospacedDigit())
                 .foregroundStyle(.tertiary)
-                .frame(width: 58, alignment: .trailing)
+                .lineLimit(1)
+                .frame(width: stampWidth, alignment: .leading)
                 .help(segment.estimated ? L("This timestamp is estimated") : L("Audio timestamp"))
             VStack(alignment: .leading, spacing: textSize * 0.4) {
                 words(segment.text)
                     .font(.system(size: textSize))
                     .lineSpacing(textSize * 0.3)
                 if let translation = segment.translation {
-                    if segment.translationIsProvisional == true {
-                        Text(L("Provisional translation")).font(.caption).foregroundStyle(.tertiary)
-                    }
+                    // A translation that may still change is drawn fainter until it is final.
                     words(translation)
                         .font(.system(size: textSize))
                         .lineSpacing(textSize * 0.3)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(segment.translationIsProvisional == true ? .tertiary : .secondary)
                 }
                 if let error = segment.translationError {
                     Label(error.text, systemImage: "exclamationmark.triangle.fill")
@@ -225,6 +241,7 @@ struct SegmentRow: View, Equatable {
 private struct ListeningIndicator: View {
     let state: LiveState
     let textSize: Double
+    let stampWidth: CGFloat
     @Environment(\.appearsActive) private var appearsActive
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -241,14 +258,14 @@ private struct ListeningIndicator: View {
         case .paused: L("Paused")
         case .transcribing: L("Transcribing")
         case .translating: L("Translating")
-        case .summarizing: L("Creating summary…")
+        case .summarizing: L("Summarizing")
         default: L("Listening")
         }
     }
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 18) {
-            Color.clear.frame(width: 58, height: 1)
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Color.clear.frame(width: stampWidth, height: 1)
             HStack(spacing: 6) {
                 ActivitySymbol(name: symbol, animating: appearsActive && !reduceMotion && state != .paused,
                                pointSize: max(11, textSize - 2), side: max(16, textSize))
@@ -305,13 +322,15 @@ struct SummaryCard: View {
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(18)
+        .padding(16)
         // Content layer: a standard fill in the grouped radius, no outline.
         .background(.fill.quaternary, in: .rect(cornerRadius: Radius.group))
     }
 }
 
-/// The title and facts at the top of a transcript. Double-click the title, or choose Rename, to edit it in place.
+/// The title at the top of a transcript, over one quiet line: when it was made and how long it is. Double-click the
+/// title, or choose Rename, to edit it in place. The other facts are in the Info inspector. A live session's header
+/// is its title alone; the bar below has its time.
 struct RecordHeader: View {
     @Bindable var model: AppModel
     let record: TranscriptRecord
@@ -322,7 +341,7 @@ struct RecordHeader: View {
     private var renaming: Bool { model.renamingRecordID == record.id }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: compact ? 8 : 12) {
+        VStack(alignment: .leading, spacing: 8) {
             Group {
                 if renaming {
                     TextField(L("Title"), text: $draft)
@@ -339,31 +358,11 @@ struct RecordHeader: View {
                 }
             }
             .font(compact ? .title2.weight(.semibold) : .largeTitle.weight(.bold))
-            FlowLayout(spacing: 16, lineSpacing: 6) {
-                // A live header leaves the time to the transport bar.
-                if !compact {
-                    Label(Localization.date(record.createdAt), systemImage: "calendar")
-                    if record.duration > 0 { Label(durationText(record.duration), systemImage: "clock") }
-                }
-                Label(record.source.title, systemImage: record.source.symbol)
-                if record.hasRecording == true {
-                    Button(L("Show Recording in Finder"), systemImage: "waveform") {
-                        NSWorkspace.shared.activateFileViewerSelecting([model.paths.recording(record)])
-                    }
-                    .buttonStyle(.link)
-                    .disabled(model.busy)
-                }
-                Label(languageName(record.language) + (record.targetLanguage.map { " → " + languageName($0) } ?? ""),
-                      systemImage: record.targetLanguage == nil ? "globe" : "translate")
-                if !compact { Label(AppSettings.speechModelDisplayName(record.speechModel), systemImage: "cpu") }
-                if record.status == .interrupted || record.status == .failed {
-                    Label(record.status.title, systemImage: record.status == .failed ? "xmark.octagon.fill" : "exclamationmark.triangle.fill")
-                        .foregroundStyle(record.status == .failed ? .red : .orange)
-                        .transition(.pop)
-                }
+            // A large title's first stroke starts inside its box: line the stroke up with the edge below.
+            .padding(.leading, compact ? -0.5 : -1.5)
+            if !compact {
+                facts
             }
-            .font(.callout)
-            .foregroundStyle(.secondary)
             if let error = record.error {
                 Label(error.text, systemImage: "exclamationmark.bubble")
                     .font(.callout)
@@ -372,14 +371,29 @@ struct RecordHeader: View {
                     .padding(.vertical, 9)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(.orange.opacity(0.1), in: .rect(cornerRadius: Radius.group))
+                    .padding(.top, 4)
                     .transition(.rise)
             }
         }
-        .padding(.bottom, compact ? 18 : 26)
+        .padding(.bottom, 24)
         // A generated title, a new status or an error settle in like other content; renaming itself stays immediate.
         .animation(Motion.content, value: record.title)
         .animation(Motion.content, value: record.status)
         .animation(Motion.content, value: record.error)
+    }
+
+    /// When and how long; a transcript that did not finish says so in its colour.
+    private var facts: some View {
+        var line = AttributedString(Localization.date(record.createdAt))
+        if record.duration > 0 { line += AttributedString(" · " + durationText(record.duration)) }
+        if record.status == .interrupted || record.status == .failed {
+            var status = AttributedString(record.status.title)
+            status.foregroundColor = record.status == .failed ? .red : .orange
+            line += AttributedString(" · ") + status
+        }
+        return Text(line)
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
     }
 
     private func commit() {
@@ -432,7 +446,7 @@ struct TranscriptPage: View {
         .toolbar {
             ToolbarSpacer(.flexible)
             ToolbarItemGroup {
-                Button { model.copy(record) } label: { Label(L("Copy Transcript"), systemImage: "doc.on.doc") }
+                Button { model.copy(record) } label: { Label(L("Copy"), systemImage: "doc.on.doc") }
                     .help(L("Copy Transcript"))
                 Menu {
                     ForEach(ExportFormat.allCases) { format in
@@ -454,7 +468,7 @@ struct TranscriptPage: View {
                 .help(L("More"))
             }
             ToolbarSpacer(.fixed)
-            InspectorToggle(isPresented: $showInspector)
+            InspectorToggle(isPresented: $showInspector, title: L("Info"))
         }
     }
 }

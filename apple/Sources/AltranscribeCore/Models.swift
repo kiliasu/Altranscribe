@@ -27,35 +27,52 @@ public enum SpeechProvider: String, Codable, CaseIterable, Identifiable, Sendabl
     public var id: String { rawValue }
     public var title: String {
         switch self {
-        case .whisper: L("Whisper · On Device")
-        case .nemotron: L("Nemotron · On Device")
-        case .fluidAudio: L("FluidAudio · On Device")
-        case .cohere: L("Cohere Transcribe · On Device")
-        case .appleSpeech: "Apple SpeechTranscriber"
+        case .whisper: "Whisper"
+        case .nemotron: "Nemotron"
+        case .fluidAudio: "Parakeet"
+        case .cohere: "Cohere Transcribe"
+        case .appleSpeech: L("Apple Speech")
         case .compatible: "OpenAI"
-        case .gemini: "Google Gemini"
+        case .gemini: "Gemini"
         }
     }
     public var isLocal: Bool { self != .compatible && self != .gemini }
     /// Cohere Transcribe only takes whole passages, so it transcribes files and not live audio.
     public var supportsLive: Bool { self != .cohere }
+    /// The engines in the order they are offered: those on this Mac, then the online services.
+    public static let onThisMac: [SpeechProvider] = [.appleSpeech, .nemotron, .fluidAudio, .whisper, .cohere]
+    public static let online: [SpeechProvider] = [.compatible, .gemini]
     /// The engines to offer for live sessions or files, with `current` kept in the list while it is selected.
     public static func choices(live: Bool, current: SpeechProvider) -> [SpeechProvider] {
-        allCases.filter { !live || $0.supportsLive || $0 == current }
+        (onThisMac + online).filter { !live || $0.supportsLive || $0 == current }
     }
 }
 
 public enum TextProvider: String, Codable, CaseIterable, Identifiable, Sendable {
     case compatible, gemini, anthropic, apple
     public var id: String { rawValue }
+}
+
+/// The text services in the words the settings use.
+public enum TextService: String, CaseIterable, Identifiable, Sendable {
+    case appleIntelligence, ollama, openAI, gemini, anthropic, custom
+    public static let onThisMac: [TextService] = [.appleIntelligence, .ollama]
+    public static let online: [TextService] = [.openAI, .gemini, .anthropic]
+    public static let ollamaAddress = "http://127.0.0.1:11434/v1"
+    public static let openAIAddress = "https://api.openai.com/v1"
+    public var id: String { rawValue }
     public var title: String {
         switch self {
-        case .compatible: L("OpenAI / Ollama / Compatible")
-        case .gemini: "Google Gemini"
+        case .appleIntelligence: L("Apple Intelligence")
+        case .ollama: "Ollama"
+        case .openAI: "OpenAI"
+        case .gemini: "Gemini"
         case .anthropic: "Anthropic"
-        case .apple: L("Apple Intelligence · On Device")
+        case .custom: L("Custom Server")
         }
     }
+    /// Whether the service takes an API key. A custom server may or may not want one.
+    public var takesKey: Bool { self != .appleIntelligence && self != .ollama }
 }
 
 public struct AppSettings: Codable, Equatable, Sendable {
@@ -84,6 +101,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var textModel = ""
     public var textModelOverride: String?
     public var anthropicWorkspaceID: String?
+    /// The address of a custom text server, kept while another service is chosen.
+    public var customTextBaseURL: String?
     /// The model last chosen for each text service, so switching services and back restores it.
     public var textModels: [String: String]?
     public var sourceLanguage = "auto"
@@ -190,8 +209,10 @@ public struct AppSettings: Codable, Equatable, Sendable {
 
     public var effectiveModelPath: String { modelPath }
 
-    public var speechEndpoint: String {
-        speechProvider == .gemini ? "https://generativelanguage.googleapis.com/v1beta" : speechBaseURL
+    public var speechEndpoint: String { speechEndpoint(for: speechProvider) }
+    /// The address an online engine is reached at, whichever engine is in use.
+    public func speechEndpoint(for provider: SpeechProvider) -> String {
+        provider == .gemini ? "https://generativelanguage.googleapis.com/v1beta" : speechBaseURL
     }
     public var textEndpoint: String {
         switch textProvider {
@@ -215,36 +236,12 @@ public struct AppSettings: Codable, Equatable, Sendable {
     }
     // MARK: Presentation shared by the home page, the inspectors and the settings pages.
 
-    /// The speech service as a user would name it: the official provider, or a compatible service by host.
+    /// The speech service as a user would name it: the official provider, or another server by its host.
     public var speechServiceTitle: String {
         guard speechProvider == .compatible else { return speechProvider.title }
         let host = URL(string: speechBaseURL)?.host?.lowercased() ?? ""
         if host == "api.openai.com" { return "OpenAI" }
-        return (isLoopback(speechBaseURL) ? L("Local Service") : L("Compatible Service")) + (host.isEmpty ? "" : " · " + host)
-    }
-    /// The model a session would use, in the words the settings pages use.
-    public func speechModelTitle(live: Bool) -> String {
-        switch speechProvider {
-        case .whisper:
-            guard !effectiveModelPath.isEmpty else { return L("No model selected") }
-            let file = URL(fileURLWithPath: effectiveModelPath).lastPathComponent
-            return WhisperModel.catalog.first { $0.filename == file }?.title ?? file
-        case .nemotron: return nemotronModel.multilingual ? L("Nemotron 3.5 · Multilingual") : L("Nemotron · English")
-        case .fluidAudio: return fluidAudioModel.title
-        case .cohere: return CohereModel.title
-        case .appleSpeech: return InterfaceLanguage.current.locale.localizedString(forIdentifier: appleSpeechLocale) ?? appleSpeechLocale
-        case .gemini: return live ? liveSpeechModel : effectiveGeminiSpeechModel
-        case .compatible: return live && usesCloudLive ? liveSpeechModel : effectiveSpeechModel
-        }
-    }
-    /// Engine and model in one short phrase, without repeating the engine when the model's name already says it.
-    public func speechSummary(live: Bool) -> String {
-        switch speechProvider {
-        case .whisper: "Whisper · " + speechModelTitle(live: live)
-        case .nemotron, .fluidAudio, .cohere: speechModelTitle(live: live)
-        case .appleSpeech: "Apple · " + speechModelTitle(live: live)
-        case .compatible, .gemini: speechServiceTitle + " · " + speechModelTitle(live: live)
-        }
+        return L("Custom Server") + (host.isEmpty ? "" : " · " + host)
     }
     /// Records keep model identifiers; show them the way the settings name them.
     public static func speechModelDisplayName(_ stored: String) -> String {
@@ -255,11 +252,39 @@ public struct AppSettings: Codable, Equatable, Sendable {
         if stored == CohereModel.id { return CohereModel.title }
         return stored
     }
+    /// The text service as it is offered: Ollama, OpenAI and any other server all use the compatible API and
+    /// are told apart by their address.
+    public var textService: TextService {
+        switch textProvider {
+        case .apple: return .appleIntelligence
+        case .gemini: return .gemini
+        case .anthropic: return .anthropic
+        case .compatible:
+            let url = URL(string: textBaseURL)
+            let host = url?.host?.lowercased() ?? ""
+            if host == "api.openai.com" { return .openAI }
+            if ["127.0.0.1", "localhost", "::1"].contains(host), url?.port == 11434 { return .ollama }
+            return .custom
+        }
+    }
     public var textServiceTitle: String {
-        guard textProvider == .compatible else { return textProvider.title }
+        let service = textService
+        guard service == .custom else { return service.title }
         let host = URL(string: textBaseURL)?.host?.lowercased() ?? ""
-        if host == "api.openai.com" { return "OpenAI" }
-        return (isLoopback(textBaseURL) ? L("Local Service") : L("Compatible Service")) + (host.isEmpty ? "" : " · " + host)
+        return service.title + (host.isEmpty ? "" : " · " + host)
+    }
+    /// Choose a text service as it is offered. A custom server's address is kept while another service is in use.
+    public mutating func switchTextService(to service: TextService) {
+        guard service != textService else { return }
+        if textService == .custom, !textBaseURL.isEmpty { customTextBaseURL = textBaseURL }
+        switch service {
+        case .appleIntelligence: switchTextService(provider: .apple)
+        case .gemini: switchTextService(provider: .gemini)
+        case .anthropic: switchTextService(provider: .anthropic)
+        case .ollama: switchTextService(provider: .compatible, baseURL: TextService.ollamaAddress)
+        case .openAI: switchTextService(provider: .compatible, baseURL: TextService.openAIAddress)
+        case .custom: switchTextService(provider: .compatible, baseURL: customTextBaseURL ?? "")
+        }
     }
     /// Engines whose spoken language the user picks; the others fix it through the chosen model or locale.
     public var offersLanguageChoice: Bool {

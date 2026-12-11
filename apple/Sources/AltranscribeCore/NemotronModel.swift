@@ -8,6 +8,8 @@ public struct NemotronModel: Identifiable, Sendable {
     public let revision: String
     public let multilingual: Bool
     public let files: [File]
+    /// The model's name in lists that already say the engine.
+    public var shortTitle: String { multilingual ? L("Multilingual") : L("English") }
     public var bytes: Int64 { pinned.bytes }
     private var pinned: PinnedModel {
         PinnedModel(id: id, name: "Nemotron", repository: repository, revision: revision, files: files)

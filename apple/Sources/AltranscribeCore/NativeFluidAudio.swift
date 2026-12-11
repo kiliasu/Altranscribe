@@ -14,6 +14,13 @@ public enum FluidAudioModel: String, CaseIterable, Identifiable, Sendable {
         case .ultra: L("Parakeet Ultra · Multilingual")
         }
     }
+    /// The model's own name, for lists that already say the engine.
+    public var shortTitle: String {
+        switch self { case .english: "Parakeet v2"; case .multilingual: "Parakeet v3"; case .ultra: "Parakeet Ultra" }
+    }
+    public var languages: String {
+        self == .english ? L("English") : L("25 European Languages")
+    }
     private var version: AsrModelVersion {
         switch self { case .english: .v2; case .multilingual: .v3; case .ultra: .ultra }
     }

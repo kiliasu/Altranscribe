@@ -9,9 +9,9 @@ public enum LiveChunkMode: String, Codable, CaseIterable, Identifiable, Sendable
     public var title: String {
         switch self {
         case .automatic: L("Automatic")
-        case .short: L("2 seconds · Faster")
-        case .balanced: L("4 seconds · Balanced")
-        case .long: L("8 seconds · More context")
+        case .short: L("Every 2 Seconds")
+        case .balanced: L("Every 4 Seconds")
+        case .long: L("Every 8 Seconds")
         }
     }
 }

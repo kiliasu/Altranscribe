@@ -8,7 +8,6 @@ struct BatchExportRequest: Identifiable {
         let id: UUID
         let title: String
         let detail: String
-        let symbol: String
     }
     let id = UUID()
     let items: [Item]
@@ -18,8 +17,7 @@ struct BatchExportRequest: Identifiable {
         items = records.map { record in
             let date = Localization.date(record.createdAt)
             return Item(id: record.id, title: record.title,
-                        detail: record.duration > 0 ? date + " · " + durationText(record.duration) : date,
-                        symbol: record.source.symbol)
+                        detail: record.duration > 0 ? date + " · " + durationText(record.duration) : date)
         }
         self.selection = selection
     }
@@ -39,7 +37,7 @@ struct BatchExportView: View {
     private enum Stage: Equatable {
         case choosing
         case exporting(done: Int, total: Int)
-        case finished(TranscriptExport.BatchResult, total: Int, folder: URL)
+        case finished(TranscriptExport.BatchResult, total: Int)
     }
 
     init(model: AppModel, request: BatchExportRequest) {
@@ -58,17 +56,18 @@ struct BatchExportView: View {
                     Button(allSelected ? L("Deselect All") : L("Select All")) {
                         selection = allSelected ? [] : Set(request.items.map(\.id))
                     }
+                    .buttonStyle(.link)
                     .disabled(request.items.isEmpty)
                 }
             }
             switch stage {
             case .choosing: choosing.transition(.opacity)
             case .exporting(let done, let total): exporting(done: done, total: total).transition(.opacity)
-            case .finished(let result, let total, let folder): finished(result, total: total, folder: folder).transition(.opacity)
+            case .finished(let result, let total): finished(result, total: total).transition(.opacity)
             }
         }
         .padding(20)
-        .frame(width: 480, height: 520)
+        .frame(width: 460)
         .animation(Motion.quick, value: stage)
         .interactiveDismissDisabled(work != nil)
     }
@@ -78,13 +77,9 @@ struct BatchExportView: View {
             Toggle(isOn: Binding(get: { selection.contains(item.id) }, set: { on in
                 if on { selection.insert(item.id) } else { selection.remove(item.id) }
             })) {
-                Label {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(item.title).lineLimit(1).truncationMode(.middle)
-                        Text(item.detail).font(.subheadline).foregroundStyle(.secondary)
-                    }
-                } icon: {
-                    Image(systemName: item.symbol).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.title).lineLimit(1).truncationMode(.middle)
+                    Text(item.detail).font(.subheadline).foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(.rect)
@@ -99,16 +94,17 @@ struct BatchExportView: View {
         .scrollContentBackground(.hidden)
         .background(.fill.quaternary, in: .rect(cornerRadius: Radius.group))
         .clipShape(.rect(cornerRadius: Radius.group))
+        .frame(minHeight: 200, idealHeight: CGFloat(request.items.count) * 44 + 12, maxHeight: 320)
+        .fixedSize(horizontal: false, vertical: true)
         .overlay {
-            if request.items.isEmpty { Text(L("No transcripts yet")).foregroundStyle(.secondary) }
+            if request.items.isEmpty { Text(L("No Transcripts")).foregroundStyle(.secondary) }
         }
         .accessibilityLabel(L("Transcripts"))
-        Picker(L("Format"), selection: $format) {
-            ForEach(ExportFormat.allCases) { Text($0.title).tag($0) }
-        }
-        .fixedSize()
         HStack {
-            Text(L("%@ selected", String(selection.count))).foregroundStyle(.secondary).monospacedDigit()
+            Picker(L("Format"), selection: $format) {
+                ForEach(ExportFormat.allCases) { Text($0.title).tag($0) }
+            }
+            .fixedSize()
             Spacer()
             Button(L("Cancel"), role: .cancel) { dismiss() }
                 .keyboardShortcut(.cancelAction)
@@ -119,13 +115,11 @@ struct BatchExportView: View {
     }
 
     private func exporting(done: Int, total: Int) -> some View {
-        VStack(spacing: 16) {
-            Spacer()
+        VStack(alignment: .leading, spacing: 16) {
             ProgressView(value: Double(done), total: Double(max(1, total))) {
                 Text(L("Exporting %@ of %@", String(min(total, done + 1)), String(total))).monospacedDigit()
             }
             .accessibilityValue(L("%@ of %@", String(done), String(total)))
-            Spacer()
             HStack {
                 Spacer()
                 Button(L("Stop")) { work?.cancel() }
@@ -134,26 +128,30 @@ struct BatchExportView: View {
         }
     }
 
-    private func finished(_ result: TranscriptExport.BatchResult, total: Int, folder: URL) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Spacer()
-            Label {
-                Text(L("%@ of %@ transcripts were exported to “%@”.", String(result.files.count), String(total), folder.lastPathComponent))
-            } icon: {
-                Image(systemName: result.failed.isEmpty && !result.stopped ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                    .foregroundStyle(result.failed.isEmpty && !result.stopped ? AnyShapeStyle(.green) : AnyShapeStyle(.orange))
+    private func finished(_ result: TranscriptExport.BatchResult, total: Int) -> some View {
+        let complete = result.files.count == total
+        return VStack(spacing: 16) {
+            VStack(spacing: 8) {
+                if complete {
+                    DrawnCheckmark().font(.largeTitle).foregroundStyle(.green)
+                } else {
+                    Image(systemName: "exclamationmark.triangle.fill").font(.largeTitle).foregroundStyle(.orange)
+                }
+                Text(complete ? L("%@ Exported", String(total)) : L("%@ of %@ Exported", String(result.files.count), String(total)))
+                    .font(.title3.weight(.semibold))
+                    .monospacedDigit()
+                if !result.failed.isEmpty {
+                    Text(L("Couldn't export %@: %@",
+                           result.failed.prefix(5).formatted(.list(type: .and).locale(InterfaceLanguage.current.locale)) + (result.failed.count > 5 ? "…" : ""),
+                           result.reason?.text ?? ""))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .textSelection(.enabled)
+                }
             }
-            .font(.title3)
-            if result.stopped {
-                Text(L("Export was stopped. The files already written are kept.")).foregroundStyle(.secondary)
-            }
-            if !result.failed.isEmpty {
-                Text(L("Not exported: %@. %@", result.failed.prefix(5).formatted(.list(type: .and).locale(InterfaceLanguage.current.locale)) + (result.failed.count > 5 ? "…" : ""),
-                       result.reason?.text ?? ""))
-                    .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
-            }
-            Spacer()
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 12)
             HStack {
                 Spacer()
                 if !result.files.isEmpty {
@@ -173,7 +171,7 @@ struct BatchExportView: View {
             let result = await model.export(ids, format: format, into: folder) { done in
                 if case .exporting(let shown, let total) = stage, done > shown { stage = .exporting(done: done, total: total) }
             }
-            stage = .finished(result, total: ids.count, folder: folder)
+            stage = .finished(result, total: ids.count)
             work = nil
         }
     }

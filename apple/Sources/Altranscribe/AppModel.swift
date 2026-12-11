@@ -4,13 +4,39 @@ import Observation
 import UniformTypeIdentifiers
 import AltranscribeCore
 
-/// What the sidebar has selected: a capture page, settings, or a saved transcript.
+/// What the sidebar has selected: a capture page or a saved transcript.
 enum Destination: Hashable {
-    case live, files, settings, transcript(UUID)
+    case live, files, transcript(UUID)
 }
 
 enum SessionPhase { case idle, preparing, recording, paused, finishing, files }
-enum SettingsPage { case general, speech, text }
+enum SettingsPage: Hashable { case general, speech, text }
+
+/// What keeps the next session from starting, said once above the Start button with the one action that fixes it.
+struct Blocker: Equatable {
+    enum Action: Equatable {
+        /// Opens a Settings tab; on the Speech tab, with the named engine's group open.
+        case settings(SettingsPage, SpeechProvider?)
+        case downloadLanguage
+        case cancelDownload
+    }
+    let text: LocalizedText
+    var action: Action?
+    /// Something is under way, such as a language download: a spinner instead of the warning sign.
+    var working = false
+
+    var actionTitle: String? {
+        switch action {
+        case .settings(.speech, let engine?) where engine.isLocal: L("Models…")
+        case .settings(.speech, _): L("Speech Settings…")
+        case .settings(.text, _): L("Text Settings…")
+        case .settings(.general, _): L("Settings…")
+        case .downloadLanguage: L("Download")
+        case .cancelDownload: L("Cancel")
+        case nil: nil
+        }
+    }
+}
 enum QueueStatus { case waiting, processing, completed, failed, cancelled }
 /// The file the queue is working on, for the progress shown on the files page.
 struct FileRun: Equatable {
@@ -39,6 +65,8 @@ struct QueuedFile: Identifiable {
     var progress = 0.0
     var error: LocalizedText?
     var recordID: UUID?
+    /// The file's length, once it has been read.
+    var duration: Double?
 }
 
 /// Serialize snapshots off the UI actor; a late interim save cannot replace a newer final save.
@@ -57,6 +85,8 @@ private actor RecordWriter {
     var settings = AppSettings()
     var destination: Destination? = .live
     var settingsPage: SettingsPage = .general
+    /// The engine whose group Settings ▸ Speech opens with, when it is opened to set that engine up.
+    var settingsFocus: SpeechProvider?
     var source: AudioSource = .microphone
     var records: [TranscriptRecord] = []
     var activeRecordID: UUID?
@@ -212,9 +242,6 @@ private actor RecordWriter {
         return record
     }
     var captionSegments: [TranscriptSegment] { Array((captionRecord?.segments ?? []).suffix(settings.visibleCaptionCount)) }
-    func isTranslationPending(_ id: UUID) -> Bool {
-        translationTasks[id] != nil || translationQueue.contains { $0.segment.id == id }
-    }
     var currentCaption: TranscriptSegment? { captionRecord?.segments.last }
     var currentCaptionTranslation: TranscriptSegment? { captionRecord?.segments.last { $0.translation != nil } }
     var modelReady: Bool {
@@ -281,11 +308,9 @@ private actor RecordWriter {
             }
             return choices
         case .nemotron:
-            return NemotronModel.catalog.filter { $0.isInstalled(in: models) }.map {
-                SpeechModelChoice(id: $0.id, title: $0.multilingual ? L("Nemotron 3.5 · Multilingual") : L("Nemotron · English"))
-            }
+            return NemotronModel.catalog.filter { $0.isInstalled(in: models) }.map { SpeechModelChoice(id: $0.id, title: $0.shortTitle) }
         case .fluidAudio:
-            return FluidAudioModel.allCases.filter { $0.isInstalled(in: models) }.map { SpeechModelChoice(id: $0.id, title: $0.title) }
+            return FluidAudioModel.allCases.filter { $0.isInstalled(in: models) }.map { SpeechModelChoice(id: $0.id, title: $0.shortTitle) }
         case .cohere:
             return CohereModel.pinned.isInstalled(in: models) ? [SpeechModelChoice(id: CohereModel.id, title: CohereModel.title)] : []
         case .appleSpeech:
@@ -327,18 +352,33 @@ private actor RecordWriter {
             }
         }
     }
-    func modelIssue(live: Bool) -> LocalizedText? {
-        if live, !settings.speechProvider.supportsLive {
-            return LocalizedText("Cohere Transcribe works on files only. Choose another engine for live sessions.")
+    /// The first thing that keeps a session from starting, with the action that fixes it.
+    func blocker(live: Bool) -> Blocker? {
+        let provider = settings.speechProvider
+        if live, !provider.supportsLive {
+            return Blocker(text: LocalizedText("Cohere Transcribe works on files only. Choose another engine for live sessions."))
         }
-        guard !modelReady else { return nil }
-        switch settings.speechProvider {
-        case .whisper:
-            return settings.effectiveModelPath.isEmpty ? LocalizedText("No Whisper model is selected.")
-                                                       : LocalizedText("The selected Whisper model file is missing.")
-        case .appleSpeech: return LocalizedText(verbatim: appleSpeechStatus.title)
-        default: return LocalizedText("The selected model is not downloaded yet.")
+        if !modelReady {
+            switch provider {
+            case .appleSpeech:
+                switch appleSpeechStatus {
+                case .checking, .installed: return nil
+                case .downloadRequired: return Blocker(text: LocalizedText("Language model download required"), action: .downloadLanguage)
+                case .downloading: return Blocker(text: LocalizedText("Downloading…"), action: .cancelDownload, working: true)
+                case .unavailable: return Blocker(text: LocalizedText("Apple SpeechTranscriber is unavailable on this Mac."))
+                case .unsupported: return Blocker(text: LocalizedText("This language is not supported by Apple SpeechTranscriber."))
+                }
+            case .whisper where !settings.effectiveModelPath.isEmpty:
+                return Blocker(text: LocalizedText("The selected Whisper model file is missing."), action: .settings(.speech, .whisper))
+            default:
+                return Blocker(text: LocalizedText("The selected model is not downloaded yet."), action: .settings(.speech, provider))
+            }
         }
+        if let issue = textIssue(live: live) { return Blocker(text: issue, action: .settings(.text, nil)) }
+        if let issue = keyIssue(live: live) {
+            return Blocker(text: issue.text, action: .settings(issue.page, issue.page == .speech ? provider : nil))
+        }
+        return nil
     }
 
     private func prepare(_ configuration: AppSettings, live: Bool = false) async throws -> (speechKey: String, textKey: String) {
@@ -959,12 +999,23 @@ private actor RecordWriter {
         if panel.runModal() == .OK { addFiles(panel.urls) }
     }
     func addFiles(_ urls: [URL]) {
-        for url in urls.flatMap(Self.mediaFiles) {
+        var added: [QueuedFile] = []
+        for url in urls.flatMap(Self.mediaFiles) where !added.contains(where: { $0.url == url }) {
             if !queue.contains(where: { $0.url == url && ($0.status == .waiting || $0.status == .processing) }) {
-                queue.append(QueuedFile(url: url))
+                added.append(QueuedFile(url: url))
             }
         }
+        queue += added
         destination = .files
+        guard !added.isEmpty else { return }
+        Task {
+            for item in added {
+                let asset = AVURLAsset(url: item.url)
+                guard let seconds = try? await asset.load(.duration).seconds, seconds.isFinite, seconds > 0,
+                      let index = queue.firstIndex(where: { $0.id == item.id }) else { continue }
+                queue[index].duration = seconds
+            }
+        }
     }
     /// A file stands for itself. A folder stands for the audio and video inside it, in the order Finder lists them.
     static func mediaFiles(at url: URL) -> [URL] {
@@ -1115,7 +1166,6 @@ private actor RecordWriter {
         let panel = NSOpenPanel()
         panel.title = L("Export Transcripts")
         panel.prompt = L("Export")
-        panel.message = L("Choose a folder. Each transcript becomes a file of its own; files already there are kept.")
         panel.canChooseFiles = false; panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false; panel.canCreateDirectories = true
         return panel.runModal() == .OK ? panel.url : nil
@@ -1176,6 +1226,24 @@ private actor RecordWriter {
             catch { if !Task.isCancelled { self.error = LocalizedText(error: error) } }
             downloadID = nil; downloadTask = nil; downloadProgress = nil
         }
+    }
+    /// Deletes a downloaded model. When it was the one in use, another installed model of the same engine
+    /// takes its place, so the engine keeps working if it can.
+    func deleteModel(at url: URL, of engine: SpeechProvider) {
+        do { try FileManager.default.removeItem(at: url) } catch { self.error = LocalizedText(error: error); return }
+        let models = paths.models
+        switch engine {
+        case .whisper where settings.modelPath == url.path:
+            settings.modelPath = WhisperModel.catalog.lazy.map { models.appendingPathComponent($0.filename).path }
+                .first { FileManager.default.fileExists(atPath: $0) } ?? ""
+        case .nemotron where settings.nemotronModel.directory(in: models).path == url.path:
+            if let other = NemotronModel.catalog.first(where: { $0.isInstalled(in: models) }) { settings.nemotronModelID = other.id }
+        case .fluidAudio where settings.fluidAudioModel.directory(in: models).path == url.path:
+            if let other = FluidAudioModel.allCases.first(where: { $0.isInstalled(in: models) }) { settings.fluidAudioModelID = other.id }
+        default: break
+        }
+        saveSettings()
+        modelRevision += 1
     }
     func downloadCohere() {
         guard downloadTask == nil else { return }

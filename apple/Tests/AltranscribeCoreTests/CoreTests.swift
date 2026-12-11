@@ -187,7 +187,8 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(settings.textModel, "claude-custom", "A custom name is remembered as the service's model")
         settings.switchTextService(provider: .compatible, baseURL: "http://127.0.0.1:11434/v1")
         XCTAssertEqual(settings.textModel, "", "A local service has no presets until its list is fetched")
-        XCTAssertEqual(settings.textServiceTitle, L("Local Service") + " · 127.0.0.1")
+        XCTAssertEqual(settings.textService, .ollama)
+        XCTAssertEqual(settings.textServiceTitle, "Ollama")
 
         settings.textModel = "ollama-model"
         settings.switchTextService(baseURL: "http://127.0.0.1:1234/v1")
@@ -205,26 +206,47 @@ final class CoreTests: XCTestCase {
         XCTAssertTrue(settings.textModelMissing(live: false), "File translation still needs the text model")
         settings.summarize = true
         XCTAssertTrue(settings.textModelMissing(live: true))
-        XCTAssertEqual(settings.speechModelTitle(live: true), "gemini-4-live-translate")
-        XCTAssertEqual(settings.speechModelTitle(live: false), "gemini-transcribe-1")
+        XCTAssertEqual(settings.liveSpeechModel, "gemini-4-live-translate")
+        XCTAssertEqual(settings.effectiveGeminiSpeechModel, "gemini-transcribe-1")
 
-        settings.speechProvider = .whisper; settings.modelPath = ""
-        XCTAssertEqual(settings.speechModelTitle(live: true), L("No model selected"))
-        settings.modelPath = "/tmp/ggml-tiny.bin"
-        XCTAssertEqual(settings.speechModelTitle(live: true), "Tiny")
         settings.speechProvider = .compatible; settings.speechBaseURL = "http://127.0.0.1:8080/v1"
-        XCTAssertEqual(settings.speechServiceTitle, L("Local Service") + " · 127.0.0.1")
+        XCTAssertEqual(settings.speechServiceTitle, L("Custom Server") + " · 127.0.0.1")
         settings.speechBaseURL = "https://api.openai.com/v1"
         XCTAssertEqual(settings.speechServiceTitle, "OpenAI")
-        settings.speechProvider = .nemotron
-        XCTAssertEqual(settings.speechSummary(live: true), L("Nemotron · English"), "The engine is not repeated before its own model name")
-        settings.speechProvider = .whisper
-        XCTAssertEqual(settings.speechSummary(live: true), "Whisper · Tiny")
         settings.speechProvider = .gemini
-        XCTAssertEqual(settings.speechSummary(live: false), "Google Gemini · gemini-transcribe-1")
+        XCTAssertEqual(settings.speechServiceTitle, "Gemini")
         XCTAssertEqual(AppSettings.speechModelDisplayName("nemotron-en-0.6b"), L("Nemotron · English"))
         XCTAssertEqual(AppSettings.speechModelDisplayName("parakeet-tdt-0.6b-v3-coreml"), L("Parakeet v3 · Multilingual"))
         XCTAssertEqual(AppSettings.speechModelDisplayName("gpt-transcribe"), "gpt-transcribe")
+    }
+
+    func testTextServicesAreToldApartByAddressAndACustomServerIsKept() {
+        var settings = AppSettings()
+        XCTAssertEqual(settings.textService, .ollama, "The default text service is Ollama on this Mac")
+        settings.switchTextService(to: .openAI)
+        XCTAssertEqual(settings.textProvider, .compatible)
+        XCTAssertEqual(settings.textService, .openAI)
+        XCTAssertFalse(settings.textModel.isEmpty, "OpenAI starts from its first preset")
+        settings.switchTextService(to: .custom)
+        XCTAssertEqual(settings.textService, .custom)
+        XCTAssertEqual(settings.textBaseURL, "", "A custom server starts with an empty address")
+        settings.textBaseURL = "https://llm.example.com/v1"
+        XCTAssertEqual(settings.textServiceTitle, L("Custom Server") + " · llm.example.com")
+        settings.switchTextService(to: .anthropic)
+        XCTAssertEqual(settings.textProvider, .anthropic)
+        settings.switchTextService(to: .custom)
+        XCTAssertEqual(settings.textBaseURL, "https://llm.example.com/v1", "Coming back to the custom server brings its address back")
+        settings.switchTextService(to: .appleIntelligence)
+        XCTAssertEqual(settings.textProvider, .apple)
+        XCTAssertFalse(TextService.appleIntelligence.takesKey); XCTAssertFalse(TextService.ollama.takesKey)
+        XCTAssertTrue(TextService.custom.takesKey)
+        settings.textProvider = .compatible
+        settings.textBaseURL = "http://localhost:11434/v1"
+        XCTAssertEqual(settings.textService, .ollama)
+        settings.textBaseURL = "http://localhost:1234/v1"
+        XCTAssertEqual(settings.textService, .custom, "Another port is another server")
+        let stored = try? JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(settings))
+        XCTAssertEqual(stored, settings)
     }
 
     func testExportsEscapeHTMLAndRetainBilingualContent() {
@@ -514,22 +536,22 @@ final class APITests: XCTestCase, @unchecked Sendable {
             catch { return (error as? AppError)?.message.rendered(language: .english) }
         }
         let gemini = await message(settings)
-        XCTAssertEqual(gemini, "The service does not offer gemini-9-ultra to this API key. Choose another model in Settings.")
+        XCTAssertEqual(gemini, "Choose another model; this API key can't use gemini-9-ultra.")
         settings.textProvider = .compatible; settings.textBaseURL = "https://api.openai.com/v1"; settings.textModel = "gpt-9"
         StubProtocol.handler = { _ in (404, Data(#"{"error":{"message":"The model `gpt-9` does not exist or you do not have access to it.","type":"invalid_request_error","code":"model_not_found"}}"#.utf8)) }
         let openAI = await message(settings)
-        XCTAssertEqual(openAI, "The service does not offer gpt-9 to this API key. Choose another model in Settings.")
+        XCTAssertEqual(openAI, "Choose another model; this API key can't use gpt-9.")
         StubProtocol.handler = { _ in (404, Data("<html>Not Found</html>".utf8)) }
         let path = await message(settings)
-        XCTAssertEqual(path, "HTTP 404. Check the endpoint and model name.", "A wrong address is not taken for a missing model")
+        XCTAssertEqual(path, "Check the server address and model name (HTTP 404).", "A wrong address is not taken for a missing model")
         StubProtocol.handler = { _ in throw URLError(.notConnectedToInternet) }
         let offline = await message(settings)
-        XCTAssertEqual(offline, "This Mac is not connected to the internet. Check the network and try again.")
+        XCTAssertEqual(offline, "Connect to the internet and try again.")
 
         settings.textProvider = .anthropic; settings.textModel = "claude-sonnet-9"
         StubProtocol.handler = { _ in (404, Data(#"{"type":"error","error":{"type":"not_found_error","message":"model: claude-sonnet-9"}}"#.utf8)) }
         let anthropic = await message(settings)
-        XCTAssertEqual(anthropic, "The service does not offer claude-sonnet-9 to this API key. Choose another model in Settings.")
+        XCTAssertEqual(anthropic, "Choose another model; this API key can't use claude-sonnet-9.")
 
         var form = URLRequest(url: URL(string: "https://api.openai.com/v1/audio/transcriptions")!)
         form.httpBody = Data("--b\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nwhisper-1\r\n--b--".utf8)

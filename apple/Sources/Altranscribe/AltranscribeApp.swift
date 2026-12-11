@@ -9,8 +9,8 @@ import AltranscribeCore
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let model, model.busy else { return .terminateNow }
         let alert = NSAlert()
-        alert.messageText = L("A task is still running")
-        alert.informativeText = L("Quitting stops processing. Text already saved will be retained.")
+        alert.messageText = L("Quit and stop the current task?")
+        alert.informativeText = L("The text so far is kept.")
         alert.addButton(withTitle: L("Keep Working"))
         alert.addButton(withTitle: L("Stop and Quit"))
         guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
@@ -100,9 +100,9 @@ import AltranscribeCore
             // There is no help book; the Help menu keeps its search field.
             CommandGroup(replacing: .help) { }
             CommandGroup(before: .toolbar) {
-                Button(L("Live Transcription")) { model.destination = .live }
+                Button(L("Live")) { model.destination = .live }
                     .keyboardShortcut("1")
-                Button(L("File Transcription")) { model.destination = .files }
+                Button(L("Files")) { model.destination = .files }
                     .keyboardShortcut("2")
                 Divider()
                 Button(L("Make Text Bigger")) { textSize = min(28, textSize + 1) }
@@ -125,7 +125,7 @@ import AltranscribeCore
                     .keyboardShortcut("s", modifiers: [.command, .shift])
                     .disabled(model.phase != .recording && model.phase != .paused)
                 Divider()
-                Toggle(L("Floating Captions"), isOn: $model.captionsVisible)
+                Toggle(L("Captions"), isOn: $model.captionsVisible)
                     .keyboardShortcut("c", modifiers: [.command, .shift])
             }
         }
@@ -134,8 +134,5 @@ import AltranscribeCore
                 .id(interfaceLanguage)
                 .environment(\.locale, InterfaceLanguage.current.locale)
         }
-        // Only the page picker sits in the title bar, as in the main window's Settings page. (SwiftUI applies the
-        // hidden title here but keeps the preference toolbar style; SettingsView switches the window to unified.)
-        .windowToolbarStyle(.unified(showsTitle: false))
     }
 }

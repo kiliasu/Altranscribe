@@ -1,12 +1,11 @@
 import XCTest
 import SwiftUI
-import OSLog
 @testable import Altranscribe
 import AltranscribeCore
 
-/// The main window with the inspector open, at narrow and full sizes, on each page and while opening
-/// Settings from the home controls. A layout feedback loop makes AppKit raise "more Update Constraints
-/// in Window passes than there are views", which XCTest reports here instead of the app crashing.
+/// The main window with the inspector open, at narrow and full sizes, on each page and as its options change.
+/// A layout feedback loop makes AppKit raise "more Update Constraints in Window passes than there are views",
+/// which XCTest reports here instead of the app crashing.
 @MainActor final class LayoutStabilityTests: XCTestCase {
     override func setUp() async throws {
         // Settings pages read API keys; keep them away from the person's real Keychain items.
@@ -19,34 +18,28 @@ import AltranscribeCore
             ("cloud translation", { $0.speechProvider = .compatible; $0.speechBaseURL = "https://api.openai.com/v1"; $0.translate = true }),
             ("missing models", { $0.speechProvider = .whisper; $0.modelPath = ""; $0.summarize = true; $0.textModel = "" })
         ]
-        // The inspector's visibility is persisted; set it explicitly so a stored value cannot hide the case.
-        let previous = UserDefaults.standard.object(forKey: "showInspector")
-        UserDefaults.standard.set(true, forKey: "showInspector")
-        defer { UserDefaults.standard.set(previous, forKey: "showInspector") }
-        for (name, configure) in configurations {
-            for size in sizes {
-                let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-                defer { try? FileManager.default.removeItem(at: root) }
-                let model = AppModel(paths: AppPaths(root: root))
-                configure(&model.settings)
-                var record = TranscriptRecord(title: "Saved lecture", source: .file, language: "en", speechModel: "nemotron-en-0.6b")
-                record.segments = [TranscriptSegment(start: 0, end: 4, text: "A saved line with a translation")]
-                record.segments[0].translation = "一句带译文的已保存文本"
-                record.status = .completed
-                model.records = [record]
-                let window = NSWindow(contentViewController: NSHostingController(rootView: ContentView(model: model)))
-                window.styleMask.insert(.fullSizeContentView) // As in the app's SwiftUI window.
-                window.setContentSize(size)
-                window.makeKeyAndOrderFront(nil)
-                defer { window.close() }
-                settle(0.5)
-                for (destination, page) in [(Destination.settings, SettingsPage.speech), (.live, nil), (.files, nil),
-                                            (.transcript(record.id), nil), (.settings, .text), (.live, nil)] {
-                    if let page { model.settingsPage = page }
-                    model.destination = destination
-                    settle(0.6)
+        // The inspector's advanced audio options open too: the longest labels it has.
+        let advanced = UserDefaults.standard.object(forKey: "inspectorAdvanced")
+        UserDefaults.standard.set(true, forKey: "inspectorAdvanced")
+        defer { UserDefaults.standard.set(advanced, forKey: "inspectorAdvanced") }
+        withInspectorShown {
+            for (name, configure) in configurations {
+                for size in sizes {
+                    let model = AppModel(paths: AppPaths(root: temporaryRoot()))
+                    configure(&model.settings)
+                    var record = TranscriptRecord(title: "Saved lecture", source: .file, language: "en", speechModel: "nemotron-en-0.6b")
+                    record.segments = [TranscriptSegment(start: 0, end: 4, text: "A saved line with a translation")]
+                    record.segments[0].translation = "一句带译文的已保存文本"
+                    record.status = .completed
+                    model.records = [record]
+                    let window = mainWindow(model, size: size)
+                    settle(0.5)
+                    for destination in [Destination.files, .live, .transcript(record.id), .files, .live] {
+                        model.destination = destination
+                        settle(0.6)
+                    }
+                    XCTAssertTrue(window.isVisible, "\(name) at \(size)")
                 }
-                XCTAssertTrue(window.isVisible, "\(name) at \(size)")
             }
         }
     }
@@ -135,57 +128,42 @@ import AltranscribeCore
     /// cause: no control may be resized while the window moves between pages.
     func testChangingPagesNeverResizesAppKitControls() throws {
         let start = Date()
-        let previous = UserDefaults.standard.object(forKey: "showInspector")
-        UserDefaults.standard.set(true, forKey: "showInspector")
-        defer { UserDefaults.standard.set(previous, forKey: "showInspector") }
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let model = AppModel(paths: AppPaths(root: root))
-        // The configuration of the crash. The default local text service also makes the Text page load its model
-        // list, which shows a progress indicator.
-        model.settings.speechProvider = .compatible
-        model.settings.speechBaseURL = "https://api.openai.com/v1"
-        model.settings.translate = true
-        model.settings.cloudDirectTranslation = false
-        let window = NSWindow(contentViewController: NSHostingController(rootView: ContentView(model: model)))
-        window.styleMask.insert(.fullSizeContentView)
-        window.setContentSize(NSSize(width: 1316, height: 855))
-        window.makeKeyAndOrderFront(nil)
-        defer { window.close() }
-        settle(0.5)
-        for (destination, page) in [(Destination.settings, SettingsPage.speech), (.live, nil), (.settings, .text),
-                                    (.files, nil), (.settings, .general), (.live, nil)] {
-            if let page { model.settingsPage = page }
-            model.destination = destination
+        withInspectorShown {
+            let root = temporaryRoot()
+            let model = AppModel(paths: AppPaths(root: root))
+            // The configuration of the crash.
+            model.settings.speechProvider = .compatible
+            model.settings.speechBaseURL = "https://api.openai.com/v1"
+            model.settings.translate = true
+            model.settings.cloudDirectTranslation = false
+            var record = TranscriptRecord(title: "Saved lecture", source: .microphone, language: "en", speechModel: "fixture")
+            record.segments = [TranscriptSegment(start: 0, end: 4, text: "A saved line")]
+            model.records = [record]
+            _ = mainWindow(model, size: NSSize(width: 1316, height: 855))
+            settle(0.5)
+            for destination in [Destination.files, .live, .transcript(record.id), .files, .live] {
+                model.destination = destination
+                settle(0.6)
+            }
+            // Inspector rows and the notice above Start appear and disappear as the engine and text processing change.
+            model.settings.translate = false; model.settings.speechProvider = .nemotron
+            settle(0.6)
+            model.settings.translate = true; model.settings.speechProvider = .compatible
+            settle(0.6)
+            model.settings.summarize = true; model.settings.textModel = ""
+            settle(0.6)
+            // The Files page hands its drop target over to the queue and back.
+            model.addFiles([root.appendingPathComponent("lecture.m4a")])
+            settle(0.6)
+            model.queue[0].recordID = UUID()
+            for status: QueueStatus in [.processing, .completed, .failed] {
+                model.queue[0].status = status
+                settle(0.6)
+            }
+            model.queue.map(\.id).forEach(model.removeQueued)
             settle(0.6)
         }
-        // Home menus appear and disappear as the chosen engine and text processing change.
-        model.settings.translate = false; model.settings.speechProvider = .nemotron
-        settle(0.6)
-        model.settings.translate = true; model.settings.speechProvider = .compatible
-        settle(0.6)
-        // The Files page hands its drop zone over to the queue and back.
-        model.addFiles([root.appendingPathComponent("lecture.m4a")])
-        settle(0.6)
-        model.queue[0].recordID = UUID()
-        for status: QueueStatus in [.processing, .completed, .failed] {
-            model.queue[0].status = status
-            settle(0.6)
-        }
-        model.queue.map(\.id).forEach(model.removeQueued)
-        settle(0.6)
         let faults = try invalidSizeReports(since: start)
         XCTAssertTrue(faults.isEmpty, "SwiftUI reported \(faults.count) invalid control sizes while changing pages, such as: \(faults.prefix(2))")
     }
-
-    /// SwiftUI's reports, in this process's log, of AppKit controls given a size outside their own limits.
-    private func invalidSizeReports(since start: Date) throws -> [String] {
-        let store = try OSLogStore(scope: .currentProcessIdentifier)
-        let filter = NSPredicate(format: "subsystem == %@ AND category == %@", "com.apple.SwiftUI", "Invalid Configuration")
-        return try store.getEntries(at: store.position(date: start), matching: filter)
-            .compactMap { ($0 as? OSLogEntryLog)?.composedMessage }
-            .filter { $0.contains("doesn't satisfy") }
-    }
-
-    private func settle(_ seconds: Double) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
 }

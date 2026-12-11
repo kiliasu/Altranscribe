@@ -143,7 +143,6 @@ final class CohereTests: XCTestCase {
         XCTAssertFalse(settings.usesCloudLive); XCTAssertFalse(settings.usesBatchLiveAudio)
         XCTAssertFalse(settings.supportsVocabulary)
         XCTAssertTrue(settings.offersLanguageChoice(live: false)); XCTAssertFalse(settings.offersLanguageChoice(live: true))
-        XCTAssertEqual(settings.speechSummary(live: false), "Cohere Transcribe 2.0")
         XCTAssertEqual(AppSettings.speechModelDisplayName(CohereModel.id), "Cohere Transcribe 2.0")
         settings.sourceLanguage = "zh"
         XCTAssertEqual(settings.recognitionLanguage, "zh")
@@ -157,14 +156,14 @@ final class CohereTests: XCTestCase {
     func testDownloadFailuresSayWhatToDo() {
         func message(_ error: Error) -> String { PinnedModel.failure(error, name: "Cohere Transcribe 2.0").message.rendered(language: .english) }
         XCTAssertEqual(message(URLError(.notConnectedToInternet)),
-                       "Cohere Transcribe 2.0 could not be downloaded. Check the network connection and try again.")
+                       "Check your network and download Cohere Transcribe 2.0 again.")
         XCTAssertEqual(message(URLError(.timedOut)), message(URLError(.networkConnectionLost)))
         XCTAssertEqual(message(NSError(domain: NSCocoaErrorDomain, code: NSFileWriteOutOfSpaceError)),
-                       "There is not enough free space to download Cohere Transcribe 2.0.")
+                       "Free up space to download Cohere Transcribe 2.0.")
         XCTAssertEqual(message(NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC))), message(NSError(domain: NSCocoaErrorDomain, code: NSFileWriteOutOfSpaceError)))
-        XCTAssertEqual(message(URLError(.badServerResponse)), "Cohere Transcribe 2.0 model download failed. Please try again.")
+        XCTAssertEqual(message(URLError(.badServerResponse)), "Try downloading Cohere Transcribe 2.0 again.")
         XCTAssertEqual(PinnedModel.failure(URLError(.notConnectedToInternet), name: "Cohere Transcribe 2.0").message.rendered(language: .simplifiedChinese),
-                       "无法下载 Cohere Transcribe 2.0，请检查网络连接后重试。")
+                       "请检查网络后重新下载 Cohere Transcribe 2.0。")
     }
 
     func testAnIncompleteModelIsNotLoaded() async {

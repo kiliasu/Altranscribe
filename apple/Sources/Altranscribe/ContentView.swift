@@ -4,11 +4,6 @@ import AltranscribeCore
 struct ContentView: View {
     @Bindable var model: AppModel
     @AppStorage("showInspector") private var showInspector = true
-    /// When Settings last hid the inspector. Hiding finishes after a short animation and SwiftUI then reports the
-    /// inspector as closed; if the person has left Settings by then, that report is not their choice, and the
-    /// inspector opens again instead (closed for one update, then open).
-    @State private var settingsHidInspector = Date.distantPast
-    @State private var reopeningInspector = false
 
     var body: some View {
         // The window has to hold the sidebar's width twice, the inspector's once and the least the detail
@@ -29,13 +24,7 @@ struct ContentView: View {
             }
             .animation(Motion.content, value: model.destination)
             .frame(minWidth: 0, maxWidth: .infinity)
-            .inspector(isPresented: Binding(get: {
-                showInspector && model.destination != .settings && !reopeningInspector
-            }, set: { shown in
-                guard model.destination != .settings, !reopeningInspector else { return }
-                if !shown && Date.now.timeIntervalSince(settingsHidInspector) < 1 { reopeningInspector = true; return }
-                showInspector = shown
-            })) {
+            .inspector(isPresented: $showInspector) {
                 inspector
                     .inspectorColumnWidth(min: 250, ideal: 280, max: 320)
             }
@@ -49,12 +38,6 @@ struct ContentView: View {
             Button(L("Delete"), role: .destructive) { model.deleteRecord(id) }
         } message: { id in Text(deletionMessage(model.records.first { $0.id == id })) }
         .sheet(item: $model.batchExport) { BatchExportView(model: model, request: $0) }
-        .onChange(of: model.destination) { _, destination in
-            if destination == .settings { settingsHidInspector = .now }
-        }
-        .onChange(of: reopeningInspector) { _, reopening in
-            if reopening { reopeningInspector = false }
-        }
         .onChange(of: model.settings) { _, _ in model.saveSettings() }
         .task {
             await model.prepareRecordingLocation()
@@ -71,22 +54,24 @@ struct ContentView: View {
         }
     }
 
-    /// What deleting removes, and where it goes: the Trash for the person's own library.
+    /// What deleting removes, and where it goes, in one sentence: the Trash for the person's own library.
     private func deletionMessage(_ record: TranscriptRecord?) -> String {
-        let recoverable = model.paths.trashesDeletedFiles
-        let transcriptOnly = L(recoverable ? "The transcript moves to the Trash." : "This deletes the transcript.")
+        let trash = model.paths.trashesDeletedFiles
         if let record, record.hasRecording == true {
             // Audio on a drive that is not connected cannot be moved or removed; say so instead of promising it.
             guard FileManager.default.fileExists(atPath: model.paths.recording(record).path) else {
-                return transcriptOnly + " " + L("Its saved audio cannot be reached right now and stays where it is.")
+                return L(trash ? "The transcript moves to the Trash; its recording can't be reached and stays where it is."
+                               : "This deletes the transcript; its recording can't be reached and stays where it is.")
             }
-            return L(recoverable ? "The transcript and its saved audio move to the Trash." : "This deletes the transcript and its saved audio.")
+            return L(trash ? "The transcript and its saved audio move to the Trash." : "This deletes the transcript and its saved audio.")
         }
-        let kept = record?.source == .file ? " " + L("The original media file will be kept.") : ""
-        return transcriptOnly + kept
+        if record?.source == .file {
+            return L(trash ? "The transcript moves to the Trash; the original file is kept." : "This deletes the transcript; the original file is kept.")
+        }
+        return L(trash ? "The transcript moves to the Trash." : "This deletes the transcript.")
     }
 
-    /// A saved transcript shows its own facts; the capture pages show what the next session will use.
+    /// A saved transcript shows its own facts; the capture pages show the options of the next session.
     @ViewBuilder private var inspector: some View {
         if case .transcript(let id) = model.destination {
             TranscriptInspector(model: model, id: id).id(id)
@@ -99,22 +84,21 @@ struct ContentView: View {
         switch model.destination ?? .live {
         case .live: LiveView(model: model)
         case .files: FilesView(model: model)
-        case .settings: SettingsView(model: model, embedded: true).navigationTitle(L("Settings"))
         case .transcript(let id): TranscriptDestination(model: model, id: id).id(id)
         }
     }
 }
 
-/// The app's one alert for what went wrong. With Settings open beside the main window, only the window
-/// in front shows it. A permission that is missing adds the way to its switch in System Settings.
+/// The app's one alert for what went wrong: the sentence that says what to do is its title. With Settings open
+/// beside the main window, only the window in front shows it. A permission that is missing adds the way to its
+/// switch in System Settings.
 struct ErrorAlert: ViewModifier {
     let model: AppModel
-    var enabled = true
     @Environment(\.appearsActive) private var appearsActive
 
     func body(content: Content) -> some View {
-        content.alert(L("Attention"), isPresented: Binding(get: { enabled && model.error != nil && appearsActive },
-                                                           set: { if !$0 && appearsActive { model.error = nil } })) {
+        content.alert(model.error?.text ?? "", isPresented: Binding(get: { model.error != nil && appearsActive },
+                                                                    set: { if !$0 && appearsActive { model.error = nil } })) {
             if let permission = CapturePermission.named(by: model.error) {
                 Button(L("Open System Settings")) {
                     NSWorkspace.shared.open(permission.settings)
@@ -124,7 +108,7 @@ struct ErrorAlert: ViewModifier {
             } else {
                 Button(L("OK"), role: .cancel) { model.error = nil }
             }
-        } message: { Text(model.error?.text ?? "") }
+        }
     }
 }
 
@@ -137,8 +121,7 @@ private struct TranscriptDestination: View {
         if let record = model.records.first(where: { $0.id == id }) {
             TranscriptPage(model: model, record: record)
         } else {
-            ContentUnavailableView(L("Your words, kept close"), systemImage: "text.page",
-                                   description: Text(L("Select a transcript to read its text, translation and summary.")))
+            ContentUnavailableView(L("No Transcript Selected"), systemImage: "text.page")
         }
     }
 }
@@ -166,7 +149,6 @@ private struct Sidebar: View {
             Section {
                 LiveRow(model: model).tag(Destination.live)
                 FilesRow(model: model).tag(Destination.files)
-                Label(L("Settings"), systemImage: "gearshape").tag(Destination.settings)
             }
             let groups = RecordGroup.make(model.filteredRecords, now: today)
             ForEach(groups) { group in
@@ -181,8 +163,8 @@ private struct Sidebar: View {
                 }
             }
             if groups.isEmpty {
-                Section(L("Transcripts")) {
-                    Text(model.search.isEmpty ? L("No transcripts yet") : L("No Results"))
+                Section {
+                    Text(model.search.isEmpty ? L("No Transcripts") : L("No Results"))
                         .foregroundStyle(.secondary)
                         .selectionDisabled()
                 }
@@ -198,7 +180,7 @@ private struct Sidebar: View {
         }
         // Transcripts slide into and out of the list as they are recorded, deleted or filtered.
         .animation(Motion.content, value: model.filteredRecords.map(\.id))
-        .searchable(text: $model.search, placement: .sidebar, prompt: Text(L("Search Transcripts")))
+        .searchable(text: $model.search, placement: .sidebar, prompt: Text(L("Search")))
         .onDeleteCommand {
             if case .transcript(let id) = model.destination, !model.busy { model.pendingDeletion = id }
         }
@@ -213,7 +195,7 @@ private struct LiveRow: View {
         let active = model.isCapturing || model.phase == .finishing
         Label {
             HStack(spacing: 6) {
-                Text(L("Live Transcription"))
+                Text(L("Live"))
                 Spacer(minLength: 4)
                 if active {
                     HStack(spacing: 6) {
@@ -245,7 +227,7 @@ private struct FilesRow: View {
         let pending = model.queue.filter { $0.status == .waiting || $0.status == .processing }.count
         Label {
             HStack(spacing: 6) {
-                Text(L("File Transcription"))
+                Text(L("Files"))
                 Spacer(minLength: 4)
                 if let current = model.queue.first(where: { $0.status == .processing }) {
                     ProgressView(value: current.progress)
@@ -356,157 +338,223 @@ struct RecordGroup: Identifiable {
 
 // MARK: - Inspector
 
+/// The next session's options, on the live and files pages: what recognizes the speech, what happens to the
+/// text, and how the audio is taken. Setup that is done once, such as downloads and keys, is in Settings.
 struct SessionInspector: View {
     @Bindable var model: AppModel
+    @AppStorage("inspectorAdvanced") private var advanced = false
     /// The live page shows the live model; the files page shows the model files use.
     private var live: Bool { model.destination != .files }
 
     var body: some View {
         let settings = model.settings
         Form {
-            Section(L("Recognition")) {
-                // The section's title says what the engine is for; the short label leaves room for its name.
+            Section(L("Speech")) {
+                let choices = SpeechProvider.choices(live: live, current: settings.speechProvider)
                 Picker(L("Engine"), selection: $model.settings.speechProvider) {
-                    ForEach(SpeechProvider.choices(live: live, current: settings.speechProvider)) { Text($0.title).tag($0) }
-                }
-                speechModel
-                if settings.usesCloudLive && live {
-                    Picker(L("Live Mode"), selection: Binding(get: { settings.cloudDirectTranslation ?? true },
-                                                              set: { model.settings.cloudDirectTranslation = $0 })) {
-                        Text(L("Transcribe")).tag(false)
-                        Text(L("Translate Directly")).tag(true)
+                    Section(L("On This Mac")) {
+                        ForEach(SpeechProvider.onThisMac.filter(choices.contains)) { Text($0.title).tag($0) }
                     }
-                    .pickerStyle(.segmented)
+                    Section(L("Online")) {
+                        ForEach(SpeechProvider.online.filter(choices.contains)) { Text($0.title).tag($0) }
+                    }
                 }
-                if settings.offersLanguageChoice(live: live) {
+                SpeechModelRow(model: model, live: live)
+                if settings.speechProvider == .appleSpeech {
+                    Picker(L("Language"), selection: Binding(get: { settings.appleSpeechLocale },
+                                                             set: { model.settings.appleSpeechLocaleID = $0 })) {
+                        if !model.appleSpeechLocales.contains(settings.appleSpeechLocale) {
+                            Text(localeName(settings.appleSpeechLocale)).tag(settings.appleSpeechLocale)
+                        }
+                        ForEach(model.appleSpeechLocales, id: \.self) { Text(localeName($0)).tag($0) }
+                    }
+                } else if settings.offersLanguageChoice(live: live) {
                     Picker(L("Language"), selection: $model.settings.spokenLanguage) {
                         ForEach(settings.languageChoices, id: \.0) { Text($0.1).tag($0.0) }
                     }
                 }
-                if let issue = model.modelIssue(live: live) {
-                    Label(issue.text, systemImage: "exclamationmark.triangle.fill")
-                        .font(.callout)
-                        .foregroundStyle(.orange)
-                        .transition(.rise)
-                }
-                OpenSettingsButton(title: settings.speechProvider.isLocal ? L("Manage Models…") : L("Speech Settings…"),
-                                   page: .speech, model: model)
             }
-            if live {
-                Section {
-                    SaveRecordingToggle(model: model, titled: true)
-                } footer: {
-                    Text(L("Keep an audio file alongside the transcript. Paused audio is excluded."))
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            if !live && settings.speechProvider.isLocal {
-                Section {
-                    Toggle(L("Boost quiet audio"), isOn: Binding(get: { model.settings.boostQuietFiles ?? false },
-                        set: { model.settings.boostQuietFiles = $0 }))
-                } footer: {
-                    Text(L("Checks the whole file and raises quiet audio by up to 25 dB without changing the original. Background noise also gets louder. Leave off for normal recordings."))
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            Section {
+            Section(L("Translation & Summary")) {
                 Toggle(L("Translate"), isOn: $model.settings.translate)
-                Picker(L("Target Language"), selection: $model.settings.targetLanguage) {
-                    ForEach(AppSettings.languages.filter { $0.0 != "auto" }, id: \.0) { Text($0.1).tag($0.0) }
+                if settings.translate {
+                    TargetLanguagePicker(model: model)
+                        .transition(.opacity)
+                    if live && settings.usesCloudLive {
+                        // The one place that says how a live session with an online engine translates.
+                        Picker(L("Translate With"), selection: Binding(get: { settings.cloudDirectTranslation ?? true },
+                                                                       set: { model.settings.cloudDirectTranslation = $0 })) {
+                            Text(settings.speechProvider.title).tag(true)
+                            Text(L("Text Model")).tag(false)
+                        }
+                        .transition(.opacity)
+                    }
                 }
-                Toggle(L("Summarize when finished"), isOn: $model.settings.summarize)
-                    .help(L("Titles and summaries use the app language at task start, independently of the translation language."))
-                if settings.needsTextModel(live: live) {
-                    TextModelPicker(model: model)
-                    OpenSettingsButton(title: L("Text Model Settings…"), page: .text, model: model)
-                }
-            } header: {
-                Text(L("Text Processing"))
-            } footer: {
-                if live && settings.usesDirectSpeechTranslation {
-                    Text(L("Live translation uses %@.", settings.liveSpeechModel))
-                        .font(.caption).foregroundStyle(.secondary)
+                Toggle(L("Summary"), isOn: $model.settings.summarize)
+                if settings.needsTextModel(live: live) && settings.textProvider != .apple {
+                    TextModelPicker(model: model).transition(.opacity)
                 }
             }
             if settings.supportsVocabulary(live: live) {
-                Section {
-                    TextField(L("Names and terms, separated by commas"), text: $model.settings.vocabulary, axis: .vertical)
-                        .lineLimit(3...6)
+                Section(L("Vocabulary")) {
+                    TextField(L("Vocabulary"), text: $model.settings.vocabulary,
+                              prompt: Text(L("Names and terms, separated by commas")), axis: .vertical)
+                        .lineLimit(2...5)
                         .labelsHidden()
-                } header: {
-                    Text(L("Vocabulary"))
-                } footer: {
-                    Text(L("Helps recognize names and terms without rewriting the original text."))
-                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            if live {
+                Section(L("Audio")) {
+                    Toggle(L("Save Recording"), isOn: Binding(get: { model.settings.keepsRecording },
+                                                              set: { model.settings.saveRecording = $0 }))
+                        .accessibilityIdentifier("saveRecording")
+                    DisclosureGroup(L("Advanced"), isExpanded: $advanced) {
+                        Toggle(L("Boost Quiet Audio"), isOn: Binding(get: { model.settings.adaptiveInputGain ?? true },
+                                                                     set: { model.settings.adaptiveInputGain = $0 }))
+                        if model.source == .microphone {
+                            Toggle(L("Reduce Background Noise"), isOn: Binding(get: { model.settings.microphoneVoiceProcessing ?? false },
+                                                                               set: { model.settings.microphoneVoiceProcessing = $0 }))
+                        }
+                        if settings.usesBatchLiveAudio {
+                            Picker(L("Text Updates"), selection: Binding(get: { model.settings.liveChunkMode ?? .automatic },
+                                                                         set: { model.settings.liveChunkMode = $0 })) {
+                                ForEach(LiveChunkMode.allCases) { Text($0.title).tag($0) }
+                            }
+                        }
+                    }
+                }
+            } else if settings.speechProvider.isLocal {
+                Section(L("Audio")) {
+                    Toggle(L("Boost Quiet Audio"), isOn: Binding(get: { model.settings.boostQuietFiles ?? false },
+                                                                 set: { model.settings.boostQuietFiles = $0 }))
                 }
             }
         }
         .formStyle(.grouped)
         .fadesUnderBars()
         .disabled(model.busy)
-        .animation(Motion.content, value: model.modelReady)
-        .animation(Motion.content, value: settings.translate || settings.summarize)
+        .animation(Motion.content, value: settings.translate)
+        .animation(Motion.content, value: settings.needsTextModel(live: live))
         .animation(Motion.content, value: settings.speechProvider)
+        .animation(Motion.content, value: model.modelReady)
     }
 
-    /// The engine's model, switchable among what is installed; a live cloud session's model follows its mode.
-    @ViewBuilder private var speechModel: some View {
-        let settings = model.settings
-        if settings.usesCloudLive && live {
-            LiveSpeechModelPicker(model: model, direct: settings.usesDirectSpeechTranslation)
-        } else if model.speechModelChoices.isEmpty {
-            LabeledContent(settings.speechProvider == .appleSpeech ? L("Language") : L("Model")) {
-                Text(settings.speechProvider == .appleSpeech ? settings.speechModelTitle(live: live) : L("Not downloaded"))
-                    .foregroundStyle(settings.speechProvider == .appleSpeech ? AnyShapeStyle(.secondary) : AnyShapeStyle(Color.orange))
-            }
-        } else {
-            let choices = model.speechModelChoices
-            Picker(settings.speechProvider == .appleSpeech ? L("Language") : L("Model"),
-                   selection: Binding(get: { model.selectedSpeechModel }, set: { model.selectedSpeechModel = $0 })) {
-                if !choices.contains(where: { $0.id == model.selectedSpeechModel }) {
-                    // Nothing chosen yet reads differently from a chosen model whose files are gone.
-                    Text(model.selectedSpeechModel.isEmpty ? L("Select Model") : L("Not downloaded")).tag(model.selectedSpeechModel)
-                }
-                ForEach(choices) { Text($0.title).tag($0.id) }
-            }
-        }
+    private func localeName(_ identifier: String) -> String {
+        InterfaceLanguage.current.locale.localizedString(forIdentifier: identifier) ?? identifier
     }
 }
 
-/// A saved transcript's own facts, instead of the session settings that only apply to a new session.
+/// The engine's model: what is installed or offered, chosen in place. Its last item opens Settings on the engine,
+/// where models are downloaded; an engine with nothing installed offers that download instead. A live session with
+/// an online engine uses the model of its translation choice.
+private struct SpeechModelRow: View {
+    @Bindable var model: AppModel
+    let live: Bool
+    @Environment(\.openSettings) private var openSettings
+    private static let manage = "\u{1}manage"
+
+    var body: some View {
+        let settings = model.settings
+        let engine = settings.speechProvider
+        if engine == .appleSpeech || engine == .cohere {
+            EmptyView()
+        } else if live && settings.usesCloudLive {
+            let direct = settings.usesDirectSpeechTranslation
+            let choices = settings.liveSpeechModelChoices(direct: direct)
+            if !choices.isEmpty {
+                picker(current: settings.liveSpeechModel(direct: direct),
+                       items: choices.map { ($0, GeminiSpeechModels.title($0)) }) {
+                    model.settings.selectLiveSpeechModel($0, direct: direct)
+                }
+            }
+        } else {
+            let choices = model.speechModelChoices
+            if choices.isEmpty {
+                LabeledContent(L("Model")) {
+                    Button(L("Download…"), action: manage)
+                }
+            } else {
+                picker(current: model.selectedSpeechModel, items: choices.map { ($0.id, $0.title) }) {
+                    model.selectedSpeechModel = $0
+                }
+            }
+        }
+    }
+
+    private func picker(current: String, items: [(id: String, title: String)], select: @escaping (String) -> Void) -> some View {
+        Picker(L("Model"), selection: Binding(get: { current }, set: { value in
+            if value == Self.manage { manage() } else { select(value) }
+        })) {
+            if !items.contains(where: { $0.id == current }) {
+                Text(model.settings.speechProvider.isLocal ? L("Choose…") : current).tag(current)
+            }
+            ForEach(items, id: \.id) { Text($0.title).tag($0.id) }
+            Divider()
+            Text(model.settings.speechProvider.isLocal ? L("Models…") : L("Speech Settings…")).tag(Self.manage)
+        }
+    }
+
+    private func manage() {
+        model.settingsPage = .speech
+        model.settingsFocus = model.settings.speechProvider
+        openSettings()
+    }
+}
+
+/// A saved transcript's facts, and translating or summarizing it again.
 struct RecordInspector: View {
     @Bindable var model: AppModel
     let record: TranscriptRecord
 
     var body: some View {
         Form {
-            Section(L("This Transcript")) {
-                LabeledContent(L("Source"), value: record.source.title)
+            Section {
                 LabeledContent(L("Created"), value: Localization.date(record.createdAt))
                 if record.duration > 0 { LabeledContent(L("Duration"), value: durationText(record.duration)) }
+                LabeledContent(L("Source"), value: record.source.title)
                 LabeledContent(L("Language"), value: languageName(record.language) + (record.targetLanguage.map { " → " + languageName($0) } ?? ""))
-                LabeledContent(L("Speech Model"), value: AppSettings.speechModelDisplayName(record.speechModel))
-                LabeledContent(L("Status"), value: record.status.title)
+                LabeledContent(L("Model"), value: AppSettings.speechModelDisplayName(record.speechModel))
+                if record.status != .completed { LabeledContent(L("Status"), value: record.status.title) }
+                if record.hasRecording == true {
+                    FileRow(title: L("Recording"), url: model.paths.recording(record)).disabled(model.busy)
+                }
                 if let path = record.sourcePath {
-                    Button(L("Show Source in Finder")) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
+                    FileRow(title: L("File"), url: URL(fileURLWithPath: path))
                 }
             }
-            Section {
-                TextModelPicker(model: model)
-                Picker(L("Target Language"), selection: $model.settings.targetLanguage) {
-                    ForEach(AppSettings.languages.filter { $0.0 != "auto" }, id: \.0) { Text($0.1).tag($0.0) }
+            Section(L("Translation & Summary")) {
+                TargetLanguagePicker(model: model)
+                if model.settings.textProvider != .apple { TextModelPicker(model: model) }
+                HStack(spacing: 8) {
+                    Button { model.postProcess(record, summary: false) } label: { Text(L("Translate")).frame(maxWidth: .infinity) }
+                    Button { model.postProcess(record, summary: true) } label: { Text(L("Summarize")).frame(maxWidth: .infinity) }
                 }
-                Button(L("Translate Transcript")) { model.postProcess(record, summary: false) }
-                    .disabled(model.busy || record.segments.isEmpty || model.settings.effectiveTextModel.isEmpty)
-                Button(L("Generate Summary")) { model.postProcess(record, summary: true) }
-                    .disabled(model.busy || record.segments.isEmpty || model.settings.effectiveTextModel.isEmpty)
-                OpenSettingsButton(title: L("Text Model Settings…"), page: .text, model: model)
-            } header: { Text(L("Translate or Summarize Again")) } footer: {
-                Text(L("These use the text model above and replace this transcript's existing translation or summary."))
+                .disabled(model.busy || record.segments.isEmpty || model.settings.effectiveTextModel.isEmpty)
             }
         }
         .formStyle(.grouped)
         .fadesUnderBars()
         .disabled(model.busy)
+    }
+}
+
+/// A file a transcript keeps: its name, and the way to it in Finder.
+private struct FileRow: View {
+    let title: String
+    let url: URL
+    var body: some View {
+        LabeledContent(title) {
+            HStack(spacing: 4) {
+                Text(url.lastPathComponent)
+                    .lineLimit(1).truncationMode(.middle)
+                    .foregroundStyle(.secondary)
+                Button { NSWorkspace.shared.activateFileViewerSelecting([url]) } label: {
+                    Image(systemName: "magnifyingglass.circle.fill")
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
+                .help(L("Show in Finder"))
+                .accessibilityLabel(L("Show in Finder"))
+            }
+        }
     }
 }

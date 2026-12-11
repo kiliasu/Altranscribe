@@ -11,8 +11,7 @@ struct FilesView: View {
         // While the queue works on a file, the page shows its progress and the text it is producing.
         ZStack {
             if model.queue.isEmpty {
-                DropZone(targeted: targeted) { model.chooseFiles() }
-                    .padding(24)
+                DropTarget { model.chooseFiles() }
                     .transition(.page)
             } else if model.queueRunning, let run = model.fileRun {
                 FileProgress(model: model, run: run)
@@ -22,11 +21,12 @@ struct FilesView: View {
                 QueueList(model: model).transition(.page)
             }
         }
+        // The whole page takes files. It shows that it will only while something is dragged over it.
         .overlay {
-            if targeted && !model.queue.isEmpty {
+            if targeted {
                 RoundedRectangle(cornerRadius: Radius.region)
-                    .strokeBorder(.tint, lineWidth: 2)
-                    .background(.tint.opacity(0.05), in: .rect(cornerRadius: Radius.region))
+                    .fill(.tint.opacity(0.08))
+                    .strokeBorder(.tint, lineWidth: 1.5)
                     .padding(8)
                     .allowsHitTesting(false)
                     .transition(.opacity)
@@ -40,24 +40,42 @@ struct FilesView: View {
         // A plain inset, as on the live page: the queue fades out under the bar instead.
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !model.queue.isEmpty {
-                QueueBar(model: model)
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 12)
+                VStack(spacing: 8) {
+                    FilesBlocker(model: model)
+                    QueueBar(model: model)
+                }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 12)
             }
         }
         .animation(Motion.content, value: model.queue.isEmpty)
         .animation(Motion.content, value: model.fileRun?.recordID)
         .animation(Motion.quick, value: targeted)
-        .navigationTitle(L("File Transcription"))
-        .navigationSubtitle(L("Supports audio and video that macOS can decode"))
+        .navigationTitle(L("Files"))
         .toolbar {
             ToolbarItem {
                 Button { model.chooseFiles() } label: { Label(L("Add Files…"), systemImage: "plus") }
-                    .help(L("Import audio or video ⌘O"))
+                    .help(L("Add Files…") + " ⌘O")
             }
             ToolbarSpacer(.fixed)
             InspectorToggle(isPresented: $showInspector)
         }
+    }
+}
+
+/// The notice above the queue's bar, while files wait and the queue is not running.
+private struct FilesBlocker: View {
+    let model: AppModel
+    private var blocker: Blocker? {
+        guard !model.busy, model.queue.contains(where: { $0.status == .waiting }) else { return nil }
+        return model.blocker(live: false)
+    }
+    var body: some View {
+        let blocker = blocker
+        ZStack {
+            if let blocker { BlockerNotice(blocker: blocker, model: model).transition(.rise) }
+        }
+        .animation(Motion.content, value: blocker)
     }
 }
 
@@ -97,8 +115,8 @@ private struct FileProgressPage: View {
     var body: some View {
         VStack(spacing: 0) {
             FileProgressPanel(model: model, run: run, record: record)
-                .frame(maxWidth: 760)
-                .padding(.horizontal, 36)
+                .frame(maxWidth: 680)
+                .padding(.horizontal, 32)
                 .padding(.top, 20)
                 .frame(maxWidth: .infinity)
             TranscriptScroll(record: record, live: LiveState(run.stage)) { _ in EmptyView() }
@@ -106,8 +124,8 @@ private struct FileProgressPage: View {
     }
 }
 
-/// How far the current file has got, at what speed, with which models, and how much is translated.
-/// Content layer: a standard fill in the grouped radius, system progress, no glass and no outline.
+/// The file the queue is working on: its name and place in the queue, how far it has got, and what it is doing
+/// with the time it needs. Content layer: a standard fill in the grouped radius, system progress, no glass.
 private struct FileProgressPanel: View {
     let model: AppModel
     let run: FileRun
@@ -116,52 +134,30 @@ private struct FileProgressPanel: View {
     private var fraction: Double { run.duration > 0 ? min(1, run.processed / run.duration) : 0 }
 
     var body: some View {
-        let settings = run.configuration
-        let locale = InterfaceLanguage.current.locale
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(run.fileName).font(.headline).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 12)
                 if model.queue.count > 1, let index = model.queue.firstIndex(where: { $0.status == .processing }) {
-                    Text(L("File %@ of %@", String(index + 1), String(model.queue.count)))
+                    Text(L("%@ of %@", String(index + 1), String(model.queue.count)))
                         .font(.callout).foregroundStyle(.secondary).monospacedDigit()
                 }
             }
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(alignment: .firstTextBaseline) {
-                    Label(stageTitle, systemImage: stageSymbol)
-                        .contentTransition(.symbolEffect(.replace))
-                    Spacer()
-                    if run.duration > 0 {
-                        Text(fraction.formatted(.percent.precision(.fractionLength(0)).locale(locale)))
-                            .monospacedDigit().foregroundStyle(.secondary)
-                            .contentTransition(.numericText())
-                    }
-                }
-                .font(.callout)
-                if run.duration > 0 {
-                    ProgressView(value: fraction).animation(Motion.content, value: fraction)
-                } else {
-                    ProgressView().progressViewStyle(.linear)
-                }
+            if run.duration > 0 {
+                ProgressView(value: fraction).animation(Motion.content, value: fraction)
+            } else {
+                ProgressView().progressViewStyle(.linear)
+            }
+            HStack(alignment: .firstTextBaseline) {
+                Text(stageTitle).contentTransition(.opacity)
+                Spacer(minLength: 12)
                 TimelineView(.periodic(from: run.started, by: 1)) { context in
-                    Text(timing(at: context.date))
-                        .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                    Text(timeLeft(at: context.date) ?? "")
+                        .monospacedDigit()
                 }
             }
-            FlowLayout(spacing: 16, lineSpacing: 6) {
-                Label(settings.speechSummary(live: false), systemImage: settings.speechProvider.isLocal ? "cpu" : "cloud")
-                if settings.translate {
-                    Label(L("Translate to %@", languageName(settings.targetLanguage)) + " · " + settings.effectiveTextModel, systemImage: "translate")
-                    Label(L("Translated %@ of %@", String(record.segments.count { $0.translation != nil }), String(record.segments.count)),
-                          systemImage: "checkmark.circle")
-                }
-                if settings.summarize {
-                    Label(L("Summary") + " · " + settings.effectiveTextModel, systemImage: "sparkles")
-                }
-            }
-            .font(.caption).foregroundStyle(.secondary)
-            .lineLimit(1).truncationMode(.middle)
+            .font(.caption)
+            .foregroundStyle(.secondary)
         }
         .padding(16)
         .background(.fill.quaternary, in: .rect(cornerRadius: Radius.group))
@@ -172,71 +168,45 @@ private struct FileProgressPanel: View {
         switch run.stage {
         case .transcribing: L("Transcribing")
         case .translating: L("Translating")
-        case .summarizing: L("Creating summary…")
-        }
-    }
-    private var stageSymbol: String {
-        switch run.stage {
-        case .transcribing: "waveform"
-        case .translating: "translate"
-        case .summarizing: "sparkles"
+        case .summarizing: L("Summarizing")
         }
     }
 
-    /// Audio done against the file's length, time spent, and, once there is enough to go on, speed and time left.
-    private func timing(at now: Date) -> String {
-        let elapsed = max(0, now.timeIntervalSince(run.started))
-        var parts = [run.duration > 0 ? L("Processed %@ of %@", durationText(run.processed), durationText(run.duration))
-                                      : L("Processed %@", durationText(run.processed)),
-                     L("Elapsed %@", durationText(elapsed))]
+    /// The time left, once there is enough to go on.
+    private func timeLeft(at now: Date) -> String? {
         let measured = run.updated.timeIntervalSince(run.started)
-        if run.processed >= 5, measured >= 1 {
-            let speed = run.processed / measured
-            parts.append(L("%@× real time", speed.formatted(.number.precision(.fractionLength(1)).locale(InterfaceLanguage.current.locale))))
-            let left = max(0, run.duration - run.processed) / speed - now.timeIntervalSince(run.updated)
-            if run.duration > 0, run.stage != .summarizing, left >= 1 { parts.append(L("About %@ left", durationText(left))) }
-        }
-        return parts.joined(separator: " · ")
+        guard run.duration > 0, run.stage != .summarizing, run.processed >= 5, measured >= 1 else { return nil }
+        let speed = run.processed / measured
+        let left = max(0, run.duration - run.processed) / speed - now.timeIntervalSince(run.updated)
+        return left >= 1 ? L("About %@ left", durationText(left)) : nil
     }
 }
 
-private struct DropZone: View {
-    let targeted: Bool
+/// The empty files page: what it takes, and the button that brings it in. Files dropped anywhere on the page arrive too.
+private struct DropTarget: View {
     let choose: () -> Void
 
     var body: some View {
-        VStack(spacing: 18) {
-            Image(systemName: targeted ? "tray.and.arrow.down.fill" : "tray.and.arrow.down")
-                .font(.system(size: 46, weight: .regular))
-                .foregroundStyle(.tint)
-                .contentTransition(.symbolEffect(.replace))
-                .frame(width: 112, height: 112)
-                .background(.tint.opacity(targeted ? 0.18 : 0.1), in: .circle)
-            VStack(spacing: 8) {
-                Text(L("Bring in a recording")).font(.largeTitle.weight(.bold))
-                Text(L("Drop audio or video here, or choose files from your Mac. Files are processed in order."))
-                    .font(.title3)
-                    .foregroundStyle(.secondary)
+        ScrollView {
+            VStack(spacing: 16) {
+                HeroSymbol(name: "tray.and.arrow.down")
+                Text(L("Drop Audio or Video"))
+                    .font(.title2.weight(.semibold))
                     .multilineTextAlignment(.center)
-                    .frame(maxWidth: 440)
+                Button(L("Choose Files…"), action: choose)
+                    .buttonStyle(.borderedProminent)
+                    .buttonBorderShape(.capsule)
+                    .controlSize(.large)
+                    .padding(.top, 8)
             }
-            Button(L("Choose Files…"), action: choose)
-                .buttonStyle(.borderedProminent)
-                .buttonBorderShape(.capsule)
-                .controlSize(.large)
-            Text("WAV · M4A · MP3 · AAC · AIFF · MP4 · MOV")
-                .font(.footnote.weight(.medium))
-                .tracking(0.6)
-                .foregroundStyle(.tertiary)
+            // Sits a little above the middle, where the eye expects it, as on the live page.
+            .padding(.top, 40)
+            .padding(.bottom, 88)
+            .padding(.horizontal, 24)
+            .frame(maxWidth: .infinity)
         }
-        .padding(40)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background {
-            RoundedRectangle(cornerRadius: Radius.region)
-                .fill(targeted ? AnyShapeStyle(.tint.opacity(0.05)) : AnyShapeStyle(.clear))
-                .strokeBorder(targeted ? AnyShapeStyle(.tint) : AnyShapeStyle(.separator),
-                              style: StrokeStyle(lineWidth: targeted ? 2 : 1.5, dash: [8, 6]))
-        }
+        .defaultScrollAnchor(.center, for: .alignment)
+        .scrollBounceBehavior(.basedOnSize)
     }
 }
 
@@ -254,41 +224,34 @@ private struct QueueRow: View {
     }
 
     var body: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: 12) {
             Image(nsImage: NSWorkspace.shared.icon(forFile: item.url.path))
                 .resizable()
                 .interpolation(.high)
-                .frame(width: 36, height: 36)
-            VStack(alignment: .leading, spacing: 5) {
+                .frame(width: 32, height: 32)
+            VStack(alignment: .leading, spacing: 4) {
                 Text(item.url.lastPathComponent)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                // The caption cross-fades between waiting, the progress bar and the outcome.
-                ZStack(alignment: .leading) {
-                    if item.status == .processing {
-                        let percent = item.progress.formatted(.percent.precision(.fractionLength(0)).locale(InterfaceLanguage.current.locale))
-                        HStack(spacing: 10) {
-                            ProgressView(value: item.progress)
-                                .controlSize(.small)
-                                .animation(Motion.content, value: item.progress)
-                            Text(percent)
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(.secondary)
-                                .frame(width: 36, alignment: .trailing)
-                                .rollingNumbers(percent)
-                        }
+                // A second line only when there is something to say: the length while waiting, the progress
+                // while running, what went wrong.
+                if item.status == .processing {
+                    ProgressView(value: item.progress)
+                        .controlSize(.small)
+                        .animation(Motion.content, value: item.progress)
                         .transition(.opacity)
-                    } else if let error = item.error {
-                        Text(error.text).font(.caption).foregroundStyle(.red).lineLimit(2).transition(.opacity)
-                    } else {
-                        Text(status).font(.caption).foregroundStyle(.secondary).transition(.opacity)
-                    }
+                } else if let error = item.error {
+                    Text(error.text).font(.caption).foregroundStyle(.red).lineLimit(2).transition(.opacity)
+                } else if item.status == .cancelled {
+                    Text(L("Stopped")).font(.caption).foregroundStyle(.secondary).transition(.opacity)
+                } else if item.status == .waiting, let duration = item.duration {
+                    Text(durationText(duration)).font(.caption).foregroundStyle(.secondary).monospacedDigit().transition(.opacity)
                 }
             }
             Spacer(minLength: 8)
             trailing
         }
-        .padding(.vertical, 8)
+        .padding(.vertical, 6)
         .padding(.horizontal, 4)
         .contentShape(.rect)
         .onHover { hovering = $0 }
@@ -321,7 +284,7 @@ private struct QueueRow: View {
             EmptyView()
         }
         if let id = item.recordID, item.status != .processing {
-            Button(L("View")) { model.destination = .transcript(id) }.transition(.pop)
+            Button(L("Open")) { model.destination = .transcript(id) }.transition(.pop)
         }
         if item.status == .failed || item.status == .cancelled {
             Button(L("Retry")) { model.retryQueued(item.id) }.disabled(model.queueRunning).transition(.pop)
@@ -336,87 +299,35 @@ private struct QueueRow: View {
         .disabled(model.queueRunning)
     }
 
-    private var status: String {
-        switch item.status {
-        case .waiting: L("Waiting")
-        case .processing: L("Transcribing")
-        case .completed: L("Completed")
-        case .failed: L("Failed")
-        case .cancelled: L("Stopped; partial transcript retained")
-        }
-    }
 }
 
 /// File progress and actions share the same native bottom-bar layout as live capture.
+/// The queue's actions, at the trailing edge of the same bar the live page has. The rows, the sidebar's badge
+/// and the progress panel already say how far the queue is.
 private struct QueueBar: View {
     @Bindable var model: AppModel
-    @Environment(\.openSettings) private var openSettings
 
     var body: some View {
-        let waiting = model.queue.filter { $0.status == .waiting }.count
-        let completed = model.queue.filter { $0.status == .completed }.count
-        // Progress at the leading edge and actions at the trailing edge; one above the other where narrow.
+        let waiting = model.queue.contains { $0.status == .waiting }
+        let completed = model.queue.contains { $0.status == .completed }
         BarLayout {
-            HStack(spacing: 0) { progress(waiting: waiting) }
-            HStack(spacing: 0) { actions(waiting: waiting, completed: completed) }
+            HStack(spacing: 0) { }
+            HStack {
+                if model.queueRunning {
+                    Button(L("Stop"), systemImage: "stop.fill") { model.cancel() }
+                } else {
+                    if completed {
+                        Button(L("Clear Completed")) { model.clearCompletedQueue() }
+                    }
+                    Button(L("Start"), systemImage: "play.fill") { model.startQueue() }
+                        .buttonStyle(.glassProminent)
+                        .disabled(model.busy || !model.canStart(live: false) || !waiting)
+                }
+            }
         }
         .controlSize(.large)
         // The bar floats over content in the control layer, so its controls are Liquid Glass.
         .buttonStyle(.glass)
-    }
-
-    @ViewBuilder private func progress(waiting: Int) -> some View {
-        if !model.queueRunning, waiting > 0, let blocker {
-            // Say why Start is unavailable and open the setting that fixes it, without leaving the queue.
-            HStack(spacing: 6) {
-                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                Text(blocker.text).foregroundStyle(.secondary).lineLimit(1)
-                Button(blocker.action) { model.settingsPage = blocker.page; openSettings() }
-                    .buttonStyle(.link)
-            }
-        } else if let summary = summary(waiting: waiting) {
-            HStack(spacing: 8) {
-                if model.queueRunning { ProgressView().controlSize(.small) }
-                Text(summary).foregroundStyle(.secondary).monospacedDigit()
-            }
-        }
-    }
-
-    private func actions(waiting: Int, completed: Int) -> some View {
-        HStack {
-            if model.queueRunning {
-                Button(L("Stop Queue"), systemImage: "stop.fill") { model.cancel() }
-            } else {
-                if completed > 0 {
-                    Button(L("Clear Completed")) { model.clearCompletedQueue() }
-                }
-                Button(L("Start Queue"), systemImage: "play.fill") { model.startQueue() }
-                    .buttonStyle(.glassProminent)
-                    .disabled(model.busy || !model.canStart(live: false) || waiting == 0)
-            }
-        }
-    }
-
-    /// The first thing that keeps the queue from starting, with the settings page that fixes it.
-    private var blocker: (text: String, action: String, page: SettingsPage)? {
-        if let issue = model.modelIssue(live: false) {
-            return (issue.text, model.settings.speechProvider.isLocal ? L("Manage Models…") : L("Speech Settings…"), .speech)
-        }
-        if let issue = model.textIssue(live: false) {
-            return (issue.text, L("Text Model Settings…"), .text)
-        }
-        if let issue = model.keyIssue(live: false) {
-            return (issue.text.text, issue.page == .speech ? L("Speech Settings…") : L("Text Model Settings…"), issue.page)
-        }
-        return nil
-    }
-
-    /// Only what the rows cannot say at a glance: where a running queue is, or how much is left to start.
-    private func summary(waiting: Int) -> String? {
-        if model.queueRunning, let index = model.queue.firstIndex(where: { $0.status == .processing }) {
-            return L("Transcribing %@ of %@", String(index + 1), String(model.queue.count))
-        }
-        return waiting > 0 ? L("%@ waiting", String(waiting)) : nil
     }
 }
 

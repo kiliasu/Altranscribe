@@ -743,23 +743,23 @@ final class CloudSessionTests: XCTestCase {
     func testAModelTheKeyCannotUseIsNamed() async {
         let reason = "models/gemini-transcribe-live-1 is not found for API version v1beta, or is not supported for bidiGenerateContent."
         let message = await startFailure(.init(closeAtSetup: reason))
-        XCTAssertEqual(message, "The service does not offer gemini-transcribe-live-1 to this API key. Choose another model in Settings.")
+        XCTAssertEqual(message, "Choose another model; this API key can't use gemini-transcribe-live-1.")
         let translation = await startFailure(.init(closeAtSetup: "models/gemini-4-live-translate is not found."), settings: translate4())
-        XCTAssertEqual(translation, "The service does not offer gemini-4-live-translate to this API key. Choose another model in Settings.")
+        XCTAssertEqual(translation, "Choose another model; this API key can't use gemini-4-live-translate.")
     }
 
     func testARefusedKeyAndOtherReasonsAreSaidAsTheServiceGaveThem() async {
         let key = await startFailure(.init(closeAtSetup: "API key not valid. Please pass a valid API key."))
-        XCTAssertEqual(key, "The service did not accept the API key. Check it in Settings.")
+        XCTAssertEqual(key, "Check the API key in Settings; the service didn't accept it.")
         let other = await startFailure(.init(closeAtSetup: "Request contains an invalid argument."))
-        XCTAssertEqual(other, "The cloud speech service closed the connection: Request contains an invalid argument.")
+        XCTAssertEqual(other, "Start a new session to continue; the service ended this one (Request contains an invalid argument.).")
     }
 
     func testNoNetworkAtTheStartIsNotCalledALostConnection() async {
         let offline = await startFailure(.init(failAtSetup: URLError(.notConnectedToInternet)))
-        XCTAssertEqual(offline, "This Mac is not connected to the internet. Check the network and try again.")
+        XCTAssertEqual(offline, "Connect to the internet and try again.")
         let refused = await startFailure(.init(failConnections: [1]))
-        XCTAssertEqual(refused, "Could not connect to the cloud speech service. Check the network and try again.")
+        XCTAssertEqual(refused, "Check your network and try again; the speech service couldn't be reached.")
     }
 
     func testGoingOfflineDuringASessionKeepsTheText() async throws {
@@ -773,7 +773,7 @@ final class CloudSessionTests: XCTestCase {
         server.socket(1).drop()
         try await wait(for: { capture.failureCount == 1 })
         do { try await feed(speech, seconds: 0.1, voice: true, from: 2); XCTFail("The session has ended") }
-        catch { XCTAssertEqual((error as? AppError)?.message.rendered(language: .english), "The cloud speech connection was lost. The received text was retained.") }
+        catch { XCTAssertEqual((error as? AppError)?.message.rendered(language: .english), "Reconnect and start a new session; the connection was lost.") }
         let offline = FakeSpeechServer(), other = Capture()
         let second = session(offline, capture: other)
         try await second.start()
@@ -782,7 +782,7 @@ final class CloudSessionTests: XCTestCase {
         offline.socket(1).drop()
         try await wait(for: { other.failureCount == 1 })
         do { try await feed(second, seconds: 0.1, voice: true, from: 1); XCTFail("The session has ended") }
-        catch { XCTAssertEqual((error as? AppError)?.message.rendered(language: .english), "This Mac went offline. The received text was retained.") }
+        catch { XCTAssertEqual((error as? AppError)?.message.rendered(language: .english), "Reconnect and start a new session; this Mac went offline.") }
         XCTAssertEqual(capture.text, "turn 1 on 1")
     }
 
@@ -791,10 +791,10 @@ final class CloudSessionTests: XCTestCase {
         _ = openAI.receive(["type": "error", "error": ["type": "invalid_request_error", "code": "model_not_found",
                                                        "message": "The model `gpt-live-transcribe` does not exist or you do not have access to it."]])
         XCTAssertEqual(openAI.failure?.message.rendered(language: .english),
-                       "The service does not offer gpt-live-transcribe to this API key. Choose another model in Settings.")
+                       "Choose another model; this API key can't use gpt-live-transcribe.")
         var gemini = CloudSpeechState(provider: .gemini, direct: false, model: "gemini-transcribe-live-1")
         _ = gemini.receive(["error": ["code": 400, "message": "Invalid value at 'setup.input_audio_transcription.language_codes'"]])
         XCTAssertEqual(gemini.failure?.message.rendered(language: .english),
-                       "The cloud speech service rejected the request. Check the model, language and credentials.")
+                       "Check the model, language and API key; the service refused the request.")
     }
 }

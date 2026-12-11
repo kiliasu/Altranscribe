@@ -110,8 +110,8 @@ private struct TranscriptFixtureView: View {
             XCTAssertEqual(distance, 0, accuracy: 1, "A burst of lines while \(active ? "active" : "inactive")")
         }
 
-        // A window that changes size keeps the latest line on its bottom edge.
-        for size in [NSSize(width: 560, height: 380), NSSize(width: 900, height: 640), NSSize(width: 760, height: 520)] {
+        // A window that changes size keeps the latest line on its bottom edge. Each size rewraps the text.
+        for size in [NSSize(width: 560, height: 380), NSSize(width: 900, height: 640), NSSize(width: 700, height: 520)] {
             window.setContentSize(size); wait(0.7)
             XCTAssertEqual(distance, 0, accuracy: 1, "After resizing to \(size)")
             fixture.speak(wait: wait); wait(0.05)

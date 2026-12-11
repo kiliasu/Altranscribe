@@ -72,35 +72,32 @@ private struct CaptionView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Circle()
-                    .fill(model.phase == .recording ? Color.red : model.phase == .paused ? Color.orange : Color.secondary.opacity(0.5))
-                    .frame(width: 7, height: 7)
-                Text(model.isCapturing || model.phase == .finishing ? model.status.text : "Altranscribe")
-                    .font(.callout.weight(.medium))
-                    .foregroundStyle(.secondary)
-                    .contentTransition(.opacity)
+            // The state is the dot; the controls come forward when the pointer is over the panel.
+            HStack(spacing: 6) {
+                PulsingDot(color: model.phase == .recording ? .systemRed : model.phase == .paused ? .systemOrange : .tertiaryLabelColor,
+                           pulsing: model.phase == .recording, diameter: 7)
                 Spacer()
-                control("textformat.size", help: L("Caption Settings")) { showingOptions.toggle() }
-                    .popover(isPresented: $showingOptions) {
-                        Form { CaptionControls(model: model) }
-                            .formStyle(.grouped)
-                            .frame(width: 350, height: 210)
-                    }
-                if hovering {
+                if hovering || showingOptions {
                     HStack(spacing: 6) {
+                        control("textformat.size", help: L("Caption Options")) { showingOptions.toggle() }
+                            .popover(isPresented: $showingOptions) {
+                                Form { CaptionControls(model: model) }
+                                    .formStyle(.grouped)
+                                    .frame(width: 320)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
                         if model.isCapturing {
-                            control(model.phase == .paused ? "play.fill" : "pause.fill", help: L("Pause / Resume")) { model.togglePause() }
-                            control("stop.fill", help: L("Stop and Save")) { model.stopAndSave() }
+                            control(model.phase == .paused ? "play.fill" : "pause.fill",
+                                    help: L(model.phase == .paused ? "Resume" : "Pause")) { model.togglePause() }
+                            control("stop.fill", help: L("Stop")) { model.stopAndSave() }
                         }
-                        control("xmark", help: L("Close")) { close() }
+                        control("xmark", help: L("Hide Captions")) { close() }
                     }
                     .transition(.opacity)
                 }
             }
-            .frame(height: 26)
+            .frame(height: 28)
             .animation(Motion.quick, value: model.phase)
-            .animation(Motion.quick, value: model.status)
             if !model.captionSegments.isEmpty {
                 ScrollViewReader { proxy in
                     ScrollView {
@@ -131,11 +128,11 @@ private struct CaptionView: View {
                     }
                 }
             } else {
-                Text(L("Captions appear here when transcription starts."))
-                    .font(.system(size: model.settings.captionSize * 0.8))
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
+                Image(systemName: "captions.bubble")
+                    .font(.system(size: model.settings.captionSize, weight: .light))
+                    .foregroundStyle(.tertiary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .accessibilityHidden(true)
             }
         }
         .animation(Motion.content, value: model.currentCaption == nil)
@@ -162,15 +159,12 @@ private struct CaptionView: View {
                     .textSelection(.enabled)
             }
             if let translation = segment.translation {
-                if segment.translationIsProvisional == true {
-                    Text(L("Provisional translation")).font(.caption).foregroundStyle(.tertiary).transition(.opacity)
-                }
+                // A translation that may still change is drawn fainter until it is final.
                 StreamingText(translation, active: current)
                     .font(.system(size: translationOnly ? size : size * 0.92, weight: translationOnly ? .semibold : .regular))
-                    .foregroundStyle(translationOnly ? .primary : .secondary)
+                    .foregroundStyle(segment.translationIsProvisional == true ? AnyShapeStyle(.tertiary)
+                                     : translationOnly ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
                     .textSelection(.enabled)
-            } else if model.isTranslationPending(segment.id) {
-                Text(L("Translating…")).font(.caption).foregroundStyle(.secondary).transition(.opacity)
             } else if let error = segment.translationError {
                 Text(error.text).font(.caption).foregroundStyle(.orange).transition(.opacity)
             }

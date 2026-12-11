@@ -47,18 +47,18 @@ final class LocalizationTests: XCTestCase {
         old.removeValue(forKey: "summaryLanguage")
         old["error"] = "The API returned an invalid response."
         var oldLines = old["segments"] as! [[String: Any]]
-        oldLines[0]["translationError"] = "模型名称无效。"
+        oldLines[0]["translationError"] = "请在设置中检查模型名称。"
         old["segments"] = oldLines
         let restored = try JSONDecoder().decode(TranscriptRecord.self, from: JSONSerialization.data(withJSONObject: old))
         XCTAssertNil(restored.summaryLanguage)
-        XCTAssertEqual(restored.error?.rendered(language: .simplifiedChinese), "API 返回了无法识别的响应。")
-        XCTAssertEqual(restored.segments[0].translationError?.rendered(language: .english), "Invalid model name.")
+        XCTAssertEqual(restored.error?.rendered(language: .simplifiedChinese), "无法读取服务的回复，请检查服务器地址。")
+        XCTAssertEqual(restored.segments[0].translationError?.rendered(language: .english), "Check the model name in Settings.")
         XCTAssertEqual(try JSONDecoder().decode(TranscriptRecord.self, from: JSONEncoder().encode(restored)), restored)
         let failure = LocalizedText(error: AppError("HTTP %@. Rate limit or quota exceeded.", "429"), context: "Summary failed: ")
-        XCTAssertEqual(failure.rendered(language: .simplifiedChinese), "摘要失败：HTTP 429。请求限流或额度不足。")
+        XCTAssertEqual(failure.rendered(language: .simplifiedChinese), "摘要失败：已达到服务限额，请稍后再试或检查套餐（HTTP 429）。")
         // No code names this text any more, but transcripts saved up to 1.0.1 do.
         XCTAssertEqual(LocalizedText("The preview translation service did not confirm the final output. Review the last sentence.")
-            .rendered(language: .simplifiedChinese), "翻译服务未确认最终输出，请核对最后一句。")
+            .rendered(language: .simplifiedChinese), "最后一句的译文可能不完整，请检查。")
 
         let html = TranscriptExport.render(record, as: .html, language: .simplifiedChinese)
         XCTAssertTrue(html.contains("<html lang=\"zh-Hans\">"))

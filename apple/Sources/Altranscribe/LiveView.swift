@@ -9,23 +9,39 @@ struct LiveView: View {
         LiveSession(model: model)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // A plain inset: `safeAreaBar` lightens the strip its bar stands on, a band across the page that
-        // the transcript's fade under the bar makes unnecessary.
+        // the transcript's fade under the bar makes unnecessary. What keeps a session from starting is said
+        // just above the button it disables.
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            TransportBar(model: model)
-                .padding(.horizontal, 20)
-                .padding(.vertical, 12)
+            VStack(spacing: 8) {
+                LiveBlocker(model: model)
+                TransportBar(model: model)
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
         }
-        .navigationTitle(L("Live Transcription"))
-        .navigationSubtitle(model.isCapturing || model.phase == .finishing ? model.status.text : model.source.title)
+        .navigationTitle(L("Live"))
         .toolbar {
             ToolbarItem {
-                Toggle(isOn: $model.captionsVisible) { Label(L("Floating Captions"), systemImage: "captions.bubble") }
+                Toggle(isOn: $model.captionsVisible) { Label(L("Captions"), systemImage: "captions.bubble") }
                     .toggleStyle(.button)
-                    .help(L(model.captionsVisible ? "Hide Caption Window" : "Show Caption Window") + " ⇧⌘C")
+                    .help(L(model.captionsVisible ? "Hide Captions" : "Show Captions") + " ⇧⌘C")
             }
             ToolbarSpacer(.fixed)
             InspectorToggle(isPresented: $showInspector)
         }
+    }
+}
+
+/// The notice above the live page's bar, while nothing is being captured.
+private struct LiveBlocker: View {
+    let model: AppModel
+    var body: some View {
+        ZStack {
+            if !model.busy, let blocker = model.blocker(live: true) {
+                BlockerNotice(blocker: blocker, model: model).transition(.rise)
+            }
+        }
+        .animation(Motion.content, value: model.busy ? nil : model.blocker(live: true))
     }
 }
 
@@ -66,190 +82,24 @@ private struct LiveSession: View {
     }
 }
 
-/// What the live page shows before the first session: the source, what the session will use, and what is missing.
+/// What the live page shows before the first session: the source, and nothing else. The options are in the
+/// inspector, and the bar holds the source and the Start button.
 private struct LiveWelcome: View {
-    @Bindable var model: AppModel
+    let model: AppModel
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 22) {
-                Image(systemName: model.source.heroSymbol)
-                    .font(.system(size: 46, weight: .regular))
-                    .foregroundStyle(.tint)
-                    .contentTransition(.symbolEffect(.replace))
-                    .symbolEffect(.breathe, isActive: model.phase == .preparing)
-                    .frame(width: 112, height: 112)
-                    .background(.tint.opacity(model.phase == .preparing ? 0.16 : 0.1), in: .circle)
-                VStack(spacing: 8) {
-                    Text(L("Turn sound into words"))
-                        .font(.largeTitle.weight(.bold))
-                    Text(L("Capture a lecture, a meeting, or a thought. Choose an audio source to begin."))
-                        .font(.title3)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: 440)
-                }
-                SessionSetup(model: model)
-            }
-            .padding(40)
-            .frame(maxWidth: .infinity)
+            HeroSymbol(name: model.source.heroSymbol, active: model.phase == .preparing)
+                // Sits a little above the middle, where the eye expects it.
+                .padding(.top, 40)
+                .padding(.bottom, 88)
+                .frame(maxWidth: .infinity)
         }
         // Content shorter than the page sits in the middle; taller content scrolls from the top.
         .defaultScrollAnchor(.center, for: .alignment)
         .scrollBounceBehavior(.basedOnSize)
         .fadesUnderBars()
         .animation(Motion.content, value: model.source)
-        .animation(Motion.content, value: model.phase == .preparing)
-    }
-}
-
-/// The next session at a glance, as standard capsule controls in the content layer. Each one changes its
-/// setting in place and ends its menu with the settings page; whatever keeps the session from starting
-/// is named once, underneath, with the one action that fixes it.
-private struct SessionSetup: View {
-    @Bindable var model: AppModel
-    @Environment(\.openSettings) private var openSettings
-
-    var body: some View {
-        let settings = model.settings
-        VStack(spacing: 16) {
-            FlowLayout(alignment: .center, spacing: 8, lineSpacing: 8, balanced: true) {
-                speech
-                if settings.offersLanguageChoice(live: true) { language.transition(.pop) }
-                translation
-                Toggle(isOn: $model.settings.summarize) { Label(L("Summary"), systemImage: "sparkles") }
-                    .toggleStyle(.button)
-                    .help(L("Creates a summary with the text model when the session ends."))
-                if settings.needsTextModel(live: true) { textModel.transition(.pop) }
-                SaveRecordingToggle(model: model)
-            }
-            if let notice { notice.transition(.rise) }
-        }
-        // Regular-size capsules stay secondary to the title and keep the usual setup on one line.
-        .buttonStyle(.bordered)
-        .buttonBorderShape(.capsule)
-        .controlSize(.regular)
-        .frame(maxWidth: 620)
-        .disabled(model.busy)
-        .animation(Motion.content, value: settings)
-        .animation(Motion.content, value: model.modelReady)
-    }
-
-    private var speech: some View {
-        let settings = model.settings
-        let title = settings.speechSummary(live: true)
-        return Menu {
-            Picker(L("Speech Engine"), selection: $model.settings.speechProvider) {
-                ForEach(SpeechProvider.choices(live: true, current: settings.speechProvider)) { Text($0.title).tag($0) }
-            }
-            .pickerStyle(.inline)
-            // Installed models switch in place; a live cloud session's model follows its translation choice.
-            if !(settings.usesCloudLive) && !model.speechModelChoices.isEmpty {
-                Picker(settings.speechProvider == .appleSpeech ? L("Language") : L("Model"),
-                       selection: Binding(get: { model.selectedSpeechModel }, set: { model.selectedSpeechModel = $0 })) {
-                    ForEach(model.speechModelChoices) { Text($0.title).tag($0.id) }
-                }
-                .pickerStyle(.inline)
-            } else if settings.usesCloudLive, !settings.liveSpeechModelChoices(direct: settings.usesDirectSpeechTranslation).isEmpty {
-                LiveSpeechModelPicker(model: model, direct: settings.usesDirectSpeechTranslation).pickerStyle(.inline)
-            }
-            Divider()
-            Button(settings.speechProvider.isLocal ? L("Manage Models…") : L("Speech Settings…")) { open(.speech) }
-        } label: {
-            Label(title, systemImage: settings.speechProvider.isLocal ? "cpu" : "cloud")
-                .lineLimit(1).truncationMode(.middle)
-        }
-        .help(title)
-    }
-
-    private var language: some View {
-        Menu {
-            Picker(L("Language"), selection: $model.settings.sourceLanguage) {
-                ForEach(AppSettings.languages, id: \.0) { Text($0.1).tag($0.0) }
-            }
-            .pickerStyle(.inline)
-        } label: {
-            Label(languageName(model.settings.sourceLanguage), systemImage: "globe")
-        }
-        .help(L("Spoken Language"))
-    }
-
-    private var translation: some View {
-        let settings = model.settings
-        let title = settings.translate
-            ? L("Translate to %@", languageName(settings.targetLanguage)) + (settings.usesDirectSpeechTranslation ? " · " + L("Direct from audio") : "")
-            : L("No Translation")
-        return Menu {
-            Toggle(L("Translate"), isOn: $model.settings.translate)
-            Picker(L("Target Language"), selection: $model.settings.targetLanguage) {
-                ForEach(AppSettings.languages.filter { $0.0 != "auto" }, id: \.0) { Text($0.1).tag($0.0) }
-            }
-            if settings.usesCloudLive {
-                // How a live session translates is a translation choice, so it lives here rather than with the engine.
-                Picker(L("Live Translation"), selection: Binding(get: { settings.cloudDirectTranslation ?? true },
-                                                                 set: { model.settings.cloudDirectTranslation = $0 })) {
-                    Text(L("Directly from audio") + " · " + settings.liveSpeechModel(direct: true)).tag(true)
-                    Text(L("Transcribe, then use the text model")).tag(false)
-                }
-                .pickerStyle(.inline)
-                .disabled(!settings.translate)
-            }
-            Divider()
-            Button(L("Text Model Settings…")) { open(.text) }
-        } label: {
-            Label(title, systemImage: "translate").lineLimit(1)
-        }
-        .help(title)
-    }
-
-    private var textModel: some View {
-        let settings = model.settings
-        return Menu {
-            TextModelMenuContent(model: model)
-        } label: {
-            if settings.effectiveTextModel.isEmpty {
-                Label(L("Choose a Text Model"), systemImage: "exclamationmark.triangle.fill")
-            } else {
-                // Named like the speech control, so a bare model name is never mistaken for the engine.
-                Label(L("Text") + " · " + settings.effectiveTextModel, systemImage: "character.bubble")
-                    .lineLimit(1).truncationMode(.middle)
-            }
-        }
-        .tint(settings.effectiveTextModel.isEmpty ? .orange : nil)
-        .help(settings.textServiceTitle + (settings.effectiveTextModel.isEmpty ? "" : " · " + settings.effectiveTextModel))
-    }
-
-    /// One line for the first thing that keeps the session from starting.
-    private var notice: SetupNotice? {
-        if let issue = model.modelIssue(live: true) {
-            return SetupNotice(text: issue.text, action: model.settings.speechProvider == .appleSpeech || !model.settings.speechProvider.supportsLive ? L("Speech Settings…") : L("Manage Models…")) { open(.speech) }
-        }
-        if let issue = model.textIssue(live: true) {
-            return SetupNotice(text: issue.text, action: L("Text Model Settings…")) { open(.text) }
-        }
-        if let issue = model.keyIssue(live: true) {
-            return SetupNotice(text: issue.text.text, action: issue.page == .speech ? L("Speech Settings…") : L("Text Model Settings…")) { open(issue.page) }
-        }
-        return nil
-    }
-
-    /// Settings open in their own window, so the person stays on this page.
-    private func open(_ page: SettingsPage) { model.settingsPage = page; openSettings() }
-}
-
-private struct SetupNotice: View {
-    let text: String
-    let action: String
-    let perform: () -> Void
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-            Text(text).foregroundStyle(.secondary)
-            Button(action, action: perform).buttonStyle(.link)
-        }
-        .font(.callout)
-        .multilineTextAlignment(.center)
     }
 }
 
@@ -317,6 +167,8 @@ struct TransportBar: View {
             HStack(spacing: 10) {
                 // Recording pulses red; pausing turns it a steady orange, so the state reads without words.
                 PulsingDot(color: model.phase == .paused ? .systemOrange : .systemRed, pulsing: model.phase == .recording)
+                    // On the digits' optical middle rather than the line's.
+                    .offset(y: -1)
                 SessionClock(model: model)
                 LevelMeter(model: model)
                 PendingTranslations(model: model)
@@ -333,7 +185,7 @@ struct TransportBar: View {
                         .disabled(model.busy)
                         .transition(.opacity)
                 }
-                Button(L("Start Transcription"), systemImage: "record.circle.fill") { model.startLive() }
+                Button(L("Start"), systemImage: "record.circle.fill") { model.startLive() }
                     .buttonStyle(.glassProminent)
                     .tint(.red)
                     .disabled(model.busy || !model.canStart(live: true))
@@ -358,32 +210,11 @@ struct TransportBar: View {
                     .menuIndicator(.hidden)
                 }
                 .labelStyle(.iconOnly)
-                Button(L("Stop & Save"), systemImage: "stop.fill") { model.stopAndSave() }
+                Button(L("Stop"), systemImage: "stop.fill") { model.stopAndSave() }
                     .buttonStyle(.glassProminent)
                     .help(L("Stop and Save") + " ⇧⌘S")
             }
         }
-    }
-}
-
-/// Whether the next session keeps its audio. One of the choices about a session, so it sits with them:
-/// among the welcome page's controls and in the inspector.
-struct SaveRecordingToggle: View {
-    @Bindable var model: AppModel
-    var titled = false
-
-    var body: some View {
-        let isOn = Binding(get: { model.settings.keepsRecording }, set: { model.settings.saveRecording = $0 })
-        Group {
-            if titled {
-                Toggle(L("Save Recording"), isOn: isOn)
-            } else {
-                Toggle(isOn: isOn) { Label(L("Save Recording"), systemImage: "waveform") }
-                    .toggleStyle(.button)
-            }
-        }
-        .help(L("Keep an audio file alongside the transcript. Paused audio is excluded."))
-        .accessibilityIdentifier("saveRecording")
     }
 }
 
