@@ -91,7 +91,7 @@ public actor CloudSpeechSession {
     private let tuning: CloudSpeechTuning
     private let onUpdate: @Sendable (CloudSpeechUpdate) async throws -> Void
     private let onFailure: @Sendable (AppError) -> Void
-    private let renewAfter: Duration, renewBy: Duration, drainTimeout: Duration
+    nonisolated let renewAfter: Duration, renewBy: Duration, drainTimeout: Duration
     private var connections: [UUID: Connection] = [:]
     private var active: UUID?, candidate: UUID?
     private var retiring: [UUID: Task<Bool, Error>] = [:]

@@ -163,6 +163,8 @@ private final class Capture: @unchecked Sendable {
     var finalizedCount: Int { lock.withLock { finalized.count } }
     func fail(_ error: AppError) { lock.withLock { failures.append(error) } }
     var text: String { lock.withLock { lines.values.sorted { $0.start < $1.start }.map(\.text).joined(separator: " ") } }
+    var translation: String { lock.withLock { lines.values.sorted { $0.start < $1.start }.compactMap(\.translation).joined() } }
+    var lineCount: Int { lock.withLock { lines.count } }
     var failureCount: Int { lock.withLock { failures.count } }
 }
 
@@ -630,5 +632,94 @@ final class CloudSessionTests: XCTestCase {
         live.socket(1).drop()
         try await wait(for: { other.failureCount == 1 })
         await active.cancel()
+    }
+
+    // MARK: Gemini 4 Live Translate: one session for up to 60 minutes, and nothing sent for 120 seconds closes it.
+
+    private func translate4() -> AppSettings {
+        var settings = gemini(); settings.translate = true; settings.geminiLiveTranslationModel = "gemini-4-live-translate"
+        return settings
+    }
+    /// One sentence and its translation from the connection that carries the audio, once it has arrived.
+    private func say(_ index: Int, on socket: Int, _ server: FakeSpeechServer, _ capture: Capture) async throws {
+        server.socket(socket).push(["serverContent": ["inputTranscription": ["text": "Sentence \(index)."],
+                                                      "outputTranscription": ["text": "第\(index)句。"]]])
+        try await wait(for: { capture.text.contains("Sentence \(index).") })
+    }
+
+    func testTranslationRenewsBeforeTheSixtyMinuteLimit() async throws {
+        let defaults = CloudSpeechSession(settings: translate4(), key: "test-key", onUpdate: { _ in })
+        XCTAssertEqual(defaults.renewAfter, .seconds(3300)); XCTAssertEqual(defaults.renewBy, .seconds(3330))
+        let preview = CloudSpeechSession(settings: gemini(), key: "test-key", onUpdate: { _ in })
+        XCTAssertEqual(preview.renewBy, .seconds(570), "Other Live API connections end after 10 minutes")
+    }
+
+    func testTranslationMovesToNewConnectionsWithoutLosingOrRepeatingText() async throws {
+        let server = FakeSpeechServer(), capture = Capture()
+        let speech = session(server, capture: capture, renewAfter: .milliseconds(400), renewBy: .milliseconds(900), settings: translate4())
+        try await speech.start()
+        var at = 0.0, frames = 0
+        for index in 1...3 {
+            at = try await feed(speech, seconds: 0.5, voice: true, from: at); frames += 5
+            try await say(index, on: index, server, capture)
+            // A pause after the sentence is where the session moves to the next connection.
+            while index < 3 {
+                let renewals = await speech.renewalCount
+                if server.connectionCount > index, renewals >= index { break }
+                at = try await feed(speech, seconds: 0.1, voice: false, from: at); frames += 1
+                try await Task.sleep(for: .milliseconds(30))
+            }
+        }
+        let confirmed = try await speech.finish()
+        XCTAssertFalse(confirmed, "Nothing confirmed the ends, so the transcript says so")
+        XCTAssertEqual(capture.failureCount, 0)
+        XCTAssertEqual(capture.text, "Sentence 1. Sentence 2. Sentence 3.")
+        XCTAssertEqual(capture.translation, "第1句。第2句。第3句。")
+        XCTAssertEqual(capture.lineCount, 3); XCTAssertEqual(capture.finalizedCount, 3)
+        XCTAssertEqual(server.connectionCount, 3)
+        // Every frame went to one connection, and each connection was ended with its own trailing silence.
+        XCTAssertEqual((1...3).map { server.socket($0).count("audio") }.reduce(0, +), frames + 3)
+        XCTAssertEqual((1...3).map { server.socket($0).count("audioStreamEnd") }, [1, 1, 1])
+    }
+
+    func testTranslationMovesOnWhenTheServiceAnnouncesTheEnd() async throws {
+        // The service says a session is ending about 50 seconds ahead, before the 60 minutes or for maintenance.
+        let server = FakeSpeechServer(.init(goAwayAfterAudio: [1: "50s"])), capture = Capture()
+        let speech = session(server, capture: capture, settings: translate4())
+        try await speech.start()
+        var at = try await feed(speech, seconds: 0.5, voice: true, from: 0)
+        try await say(1, on: 1, server, capture)
+        while true {
+            let renewals = await speech.renewalCount
+            if server.connectionCount >= 2, renewals >= 1 { break }
+            at = try await feed(speech, seconds: 0.1, voice: false, from: at)
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        at = try await feed(speech, seconds: 0.5, voice: true, from: at)
+        try await say(2, on: 2, server, capture)
+        _ = try await speech.finish()
+        XCTAssertEqual(capture.failureCount, 0)
+        XCTAssertEqual(capture.text, "Sentence 1. Sentence 2."); XCTAssertEqual(capture.translation, "第1句。第2句。")
+        XCTAssertEqual(capture.lineCount, 2); XCTAssertEqual(capture.finalizedCount, 2)
+    }
+
+    func testTranslationResumesAfterTheServiceClosedAPausedSession() async throws {
+        let server = FakeSpeechServer(), capture = Capture()
+        let speech = session(server, capture: capture, settings: translate4(), pausedLoss: .milliseconds(200))
+        try await speech.start()
+        try await feed(speech, seconds: 0.5, voice: true, from: 0)
+        try await say(1, on: 1, server, capture)
+        // Nothing is sent while the recording is paused, and the service closes the session.
+        try await Task.sleep(for: .milliseconds(300))
+        server.socket(1).drop()
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(capture.failureCount, 0)
+        try await feed(speech, seconds: 0.5, voice: true, from: 30)
+        try await say(2, on: 2, server, capture)
+        _ = try await speech.finish()
+        XCTAssertEqual(capture.failureCount, 0)
+        XCTAssertEqual(capture.text, "Sentence 1. Sentence 2."); XCTAssertEqual(capture.translation, "第1句。第2句。")
+        XCTAssertEqual(capture.lineCount, 2); XCTAssertEqual(capture.finalizedCount, 2)
+        XCTAssertEqual(server.connectionCount, 2)
     }
 }

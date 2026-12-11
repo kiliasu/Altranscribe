@@ -672,6 +672,37 @@ private final class ResponseGate: @unchecked Sendable {
         }
     }
 
+    func testLinesFromTwoConnectionsAtAHandOverAreKeptOnceEach() async throws {
+        // The connection being retired is still sending the end of its sentence while the new one starts the
+        // next: first with that sentence still open, then with it finished before the new one begins.
+        for finishedFirst in [false, true] {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let app = app(at: root)
+            let record = TranscriptRecord(title: "Direct", source: .system, language: "en", speechModel: "gemini-4-live-translate")
+            app.records = [record]; try app.store.save(record)
+            var settings = AppSettings(); settings.speechProvider = .gemini; settings.translate = true
+            var old = TranscriptSegment(start: 0, end: 4, text: finishedFirst ? "Before the hand-over." : "Before the hand", estimated: true)
+            old.translation = finishedFirst ? "交接之前。" : "交接"
+            var new = TranscriptSegment(start: 5, end: 7, text: "After", estimated: true); new.translation = "之后"
+            try await app.saveSegments([], partial: old, recordID: record.id, configuration: settings, textKey: "")
+            try await app.saveSegments([], partial: new, recordID: record.id, configuration: settings, textKey: "")
+            old.text = "Before the hand-over."; old.translation = "交接之前。"
+            try await app.saveSegments([], partial: old, recordID: record.id, configuration: settings, textKey: "")
+            new.text = "After the hand-over."; new.translation = "交接之后。"
+            try await app.saveSegments([], partial: new, recordID: record.id, configuration: settings, textKey: "")
+            // The retired connection ends with its line final, then the session closes with the other.
+            try await app.saveSegments([old], recordID: record.id, configuration: settings, textKey: "")
+            try await app.saveSegments([new], recordID: record.id, configuration: settings, textKey: "")
+            let saved = try XCTUnwrap(app.store.load().records.first)
+            // A sentence still open when the next began is kept with it on one line, as in any live session.
+            XCTAssertEqual(saved.segments.map(\.text), finishedFirst ? ["Before the hand-over.", "After the hand-over."]
+                                                                    : ["Before the hand-over. After the hand-over."])
+            XCTAssertEqual(saved.segments.compactMap(\.translation).joined(), "交接之前。交接之后。", "Each translation once")
+            XCTAssertTrue(saved.segments.allSatisfy { $0.translationIsProvisional == nil })
+        }
+    }
+
     func testStopAndSaveDoesNotWaitOutATextServiceThatStoppedAnswering() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root); WorkflowProtocol.handler = nil }
