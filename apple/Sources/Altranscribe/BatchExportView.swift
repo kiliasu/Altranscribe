@@ -163,7 +163,6 @@ struct BatchExportView: View {
                     .keyboardShortcut(.defaultAction)
             }
         }
-        .fixedSize(horizontal: false, vertical: false)
     }
 
     private func export() {

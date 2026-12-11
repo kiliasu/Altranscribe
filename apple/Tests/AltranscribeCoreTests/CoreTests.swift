@@ -526,9 +526,30 @@ final class APITests: XCTestCase, @unchecked Sendable {
         let offline = await message(settings)
         XCTAssertEqual(offline, "This Mac is not connected to the internet. Check the network and try again.")
 
+        settings.textProvider = .anthropic; settings.textModel = "claude-sonnet-9"
+        StubProtocol.handler = { _ in (404, Data(#"{"type":"error","error":{"type":"not_found_error","message":"model: claude-sonnet-9"}}"#.utf8)) }
+        let anthropic = await message(settings)
+        XCTAssertEqual(anthropic, "The service does not offer claude-sonnet-9 to this API key. Choose another model in Settings.")
+
         var form = URLRequest(url: URL(string: "https://api.openai.com/v1/audio/transcriptions")!)
         form.httpBody = Data("--b\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nwhisper-1\r\n--b--".utf8)
         XCTAssertEqual(APIClient.requestedModel(form), "whisper-1")
+    }
+
+    func testServiceErrorsAreReadTheWayEachProviderWritesThem() throws {
+        func problem(_ json: String) -> ServiceProblem? { ServiceProblem(data: Data(json.utf8)) }
+        let gemini = try XCTUnwrap(problem(#"{"error":{"code":404,"message":"models/gemini-x is not found for API version v1beta","status":"NOT_FOUND"}}"#))
+        XCTAssertTrue(gemini.unavailableModel); XCTAssertEqual(gemini.model, "gemini-x"); XCTAssertFalse(gemini.refusedKey)
+        let openAI = try XCTUnwrap(problem(#"{"error":{"message":"The model `gpt-x` does not exist","type":"invalid_request_error","code":"model_not_found"}}"#))
+        XCTAssertTrue(openAI.unavailableModel)
+        let anthropic = try XCTUnwrap(problem(#"{"type":"error","error":{"type":"not_found_error","message":"model: claude-x"}}"#))
+        XCTAssertTrue(anthropic.unavailableModel); XCTAssertEqual(anthropic.model, "claude-x")
+        let key = try XCTUnwrap(problem(#"{"error":{"code":400,"message":"API key not valid. Please pass a valid API key.","status":"INVALID_ARGUMENT"}}"#))
+        XCTAssertTrue(key.refusedKey); XCTAssertFalse(key.unavailableModel)
+        // A language or a parameter the service does not support is not a missing model.
+        let language = try XCTUnwrap(problem(#"{"error":{"code":400,"message":"Language code xx is not supported.","status":"INVALID_ARGUMENT"}}"#))
+        XCTAssertFalse(language.unavailableModel)
+        XCTAssertNil(problem("<html>Bad Gateway</html>"))
     }
 
     func testGeminiRejectsTruncatedResultsAndExcludesThoughts() async throws {

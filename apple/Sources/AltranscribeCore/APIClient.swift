@@ -346,6 +346,7 @@ struct ServiceProblem {
         message = text
         code = [error["code"], error["status"], error["type"]].compactMap { $0.map { "\($0)" } }.joined(separator: " ")
         model = text.range(of: #"models/[A-Za-z0-9._-]+"#, options: .regularExpression).map { String(text[$0].dropFirst(7)) }
+            ?? text.range(of: #"^model: [A-Za-z0-9._-]+"#, options: .regularExpression).map { String(text[$0].dropFirst(7)) }
     }
     init(reason: String) { message = reason; code = ""; model = nil }
 
@@ -353,6 +354,8 @@ struct ServiceProblem {
     var unavailableModel: Bool {
         let text = message.lowercased(), codes = code.lowercased()
         if codes.contains("model_not_found") { return true }
+        // Anthropic: a not_found_error whose message names the model, "model: claude-…".
+        if codes.contains("not_found"), text.hasPrefix("model:") { return true }
         let missing = ["not found", "does not exist", "not supported", "is unsupported", "do not have access"].contains { text.contains($0) }
         return missing && (text.contains("model") || codes.contains("not_found"))
     }
