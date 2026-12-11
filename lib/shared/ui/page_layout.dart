@@ -125,6 +125,22 @@ Widget pageFieldLabel(BuildContext context, String value) => Text(
       ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
 );
 
+/// A slider's name, with its current value at the other end.
+Widget pageSliderLabel(BuildContext context, String label, String value) =>
+    Padding(
+      padding: const EdgeInsets.only(top: AltGap.s),
+      child: Row(
+        children: [
+          Expanded(child: pageFieldLabel(context, label)),
+          Text(
+            value,
+            style: Theme.of(context).textTheme.labelLarge
+                ?.copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+          ),
+        ],
+      ),
+    );
+
 /// One line of state under an action: an icon, a few words and, where the
 /// state can be settled from here, a button. A problem takes the error
 /// colour. Lines keep one height with or without their button, so nothing
@@ -192,9 +208,11 @@ Widget pageEmptyState(
   String title,
   Widget action,
 ) => Padding(
-  padding: const EdgeInsets.symmetric(
-    horizontal: AltGap.l,
-    vertical: AltGap.xxl + AltGap.l,
+  padding: EdgeInsets.fromLTRB(
+    AltGap.l,
+    (MediaQuery.sizeOf(context).height * .2).clamp(48, 240),
+    AltGap.l,
+    AltGap.xxl + AltGap.l,
   ),
   child: Column(
     children: [

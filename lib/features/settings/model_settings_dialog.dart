@@ -756,13 +756,13 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
       ),
       const SizedBox(height: 8),
       ...cloudModelPicker(CloudTask.file, indent: 0),
-      CheckboxListTile(
+      SwitchListTile(
+        key: const Key('cloud-auto-language'),
         contentPadding: EdgeInsets.zero,
-        controlAffinity: ListTileControlAffinity.leading,
         title: Text(t('cloudAutoLanguage')),
         value: autoLanguage,
         onChanged: editable
-            ? (value) => setState(() => autoLanguage = value!)
+            ? (value) => setState(() => autoLanguage = value)
             : null,
       ),
       Align(

@@ -623,7 +623,7 @@ const strings = <String, List<String>>{
     "原文已保存，正在生成标题与摘要…",
     "Transcript saved. Generating title and summary…",
   ],
-  "generatedSummary": ["AI 摘要", "AI summary"],
+  "generatedSummary": ["摘要", "Summary"],
   "summaryFailed": [
     "标题与摘要生成失败，原文和译文已保留。",
     "Title and summary generation failed. Transcript and translations were retained.",

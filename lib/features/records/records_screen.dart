@@ -170,7 +170,12 @@ class _RecordsScreenState extends State<RecordsScreen> {
           ? () => toggle(record)
           : null,
       child: Padding(
-        padding: EdgeInsets.fromLTRB(16, 10, compact ? 4 : 8, 10),
+        padding: EdgeInsetsDirectional.fromSTEB(
+          altPanelInset,
+          10,
+          compact ? AltGap.xs : AltGap.s,
+          10,
+        ),
         child: Row(
           children: [
             record.summary != null

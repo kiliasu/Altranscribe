@@ -405,6 +405,7 @@ class _SharedHostState extends State<SharedHostDialog> {
                   initialValue: selectedAddress,
                   key: ValueKey(selectedAddress),
                   isExpanded: true,
+                  style: Theme.of(context).textTheme.bodyLarge,
                   decoration: InputDecoration(labelText: t('sharingNetwork')),
                   items: [
                     for (final item in addresses)
@@ -432,6 +433,7 @@ class _SharedHostState extends State<SharedHostDialog> {
                 DropdownButtonFormField<String>(
                   initialValue: model,
                   key: ValueKey('host-model-$model'),
+                  style: Theme.of(context).textTheme.bodyLarge,
                   decoration: InputDecoration(labelText: t('modelsEntry')),
                   items: [
                     for (final item in models)
@@ -445,6 +447,7 @@ class _SharedHostState extends State<SharedHostDialog> {
                 const SizedBox(height: 12),
                 DropdownButtonFormField<ComputeMode>(
                   initialValue: compute,
+                  style: Theme.of(context).textTheme.bodyLarge,
                   decoration: InputDecoration(labelText: t('computeBackend')),
                   items: [
                     for (final value in ComputeMode.values)
@@ -461,7 +464,8 @@ class _SharedHostState extends State<SharedHostDialog> {
                       ? (value) => setState(() => compute = value!)
                       : null,
                 ),
-                CheckboxListTile(
+                SwitchListTile(
+                  key: const Key('share-translation'),
                   contentPadding: EdgeInsets.zero,
                   title: Text(t('shareTranslation')),
                   subtitle: Text(
@@ -474,7 +478,7 @@ class _SharedHostState extends State<SharedHostDialog> {
                       editable &&
                           !widget.controller.llmProvider.isCloud &&
                           widget.controller.translationModel.isNotEmpty
-                      ? (value) => setState(() => translation = value!)
+                      ? (value) => setState(() => translation = value)
                       : null,
                 ),
               ],

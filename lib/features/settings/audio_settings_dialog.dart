@@ -127,19 +127,19 @@ class _AudioSettingsState extends SettingsDialogState<AudioSettingsDialog> {
     ],
     choices([
       devicePicker('microphone', mic, (value) => setState(() => mic = value!)),
-      CheckboxListTile(
+      SwitchListTile(
         key: const Key('microphone-denoise'),
         value: microphoneDenoise,
         onChanged: editable
-            ? (value) => setState(() => microphoneDenoise = value!)
+            ? (value) => setState(() => microphoneDenoise = value)
             : null,
         title: Text(t('audioDenoise')),
       ),
-      CheckboxListTile(
+      SwitchListTile(
         key: const Key('microphone-auto-gain'),
         value: microphoneAutoGain,
         onChanged: editable
-            ? (value) => setState(() => microphoneAutoGain = value!)
+            ? (value) => setState(() => microphoneAutoGain = value)
             : null,
         title: Text(t('audioAutoGain')),
       ),
@@ -151,19 +151,19 @@ class _AudioSettingsState extends SettingsDialogState<AudioSettingsDialog> {
         system,
         (value) => setState(() => system = value!),
       ),
-      CheckboxListTile(
+      SwitchListTile(
         key: const Key('system-denoise'),
         value: systemDenoise,
         onChanged: editable
-            ? (value) => setState(() => systemDenoise = value!)
+            ? (value) => setState(() => systemDenoise = value)
             : null,
         title: Text(t('audioDenoise')),
       ),
-      CheckboxListTile(
+      SwitchListTile(
         key: const Key('system-auto-gain'),
         value: systemAutoGain,
         onChanged: editable
-            ? (value) => setState(() => systemAutoGain = value!)
+            ? (value) => setState(() => systemAutoGain = value)
             : null,
         title: Text(t('audioAutoGain')),
       ),

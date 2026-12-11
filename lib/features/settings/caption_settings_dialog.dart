@@ -47,7 +47,7 @@ class _CaptionSettingsState extends SettingsDialogState<CaptionSettingsDialog> {
       ),
     ),
     gap(),
-    Text('${t('captionSentences')}: ${value.sentences}'),
+    pageSliderLabel(context, t('captionSentences'), '${value.sentences}'),
     sliderWithLocalOverlay(
       Slider(
         key: const Key('caption-sentences'),
@@ -62,7 +62,7 @@ class _CaptionSettingsState extends SettingsDialogState<CaptionSettingsDialog> {
             : null,
       ),
     ),
-    CheckboxListTile(
+    SwitchListTile(
       key: const Key('caption-original'),
       contentPadding: EdgeInsets.zero,
       title: Text(t('captionOriginal')),
@@ -71,7 +71,7 @@ class _CaptionSettingsState extends SettingsDialogState<CaptionSettingsDialog> {
           ? (on) => setState(() => value = value.copyWith(original: on))
           : null,
     ),
-    CheckboxListTile(
+    SwitchListTile(
       key: const Key('caption-translation'),
       contentPadding: EdgeInsets.zero,
       title: Text(t('captionTranslation')),
@@ -81,7 +81,11 @@ class _CaptionSettingsState extends SettingsDialogState<CaptionSettingsDialog> {
           : null,
     ),
     gap(),
-    Text('${t('captionOpacity')}: ${(value.opacity * 100).round()}%'),
+    pageSliderLabel(
+      context,
+      t('captionOpacity'),
+      '${(value.opacity * 100).round()}%',
+    ),
     sliderWithLocalOverlay(
       Slider(
         key: const Key('caption-opacity'),
@@ -94,7 +98,7 @@ class _CaptionSettingsState extends SettingsDialogState<CaptionSettingsDialog> {
             : null,
       ),
     ),
-    Text('${t('subtitleSize')}: ${value.fontSize.round()}'),
+    pageSliderLabel(context, t('subtitleSize'), '${value.fontSize.round()}'),
     sliderWithLocalOverlay(
       Slider(
         key: const Key('caption-font-size'),
@@ -110,6 +114,7 @@ class _CaptionSettingsState extends SettingsDialogState<CaptionSettingsDialog> {
     ),
     DropdownButtonFormField<String>(
       key: const Key('caption-font'),
+      style: Theme.of(context).textTheme.bodyLarge,
       initialValue: value.font,
       decoration: InputDecoration(labelText: t('captionFont')),
       items: [

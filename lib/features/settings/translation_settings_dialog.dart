@@ -401,7 +401,11 @@ class _TranslationSettingsState
               : Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Text('${t('contextCount')}: $contextCount'),
+                    pageSliderLabel(
+                      context,
+                      t('contextCount'),
+                      '$contextCount',
+                    ),
                     sliderWithLocalOverlay(
                       Slider(
                         key: const Key('context-count'),

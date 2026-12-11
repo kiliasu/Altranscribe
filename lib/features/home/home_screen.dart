@@ -2712,7 +2712,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                       visualDensity: altChipDensity,
                       avatarBoxConstraints: altChipIconBounds,
                       avatar: const Icon(AltIcons.translate, size: 18),
-                      label: Text('LLM · ${live.llmBackend}'),
+                      label: Text(live.llmBackend),
                     ),
                 ],
               ),
