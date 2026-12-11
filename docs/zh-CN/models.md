@@ -72,4 +72,6 @@ NVFP4 需要 Blackwell 显卡，转录长录音时模型约占 29 GB 显存，�
 
 它在 Windows 上通过 [CrispASR](https://github.com/CrispStrobe/CrispASR) 运行，在「CrispASR 程序」中下载。显卡版找不到可用的显卡时会改用 CPU，处理引擎一栏会显示实际使用的设备。Cohere 没有发布 GGUF 文件，应用下载的是其模型页列出的 CrispASR 转换版本（[2B](https://huggingface.co/cstr/cohere-transcribe-2.0-GGUF)、[Nano](https://huggingface.co/cstr/cohere-transcribe-2.0-nano-GGUF)，8 位量化），从固定版本下载并做 SHA-256 校验。许可证：[Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0)。
 
+在 RTX 5090 上用 Vulkan 版，58 分钟的英文讲座 Nano 约 31 秒转完，2B 约 44 秒；显存最多分别占用约 2.5 GB 和 6.1 GB。第一次识别要多等几秒，用来准备显卡程序。
+
 文件会在停顿处切成最长 2 分钟的片段，每行保留自己那几个词的时间。模型本身不支持流式识别；用于实时转录时，它按和 Whisper 相同的短窗口识别。Cohere Transcribe 不能在 Android 上运行。

@@ -59,11 +59,22 @@ class OneFile extends AudioFileDecoder {
   Future<void> cancel() async {}
 }
 
-/// The program and the Nano model, where a developer has put them.
-File realProgram() => File('.tools/crispasr/0.8.59/crispasr.exe');
-File realModel() => File(
-  ModelCatalog(Directory('models')).mainFile(ModelCatalog.cohereModels.last),
+/// The program and the Nano model as the development app downloads them;
+/// elsewhere the test that needs them is skipped.
+final developer = ModelCatalog(
+  Directory('models'),
+  programDirectory: Directory('.tools/runtime/app-data/programs'),
 );
+File realModel() =>
+    File(developer.mainFile(ModelCatalog.cohereModels.last)).absolute;
+bool get realFiles =>
+    realModel().existsSync() &&
+    File('build/spike/clip.wav').existsSync() &&
+    developer
+        .programsFor(ProgramEngine.cohere)
+        .any(
+          (program) => Directory(developer.programFolder(program)).existsSync(),
+        );
 
 void main() {
   test('words listed with the segments are placed like any others', () {
@@ -225,9 +236,10 @@ void main() {
         await service.stop();
         folder.deleteSync(recursive: true);
       });
+      await developer.scan();
       await service.start(
-        realProgram().absolute.path,
-        realModel().absolute.path,
+        developer.installedProgram(ProgramEngine.cohere)!,
+        realModel().path,
         folder,
       );
       final result = await service.transcribeTimed(
@@ -244,7 +256,7 @@ void main() {
       }
       expect(service.backend, endsWith('CrispASR'));
     },
-    skip: !realProgram().existsSync() || !realModel().existsSync(),
+    skip: !realFiles,
     timeout: const Timeout(Duration(minutes: 5)),
   );
 }

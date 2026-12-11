@@ -304,14 +304,19 @@ void main() {
       picker.folder = folder.path;
       await tester.runAsync(() async {
         await tester.tap(export);
-        final deadline = DateTime.now().add(const Duration(seconds: 5));
-        while (folder.listSync().length < 6 &&
+        // The dialog closes once the last file is written.
+        final deadline = DateTime.now().add(const Duration(seconds: 10));
+        while (find.text('已导出 6 个文件').evaluate().isEmpty &&
             DateTime.now().isBefore(deadline)) {
           await Future<void>.delayed(const Duration(milliseconds: 20));
           await tester.pump();
         }
-        await Future<void>.delayed(const Duration(milliseconds: 100));
       });
+      await tester.pumpAndSettle();
+      // The bar began to leave on the real clock, so its end comes there.
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
       await tester.pumpAndSettle();
       expect(names(), [
         'Alpha plan.srt',

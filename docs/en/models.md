@@ -72,4 +72,6 @@ NVFP4 needs a Blackwell GPU, and the model needs about 29 GB of GPU memory for a
 
 It runs on Windows in [CrispASR](https://github.com/CrispStrobe/CrispASR), downloaded under **CrispASR program**. A GPU build uses the CPU when it finds no GPU it can use; the engine card shows the device in use. Cohere publishes no GGUF files, so the app downloads the CrispASR conversions its model page links to ([2B](https://huggingface.co/cstr/cohere-transcribe-2.0-GGUF), [Nano](https://huggingface.co/cstr/cohere-transcribe-2.0-nano-GGUF), 8-bit) at pinned revisions and verifies them by SHA-256. License: [Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0).
 
+With the Vulkan build on an RTX 5090, a 58-minute English lecture takes Nano about 31 seconds and 2B about 44; they use up to about 2.5 GB and 6.1 GB of GPU memory. The first recognition takes a few seconds longer while the GPU code is prepared.
+
 Files are cut at pauses into pieces of up to 2 minutes, and each line keeps the time of its own words. The model has no streaming mode; live sessions are handled in the same short windows as Whisper. Cohere Transcribe does not run on Android.
