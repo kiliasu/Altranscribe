@@ -50,6 +50,49 @@ class FolderPicker extends FileSelectorPlatform {
 }
 
 void main() {
+  testWidgets('a long library builds only the rows in view, and picking all '
+      'still takes every one', (tester) async {
+    tester.view.physicalSize = const Size(1200, 820);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final live = fakeController()
+      ..records.addAll([
+        for (var i = 0; i < 200; i++)
+          record('session-${1000 + i}', title: 'Talk $i'),
+      ]);
+    addTearDown(live.dispose);
+    await tester.pumpWidget(AltranscribeApp(realtime: live));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('nav-1')));
+    await tester.pumpAndSettle();
+    final talks = find.textContaining(RegExp(r'^Talk \d+$'));
+    expect(talks, findsWidgets);
+    expect(talks.evaluate().length, lessThan(30));
+    await tester.tap(find.byKey(const Key('select-records')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('全选'));
+    await tester.pumpAndSettle();
+    expect(find.text('已选 200 条'), findsOneWidget);
+    // The last row, built once it is scrolled to, is picked as well.
+    final page = find.descendant(
+      of: find.byType(CustomScrollView),
+      matching: find.byType(Scrollable),
+    );
+    await tester.scrollUntilVisible(
+      find.text('Talk 199'),
+      600,
+      scrollable: page.first,
+    );
+    expect(
+      tester
+          .widget<Checkbox>(find.byKey(const ValueKey('select-session-1199')))
+          .value,
+      isTrue,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   late Directory folder;
   setUp(() => folder = Directory.systemTemp.createTempSync('batch-export-'));
   tearDown(() => folder.deleteSync(recursive: true));

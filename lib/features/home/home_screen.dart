@@ -841,6 +841,15 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
   }
 
   /// The page itself. One page fades out as the next fades in.
+  /// The room around a page; a session's bar and the selection's bar each
+  /// keep the end of the page clear of themselves.
+  EdgeInsets get pagePadding => EdgeInsets.fromLTRB(
+    narrow ? 16 : 24,
+    8,
+    narrow ? 16 : 24,
+    (session ? 120 : 32) + (page == 1 && picked != null ? 76 : 0),
+  );
+
   Widget pageBody(Widget content) => PageStorage(
     bucket: scrollBucket,
     child: NotificationListener<ScrollNotification>(
@@ -852,14 +861,30 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
         lingers: !showSession,
         child: showSession
             ? sessionBody(narrow)
+            // The library builds only the rows in view.
+            : page == 1
+            ? CustomScrollView(
+                key: const PageStorageKey('page-1'),
+                slivers: [
+                  SliverPadding(
+                    padding: pagePadding,
+                    sliver: SliverLayoutBuilder(
+                      builder: (context, constraints) => SliverPadding(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: math.max(
+                            0,
+                            (constraints.crossAxisExtent - 960) / 2,
+                          ),
+                        ),
+                        sliver: content,
+                      ),
+                    ),
+                  ),
+                ],
+              )
             : SingleChildScrollView(
                 key: PageStorageKey('page-$page'),
-                padding: EdgeInsets.fromLTRB(
-                  narrow ? 16 : 24,
-                  8,
-                  narrow ? 16 : 24,
-                  (session ? 120 : 32) + (page == 1 && picked != null ? 76 : 0),
-                ),
+                padding: pagePadding,
                 child: Align(
                   alignment: Alignment.topCenter,
                   child: ConstrainedBox(

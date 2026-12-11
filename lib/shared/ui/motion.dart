@@ -605,33 +605,50 @@ class AltSwap extends StatelessWidget {
 /// while [animate] is off, as when a search narrows a list at every
 /// keystroke.
 class AltFlow extends StatefulWidget {
-  const AltFlow({super.key, required this.children, this.animate = true});
-  final List<Widget> children;
+  AltFlow({super.key, required List<Widget> children, this.animate = true})
+    : assert(
+        children.every((child) => child.key != null),
+        'Every child of an AltFlow needs a key.',
+      ),
+      items = [
+        for (final child in children) AltFlowItem(child.key!, (_) => child),
+      ],
+      sliver = false;
+
+  /// A flow inside a scroll view that builds only the items in view, for a
+  /// list that can grow long.
+  const AltFlow.sliver({super.key, required this.items, this.animate = true})
+    : sliver = true;
+  final List<AltFlowItem> items;
   final bool animate;
+  final bool sliver;
   @override
   State<AltFlow> createState() => _AltFlowState();
 }
 
+/// One item of an [AltFlow]: what tells it apart, and how it is built once
+/// it is shown. An item that leaves is built from the last of these.
+class AltFlowItem {
+  const AltFlowItem(this.key, this.build);
+  final Key key;
+  final WidgetBuilder build;
+}
+
 class _FlowEntry {
-  _FlowEntry(this.child, this.controller);
-  Widget child;
+  _FlowEntry(this.item, this.controller);
+  AltFlowItem item;
   final AnimationController controller;
   bool leaving = false;
-  Key get key => child.key!;
+  Key get key => item.key;
 }
 
 class _AltFlowState extends State<AltFlow> with TickerProviderStateMixin {
   late List<_FlowEntry> entries = [
-    for (final child in widget.children) _entry(child, shown: true),
+    for (final item in widget.items) _entry(item, shown: true),
   ];
 
-  _FlowEntry _entry(Widget child, {required bool shown}) {
-    assert(child.key != null, 'Every child of an AltFlow needs a key.');
-    return _FlowEntry(
-      child,
-      AnimationController(vsync: this, value: shown ? 1 : 0),
-    );
-  }
+  _FlowEntry _entry(AltFlowItem item, {required bool shown}) =>
+      _FlowEntry(item, AnimationController(vsync: this, value: shown ? 1 : 0));
 
   @override
   void didUpdateWidget(AltFlow oldWidget) {
@@ -643,18 +660,18 @@ class _AltFlowState extends State<AltFlow> with TickerProviderStateMixin {
     final present = <Key>{};
     // The children, in their own order: those already here, and new ones
     // that open.
-    for (final child in widget.children) {
-      if (!present.add(child.key!)) continue;
-      var entry = known[child.key];
+    for (final item in widget.items) {
+      if (!present.add(item.key)) continue;
+      var entry = known[item.key];
       if (entry == null) {
-        entry = _entry(child, shown: !animate);
+        entry = _entry(item, shown: !animate);
         if (animate) {
           entry.controller
             ..duration = reduced ? AltMotion.fade : AltMotion.content
             ..forward();
         }
       } else {
-        entry.child = child;
+        entry.item = item;
         if (entry.leaving) {
           // Wanted again while it closes: it opens from where it had got.
           entry.leaving = false;
@@ -713,20 +730,30 @@ class _AltFlowState extends State<AltFlow> with TickerProviderStateMixin {
     super.dispose();
   }
 
-  @override
-  Widget build(BuildContext context) => Column(
-    mainAxisSize: MainAxisSize.min,
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      for (final entry in entries)
-        _FlowItem(
-          key: entry.key,
-          animation: entry.controller,
-          leaving: entry.leaving,
-          child: entry.child,
-        ),
-    ],
+  Widget _item(_FlowEntry entry) => _FlowItem(
+    key: entry.key,
+    animation: entry.controller,
+    leaving: entry.leaving,
+    child: Builder(builder: entry.item.build),
   );
+
+  @override
+  Widget build(BuildContext context) => widget.sliver
+      ? SliverList(
+          delegate: SliverChildBuilderDelegate(
+            (context, index) => _item(entries[index]),
+            childCount: entries.length,
+            findChildIndexCallback: (key) {
+              final index = entries.indexWhere((entry) => entry.key == key);
+              return index < 0 ? null : index;
+            },
+          ),
+        )
+      : Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [for (final entry in entries) _item(entry)],
+        );
 }
 
 class _FlowItem extends StatelessWidget {
