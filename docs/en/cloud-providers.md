@@ -25,7 +25,7 @@ Successfully listing models does not mean your account can call every model. For
 
 ## Usage and charges
 
-- Microphone and system audio use separate connections and are billed separately. Pausing stops new audio uploads. After about 90 seconds of pause the app ends a Gemini connection; it reconnects when you resume and also sends what was captured while connecting.
+- Microphone and system audio use separate connections and are billed separately. Pausing stops new audio uploads. After about 90 seconds of pause the app ends a Gemini connection (the same if the provider closes it first); it reconnects when you resume and also sends what was captured while connecting.
 - Direct live translation may generate translated speech. The provider may charge for it even though the app does not play it.
 - Long files are submitted in sections; the original file is unchanged. Gemini file transcription temporarily uploads audio. The app attempts to delete it when the task ends and reports deletion failures.
 - After **Stop & save**, final text, translations, and summaries continue processing. Wait for them to finish before starting another session.

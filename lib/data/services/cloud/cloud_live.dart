@@ -55,6 +55,8 @@ class CloudLive {
     required this.onError,
     String? model,
     this.onExpiring,
+    this.onIdleClosed,
+    this.idleAfter = const Duration(seconds: 60),
     CloudSocketConnector? connect,
     this.drainTimeout = const Duration(seconds: 20),
   }) : model =
@@ -79,6 +81,14 @@ class CloudLive {
   final void Function(CloudLiveText) onText;
   final void Function(String) onError;
   final void Function(Duration?)? onExpiring;
+
+  /// The provider closed this connection after it had gone [idleAfter]
+  /// without audio, as Google does at 120 seconds and without notice, for
+  /// one when the computer slept through a pause. What it heard had been
+  /// answered by then, so this is no lost connection.
+  final void Function()? onIdleClosed;
+  final Duration idleAfter;
+  bool _idleClosed = false;
   final CloudSocketConnector connect;
   final Duration drainTimeout;
   int get sampleRate => provider == SpeechProvider.openAI ? 24000 : 16000;
@@ -228,6 +238,13 @@ class CloudLive {
             // A completed drain may be followed immediately by server expiry.
             _closedByServer = true;
             _signal();
+          } else if (onIdleClosed != null &&
+              !_finishing &&
+              _failure == null &&
+              _ready.isCompleted &&
+              idle >= idleAfter) {
+            _idleClosed = _closedByServer = true;
+            onIdleClosed!();
           } else {
             _fail('cloudDisconnected');
           }
@@ -575,6 +592,16 @@ class CloudLive {
   /// record, never a successful stop with silently missing last words.
   Future<void> finish() async {
     if (_cancelled) return;
+    if (_idleClosed) {
+      // Nothing more can come; the streams end with what they hold.
+      if (provider == SpeechProvider.gemini &&
+          directTranslation &&
+          (_input.isNotEmpty || _output.isNotEmpty)) {
+        _continuous(finalized: true, serverConfirmed: _generationCompleted);
+      }
+      cancel();
+      return;
+    }
     _finishing = true;
     _generationCompleted = false;
     if (provider == SpeechProvider.gemini &&

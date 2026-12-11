@@ -560,6 +560,93 @@ void main() {
     await expectLater(live.finish(), throwsStateError);
   });
 
+  test('a paused connection the provider closes first is no failure', () async {
+    final texts = <String, CloudLiveText>{};
+    final errors = <String>[];
+    final sockets = <WebSocket>[];
+    final fixture = await SocketFixture.start((socket, event) {
+      if (event.containsKey('setup')) {
+        sockets.add(socket);
+        send(socket, {'setupComplete': {}});
+      }
+      final part = 'part-${sockets.indexOf(socket)}';
+      if (event['realtimeInput']?['audio'] != null &&
+          !texts.values.any((text) => text.text == part)) {
+        send(socket, {
+          'serverContent': {
+            'inputTranscription': {'text': part},
+            'outputTranscription': {'text': '译文 $part'},
+          },
+        });
+      }
+      if (event['realtimeInput']?['audioStreamEnd'] == true) {
+        send(socket, {
+          'serverContent': {'generationComplete': true},
+        });
+      }
+    });
+    final live = session(
+      fixture,
+      direct: true,
+      // Ended here after 1.5 s without audio; the provider is quicker.
+      restAfter: const Duration(milliseconds: 1500),
+      drainTimeout: const Duration(seconds: 5),
+      onText: (text) => texts[text.id] = text,
+      onError: errors.add,
+    );
+    await live.start();
+    live.add(voice(1600), 0, 100);
+    await until(() => texts.isNotEmpty);
+    await Future<void>.delayed(const Duration(milliseconds: 1200));
+    await fixture.sockets.first.close(
+      1008,
+      'Session closed due to client inactivity.',
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(errors, isEmpty);
+    // What it had heard ends there, as received.
+    final first = texts.values.single;
+    expect(first.text, 'part-0');
+    expect(first.translation, '译文 part-0');
+    expect(first.finalized, isTrue);
+
+    live.add(voice(1600), 9000, 9100);
+    await until(() => texts.length == 2);
+    await live.finish();
+    expect(errors, isEmpty);
+    expect(fixture.sockets.length, 2);
+    expect(texts.values.map((text) => text.text), ['part-0', 'part-1']);
+    expect(texts.values.map((text) => text.translation), [
+      '译文 part-0',
+      '译文 part-1',
+    ]);
+    expect(texts.values.every((text) => text.finalized), isTrue);
+    expect(texts.values.last.serverConfirmed, isTrue);
+  });
+
+  test(
+    'a connection lost while someone speaks still ends the session',
+    () async {
+      final errors = <String>[];
+      final fixture = await SocketFixture.start((socket, event) {
+        if (event.containsKey('setup')) send(socket, {'setupComplete': {}});
+      });
+      final live = session(
+        fixture,
+        direct: true,
+        restAfter: const Duration(milliseconds: 1500),
+        onError: errors.add,
+      );
+      await live.start();
+      live.add(voice(1600), 0, 100);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      await fixture.sockets.first.close(1011, 'Internal error');
+      await until(() => errors.isNotEmpty);
+      expect(errors, ['cloudDisconnected']);
+      await expectLater(live.finish(), throwsStateError);
+    },
+  );
+
   test('each Gemini model renews ahead of its own session limit', () {
     CloudLiveSession live(String? model, {required bool direct}) =>
         CloudLiveSession(
@@ -585,6 +672,96 @@ void main() {
       expect(session.renewBy, const Duration(minutes: 9, seconds: 30));
     }
   });
+
+  test('a translated session keeps each text once across a renewal', () async {
+    final heard = <WebSocket, int>{};
+    final fixture = await SocketFixture.start((socket, event) {
+      if (event.containsKey('setup')) {
+        heard[socket] = 0;
+        send(socket, {'setupComplete': {}});
+      }
+      final audio = event['realtimeInput']?['audio'];
+      final part = 'part-${heard.keys.toList().indexOf(socket)}';
+      if (audio != null &&
+          base64Decode(audio['data'] as String).any((byte) => byte != 0) &&
+          heard[socket]! == 0) {
+        heard[socket] = heard[socket]! + 1;
+        send(socket, {
+          'serverContent': {
+            'inputTranscription': {'text': 'Hello $part.'},
+            'outputTranscription': {'text': '你好 $part。'},
+          },
+        });
+      }
+      if (event['realtimeInput']?['audioStreamEnd'] == true) {
+        send(socket, {
+          'serverContent': {'generationComplete': true},
+        });
+      }
+    });
+    final audio = FakeAudio();
+    final store = MemoryStore();
+    final controller = RealtimeController(
+      audio: audio,
+      engine: FakeEngine(),
+      store: store,
+      catalog: FakeModelCatalog(),
+      translator: FakeTranslator(),
+      credentials: MemoryCredentials(),
+      cloudSocketConnector: fixture.connect,
+    );
+    addTearDown(controller.dispose);
+    await controller.initialize();
+    controller
+      ..speechProvider = SpeechProvider.gemini
+      ..cloudDirectTranslation = true
+      ..generateSummary = false;
+    await controller.start(
+      microphone: true,
+      system: false,
+      language: 'en',
+      targetLanguage: 'zh',
+    );
+    expect(controller.record!.speechModel, 'gemini-4-live-translate');
+    void frame(int start) => audio.events.add({
+      'type': 'frame',
+      'source': 'microphone',
+      'pcm': voice(1600),
+      'startMs': start,
+      'endMs': start + 100,
+    });
+    frame(1000);
+    await until(() => controller.record!.lines.isNotEmpty);
+    // About 50 seconds before Google ends the hour.
+    send(fixture.sockets.first, {
+      'goAway': {'timeLeft': '50s'},
+    });
+    await until(() => fixture.sockets.length == 2);
+    await until(() => controller.warning == 'cloudSessionRenewed');
+    frame(2000);
+    await until(
+      () => controller.record!.lines.length == 2,
+      within: const Duration(seconds: 8),
+    );
+    await controller.stop();
+    expect(controller.error, isNull);
+    final saved = TranscriptRecord.fromJson(
+      store.values[controller.record!.id]!,
+    );
+    expect(saved.lines.map((line) => line.text), [
+      'Hello part-0.',
+      'Hello part-1.',
+    ]);
+    expect(saved.lines.map((line) => line.translation), [
+      '你好 part-0。',
+      '你好 part-1。',
+    ]);
+    expect(saved.lines.map((line) => line.startMs), [1000, 2000]);
+    expect(
+      saved.lines.every((line) => line.transcriptionStatus == 'done'),
+      isTrue,
+    );
+  }, timeout: const Timeout(Duration(seconds: 40)));
 
   test('controller keeps two sources, timestamps and renewed text in the same saved record', () async {
     final received = <WebSocket, bool>{};

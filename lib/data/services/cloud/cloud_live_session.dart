@@ -121,6 +121,11 @@ class CloudLiveSession {
       onError: (message) {
         if (!_rested.contains(connection)) _fail(message);
       },
+      // Closed by the provider during a pause, before it was ended here.
+      onIdleClosed: () {
+        if (connection == _active) _rest();
+      },
+      idleAfter: restAfter * 2 ~/ 3,
       onExpiring: (remaining) {
         if (_stopping || _cancelled || _retiring.containsKey(connection)) {
           return;
