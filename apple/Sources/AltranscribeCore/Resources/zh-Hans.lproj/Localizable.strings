@@ -554,3 +554,4 @@
 "The service did not accept the API key. Check it in Settings." = "服务不接受这个 API 密钥，请在设置中检查。";
 "The cloud speech service closed the connection: %@" = "云端语音服务关闭了连接：%@";
 "this model" = "这个模型";
+"Subtitles (WebVTT)" = "字幕 (WebVTT)";

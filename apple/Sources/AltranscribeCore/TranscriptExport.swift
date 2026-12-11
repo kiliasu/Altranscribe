@@ -1,7 +1,7 @@
 import Foundation
 
 public enum ExportFormat: String, CaseIterable, Identifiable, Sendable {
-    case text = "txt", markdown = "md", html = "html", subtitles = "srt"
+    case text = "txt", markdown = "md", html = "html", subtitles = "srt", webVTT = "vtt"
     public var id: String { rawValue }
     public var title: String {
         switch self {
@@ -9,6 +9,7 @@ public enum ExportFormat: String, CaseIterable, Identifiable, Sendable {
         case .markdown: "Markdown"
         case .html: L("Web page (HTML)")
         case .subtitles: L("Subtitles (SRT)")
+        case .webVTT: L("Subtitles (WebVTT)")
         }
     }
 }
@@ -44,22 +45,38 @@ public enum TranscriptExport {
             <h2>\(escape(transcriptHeading))</h2><main\(languageAttribute(record.language))>\(lines)</main><footer><p>\(escape(generatedBy))</p></footer></html>
             """
         case .subtitles:
-            // One cue for each line, the translation under the original. A cue ends when its line does,
-            // or when the next line starts if that is sooner; a line whose end is unknown stays for two seconds.
-            return record.segments.enumerated().map { index, line in
-                let next = index + 1 < record.segments.count ? record.segments[index + 1].start : .infinity
-                let end = line.end > line.start ? line.end : line.start + 2
-                let text = ([line.text] + (line.translation.map { [$0] } ?? []))
-                    .flatMap { $0.split(whereSeparator: \.isNewline) }
-                    .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: "\n")
-                return "\(index + 1)\n\(cueTime(line.start)) --> \(cueTime(max(line.start + 0.1, min(end, next))))\n\(text)\n"
+            return cues(record).enumerated().map { index, cue in
+                "\(index + 1)\n\(cueTime(cue.start)) --> \(cueTime(cue.end))\n\(cue.lines.joined(separator: "\n"))\n"
             }.joined(separator: "\n")
+        case .webVTT:
+            // WebVTT reads markup in cue text, so its three special characters are escaped, and an arrow
+            // would end a cue's timing line early.
+            return (["WEBVTT\n"] + cues(record).enumerated().map { index, cue in
+                let lines = cue.lines.map { escapeCue($0).replacingOccurrences(of: "--&gt;", with: "→") }
+                return "\(index + 1)\n\(cueTime(cue.start, separator: ".")) --> \(cueTime(cue.end, separator: "."))\n\(lines.joined(separator: "\n"))\n"
+            }).joined(separator: "\n")
         }
     }
-    /// Hours, minutes, seconds and milliseconds, as SubRip writes them: 00:01:02,345.
-    static func cueTime(_ seconds: Double) -> String {
+    /// One subtitle cue for each line, the translation under the original. A cue ends when its line does,
+    /// or when the next line starts if that is sooner; a line whose end is unknown stays for two seconds.
+    static func cues(_ record: TranscriptRecord) -> [(start: Double, end: Double, lines: [String])] {
+        record.segments.enumerated().map { index, line in
+            let next = index + 1 < record.segments.count ? record.segments[index + 1].start : .infinity
+            let end = line.end > line.start ? line.end : line.start + 2
+            let lines = ([line.text] + (line.translation.map { [$0] } ?? []))
+                .flatMap { $0.split(whereSeparator: \.isNewline) }
+                .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            return (line.start, max(line.start + 0.1, min(end, next)), lines)
+        }
+    }
+    /// Hours, minutes, seconds and milliseconds: 00:01:02,345 as SubRip writes them, 00:01:02.345 for WebVTT.
+    static func cueTime(_ seconds: Double, separator: String = ",") -> String {
         let milliseconds = Int((max(0, seconds.isFinite ? seconds : 0) * 1000).rounded())
-        return String(format: "%02d:%02d:%02d,%03d", milliseconds / 3_600_000, milliseconds / 60_000 % 60, milliseconds / 1000 % 60, milliseconds % 1000)
+        return String(format: "%02d:%02d:%02d%@%03d", milliseconds / 3_600_000, milliseconds / 60_000 % 60, milliseconds / 1000 % 60,
+                      separator, milliseconds % 1000)
+    }
+    private static func escapeCue(_ text: String) -> String {
+        text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
     }
     private static func languageAttribute(_ language: String?) -> String {
         guard let language, !language.isEmpty, language != "auto" else { return "" }

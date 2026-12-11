@@ -241,7 +241,7 @@ final class CoreTests: XCTestCase {
             XCTAssertTrue(result.contains("甲和乙"))
             XCTAssertTrue(result.contains("01:05"))
             // A subtitle cue has only its times and its text.
-            XCTAssertEqual(result.contains("≈"), format != .subtitles, format.rawValue)
+            XCTAssertEqual(result.contains("≈"), ![ExportFormat.subtitles, .webVTT].contains(format), format.rawValue)
         }
     }
 
@@ -277,6 +277,44 @@ final class CoreTests: XCTestCase {
         """)
         XCTAssertEqual(TranscriptExport.render(TranscriptRecord(title: "Empty", source: .file, language: "en", speechModel: "tiny"), as: .subtitles), "")
         XCTAssertEqual(ExportFormat.subtitles.rawValue, "srt")
+
+        // WebVTT: the same cues, after its header, with dots before the milliseconds.
+        XCTAssertEqual(TranscriptExport.render(record, as: .webVTT), """
+        WEBVTT
+
+        1
+        00:00:00.100 --> 00:00:22.345
+        A first line
+        第一句
+
+        2
+        00:00:23.000 --> 00:00:32.800
+        A second line
+        with a blank line inside
+
+        3
+        00:00:32.800 --> 00:00:34.800
+        A third line
+
+        4
+        01:02:05.500 --> 01:02:10.000
+        After an hour
+
+        """)
+        XCTAssertEqual(TranscriptExport.render(TranscriptRecord(title: "Empty", source: .file, language: "en", speechModel: "tiny"), as: .webVTT), "WEBVTT\n")
+        XCTAssertEqual(ExportFormat.webVTT.rawValue, "vtt")
+    }
+
+    func testWebVTTEscapesWhatItWouldReadAsMarkup() {
+        var record = TranscriptRecord(title: "Markup", source: .file, language: "en", speechModel: "tiny")
+        var line = TranscriptSegment(start: 1, end: 2, text: "Use <b> & --> here")
+        line.translation = "用 <i> 和 &"
+        record.segments = [line]
+        let vtt = TranscriptExport.render(record, as: .webVTT)
+        XCTAssertTrue(vtt.contains("Use &lt;b&gt; &amp; → here"), vtt)
+        XCTAssertTrue(vtt.contains("用 &lt;i&gt; 和 &amp;"), vtt)
+        XCTAssertEqual(vtt.components(separatedBy: "-->").count - 1, 1, "Only the timing line has an arrow")
+        XCTAssertEqual(ExportFormat.webVTT.title, L("Subtitles (WebVTT)"))
     }
 
     func testDeletedFilesGoToTheTrashOnlyInThePersonsOwnLibrary() throws {

@@ -554,3 +554,4 @@
 "The service did not accept the API key. Check it in Settings." = "The service did not accept the API key. Check it in Settings.";
 "The cloud speech service closed the connection: %@" = "The cloud speech service closed the connection: %@";
 "this model" = "this model";
+"Subtitles (WebVTT)" = "Subtitles (WebVTT)";
