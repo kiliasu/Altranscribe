@@ -102,6 +102,15 @@ class CloudLive {
   int _quietBytes = 0, _sequence = 0, _pendingCommits = 0;
   bool _windowHasVoice = false, _awaitingOutput = false;
   String _input = '', _output = '';
+
+  /// A Gemini interpreter streams all of a connection's text as one, and a
+  /// connection can last an hour. Where both texts end a sentence in a
+  /// pause, once the row holds half a minute, the row is closed and the
+  /// next begins, so rows, their times and subtitle cues stay short. After
+  /// two minutes without such an end the row closes at the next pause.
+  int _rows = 0, _rowStartMs = -1, _rowClosedMs = -1, _lastTextMs = -1;
+  static const _rowMinMs = 30000, _rowMaxMs = 120000, _rowPauseMs = 1000;
+  static final _sentenceEnd = RegExp(r'''[.!?。！？…][\s"'”’」』）)\]]*$''');
   DateTime? _lastTranscriptAt;
   bool _generationCompleted = false;
 
@@ -302,9 +311,11 @@ class CloudLive {
       _lastVoiceMs = endMs;
       _windowHasVoice = true;
       _awaitingOutput = true;
+      if (_rows > 0 && _rowStartMs < 0) _rowStartMs = startMs;
     }
     _quietBytes = voice ? 0 : _quietBytes + pcm.length;
     _windowBytes += pcm.length;
+    _closeRowInPause();
     _send(
       provider == SpeechProvider.openAI
           ? {
@@ -378,15 +389,54 @@ class CloudLive {
     );
   }
 
+  String get _rowId => _rows == 0 ? 'stream' : 'stream:$_rows';
+  int get _rowStart => _rows == 0
+      ? max(0, _firstMs)
+      : (_rowStartMs >= 0 ? _rowStartMs : _rowClosedMs);
+
   void _continuous({bool finalized = false, bool serverConfirmed = true}) =>
       _emit(
-        'stream',
+        _rowId,
         _input,
         translation: _output,
         continuous: true,
         finalized: finalized,
         serverConfirmed: serverConfirmed,
+        range: (_rowStart, max(_rowStart, _lastMs)),
       );
+
+  /// Closes the interpreter's row where both texts rest in a pause.
+  void _closeRowInPause() {
+    if (provider != SpeechProvider.gemini || !directTranslation) return;
+    if (_input.trim().isEmpty || _output.trim().isEmpty) return;
+    final start = _rowStart;
+    final age = _lastMs - start;
+    if (age < _rowMinMs ||
+        _lastVoiceMs < 0 ||
+        _lastMs - _lastVoiceMs < _rowPauseMs ||
+        _lastMs - _lastTextMs < _rowPauseMs) {
+      return;
+    }
+    final whole =
+        _sentenceEnd.hasMatch(_input.trimRight()) &&
+        _sentenceEnd.hasMatch(_output.trimRight());
+    if (!whole && age < _rowMaxMs) return;
+    _emit(
+      _rowId,
+      _input,
+      translation: _output,
+      continuous: true,
+      finalized: true,
+      // Both came to rest in the pause; what follows belongs to the next row.
+      serverConfirmed: true,
+      range: (start, max(start, _lastVoiceMs)),
+    );
+    _rows++;
+    _input = '';
+    _output = '';
+    _rowClosedMs = _lastMs;
+    _rowStartMs = -1;
+  }
 
   void _translationDelta(Map<String, dynamic> event, {required bool input}) {
     final delta = event['delta'] as String;
@@ -533,6 +583,7 @@ class CloudLive {
           if (output != null) _output += output;
           if (input?.isNotEmpty == true || output?.isNotEmpty == true) {
             _lastTranscriptAt = DateTime.now();
+            _lastTextMs = _lastMs;
           }
           if (input != null || output != null) _continuous();
         } else {
@@ -678,8 +729,9 @@ class CloudLive {
               ? drainStarted
               : _lastTranscriptAt!;
           if (now.difference(quietFrom) >= const Duration(seconds: 2) &&
-              // Nothing was said, or both texts have come to rest.
-              ((_lastVoiceMs < 0 && _input.isEmpty) ||
+              // Nothing was said since the last row closed, or both texts
+              // have come to rest.
+              ((_lastVoiceMs <= _rowClosedMs && _input.isEmpty) ||
                   (_input.isNotEmpty && _output.isNotEmpty))) {
             break;
           }
@@ -687,7 +739,9 @@ class CloudLive {
           await Future<void>.delayed(const Duration(milliseconds: 100));
         }
         if (_failure != null) throw StateError(_failure!);
-        _continuous(finalized: true, serverConfirmed: _generationCompleted);
+        if (_rows == 0 || _input.isNotEmpty || _output.isNotEmpty) {
+          _continuous(finalized: true, serverConfirmed: _generationCompleted);
+        }
         return;
       }
       bool pending() => provider == SpeechProvider.openAI

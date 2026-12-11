@@ -224,6 +224,84 @@ void main() {
     },
   );
 
+  test(
+    'a long Gemini interpretation is kept in rows that end in pauses',
+    () async {
+      final fixture = await SocketFixture.start((socket, event) {
+        if (event.containsKey('setup')) send(socket, {'setupComplete': {}});
+      });
+      final texts = <CloudLiveText>[];
+      final live = CloudLive(
+        credentials: MemoryCredentials(),
+        provider: SpeechProvider.gemini,
+        directTranslation: true,
+        source: 'microphone',
+        language: 'en',
+        targetLanguage: 'zh',
+        connect: fixture.connect,
+        onText: texts.add,
+        onError: (e) => fail(e),
+      );
+      await live.start();
+      void audio(int from, int to, {required bool speaking}) {
+        for (var ms = from; ms < to; ms += 100) {
+          live.add(speaking ? voice(1600) : Uint8List(3200), ms, ms + 100);
+        }
+      }
+
+      void say(String input, String output) {
+        live.handle({
+          'serverContent': {
+            'inputTranscription': {'text': input},
+          },
+        });
+        live.handle({
+          'serverContent': {
+            'outputTranscription': {'text': output},
+          },
+        });
+      }
+
+      Iterable<CloudLiveText> closed() => texts.where((text) => text.finalized);
+
+      // A pause within the first half minute keeps the row open.
+      audio(0, 10000, speaking: true);
+      say('First part. ', '第一部分。');
+      audio(10000, 12000, speaking: false);
+      expect(closed(), isEmpty);
+      // Past it, whole sentences in both texts end the row in the next pause.
+      audio(12000, 32000, speaking: true);
+      say('Second part.', '第二部分。');
+      audio(32000, 33500, speaking: false);
+      expect(closed(), hasLength(1));
+      final first = closed().single;
+      expect(first.id, 'microphone:stream');
+      expect(first.text, 'First part. Second part.');
+      expect(first.translation, '第一部分。第二部分。');
+      expect(first.serverConfirmed, isTrue);
+      expect((first.startMs, first.endMs), (0, 32000));
+      // What follows is a row of its own, from where the voice resumed.
+      audio(33500, 36000, speaking: true);
+      say('Third part', '第三部分');
+      expect(texts.last.id, 'microphone:stream:1');
+      expect(texts.last.text, 'Third part');
+      expect(texts.last.startMs, 33500);
+      // Without a sentence end the row stays open in pauses for two minutes.
+      audio(36000, 70000, speaking: false);
+      expect(closed(), hasLength(1));
+      audio(70000, 160000, speaking: true);
+      say(' goes on', '继续');
+      audio(160000, 161500, speaking: false);
+      expect(closed(), hasLength(2));
+      expect(closed().last.text, 'Third part goes on');
+      expect((closed().last.startMs, closed().last.endMs), (33500, 160000));
+      // Nothing said since: stopping ends at once, with no empty row.
+      final count = texts.length;
+      await live.finish();
+      expect(texts, hasLength(count));
+    },
+  );
+
   test('Gemini file failure still deletes its upload; foreign upload URLs are rejected', () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(() => server.close(force: true));

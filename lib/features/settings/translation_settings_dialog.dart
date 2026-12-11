@@ -431,8 +431,25 @@ class _TranslationSettingsState
     );
   }
 
+  /// Whether the service or its model differs from what is saved. Only
+  /// then does saving check them, so the translation requirements and the
+  /// earlier lines can be changed while the service is not running.
+  bool get serviceChanged =>
+      fromHost != controller.hostLlm ||
+      (usingHost
+          ? hostModel != controller.remoteLlmModel
+          : provider != controller.llmProvider ||
+                address.text.trim() != controller.translationAddress ||
+                selected != controller.translationModel);
+
   @override
   Future<void> save() async {
+    if (!serviceChanged) {
+      await compatibleEditor.currentState?.savePending();
+      saveTranslationChoices();
+      await controller.saveSettings();
+      return;
+    }
     if (usingHost) {
       if (hostModel.isNotEmpty &&
           !controller.hostLlmModels.contains(hostModel)) {
@@ -455,10 +472,15 @@ class _TranslationSettingsState
         throw StateError('cloudKeyMissing');
       }
     } else {
-      final currentModels = await controller.localTranslator.models(
-        address.text,
-        provider: provider,
-      );
+      final List<String> currentModels;
+      try {
+        currentModels = await controller.localTranslator.models(
+          address.text,
+          provider: provider,
+        );
+      } on SocketException {
+        throw const FormatException('llmUnavailable');
+      }
       if (!currentModels.contains(selected)) {
         throw const FormatException('translationModelMissing');
       }

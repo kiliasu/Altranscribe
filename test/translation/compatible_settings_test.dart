@@ -35,6 +35,15 @@ class UnlistedTranslator extends FakeTranslator {
   }
 }
 
+/// A local service that is not running.
+class OfflineTranslator extends FakeTranslator {
+  @override
+  Future<List<String>> models(
+    String address, {
+    LlmProvider provider = LlmProvider.ollama,
+  }) async => throw const SocketException('Connection refused');
+}
+
 /// A hosted service whose key has not been saved yet.
 class KeylessTranslator extends FakeTranslator {
   @override
@@ -84,6 +93,75 @@ void main() {
     await tester.tap(find.byKey(const Key('llm-load-models')));
     await tester.pumpAndSettle();
     expect(find.text(strings['cloudKeyMissing']![1]), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('translation choices save while the text service is down, '
+      'a changed service is checked', (tester) async {
+    tester.view.physicalSize = const Size(900, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final live =
+        RealtimeController(
+            audio: FakeAudio(),
+            engine: FakeEngine(),
+            store: MemoryStore(),
+            translator: OfflineTranslator(),
+            recordSummarizer: FakeTranslator(),
+            catalog: FakeModelCatalog(),
+            credentials: NamedCredentials(),
+          )
+          ..initialized = true
+          ..translationModel = 'test-model';
+    addTearDown(live.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => showDialog<void>(
+              context: context,
+              builder: (_) =>
+                  TranslationSettingsDialog(controller: live, english: true),
+            ),
+            child: const Text('Open'),
+          ),
+        ),
+      ),
+    );
+    final unreachable = strings['llmUnavailable']![1];
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    expect(find.text(unreachable), findsOneWidget);
+    await tester.tap(find.byKey(const Key('translation-group')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const Key('translation-rules')),
+      'Keep names as spoken.',
+    );
+    await tester.ensureVisible(find.byKey(const Key('context-auto')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('context-auto')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save').last);
+    await tester.pumpAndSettle();
+    expect(find.byType(TranslationSettingsDialog), findsNothing);
+    expect(live.translationRules, 'Keep names as spoken.');
+    expect(live.translationContext.automatic, isFalse);
+    expect(live.translationModel, 'test-model');
+
+    // Another address is checked first, and says why it is not saved.
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const Key('llm-address')),
+      'http://127.0.0.1:11435',
+    );
+    await tester.tap(find.text('Save').last);
+    await tester.pumpAndSettle();
+    expect(find.byType(TranslationSettingsDialog), findsOneWidget);
+    expect(find.text(unreachable), findsOneWidget);
+    expect(live.translationAddress, isNot('http://127.0.0.1:11435'));
     expect(tester.takeException(), isNull);
   });
 
