@@ -176,6 +176,7 @@ const strings = <String, List<String>>{
   'refine': ['转录优化', 'Refine transcript'],
   'swap': ['交换语言', 'Swap languages'],
   'minimize': ['收起会话', 'Minimize session'],
+  'back': ["返回", "Back"],
   'windowMinimize': ["最小化", "Minimize"],
   'windowMaximize': ["最大化", "Maximize"],
   'windowRestore': ["向下还原", "Restore"],

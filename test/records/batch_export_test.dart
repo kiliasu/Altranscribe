@@ -5,6 +5,7 @@ import 'package:altranscribe/data/models/transcript_record.dart';
 import 'package:altranscribe/data/services/files/transcript_export.dart';
 import 'package:altranscribe/features/records/batch_export.dart';
 import 'package:altranscribe/features/records/record_export.dart';
+import 'package:altranscribe/features/records/record_page.dart';
 import 'package:altranscribe/features/records/records_screen.dart';
 import 'package:altranscribe/features/transcription/realtime_controller.dart';
 import 'package:file_selector_platform_interface/file_selector_platform_interface.dart';
@@ -350,7 +351,7 @@ void main() {
       expect(bar, findsNothing);
       expect(box('a'), findsNothing);
       await tap(tester, row('Alpha plan'));
-      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(find.byType(RecordPage), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     });
 

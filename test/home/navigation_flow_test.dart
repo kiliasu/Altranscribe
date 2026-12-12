@@ -286,7 +286,7 @@ void main() {
       await tester.tap(found);
       await tester.pumpAndSettle();
       rendered('17-flow-record');
-      await tester.tap(find.text('完成'));
+      await tester.tap(find.byKey(const Key('close-record')));
       await tester.pumpAndSettle();
       await tap(const ValueKey('nav-3'));
       rendered('18-flow-settings');

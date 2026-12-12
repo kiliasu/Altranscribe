@@ -1,4 +1,4 @@
-import 'package:altranscribe/features/records/record_detail_dialog.dart';
+import 'package:altranscribe/features/records/record_page.dart';
 import 'package:altranscribe/shared/ui/page_layout.dart';
 import 'package:altranscribe/shared/ui/tones.dart';
 import 'package:altranscribe/shared/ui/window_bar.dart';
@@ -19,6 +19,7 @@ import 'package:altranscribe/data/models/transcript_record.dart';
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart' show kBackMouseButton;
 import 'package:flutter/rendering.dart' show RenderProxyBox, ScrollDirection;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
@@ -82,6 +83,23 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
   /// The records picked in the library to be exported together, by id; null
   /// while none are being picked.
   Set<String>? picked;
+
+  /// The transcript open as the library's page of it, by id; null while
+  /// the library shows its list.
+  String? recordId;
+
+  /// How many transcripts have been opened: each opening starts at its
+  /// top.
+  int recordOpenings = 0;
+
+  /// The transcript whose page was just closed, see
+  /// [RecordsScreen.returnTo].
+  String? closedRecord;
+
+  /// The transcript the library shows as a page, while it still exists.
+  TranscriptRecord? get libraryRecord => page != 1 || recordId == null
+      ? null
+      : live.records.where((record) => record.id == recordId).firstOrNull;
   bool get showSession =>
       session && !live.backgroundFinishing && !minimized && page == 0;
   bool get narrow => MediaQuery.sizeOf(context).width < 840;
@@ -407,11 +425,20 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
     return false;
   }
 
-  void selectPage(int value) {
+  /// A transcript's page belongs to the library: leaving the library, or
+  /// choosing it again, goes back to the list, where the transcript's row
+  /// takes the keyboard's place again unless [returnFocus] is false.
+  void selectPage(int value, {bool returnFocus = true}) {
+    final open = libraryRecord?.id;
     setState(() {
       if (value != page) picked = null;
+      recordId = null;
+      closedRecord = value == 1 && returnFocus ? open : null;
       page = value;
     });
+    if (open != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => closedRecord = null);
+    }
     scheduleFollow();
   }
 
@@ -436,14 +463,15 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
     '한국어': 'ko',
   };
 
-  Future<void> showRecord(TranscriptRecord record) => showAltDialog<void>(
-    context: context,
-    builder: (_) => RecordDetailDialog(
-      live: live,
-      initial: record,
-      english: widget.english,
-    ),
-  );
+  /// Opens a transcript as the library's page of it, from wherever it was
+  /// chosen: its row, the sidebar, the start page or the saved mark.
+  void showRecord(TranscriptRecord record) => setState(() {
+    page = 1;
+    picked = null;
+    recordId = record.id;
+    closedRecord = null;
+    recordOpenings++;
+  });
 
   Future<void> audioSettings() => showAltDialog<void>(
     context: context,
@@ -540,6 +568,8 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
           page = 0;
           fileMode = false;
         }),
+        onOpen: showRecord,
+        returnTo: closedRecord,
         searchFocus: searchFocus,
         selected: picked,
         onSelect: (value) => setState(() => picked = value),
@@ -652,7 +682,9 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
       canPop: !MobilePlatform.android || (!showSession && page == 0),
       onPopInvokedWithResult: (didPop, _) {
         if (didPop || !MobilePlatform.android) return;
-        if (page == 1 && picked != null) {
+        if (libraryRecord != null) {
+          selectPage(1);
+        } else if (page == 1 && picked != null) {
           setState(() => picked = null);
         } else if (showSession) {
           setState(() => minimized = true);
@@ -668,7 +700,18 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
           autofocus: true,
           skipTraversal: true,
           includeSemantics: false,
-          child: scaffold,
+          // A mouse's back button does what the arrow before the title does.
+          child: Listener(
+            onPointerDown: (event) {
+              if (event.buttons & kBackMouseButton == 0) return;
+              if (libraryRecord != null) {
+                selectPage(1);
+              } else if (showSession) {
+                setState(() => minimized = true);
+              }
+            },
+            child: scaffold,
+          ),
         ),
       ),
     );
@@ -686,7 +729,9 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
         !live.processingFiles &&
         (paused || live.phase == SessionPhase.listening);
     return {
-      if (page == 1 && picked != null)
+      if (libraryRecord != null)
+        const SingleActivator(LogicalKeyboardKey.escape): () => selectPage(1)
+      else if (page == 1 && picked != null)
         const SingleActivator(LogicalKeyboardKey.escape): () =>
             setState(() => picked = null),
       for (final (i, key) in const [
@@ -697,7 +742,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
       ].indexed)
         SingleActivator(key, control: true): () => selectPage(i),
       const SingleActivator(LogicalKeyboardKey.keyF, control: true): () {
-        selectPage(1);
+        selectPage(1, returnFocus: false);
         WidgetsBinding.instance.addPostFrameCallback(
           (_) => searchFocus.requestFocus(),
         );
@@ -861,12 +906,13 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
     ),
   );
 
-  /// The page's title. A session puts the way back before it and the
-  /// captions switch after it; both come and go with the session, and the
-  /// title of one page fades into the next. The header keeps one height,
-  /// so nothing below it moves.
+  /// The page's title. A session, and a transcript opened in the library,
+  /// put the way back before it and what can be done after it; both come
+  /// and go with them, and the title of one page fades into the next. The
+  /// header keeps one height, so nothing below it moves.
   Widget pageHeader() {
     final quick = AltMotion.reduced(context) ? AltMotion.fade : AltMotion.quick;
+    final record = libraryRecord;
     return Padding(
       padding: EdgeInsets.fromLTRB(
         narrow ? 16 : 24,
@@ -886,15 +932,23 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                   offset: const Offset(-11, 0),
                   child: AltReveal(
                     axis: Axis.horizontal,
-                    child: showSession
+                    child: showSession || record != null
                         ? Padding(
                             padding: const EdgeInsets.only(right: 2),
-                            child: IconButton(
-                              key: const Key('minimize-session'),
-                              tooltip: t('minimize'),
-                              onPressed: () => setState(() => minimized = true),
-                              icon: const Icon(AltIcons.arrowBack),
-                            ),
+                            child: record != null
+                                ? IconButton(
+                                    key: const Key('close-record'),
+                                    tooltip: t('back'),
+                                    onPressed: () => selectPage(1),
+                                    icon: const Icon(AltIcons.arrowBack),
+                                  )
+                                : IconButton(
+                                    key: const Key('minimize-session'),
+                                    tooltip: t('minimize'),
+                                    onPressed: () =>
+                                        setState(() => minimized = true),
+                                    icon: const Icon(AltIcons.arrowBack),
+                                  ),
                           )
                         : null,
                   ),
@@ -907,8 +961,8 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                       children: [...previous, ?current],
                     ),
                     child: Text(
-                      t(pageKeys[page]),
-                      key: ValueKey(page),
+                      record?.displayTitle ?? t(pageKeys[page]),
+                      key: ValueKey(record?.id ?? 'page-$page'),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: text.headlineMedium,
@@ -917,7 +971,14 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                 ),
                 AltPresence(
                   distance: 0,
-                  child: showSession && !live.processingFiles
+                  child: record != null
+                      ? RecordActions(
+                          live: live,
+                          record: record,
+                          english: widget.english,
+                          compact: narrow,
+                        )
+                      : showSession && !live.processingFiles
                       ? narrow
                             ? Row(
                                 mainAxisSize: MainAxisSize.min,
@@ -972,7 +1033,9 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
     child: NotificationListener<ScrollNotification>(
       onNotification: onScroll,
       child: AltPageSwitcher(
-        page: 'page-transition-$page${showSession ? '-session' : ''}',
+        page:
+            'page-transition-$page${showSession ? '-session' : ''}'
+            '${libraryRecord == null ? '' : '-record-$recordOpenings'}',
         // The session's page holds the transcript's keys and its scroll
         // controller, which the page after it may need at once.
         lingers: !showSession,
@@ -1006,6 +1069,15 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                   ),
                   if (startFoot) startArea(),
                 ],
+              )
+            : libraryRecord != null
+            ? RecordPage(
+                key: PageStorageKey('record-$recordOpenings'),
+                live: live,
+                record: libraryRecord!,
+                english: widget.english,
+                captionSize: captionSize,
+                padding: pagePadding,
               )
             : page == 1
             ? CustomScrollView(

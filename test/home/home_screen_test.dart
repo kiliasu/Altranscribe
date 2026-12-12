@@ -793,6 +793,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('简洁的会议摘要'), findsOneWidget);
       expect(find.byKey(const Key('summarize-session-42')), findsNothing);
+      // On a phone the page keeps what can be done behind one button too.
+      await tester.tap(find.byKey(const Key('record-more')));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('重命名标题'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byKey(const Key('record-title-input')), ' ');
@@ -806,7 +809,7 @@ void main() {
       await tester.tap(find.text('保存'));
       await tester.pumpAndSettle();
       expect(find.text('我的新标题'), findsWidgets);
-      await tester.tap(find.text('完成'));
+      await tester.tap(find.byKey(const Key('close-record')));
       await tester.pumpAndSettle();
       expect(controller.records.single.title, '我的新标题');
       expect((await controller.store.loadRecords()).single.summary, '简洁的会议摘要');

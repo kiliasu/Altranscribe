@@ -5,6 +5,55 @@ import 'package:altranscribe/app/l10n/localized_issue.dart';
 import 'package:altranscribe/data/models/transcript_record.dart';
 import 'package:altranscribe/features/transcription/realtime_controller.dart';
 import 'package:altranscribe/shared/ui/controls.dart';
+import 'package:altranscribe/shared/ui/confirmation_dialog.dart';
+
+/// Asks for a summary of [record], and says when it is ready or what went
+/// wrong, wherever one is by then.
+Future<void> summarizeRecord(
+  BuildContext context,
+  RealtimeController live,
+  TranscriptRecord record,
+  bool english,
+) async {
+  String t(String key) => strings[key]![english ? 1 : 0];
+  final messenger = ScaffoldMessenger.of(context);
+  try {
+    await live.generateRecordSummary(record.id, english ? 'en' : 'zh');
+    messenger.showSnackBar(SnackBar(content: Text(t('recordSummaryReady'))));
+  } catch (e) {
+    messenger.showSnackBar(
+      SnackBar(content: Text(localizedIssue(e.toString(), english))),
+    );
+  }
+}
+
+/// Deletes [record] once it is confirmed, saying what went wrong if it
+/// could not be.
+Future<void> deleteRecordAfterAsking(
+  BuildContext context,
+  RealtimeController live,
+  TranscriptRecord record,
+  bool english,
+) async {
+  String t(String key) => strings[key]![english ? 1 : 0];
+  final messenger = ScaffoldMessenger.of(context);
+  if (!await confirmRemoval(
+    context,
+    english,
+    'deleteRecord',
+    '${record.displayTitle}\n${record.dateTimeLabel}\n\n${t('deleteRecordHint')}',
+    'confirm-delete',
+  )) {
+    return;
+  }
+  try {
+    await live.deleteRecord(record.id);
+  } catch (e) {
+    messenger.showSnackBar(
+      SnackBar(content: Text(localizedIssue(e.toString(), english))),
+    );
+  }
+}
 
 Future<void> showRenameRecordDialog(
   BuildContext context,

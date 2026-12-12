@@ -1,7 +1,7 @@
 import 'package:altranscribe/app/app.dart';
 import 'package:altranscribe/app/l10n/strings.dart';
 import 'package:altranscribe/data/models/transcript_record.dart';
-import 'package:altranscribe/features/records/record_detail_dialog.dart';
+import 'package:altranscribe/features/records/record_page.dart';
 import 'package:altranscribe/features/records/records_screen.dart';
 import 'package:altranscribe/shared/ui/page_layout.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -78,9 +78,9 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.byType(RecordDetailDialog), findsOneWidget);
+    expect(find.byType(RecordPage), findsOneWidget);
     expect(find.text(stored), findsNothing);
-    await tester.tapAt(const Offset(4, 4));
+    await tester.tap(find.byKey(const Key('close-record')));
     await tester.pumpAndSettle();
     await open(0);
     expect(find.text(strings['recent']![0]), findsOneWidget);

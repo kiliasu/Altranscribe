@@ -15,9 +15,7 @@ import 'package:altranscribe/features/transcription/realtime_controller.dart';
 import 'package:altranscribe/shared/ui/page_layout.dart';
 import 'package:altranscribe/shared/ui/tones.dart';
 import 'package:altranscribe/app/l10n/localized_issue.dart';
-import 'package:altranscribe/shared/ui/confirmation_dialog.dart';
 
-import 'record_detail_dialog.dart';
 import 'record_labels.dart';
 
 import 'package:altranscribe/shared/ui/press.dart';
@@ -31,6 +29,8 @@ class RecordsScreen extends StatefulWidget {
     required this.query,
     required this.onQueryChanged,
     required this.onTranscribe,
+    required this.onOpen,
+    this.returnTo,
     this.searchFocus,
     this.selected,
     this.onSelect,
@@ -40,6 +40,13 @@ class RecordsScreen extends StatefulWidget {
   final String query;
   final ValueChanged<String> onQueryChanged;
   final VoidCallback onTranscribe;
+
+  /// Opens a transcript as its own page.
+  final ValueChanged<TranscriptRecord> onOpen;
+
+  /// The transcript whose page was just closed: its row takes the
+  /// keyboard's place again, as it had it when the page opened.
+  final String? returnTo;
 
   /// Lets a keyboard shortcut put the cursor in the search field.
   final FocusNode? searchFocus;
@@ -59,56 +66,41 @@ class _RecordsScreenState extends State<RecordsScreen> {
   TextTheme get text => Theme.of(context).textTheme;
   String t(String key) => strings[key]![widget.english ? 1 : 0];
   String issue(String value) => localizedIssue(value, widget.english);
+
+  /// The row that takes the keyboard's place again, see
+  /// [RecordsScreen.returnTo]. It keeps its node while the list stays, so
+  /// that the place holds as the page is built again.
+  final returning = FocusNode(debugLabel: 'returning row');
+  late final String? returnedTo = widget.returnTo;
+
+  @override
+  void initState() {
+    super.initState();
+    if (returnedTo == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && returning.context != null) returning.requestFocus();
+    });
+  }
+
+  @override
+  void dispose() {
+    returning.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: live,
     builder: (context, _) => libraryPage(),
   );
-  Future<void> generateRecordSummary(TranscriptRecord record) async {
-    try {
-      await live.generateRecordSummary(record.id, widget.english ? 'en' : 'zh');
-      if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(t('recordSummaryReady'))));
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(issue(e.toString()))));
-    }
-  }
+  Future<void> generateRecordSummary(TranscriptRecord record) =>
+      summarizeRecord(context, live, record, widget.english);
 
-  Future<void> deleteRecord(TranscriptRecord record) async {
-    if (!await confirmRemoval(
-          context,
-          widget.english,
-          'deleteRecord',
-          '${record.displayTitle}\n${record.dateTimeLabel}\n\n${t('deleteRecordHint')}',
-          'confirm-delete',
-        ) ||
-        !mounted) {
-      return;
-    }
-    try {
-      await live.deleteRecord(record.id);
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(issue(e.toString()))));
-      }
-    }
-  }
+  Future<void> deleteRecord(TranscriptRecord record) =>
+      deleteRecordAfterAsking(context, live, record, widget.english);
 
   Future<void> renameRecord(TranscriptRecord record) =>
       showRenameRecordDialog(context, live, record, widget.english);
-
-  Future<void> showRecord(TranscriptRecord record) => showAltDialog<void>(
-    context: context,
-    builder: (_) => RecordDetailDialog(
-      live: live,
-      initial: record,
-      english: widget.english,
-    ),
-  );
 
   /// The transcripts found for [shownQuery] among [searched]. Reading every
   /// line of every transcript is done once per search and library: a
@@ -249,9 +241,10 @@ class _RecordsScreenState extends State<RecordsScreen> {
             container: true,
             checked: selecting ? picked : null,
             child: AltTap(
+              focusNode: record.id == returnedTo ? returning : null,
               selected: picked,
               onTap: !selecting
-                  ? () => showRecord(record)
+                  ? () => widget.onOpen(record)
                   : exportable
                   ? () => toggle(record)
                   : null,
