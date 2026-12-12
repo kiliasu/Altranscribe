@@ -2123,6 +2123,8 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
       child: Material(
         color: colors.floatTone,
         shape: StadiumBorder(side: BorderSide(color: colors.hairlineTone)),
+        // While its width changes, what it holds stays inside its ends.
+        clipBehavior: Clip.antiAlias,
         // A size animation that took no time would change its own layout
         // while laying out; with reduced motion it is only short.
         child: AnimatedSize(
