@@ -248,19 +248,27 @@ class RecordActions extends StatelessWidget {
       ),
     ];
     if (compact) {
-      return summarizing
-          ? const Padding(
+      final items = [
+        for (final (_, _, label, action) in actions)
+          if (action != null) (label, action),
+      ];
+      // While a summary is written the rest stays at hand.
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (summarizing)
+            const Padding(
               padding: EdgeInsets.all(8),
               child: AltLoading(size: AltIconSize.control),
-            )
-          : AltMenuButton(
-              key: const Key('record-more'),
-              tooltip: t('moreActions'),
-              items: [
-                for (final (_, _, label, action) in actions)
-                  if (action != null) (label, action),
-              ],
-            );
+            ),
+          AltMenuButton(
+            key: const Key('record-more'),
+            tooltip: t('moreActions'),
+            enabled: items.isNotEmpty,
+            items: items,
+          ),
+        ],
+      );
     }
     return Row(
       mainAxisSize: MainAxisSize.min,

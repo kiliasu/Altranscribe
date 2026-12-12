@@ -789,6 +789,9 @@ void main() {
       expect(llm.summaryCalls, hasLength(1));
       await tester.tap(find.text(record.displayTitle));
       await tester.pump(const Duration(milliseconds: 300));
+      // While the summary is written, the page's other actions stay at
+      // hand.
+      expect(find.byKey(const Key('record-more')), findsOneWidget);
       llm.summaryResponse!.complete(const RecordSummary('会议标题', '简洁的会议摘要'));
       await tester.pumpAndSettle();
       expect(find.text('简洁的会议摘要'), findsOneWidget);

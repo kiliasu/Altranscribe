@@ -68,7 +68,10 @@ void main() {
   final list = find.byKey(const PageStorageKey('page-1'));
 
   testWidgets('a transcript opens as a page of the library, and the way back '
-      'returns to its row, where the list was', (tester) async {
+      'returns to its row, where the list was; left by the keyboard, the row '
+      'has the keyboard again, left by a pointer it shows no ring', (
+    tester,
+  ) async {
     await open(tester);
     position(tester, list).jumpTo(300);
     await tester.pumpAndSettle();
@@ -96,7 +99,8 @@ void main() {
     expect(find.text('Line 0 of talk 20.'), findsOneWidget);
     expect(find.byKey(const Key('record-meta')), findsOneWidget);
 
-    await tap(tester, back);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
     expect(page, findsNothing);
     expect(row('Talk 20'), findsOneWidget);
     expect(position(tester, list).pixels, scrolled);
@@ -115,6 +119,17 @@ void main() {
       return !inRow;
     });
     expect(inRow || focused == rowElement, isTrue);
+
+    await tap(tester, row('Talk 20'));
+    await tap(tester, back);
+    var ringed = false;
+    FocusManager.instance.primaryFocus?.context?.visitAncestorElements((
+      element,
+    ) {
+      ringed = element.widget is AltTap;
+      return !ringed;
+    });
+    expect(ringed, isFalse);
   });
 
   testWidgets('Escape, the mouse\'s back button and the library\'s own tab '

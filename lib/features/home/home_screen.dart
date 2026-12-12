@@ -146,6 +146,10 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
   List<String> filePaths = [];
   final openFiles = FilePickRequest();
   final searchFocus = FocusNode();
+
+  /// The way back from a transcript's page; whether it had the keyboard
+  /// when pressed says how the page was left.
+  final closeRecordFocus = FocusNode(debugLabel: 'close record');
   String preferredSpellings = '';
   final scrollBucket = PageStorageBucket();
   late final sessionScroll = TranscriptScrollController(
@@ -426,14 +430,15 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
   }
 
   /// A transcript's page belongs to the library: leaving the library, or
-  /// choosing it again, goes back to the list, where the transcript's row
-  /// takes the keyboard's place again unless [returnFocus] is false.
-  void selectPage(int value, {bool returnFocus = true}) {
+  /// choosing it again, goes back to the list. Left by the keyboard
+  /// ([byKeyboard]), the transcript's row takes the keyboard's place again;
+  /// a pointer leaves no ring behind.
+  void selectPage(int value, {bool byKeyboard = false}) {
     final open = libraryRecord?.id;
     setState(() {
       if (value != page) picked = null;
       recordId = null;
-      closedRecord = value == 1 && returnFocus ? open : null;
+      closedRecord = value == 1 && byKeyboard ? open : null;
       page = value;
     });
     if (open != null) {
@@ -452,6 +457,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
     panelHidden.dispose();
     openFiles.dispose();
     searchFocus.dispose();
+    closeRecordFocus.dispose();
     acknowledgeTimer?.cancel();
     super.dispose();
   }
@@ -730,7 +736,8 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
         (paused || live.phase == SessionPhase.listening);
     return {
       if (libraryRecord != null)
-        const SingleActivator(LogicalKeyboardKey.escape): () => selectPage(1)
+        const SingleActivator(LogicalKeyboardKey.escape): () =>
+            selectPage(1, byKeyboard: true)
       else if (page == 1 && picked != null)
         const SingleActivator(LogicalKeyboardKey.escape): () =>
             setState(() => picked = null),
@@ -740,9 +747,10 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
         LogicalKeyboardKey.digit3,
         LogicalKeyboardKey.digit4,
       ].indexed)
-        SingleActivator(key, control: true): () => selectPage(i),
+        SingleActivator(key, control: true): () =>
+            selectPage(i, byKeyboard: true),
       const SingleActivator(LogicalKeyboardKey.keyF, control: true): () {
-        selectPage(1, returnFocus: false);
+        selectPage(1);
         WidgetsBinding.instance.addPostFrameCallback(
           (_) => searchFocus.requestFocus(),
         );
@@ -938,8 +946,13 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                             child: record != null
                                 ? IconButton(
                                     key: const Key('close-record'),
+                                    focusNode: closeRecordFocus,
                                     tooltip: t('back'),
-                                    onPressed: () => selectPage(1),
+                                    onPressed: () => selectPage(
+                                      1,
+                                      byKeyboard:
+                                          closeRecordFocus.hasPrimaryFocus,
+                                    ),
                                     icon: const Icon(AltIcons.arrowBack),
                                   )
                                 : IconButton(
