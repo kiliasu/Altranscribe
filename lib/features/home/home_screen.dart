@@ -19,7 +19,7 @@ import 'package:altranscribe/data/models/transcript_record.dart';
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/rendering.dart' show ScrollDirection;
+import 'package:flutter/rendering.dart' show RenderProxyBox, ScrollDirection;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 
@@ -85,6 +85,14 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
   bool get showSession =>
       session && !live.backgroundFinishing && !minimized && page == 0;
   bool get narrow => MediaQuery.sizeOf(context).width < 840;
+
+  /// How far above the window's foot the bars float: above the tab bar on
+  /// a phone.
+  double get floatBottom => narrow ? 72 : 20;
+
+  /// The height of what floats over a page's end, the picking bar and the
+  /// corner a running session is kept in, as last laid out.
+  double floating = 0;
   bool fileMode = false;
   bool microphone = true;
   bool systemAudio = false;
@@ -554,7 +562,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
         audioSummary: audioSummary,
       ),
     };
-    final bottom = narrow ? 72.0 : 20.0;
+    final bottom = floatBottom;
     final side = narrow ? 16.0 : railWidth + 16;
     final scaffold = Scaffold(
       body: SafeArea(
@@ -609,24 +617,31 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
               left: side,
               right: 16,
               bottom: bottom,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Center(
-                    child: AltPresence(
-                      child: page == 1 && picked != null
-                          ? selectionBar()
-                          : null,
+              child: _HeightReport(
+                onHeight: (height) {
+                  if (mounted && height != floating) {
+                    setState(() => floating = height);
+                  }
+                },
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Center(
+                      child: AltPresence(
+                        child: page == 1 && picked != null
+                            ? selectionBar()
+                            : null,
+                      ),
                     ),
-                  ),
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: Padding(
-                      padding: EdgeInsets.only(right: narrow ? 0 : 8),
-                      child: miniDock(),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: Padding(
+                        padding: EdgeInsets.only(right: narrow ? 0 : 8),
+                        child: miniDock(),
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ],
@@ -937,16 +952,21 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
     );
   }
 
-  /// The page itself. One page fades out as the next fades in.
-  /// The room around a page; a session's bar and the selection's bar each
-  /// keep the end of the page clear of themselves.
+  /// The room around a page. Its end keeps 20 px clear of what floats over
+  /// it, however tall that is.
   EdgeInsets get pagePadding => EdgeInsets.fromLTRB(
     narrow ? 16 : 24,
     8,
     narrow ? 16 : 24,
-    (session ? 120 : 32) + (page == 1 && picked != null ? 76 : 0),
+    math.max(
+      32,
+      floating == 0
+          ? 0
+          : floatBottom - (narrow ? AltTabBar.height : 0) + floating + 20,
+    ),
   );
 
+  /// The page itself. One page fades out as the next fades in.
   Widget pageBody(Widget content) => PageStorage(
     bucket: scrollBucket,
     child: NotificationListener<ScrollNotification>(
@@ -2912,4 +2932,36 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
       ),
     ],
   );
+}
+
+/// Tells [onHeight] the height its child takes, after a frame that changed
+/// it, so that what keeps clear of the child can make room.
+class _HeightReport extends SingleChildRenderObjectWidget {
+  const _HeightReport({required this.onHeight, required super.child});
+  final ValueChanged<double> onHeight;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderHeightReport(onHeight);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderHeightReport renderObject,
+  ) => renderObject.onHeight = onHeight;
+}
+
+class _RenderHeightReport extends RenderProxyBox {
+  _RenderHeightReport(this.onHeight);
+  ValueChanged<double> onHeight;
+  double? reported;
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    final height = size.height;
+    if (height == reported) return;
+    reported = height;
+    WidgetsBinding.instance.addPostFrameCallback((_) => onHeight(height));
+  }
 }

@@ -235,6 +235,88 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets('a page\'s end stays clear of what floats over it, with a '
+      'session behind it and while picking', (tester) async {
+    useWindow(tester, const Size(440, 900));
+    final controller = fakeController();
+    addTearDown(controller.dispose);
+    controller.records.addAll([
+      for (var i = 0; i < 30; i++)
+        TranscriptRecord(
+          id: 'r$i',
+          createdAt: DateTime(2026, 12, 1, 9, i),
+          language: 'en',
+          title: 'Talk $i',
+          sources: ['microphone'],
+          lines: [
+            TranscriptLine(
+              source: 'microphone',
+              startMs: 0,
+              endMs: 1000,
+              text: 'Hello',
+            ),
+          ],
+        )..status = 'completed',
+    ]);
+    await tester.pumpWidget(AltranscribeApp(realtime: controller));
+    await tester.pumpAndSettle();
+    Future<void> tap(String name) async {
+      await tester.tap(find.byKey(Key(name)));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> toEnd(int page) async {
+      final position = tester
+          .state<ScrollableState>(
+            find
+                .descendant(
+                  of: find.byKey(PageStorageKey('page-$page')),
+                  matching: find.byType(Scrollable),
+                )
+                .first,
+          )
+          .position;
+      // Rows built as they come into view refine how far the end is.
+      for (var i = 0; i < 4; i++) {
+        position.jumpTo(position.maxScrollExtent);
+        await tester.pumpAndSettle();
+      }
+    }
+
+    await tap('start');
+    final panel = find
+        .ancestor(
+          of: find.byKey(const Key('mini-open')),
+          matching: find.byType(Material),
+        )
+        .first;
+
+    await tap('nav-1');
+    await tap('select-records');
+    await toEnd(1);
+    // The lowest of the rows, the last one.
+    final last = find
+        .textContaining('Talk ')
+        .evaluate()
+        .map((row) => tester.getRect(find.byWidget(row.widget)).bottom)
+        .fold(0.0, (lowest, bottom) => bottom > lowest ? bottom : lowest);
+    expect(
+      last,
+      lessThanOrEqualTo(
+        tester.getRect(find.byKey(const Key('selection-bar'))).top,
+      ),
+    );
+
+    await tap('nav-3');
+    await toEnd(3);
+    expect(
+      tester.getRect(find.byKey(const ValueKey('settings-privacy'))).bottom,
+      lessThanOrEqualTo(tester.getRect(panel).top),
+    );
+    await tap('mini-open');
+    await tap('stop');
+  });
+
   testWidgets('sources, locale, session and sharing remain independent', (
     tester,
   ) async {

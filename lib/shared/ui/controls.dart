@@ -824,6 +824,9 @@ class AltSliderRow extends StatelessWidget implements AltRowLike {
 /// The phone's way between the pages: four equal cells along the foot,
 /// the page in view in ink with its icon filled, the others quieter.
 class AltTabBar extends StatelessWidget {
+  /// Its row and the hairline above it.
+  static const height = 57.0;
+
   const AltTabBar({
     super.key,
     required this.selected,
@@ -846,7 +849,7 @@ class AltTabBar extends StatelessWidget {
       child: SafeArea(
         top: false,
         child: SizedBox(
-          height: 56,
+          height: height - 1,
           child: Row(
             children: [
               for (final (i, (icon, label)) in items.indexed)
