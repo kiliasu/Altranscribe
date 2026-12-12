@@ -1419,12 +1419,12 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
         ),
       ],
     ),
-    AltSection(
-      title: t('engine'),
-      children: [
-        ListenableBuilder(
-          listenable: live.catalog,
-          builder: (context, _) => AltRow(
+    ListenableBuilder(
+      listenable: live.catalog,
+      builder: (context, _) => AltSection(
+        title: t('engine'),
+        children: [
+          AltRow(
             key: const Key('home-speech-model'),
             name: t('modelsEntry'),
             value: localModelMissing
@@ -1433,23 +1433,23 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
             onTap: modelSettings,
             footer: AltReveal(child: downloadProgress()),
           ),
-        ),
-        AltRow(
-          key: const Key('home-text-model'),
-          name: t('translationSettings'),
-          value: llmSummary,
-          onTap: translationSettings,
-          // Whether the text model is ready, where the text model is named.
-          footer: AltReveal(
-            child: llmNeeded && !live.backgroundFinishing
-                ? Padding(
-                    padding: const EdgeInsets.only(top: AltGap.xs),
-                    child: llmStatus(),
-                  )
-                : null,
+          AltRow(
+            key: const Key('home-text-model'),
+            name: t('translationSettings'),
+            value: llmSummary,
+            onTap: translationSettings,
+            // Whether the text model is ready, where the text model is named.
+            footer: AltReveal(
+              child: llmNeeded && !live.backgroundFinishing
+                  ? Padding(
+                      padding: const EdgeInsets.only(top: AltGap.xs),
+                      child: llmStatus(),
+                    )
+                  : null,
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
     ),
     // A wide window keeps the recent transcripts in its sidebar.
     if (narrow)
@@ -1980,6 +1980,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
       backgroundColor: narrow
           ? Colors.transparent
           : colors.surfaceContainerHigh,
+      disabledBackgroundColor: narrow ? Colors.transparent : null,
       foregroundColor: colors.error,
       fixedSize: const Size(40, 40),
     ),
@@ -2122,7 +2123,6 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
       child: Material(
         color: colors.floatTone,
         shape: StadiumBorder(side: BorderSide(color: colors.hairlineTone)),
-        clipBehavior: Clip.antiAlias,
         // A size animation that took no time would change its own layout
         // while laying out; with reduced motion it is only short.
         child: AnimatedSize(
