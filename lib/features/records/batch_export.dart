@@ -13,6 +13,7 @@ import 'package:altranscribe/shared/platform/mobile_platform.dart';
 import 'package:altranscribe/shared/ui/motion.dart';
 import 'package:altranscribe/shared/ui/notice.dart';
 
+import 'export_storage.dart';
 import 'record_export.dart';
 
 import 'package:altranscribe/shared/ui/controls.dart';
@@ -99,19 +100,10 @@ Future<void> _write(
     return;
   }
   final file = File('$folder${Platform.pathSeparator}$name');
-  // Refused when something took the name since the folder was read.
-  await file.create(exclusive: true);
-  try {
-    await file.writeAsBytes(bytes, flush: true);
-  } catch (_) {
-    // Half a transcript would pass for a whole one.
-    try {
-      await file.delete();
-    } on FileSystemException {
-      // The disk that refused the file may refuse this too.
-    }
-    rethrow;
-  }
+  await writeNewExport(
+    file,
+    (output) => output.writeAsBytes(bytes, flush: true),
+  );
 }
 
 /// Shows a folder in Explorer; tests look instead.

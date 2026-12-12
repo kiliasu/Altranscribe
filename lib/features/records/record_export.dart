@@ -17,6 +17,8 @@ import 'package:altranscribe/shared/ui/expressive.dart';
 import 'package:altranscribe/shared/ui/controls.dart';
 import 'package:altranscribe/shared/ui/page_layout.dart';
 
+import 'export_storage.dart';
+
 enum ExportMedia { none, link, embed }
 
 ExportLabels exportLabels(bool english) {
@@ -140,23 +142,41 @@ Future<String?> exportRecord(
     if (saved) AppLog.instance.info('records', 'Exported ${format.name}');
     return saved ? name : null;
   }
-  final location = await getSaveLocation(
-    suggestedName: name,
-    acceptedTypeGroups: [
-      XTypeGroup(
-        label: format.extension.toUpperCase(),
-        extensions: [format.extension],
-      ),
-    ],
+  final type = XTypeGroup(
+    label: format.extension.toUpperCase(),
+    extensions: [format.extension],
   );
-  if (location == null) return null;
-  var path = location.path;
-  if (!path.toLowerCase().endsWith('.${format.extension}')) {
-    path = '$path.${format.extension}';
+  var suggestedName = name;
+  String? directory;
+  while (true) {
+    final location = await getSaveLocation(
+      initialDirectory: directory,
+      suggestedName: suggestedName,
+      acceptedTypeGroups: [type],
+    );
+    if (location == null) return null;
+    // Windows asks about overwriting only the path returned by the picker.
+    // file_selector's type filter does not supply a default extension.
+    final path = location.path;
+    final suffix = '.${format.extension}';
+    final exact = path.toLowerCase().endsWith(suffix);
+    final target = File(exact ? path : '$path$suffix');
+    final saved = await writeExportFile(
+      target,
+      canReplace: exact,
+      write: (file) => file.writeAsBytes(bytes, flush: true),
+    );
+    if (saved) {
+      AppLog.instance.info(
+        'records',
+        'Exported ${format.name} to ${target.path}',
+      );
+      return target.path;
+    }
+    // Ask about the actual destination. A user may also rename it again.
+    directory = target.parent.path;
+    suggestedName = mediaFileName(target.path);
   }
-  await File(path).writeAsBytes(bytes, flush: true);
-  AppLog.instance.info('records', 'Exported ${format.name} to $path');
-  return path;
 }
 
 /// The formats in the order they are offered, with their names.
