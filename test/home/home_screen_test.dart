@@ -127,6 +127,28 @@ void main() {
     expectRoundedAround(tester, [key('open-saved')], room: 8);
   });
 
+  testWidgets('discarding stays red in a phone\'s header, apart from the '
+      'captions beside it', (tester) async {
+    useWindow(tester, const Size(440, 900));
+    final controller = fakeController();
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(AltranscribeApp(realtime: controller));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('start')));
+    await tester.pumpAndSettle();
+    Color? glyph(String key) => IconTheme.of(
+      tester.element(
+        find.descendant(of: find.byKey(Key(key)), matching: find.byType(Icon)),
+      ),
+    ).color;
+    final colors = Theme.of(tester.element(find.byKey(const Key('stop'))))
+        .colorScheme;
+    expect(glyph('discard-session'), colors.error);
+    expect(tester.getSize(find.byKey(const Key('discard-session'))).height, 36);
+    await tester.tap(find.byKey(const Key('stop')));
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('sources, locale, session and sharing remain independent', (
     tester,
   ) async {

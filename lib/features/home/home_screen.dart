@@ -1998,7 +1998,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
     final button = IconButton(
       key: const Key('discard-session'),
       tooltip: t('discardSession'),
-      style: (narrow ? null : barIconStyle)?.copyWith(
+      style: (narrow ? const ButtonStyle() : barIconStyle).copyWith(
         foregroundColor: WidgetStateProperty.resolveWith(
           (states) => states.contains(WidgetState.disabled)
               ? colors.onSurface.withValues(alpha: .38)
