@@ -319,8 +319,9 @@ class _TranslationSettingsState
                   ? 'llmNoModels'
                   : 'llmConnected',
             ),
-            style: Theme.of(context).textTheme.labelLarge
-                ?.copyWith(color: Theme.of(context).colorScheme.primary),
+            style: Theme.of(context).textTheme.labelLarge?.copyWith(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
           ),
       ],
     ),

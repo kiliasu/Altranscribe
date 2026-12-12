@@ -16,6 +16,9 @@ extension AltTones on ColorScheme {
   Color get fieldTone => _shade(.06, .07);
   Color get trackTone => _shade(.06, .07);
 
+  /// The part of a track that is filled, as a slider's up to its value.
+  Color get fillTone => _shade(.42, .72);
+
   /// The raised part of a segmented control: paper on light, a lighter
   /// shade on dark, where a shadow would not show.
   Color get thumbTone =>

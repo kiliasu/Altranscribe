@@ -272,12 +272,12 @@ class _DevicesScreenState extends State<DevicesScreen> {
       HostStatus.online => (
         '${t('hostConnected')}$place',
         AltIcons.checkCircle,
-        colors.primary,
+        colors.onSurfaceVariant,
       ),
       HostStatus.busy => (
         '${t('hostConnected')} · ${t('hostBusy')}$place',
         AltIcons.checkCircle,
-        colors.primary,
+        colors.onSurfaceVariant,
       ),
       HostStatus.offline => (
         // After a restart the last sighting is unknown, not "never".

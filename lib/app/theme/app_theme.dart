@@ -94,6 +94,12 @@ ThemeData altranscribeTheme(
       onTertiaryFixedVariant: const Color(0xFF633B48),
     );
   }
+  // Tonal buttons are a shade of the surface, so colour stays with the
+  // main action.
+  colors = colors.copyWith(
+    secondaryContainer: colors.surfaceContainerHighest,
+    onSecondaryContainer: colors.onSurface,
+  );
   TextStyle style(
     double size,
     double height,
@@ -314,7 +320,7 @@ ThemeData altranscribeTheme(
         (states) => Size(states.contains(WidgetState.pressed) ? 2 : 4, 36),
       ),
       tickMarkShape: SliderTickMarkShape.noTickMark,
-      activeTrackColor: colors.onSurface,
+      activeTrackColor: colors.fillTone,
       thumbColor: colors.onSurface,
       inactiveTrackColor: colors.trackTone,
       inactiveTickMarkColor: colors.onSurfaceVariant,
