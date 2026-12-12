@@ -260,10 +260,10 @@ public struct AppSettings: Codable, Equatable, Sendable {
         case .gemini: return .gemini
         case .anthropic: return .anthropic
         case .compatible:
-            let url = URL(string: textBaseURL)
-            let host = url?.host?.lowercased() ?? ""
-            if host == "api.openai.com" { return .openAI }
-            if ["127.0.0.1", "localhost", "::1"].contains(host), url?.port == 11434 { return .ollama }
+            // Only the whole address counts: one that is still being typed stays a custom server.
+            guard let endpoint = try? APIEndpoint(textBaseURL) else { return .custom }
+            if endpoint.base == (try? APIEndpoint(TextService.openAIAddress))?.base { return .openAI }
+            if endpoint.isLoopback, endpoint.base.port == 11434, endpoint.base.path == "/v1" { return .ollama }
             return .custom
         }
     }

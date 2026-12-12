@@ -470,6 +470,8 @@ struct TargetLanguagePicker: View {
 struct TextModelPicker: View {
     @Bindable var model: AppModel
     @Environment(\.openSettings) private var openSettings
+    /// Renews the picker after its last item is chosen, so it shows the model again rather than that item.
+    @State private var shown = 0
     private static let settingsTag = "\u{1}settings"
 
     var body: some View {
@@ -478,6 +480,7 @@ struct TextModelPicker: View {
         let options = settings.textModelPresets
         Picker(L("Text Model"), selection: Binding(get: { current }, set: { value in
             if value == Self.settingsTag {
+                shown += 1
                 model.settingsPage = .text
                 openSettings()
             } else {
@@ -491,6 +494,7 @@ struct TextModelPicker: View {
             Divider()
             Text(L("Text Settings…")).tag(Self.settingsTag)
         }
+        .id(shown)
     }
 }
 

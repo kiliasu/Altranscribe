@@ -450,6 +450,8 @@ private struct SpeechModelRow: View {
     @Bindable var model: AppModel
     let live: Bool
     @Environment(\.openSettings) private var openSettings
+    /// Renews the picker after its last item is chosen, so it shows the model again rather than that item.
+    @State private var shown = 0
     private static let manage = "\u{1}manage"
 
     var body: some View {
@@ -482,7 +484,7 @@ private struct SpeechModelRow: View {
 
     private func picker(current: String, items: [(id: String, title: String)], select: @escaping (String) -> Void) -> some View {
         Picker(L("Model"), selection: Binding(get: { current }, set: { value in
-            if value == Self.manage { manage() } else { select(value) }
+            if value == Self.manage { shown += 1; manage() } else { select(value) }
         })) {
             if !items.contains(where: { $0.id == current }) {
                 Text(model.settings.speechProvider.isLocal ? L("Choose…") : current).tag(current)
@@ -491,6 +493,7 @@ private struct SpeechModelRow: View {
             Divider()
             Text(model.settings.speechProvider.isLocal ? L("Models…") : L("Speech Settings…")).tag(Self.manage)
         }
+        .id(shown)
     }
 
     private func manage() {

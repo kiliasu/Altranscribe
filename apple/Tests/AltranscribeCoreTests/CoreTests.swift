@@ -245,6 +245,17 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(settings.textService, .ollama)
         settings.textBaseURL = "http://localhost:1234/v1"
         XCTAssertEqual(settings.textService, .custom, "Another port is another server")
+        // An address still being typed stays a custom server until it is whole, and choosing a service then sets it.
+        for partial in ["http://localhost:11434", "http://127.0.0.1:11434/", "https://api.openai.com", "https://api.openai.com/v"] {
+            settings.textBaseURL = partial
+            XCTAssertEqual(settings.textService, .custom, partial)
+        }
+        settings.textBaseURL = "https://api.openai.com/v1/"
+        XCTAssertEqual(settings.textService, .openAI)
+        settings.textBaseURL = "http://localhost:11434"
+        settings.switchTextService(to: .ollama)
+        XCTAssertEqual(settings.textBaseURL, TextService.ollamaAddress)
+        XCTAssertEqual(settings.textService, .ollama)
         let stored = try? JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(settings))
         XCTAssertEqual(stored, settings)
     }

@@ -372,6 +372,8 @@ private struct TextSettings: View {
     @State private var fetched: [String] = []
     @State private var loading = false
     @State private var failure: LocalizedText?
+    /// The latest request for the model list; only its answer is shown.
+    @State private var request = 0
 
     var body: some View {
         let service = model.settings.textService
@@ -438,8 +440,13 @@ private struct TextSettings: View {
         .animation(Motion.content, value: service)
         .animation(Motion.quick, value: loading)
         .animation(Motion.quick, value: failure)
-        // The list is asked for whenever the service or its address changes, and again when a key is saved.
+        // The list is asked for whenever the service or its address changes, and again when a key is saved. An
+        // address being typed is asked about once the typing pauses.
         .task(id: model.settings.textEndpoint + service.rawValue) {
+            if service == .custom {
+                try? await Task.sleep(for: .milliseconds(700))
+                guard !Task.isCancelled else { return }
+            }
             fetch()
             for await _ in NotificationCenter.default.notifications(named: KeychainStore.changed) { fetch() }
         }
@@ -467,28 +474,34 @@ private struct TextSettings: View {
     }
 
     /// Lists the service's models. A service without a saved key is not asked; a failure is said under the row.
+    /// A new request replaces one still on its way, so the list always belongs to the service shown.
     private func fetch() {
         let settings = model.settings
-        // Nothing to ask before there is an address.
-        guard settings.textService != .appleIntelligence, !loading, (try? APIEndpoint(settings.textEndpoint)) != nil else {
-            failure = nil; return
-        }
+        request += 1
+        let current = request
+        guard settings.textService != .appleIntelligence else { loading = false; failure = nil; return }
         let endpoint = settings.textEndpoint
+        let address: APIEndpoint
+        do { address = try APIEndpoint(endpoint) } catch {
+            // An address not yet typed is not wrong; any other says what to change.
+            loading = false
+            failure = endpoint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : LocalizedText(error: error)
+            return
+        }
         let provider = settings.textProvider
         let workspace = settings.anthropicWorkspaceID
         loading = true
         Task {
-            defer { loading = false }
+            defer { if current == request { loading = false } }
             do {
                 let key = try await KeychainStore.read(endpoint: endpoint)
-                let local = (try? APIEndpoint(endpoint).isLoopback) == true
-                guard !key.isEmpty || local else { failure = nil; return }
+                guard !key.isEmpty || address.isLoopback else { if current == request { failure = nil }; return }
                 let models = try await APIClient().models(endpoint: endpoint, provider: provider, key: key, workspace: workspace)
-                guard endpoint == model.settings.textEndpoint, provider == model.settings.textProvider else { return }
+                guard current == request else { return }
                 fetched = models; failure = nil
             } catch is CancellationError {
             } catch {
-                guard endpoint == model.settings.textEndpoint else { return }
+                guard current == request else { return }
                 failure = LocalizedText(error: error)
             }
         }
