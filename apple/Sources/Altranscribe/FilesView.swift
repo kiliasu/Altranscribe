@@ -90,7 +90,7 @@ private struct QueueList: View {
         ScrollView {
             LazyVStack(spacing: 0) {
                 ForEach(Array(model.queue.enumerated()), id: \.element.id) { index, item in
-                    if index > 0 { Divider().padding(.leading, 44) }
+                    if index > 0 { Divider() }
                     QueueRow(model: model, item: item)
                 }
             }
