@@ -382,7 +382,7 @@ class AltBlob extends StatelessWidget {
         child: Icon(
           icon,
           size: iconSize,
-          color: foreground ?? Theme.of(context).colorScheme.onPrimaryContainer,
+          color: foreground ?? Theme.of(context).colorScheme.onSurfaceVariant,
         ),
       ),
     ),

@@ -95,8 +95,8 @@ ThemeData altranscribeTheme(
       onTertiaryFixedVariant: const Color(0xFF633B48),
     );
   }
-  // Tonal buttons are a shade of the surface, so colour stays with the
-  // main action.
+  // The second colour family is a shade of the surface: nothing outside
+  // the main action stands out by colour.
   colors = colors.copyWith(
     secondaryContainer: colors.surfaceContainerHighest,
     onSecondaryContainer: colors.onSurface,

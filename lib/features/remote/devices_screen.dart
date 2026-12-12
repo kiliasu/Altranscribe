@@ -378,9 +378,9 @@ class _DevicesScreenState extends State<DevicesScreen> {
           pageInset(
             Padding(
               padding: const EdgeInsets.only(bottom: AltGap.s),
-              child: FilledButton.tonalIcon(
+              child: OutlinedButton.icon(
                 key: const Key('scan-to-pair'),
-                style: FilledButton.styleFrom(
+                style: OutlinedButton.styleFrom(
                   minimumSize: const Size.fromHeight(48),
                 ),
                 onPressed: pairing ? null : scan,
@@ -416,7 +416,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
             name: host.name,
             value:
                 '${host.address} · ${t(host.busy ? 'hostBusy' : 'hostOnline')}',
-            control: FilledButton.tonal(
+            control: OutlinedButton(
               onPressed: pairing ? null : () => manual(host.address),
               child: Text(t('pairAction')),
             ),

@@ -358,8 +358,9 @@ class _RecordsScreenState extends State<RecordsScreen> {
               context,
               AltIcons.history,
               t('emptyLibrary'),
-              FilledButton.tonalIcon(
-                style: FilledButton.styleFrom(minimumSize: const Size(160, 56)),
+              // The one thing an empty library offers: the main action.
+              FilledButton.icon(
+                style: FilledButton.styleFrom(minimumSize: const Size(160, 48)),
                 onPressed: widget.onTranscribe,
                 icon: const Icon(AltIcons.add),
                 label: Text(t('transcribe')),

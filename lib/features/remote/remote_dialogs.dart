@@ -317,7 +317,7 @@ class _SharedHostState extends State<SharedHostDialog> {
       const SizedBox(height: 16),
       if (code == null)
         Center(
-          child: FilledButton.tonalIcon(
+          child: OutlinedButton.icon(
             onPressed: offerCode,
             icon: const Icon(AltIcons.refresh, size: 20),
             label: Text(t('refreshCode')),
