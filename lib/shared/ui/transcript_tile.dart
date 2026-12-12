@@ -84,6 +84,12 @@ class TranscriptTile extends StatelessWidget {
       color: fade(colors.onSurfaceVariant),
       fontFeatures: const [FontFeature.tabularFigures()],
     );
+    // With a translation beside it, the line's own text steps back and the
+    // translation is what reads first; alone, it is the text itself.
+    final paired = translated || translating || awaitingTranslation;
+    final source = paired
+        ? body.copyWith(color: fade(colors.onSurfaceVariant))
+        : body;
     final Widget translation = translated
         ? StreamingText(
             key: const ValueKey('translation'),
@@ -91,20 +97,22 @@ class TranscriptTile extends StatelessWidget {
             active: streaming,
             style: body.copyWith(
               fontWeight: FontWeight.w500,
-              color: fade(colors.primary),
+              color: fade(colors.onSurface),
             ),
           )
         : TranslationPlaceholder(
             key: const Key('translation-placeholder'),
             source: readableTranscript(line.displayText),
             style: body,
-            color: fade(colors.primary.withValues(alpha: .12)),
+            color: fade(colors.onSurface.withValues(alpha: .07)),
             label: t('translating'),
           );
     return AnimatedContainer(
       duration: motion == Duration.zero ? Duration.zero : AltMotion.content,
       curve: AltMotion.contentCurve,
-      padding: compact ? EdgeInsets.zero : const EdgeInsets.all(16),
+      padding: compact
+          ? EdgeInsets.zero
+          : const EdgeInsets.symmetric(horizontal: altRowBleed, vertical: 16),
       decoration: BoxDecoration(
         color: highlight
             ? colors.surfaceContainerLow
@@ -141,7 +149,7 @@ class TranscriptTile extends StatelessWidget {
                       if (tag != null)
                         TextSpan(
                           text: ' · $tag',
-                          style: TextStyle(color: fade(colors.primary)),
+                          style: TextStyle(color: fade(colors.onSurface)),
                         ),
                     ],
                   ),
@@ -163,10 +171,10 @@ class TranscriptTile extends StatelessWidget {
             pageHint(context, t('cloudPartialSaved')),
           StreamingText(
             readableTranscript(line.displayText),
-            style: body,
+            style: source,
             active: streaming,
           ),
-          if (translated || translating || awaitingTranslation) ...[
+          if (paired) ...[
             SizedBox(height: compact ? 4 : 8),
             // The placeholder is sized like the text that replaces it; any
             // difference that remains is animated rather than jumped. With

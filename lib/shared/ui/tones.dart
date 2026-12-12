@@ -20,4 +20,8 @@ extension AltTones on ColorScheme {
   /// shade on dark, where a shadow would not show.
   Color get thumbTone =>
       _dark ? onSurface.withValues(alpha: .16) : surfaceContainerLowest;
+
+  /// What floats over the page, such as the session's bar: paper on light,
+  /// a lighter shade on dark, edged with a hairline.
+  Color get floatTone => _dark ? surfaceContainerHigh : surfaceContainerLowest;
 }

@@ -269,8 +269,8 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
         boxShadow: altFloatingShadow,
       ),
       child: Material(
-        color: colors.primaryContainer,
-        borderRadius: BorderRadius.circular(999),
+        color: colors.floatTone,
+        shape: StadiumBorder(side: BorderSide(color: colors.hairlineTone)),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
           child: Row(
@@ -279,8 +279,8 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
               DrawnCheckmark(
                 key: const Key('session-saved'),
                 size: 24,
-                color: colors.primary,
-                checkColor: colors.onPrimary,
+                color: colors.onSurface,
+                checkColor: colors.surface,
               ),
               const SizedBox(width: 12),
               Flexible(
@@ -288,9 +288,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                   '$label · ${saved.displayTitle}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: text.labelLarge?.copyWith(
-                    color: colors.onPrimaryContainer,
-                  ),
+                  style: text.labelLarge,
                 ),
               ),
               const SizedBox(width: 8),
@@ -848,19 +846,24 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
             height: 40,
             child: Row(
               children: [
-                AltReveal(
-                  axis: Axis.horizontal,
-                  child: showSession
-                      ? Padding(
-                          padding: const EdgeInsets.only(right: 12),
-                          child: IconButton(
-                            key: const Key('minimize-session'),
-                            tooltip: t('minimize'),
-                            onPressed: () => setState(() => minimized = true),
-                            icon: const Icon(AltIcons.arrowBack),
-                          ),
-                        )
-                      : null,
+                // The arrow's stroke, not its button, lines up with the
+                // page's text below it.
+                Transform.translate(
+                  offset: const Offset(-11, 0),
+                  child: AltReveal(
+                    axis: Axis.horizontal,
+                    child: showSession
+                        ? Padding(
+                            padding: const EdgeInsets.only(right: 2),
+                            child: IconButton(
+                              key: const Key('minimize-session'),
+                              tooltip: t('minimize'),
+                              onPressed: () => setState(() => minimized = true),
+                              icon: const Icon(AltIcons.arrowBack),
+                            ),
+                          )
+                        : null,
+                  ),
                 ),
                 Expanded(
                   child: AnimatedSwitcher(
@@ -1987,7 +1990,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
   /// spinner and the stage.
   Widget sessionStatus() {
     final phase = live.phase;
-    final foreground = colors.onPrimaryContainer;
+    final foreground = colors.onSurface;
     final label = text.labelLarge?.copyWith(color: foreground);
     if (live.processingFiles) {
       return const SizedBox.shrink(key: ValueKey('files'));
@@ -1999,7 +2002,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
         mainAxisSize: MainAxisSize.min,
         children: [
           PulsingDot(
-            color: paused ? colors.tertiary : recordingRed,
+            color: paused ? colors.onSurfaceVariant : recordingRed,
             pulsing: !paused,
           ),
           const SizedBox(width: 10),
@@ -2019,7 +2022,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
               listenable: live.levelRevision,
               builder: (context, _) => LevelMeter(
                 samples: paused ? const [] : levelSamples,
-                color: foreground.withValues(alpha: .7),
+                color: colors.onSurfaceVariant,
               ),
             ),
           ],
@@ -2083,8 +2086,9 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
         boxShadow: altFloatingShadow,
       ),
       child: Material(
-        color: colors.primaryContainer,
-        borderRadius: BorderRadius.circular(999),
+        color: colors.floatTone,
+        shape: StadiumBorder(side: BorderSide(color: colors.hairlineTone)),
+        clipBehavior: Clip.antiAlias,
         // A size animation that took no time would change its own layout
         // while laying out; with reduced motion it is only short.
         child: AnimatedSize(
@@ -2128,7 +2132,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                         child: Icon(
                           paused ? AltIcons.playArrow : AltIcons.pause,
                           key: ValueKey(paused),
-                          color: colors.onPrimaryContainer,
+                          color: colors.onSurface,
                         ),
                       ),
                     ),
@@ -2144,10 +2148,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                       onPressed: captionSize > 16
                           ? () => setState(() => captionSize -= 2)
                           : null,
-                      icon: Icon(
-                        AltIcons.textDecrease,
-                        color: colors.onPrimaryContainer,
-                      ),
+                      icon: const Icon(AltIcons.textDecrease),
                     ),
                     const SizedBox(width: 4),
                     IconButton(
@@ -2157,10 +2158,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                       onPressed: captionSize < 36
                           ? () => setState(() => captionSize += 2)
                           : null,
-                      icon: Icon(
-                        AltIcons.textIncrease,
-                        color: colors.onPrimaryContainer,
-                      ),
+                      icon: const Icon(AltIcons.textIncrease),
                     ),
                   ],
                   const SizedBox(width: 8),
@@ -2198,6 +2196,9 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
         : FilledButton.tonalIcon(
             key: const Key('jump-to-latest'),
             style: FilledButton.styleFrom(
+              backgroundColor: colors.floatTone,
+              foregroundColor: colors.onSurface,
+              side: BorderSide(color: colors.hairlineTone),
               elevation: 3,
               shadowColor: colors.shadow,
             ),
@@ -2223,11 +2224,15 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
         boxShadow: altFloatingShadow,
       ),
       child: Material(
-        color: colors.primaryContainer,
-        borderRadius: BorderRadius.circular(altHeroRadius),
+        color: colors.floatTone,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(altHeroRadius),
+          side: BorderSide(color: colors.hairlineTone),
+        ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           key: const Key('restore-session'),
+          hoverColor: colors.hoverTone,
           onTap: restoreSession,
           child: Padding(
             padding: const EdgeInsets.all(16),
@@ -2242,15 +2247,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                     else
                       AltLoading(size: 28, shape: sessionShape),
                     const SizedBox(width: 12),
-                    Expanded(
-                      child: Text(
-                        sessionTitle,
-                        style: text.labelLarge?.copyWith(
-                          fontWeight: FontWeight.w700,
-                          color: colors.onPrimaryContainer,
-                        ),
-                      ),
-                    ),
+                    Expanded(child: Text(sessionTitle, style: text.titleSmall)),
                     const SizedBox(width: 8),
                     if (!live.processingFiles)
                       captionToggle('mini-captions', compact: true),
@@ -2268,7 +2265,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                         ),
                       ),
                     if (!live.processingFiles) const SizedBox(width: 8),
-                    IconButton.filled(
+                    IconButton(
                       tooltip: t('liveSession'),
                       onPressed: restoreSession,
                       icon: const Icon(AltIcons.openInFull),
@@ -2283,7 +2280,9 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: text.bodyMedium?.copyWith(
-                    color: colors.onPrimaryContainer,
+                    color: live.record?.targetLanguage != null
+                        ? colors.onSurfaceVariant
+                        : colors.onSurface,
                   ),
                 ),
                 if (live.record?.targetLanguage != null) ...[
@@ -2303,8 +2302,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: text.bodyMedium?.copyWith(
-                      color: colors.onPrimaryContainer,
-                      fontWeight: FontWeight.w600,
+                      fontWeight: FontWeight.w500,
                     ),
                   ),
                 ],
@@ -2340,23 +2338,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
     final translating =
         record?.targetLanguage != null &&
         record?.targetLanguage != record?.language;
-    Widget detail(IconData icon, String value) => Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(icon, size: 16, color: colors.onSurfaceVariant),
-        const SizedBox(width: 6),
-        Flexible(
-          child: Text(
-            value,
-            style: muted,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-        ),
-      ],
-    );
-    return pagePanel(
-      context,
+    return pageInset(
       pageStack([
         Row(
           crossAxisAlignment: CrossAxisAlignment.baseline,
@@ -2388,7 +2370,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                   icon,
                   key: ValueKey(icon),
                   size: 20,
-                  color: colors.primary,
+                  color: colors.onSurfaceVariant,
                 ),
               ),
               const SizedBox(width: 8),
@@ -2443,14 +2425,14 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
           spacing: 16,
           runSpacing: 6,
           children: [
-            detail(AltIcons.memory, live.speechBackend),
+            metaItem(AltIcons.memory, live.speechBackend),
             if (translating)
-              detail(
+              metaItem(
                 AltIcons.translate,
                 '${t('translateTo').replaceFirst('{language}', targetLanguage)} · ${live.llmBackend}',
               ),
             if (live.generateSummary)
-              detail(
+              metaItem(
                 AltIcons.autoAwesome,
                 '${t('summaryShort')} · ${live.llmBackend}',
               ),
@@ -2460,8 +2442,6 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
           AltNotice.error(issue(live.record!.cleanupError!)),
         if (live.error != null) AltNotice.error(issue(live.error!)),
       ], gap: 14),
-      radius: altHeroRadius,
-      padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
     );
   }
 
@@ -2474,7 +2454,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
     builder: (context, constraints) {
       final side = math.max(
         narrow ? 16.0 : 24.0,
-        (constraints.maxWidth - 960) / 2,
+        (constraints.maxWidth - altContentWidth) / 2 - altRowBleed,
       );
       final record = live.record;
       final lines = record?.lines ?? const <TranscriptLine>[];
@@ -2543,12 +2523,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                 ),
               ),
             SliverPadding(
-              padding: EdgeInsets.fromLTRB(
-                side + 8,
-                files ? 16 : 24,
-                side + 8,
-                120,
-              ),
+              padding: EdgeInsets.fromLTRB(side, files ? 8 : 16, side, 120),
               sliver: SliverList(
                 delegate: SliverChildBuilderDelegate(
                   row,
@@ -2667,16 +2642,35 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
     return parts.join(' · ');
   }
 
+  /// A quiet line of what something runs on: its icon and its name.
+  Widget metaItem(IconData icon, String value) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Icon(icon, size: 16, color: colors.onSurfaceVariant),
+      const SizedBox(width: 6),
+      Flexible(
+        child: Text(
+          value,
+          style: text.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+      ),
+    ],
+  );
+
+  /// The head of a live session's page, on the page itself: its state and
+  /// languages, what it runs on, and each source's level, over a line that
+  /// moves while it listens.
   Widget sessionPanel() => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      pagePanel(
-        context,
+      pageInset(
         pageStack([
           Wrap(
             alignment: WrapAlignment.spaceBetween,
             spacing: 16,
-            runSpacing: 12,
+            runSpacing: 8,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               Row(
@@ -2688,15 +2682,16 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                         ? Icon(
                             AltIcons.pauseCircle,
                             key: const ValueKey('paused'),
-                            size: 40,
-                            color: colors.primary,
+                            size: 32,
+                            color: colors.onSurfaceVariant,
                           )
                         : AltLoading(
                             key: const ValueKey('working'),
+                            size: 32,
                             shape: sessionShape,
                           ),
                   ),
-                  const SizedBox(width: 16),
+                  const SizedBox(width: 12),
                   Flexible(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -2711,7 +2706,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                           child: Text(
                             sessionTitle,
                             key: ValueKey(sessionTitle),
-                            style: text.titleLarge,
+                            style: text.titleMedium,
                           ),
                         ),
                         // The bar below keeps the time; the languages stay here.
@@ -2726,38 +2721,15 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                   ),
                 ],
               ),
+              // The sources name themselves beside their levels below.
               Wrap(
-                spacing: 8,
-                runSpacing: 8,
+                spacing: 16,
+                runSpacing: 4,
                 children: [
-                  if (live.record?.sources.contains('microphone') == true)
-                    Chip(
-                      visualDensity: altChipDensity,
-                      avatarBoxConstraints: altChipIconBounds,
-                      avatar: const Icon(AltIcons.mic, size: 18),
-                      label: Text(t('microphone')),
-                    ),
-                  if (live.record?.sources.contains('system') == true)
-                    Chip(
-                      visualDensity: altChipDensity,
-                      avatarBoxConstraints: altChipIconBounds,
-                      avatar: const Icon(AltIcons.volumeUp, size: 18),
-                      label: Text(t('systemAudio')),
-                    ),
-                  Chip(
-                    visualDensity: altChipDensity,
-                    avatarBoxConstraints: altChipIconBounds,
-                    avatar: const Icon(AltIcons.memory, size: 18),
-                    label: Text(live.speechBackend),
-                  ),
+                  metaItem(AltIcons.memory, live.speechBackend),
                   if ((translate && live.record?.directTranslation != true) ||
                       live.generateSummary)
-                    Chip(
-                      visualDensity: altChipDensity,
-                      avatarBoxConstraints: altChipIconBounds,
-                      avatar: const Icon(AltIcons.translate, size: 18),
-                      label: Text(live.llmBackend),
-                    ),
+                    metaItem(AltIcons.translate, live.llmBackend),
                 ],
               ),
             ],
@@ -2788,9 +2760,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                       running: live.phase == SessionPhase.listening,
                       label:
                           '${t(source == 'system' ? 'systemAudio' : 'microphone')} · ${t('volumeHistory')}',
-                      color: source == 'microphone'
-                          ? colors.primary
-                          : colors.tertiary,
+                      color: colors.onSurfaceVariant.withValues(alpha: .7),
                     ),
                   ),
                 ),
@@ -2803,9 +2773,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
               historyWidth: constraints.maxWidth - 112,
             ),
           ),
-        ]),
-        radius: altHeroRadius,
-        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
+        ], gap: 12),
       ),
       AltReveal(
         child: live.warning == null

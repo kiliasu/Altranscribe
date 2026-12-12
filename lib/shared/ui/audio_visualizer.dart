@@ -178,9 +178,13 @@ class RecordingWave extends StatefulWidget {
     super.key,
     required this.running,
     required this.historyWidth,
+    this.color,
   });
   final bool running;
   final double historyWidth;
+
+  /// The wave's ink; a divider's colour by default.
+  final Color? color;
 
   @override
   State<RecordingWave> createState() => _RecordingWaveState();
@@ -234,7 +238,7 @@ class _RecordingWaveState extends State<RecordingWave> {
           painter: _RecordingWavePainter(
             _pace,
             _period,
-            Theme.of(context).colorScheme.primary.withValues(alpha: .65),
+            widget.color ?? Theme.of(context).colorScheme.outlineVariant,
           ),
         ),
       ),
