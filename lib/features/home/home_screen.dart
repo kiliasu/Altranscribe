@@ -1170,8 +1170,11 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
 
   /// What floats at the bottom of the session's page: its bar while the
   /// session runs. It rises in and lifts away as Start takes its place.
-  Widget sessionDock() =>
-      AltPresence(child: showSession ? sessionToolbar() : null);
+  Widget sessionDock() => AltPresence(
+    // The mouse can stay over a button as the session ends. Its tooltip
+    // must leave the semantics tree with the bar, including during the fade.
+    child: showSession ? withLocalOverlay(sessionToolbar()) : null,
+  );
 
   /// What the records picked in the library are for, within reach however
   /// far down the list the picking has got.

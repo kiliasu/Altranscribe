@@ -14,6 +14,7 @@ import 'package:altranscribe/app/theme/app_theme.dart';
 import 'package:altranscribe/data/services/transcription/whisper_service.dart';
 import 'package:altranscribe/data/services/translation/translation_service.dart';
 
+import '../support/app_fonts.dart';
 import '../support/bars.dart';
 import '../support/fakes.dart';
 
@@ -33,23 +34,7 @@ void main() {
         .clearAccessibilityFeaturesTestValue();
   });
 
-  setUpAll(() async {
-    await (FontLoader(
-      'MaterialIcons',
-    )..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'))).load();
-    for (final family in ['Roboto', 'NotoSansSC']) {
-      final loader = FontLoader(family);
-      for (final weight in ['Regular', 'Medium', 'Bold']) {
-        loader.addFont(rootBundle.load('assets/fonts/$family-$weight.ttf'));
-      }
-      await loader.load();
-    }
-    for (final family in ['RobotoFlex', 'MaterialSymbolsRounded']) {
-      await (FontLoader(
-        family,
-      )..addFont(rootBundle.load('assets/fonts/$family.ttf'))).load();
-    }
-  });
+  setUpAll(loadAppFonts);
 
   testWidgets(
     'scaled file controls keep the whole Cancel label in the narrow window',

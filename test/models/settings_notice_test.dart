@@ -5,10 +5,10 @@ import 'package:altranscribe/data/services/translation/translation_service.dart'
 import 'package:altranscribe/features/settings/model_settings_dialog.dart';
 import 'package:altranscribe/features/settings/translation_settings_dialog.dart';
 import 'package:altranscribe/shared/ui/notice.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../support/app_fonts.dart';
 import '../support/fakes.dart';
 
 class _Unavailable extends FakeTranslator {
@@ -21,18 +21,7 @@ class _Unavailable extends FakeTranslator {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  setUpAll(() async {
-    for (final (family, font) in [
-      ('RobotoFlex', 'RobotoFlex'),
-      ('Roboto', 'Roboto-Regular'),
-      ('NotoSansSC', 'NotoSansSC-Regular'),
-      ('MaterialSymbolsRounded', 'MaterialSymbolsRounded'),
-    ]) {
-      await (FontLoader(
-        family,
-      )..addFont(rootBundle.load('assets/fonts/$font.ttf'))).load();
-    }
-  });
+  setUpAll(loadAppFonts);
 
   for (final (size, scale, english) in [
     (const Size(1186, 813), 1.0, true),

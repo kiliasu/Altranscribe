@@ -4,10 +4,14 @@ import 'dart:ui' as ui;
 import 'package:altranscribe/app/app.dart';
 import 'package:altranscribe/features/settings/caption_settings_dialog.dart';
 import 'package:altranscribe/features/settings/translation_settings_dialog.dart';
+import 'package:altranscribe/features/transcription/realtime_controller.dart';
+import 'package:altranscribe/shared/platform/mobile_platform.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../files/file_transcription_test.dart' show FileDecoderFake;
+import '../support/app_fonts.dart';
 import '../support/fakes.dart';
 
 // Mirror the native tree across incremental updates. A parent need not be sent
@@ -87,6 +91,13 @@ class _BuilderSpy extends Fake implements ui.SemanticsUpdateBuilder {
 
 void main() {
   final binding = _SemanticsBinding();
+  setUpAll(loadAppFonts);
+  setUp(() {
+    binding.children.clear();
+    binding.orphans.clear();
+    binding.stage = 'application';
+    binding.batches = 0;
+  });
   testWidgets(
     'dialog sliders keep incremental semantics attached to the root',
     (tester) async {
@@ -185,4 +196,92 @@ void main() {
     },
     semanticsEnabled: false,
   );
+  for (final narrow in [false, true]) {
+    testWidgets(
+      'hovering the file bar keeps semantics attached through completion (narrow=$narrow)',
+      (tester) async {
+        useWindow(
+          tester,
+          narrow ? const Size(386, 553) : const Size(1186, 813),
+        );
+        if (narrow) {
+          tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+          addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        }
+        final engine = FakeEngine()..response = Completer<String>();
+        final controller =
+            RealtimeController(
+                audio: FakeAudio(),
+                engine: engine,
+                store: MemoryStore(),
+                translator: FakeTranslator(),
+                catalog: FakeModelCatalog(),
+                fileDecoder: FileDecoderFake(),
+              )
+              ..initialized = true
+              ..model = r'C:\models\ggml-large-v3-turbo.bin'
+              ..generateSummary = false;
+        controller.interface.addAll({
+          'fileMode': true,
+          'translate': false,
+          'english': true,
+        });
+        addTearDown(controller.dispose);
+        await tester.pumpWidget(AltranscribeApp(realtime: controller));
+        MobilePlatform.importedFiles.value = ['meeting.wav'];
+        await tester.pumpAndSettle();
+        final semantics = tester.ensureSemantics();
+        try {
+          await tester.pumpAndSettle();
+          final start = find.byKey(const Key('start'));
+          final point = tester.getCenter(start);
+          final mouse = await tester.createGesture(
+            kind: ui.PointerDeviceKind.mouse,
+          );
+          await mouse.addPointer(location: point);
+          addTearDown(mouse.removePointer);
+          binding.stage = 'file startup';
+          await mouse.down(point);
+          await mouse.up();
+          await tester.pump();
+          for (var i = 0; i < 10; i++) {
+            await tester.pump(const Duration(milliseconds: 80));
+          }
+          final stop = find.byKey(const Key('stop'));
+          // The mouse is still where Process files was. The new Cancel button
+          // appears under it, opening its tooltip without another click.
+          expect(tester.getRect(stop).contains(point), isTrue);
+          binding.stage = 'file hover';
+          await mouse.moveBy(const Offset(1, 0));
+          await tester.pump(const Duration(seconds: 1));
+          await tester.pump(const Duration(milliseconds: 200));
+          final cancel = tester.getSemantics(stop);
+          final labels = find.text(
+            'Cancel & keep progress',
+            findRichText: true,
+          );
+          expect(labels, findsNWidgets(2));
+          final bar = tester.getRect(stop);
+          final tip = tester.getRect(labels.last);
+          expect(bar.overlaps(tip), isFalse, reason: '$bar vs $tip');
+          expect(binding.children, contains(cancel.id));
+          binding.stage = 'file completed';
+          engine.response!.complete('Finished.');
+          for (var i = 0; i < 10; i++) {
+            await tester.pump(const Duration(milliseconds: 80));
+          }
+          await tester.pump(const Duration(seconds: 5));
+          await tester.pumpAndSettle();
+          expect(controller.records.single.status, 'completed');
+          expect(binding.children, contains(tester.getSemantics(start).id));
+          expect(binding.children, isNot(contains(cancel.id)));
+          expect(binding.orphans, isEmpty, reason: binding.orphans.join('\n'));
+        } finally {
+          semantics.dispose();
+        }
+      },
+      semanticsEnabled: false,
+      variant: TargetPlatformVariant.only(TargetPlatform.windows),
+    );
+  }
 }
