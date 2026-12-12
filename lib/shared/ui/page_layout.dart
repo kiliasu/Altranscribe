@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:material_ui/material_ui.dart';
 
 import 'alt_icons.dart';
@@ -442,14 +443,23 @@ class _AltHoverState extends State<AltHover> {
   bool hovered = false;
   bool focused = false;
   @override
-  Widget build(BuildContext context) => MouseRegion(
-    onEnter: (_) => setState(() => hovered = true),
-    onExit: (_) => setState(() => hovered = false),
-    child: Focus(
-      canRequestFocus: false,
-      skipTraversal: true,
-      onFocusChange: (value) => setState(() => focused = value),
-      child: widget.builder(context, hovered || focused),
+  Widget build(BuildContext context) => Listener(
+    // A touch has no hover: pressing shows what passing over would, and
+    // it stays shown, as there is no leaving to hide it again.
+    onPointerDown: (event) {
+      if (event.kind == PointerDeviceKind.touch && !hovered) {
+        setState(() => hovered = true);
+      }
+    },
+    child: MouseRegion(
+      onEnter: (_) => setState(() => hovered = true),
+      onExit: (_) => setState(() => hovered = false),
+      child: Focus(
+        canRequestFocus: false,
+        skipTraversal: true,
+        onFocusChange: (value) => setState(() => focused = value),
+        child: widget.builder(context, hovered || focused),
+      ),
     ),
   );
 }

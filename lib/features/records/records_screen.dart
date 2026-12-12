@@ -173,36 +173,43 @@ class _RecordsScreenState extends State<RecordsScreen> {
       TargetPlatform.macOS,
       TargetPlatform.linux,
     }.contains(Theme.of(context).platform);
-    Widget actions(bool shown) => AnimatedOpacity(
-      opacity: !pointer || shown || summarizing ? 1 : 0,
-      duration: AltMotion.reduced(context) ? AltMotion.fade : AltMotion.quick,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (record.needsSummary)
+    // Hidden buttons take no taps, so a touch there opens the row.
+    Widget actions(bool shown) => IgnorePointer(
+      ignoring: pointer && !shown && !summarizing,
+      child: AnimatedOpacity(
+        opacity: !pointer || shown || summarizing ? 1 : 0,
+        duration: AltMotion.reduced(context) ? AltMotion.fade : AltMotion.quick,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (record.needsSummary)
+              IconButton(
+                key: ValueKey('summarize-${record.id}'),
+                tooltip: t('generateSummary'),
+                onPressed: editable && record.lines.isNotEmpty
+                    ? () => generateRecordSummary(record)
+                    : null,
+                icon: summarizing
+                    ? const AltLoading(size: AltIconSize.control)
+                    : const Icon(
+                        AltIcons.autoAwesome,
+                        size: AltIconSize.control,
+                      ),
+              ),
             IconButton(
-              key: ValueKey('summarize-${record.id}'),
-              tooltip: t('generateSummary'),
-              onPressed: editable && record.lines.isNotEmpty
-                  ? () => generateRecordSummary(record)
-                  : null,
-              icon: summarizing
-                  ? const AltLoading(size: AltIconSize.control)
-                  : const Icon(AltIcons.autoAwesome, size: AltIconSize.control),
+              key: ValueKey('rename-${record.id}'),
+              tooltip: t('renameTitle'),
+              onPressed: editable ? () => renameRecord(record) : null,
+              icon: const Icon(AltIcons.edit, size: AltIconSize.control),
             ),
-          IconButton(
-            key: ValueKey('rename-${record.id}'),
-            tooltip: t('renameTitle'),
-            onPressed: editable ? () => renameRecord(record) : null,
-            icon: const Icon(AltIcons.edit, size: AltIconSize.control),
-          ),
-          IconButton(
-            key: ValueKey('delete-${record.id}'),
-            tooltip: t('deleteRecord'),
-            onPressed: editable ? () => deleteRecord(record) : null,
-            icon: const Icon(AltIcons.delete, size: AltIconSize.control),
-          ),
-        ],
+            IconButton(
+              key: ValueKey('delete-${record.id}'),
+              tooltip: t('deleteRecord'),
+              onPressed: editable ? () => deleteRecord(record) : null,
+              icon: const Icon(AltIcons.delete, size: AltIconSize.control),
+            ),
+          ],
+        ),
       ),
     );
     final more = summarizing
