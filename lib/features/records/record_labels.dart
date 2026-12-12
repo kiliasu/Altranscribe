@@ -42,9 +42,9 @@ String recordDate(DateTime created, bool english, {DateTime? now}) {
       : '${at.year}年${at.month}月${at.day}日';
 }
 
-/// A transcript in one line under its title: when it was made, how long it
-/// runs and how many lines it has. Its state is named only when it is not
-/// simply saved, and the date only when the title is not the date itself.
+/// A transcript in one line under its title: when it was made and how long
+/// it runs. Its state is named only when it is not simply saved, and the
+/// date only when the title is not the date itself.
 String recordLine(TranscriptRecord record, bool english, {DateTime? now}) {
   String t(String key) => strings[key]![english ? 1 : 0];
   final titled =
@@ -52,8 +52,9 @@ String recordLine(TranscriptRecord record, bool english, {DateTime? now}) {
   return [
     if (titled) recordDate(record.createdAt, english, now: now),
     if (record.lines.isNotEmpty)
-      durationLabel(Duration(milliseconds: record.lines.last.endMs)),
-    '${record.lines.length} ${t('segments')}',
+      durationLabel(Duration(milliseconds: record.lines.last.endMs))
+    else
+      t('noSpeechShort'),
     if (record.status != 'completed') t('recordStatus_${record.status}'),
   ].join(' · ');
 }

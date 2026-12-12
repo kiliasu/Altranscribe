@@ -104,7 +104,7 @@ void main() {
       expect(controller.records.single.id, saved.id);
       await tap('nav-1');
       // The library says when it was made the way one would say it.
-      expect(find.text('9月12日 10:20 · 0 段'), findsOneWidget);
+      expect(find.text('9月12日 10:20 · 无语音'), findsOneWidget);
       // On a phone, deleting is in the row's menu.
       Future<void> delete() async {
         await tap('more-${saved.id}');

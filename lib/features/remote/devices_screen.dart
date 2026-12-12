@@ -148,7 +148,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
       context,
       english,
       'removeDevice',
-      '${device.name} · ${t('removeDeviceHint')}',
+      '${device.name}\n${t('removeDeviceHint')}',
       'confirm-remove-device',
     )) {
       return;
@@ -177,12 +177,6 @@ class _DevicesScreenState extends State<DevicesScreen> {
       live.hostStatus == HostStatus.online ||
       live.hostStatus == HostStatus.busy;
 
-  /// Whether the saved host answered the last search on this network.
-  bool get hostNearby {
-    final id = live.remoteConnection.hostId;
-    return id.isNotEmpty && (nearby ?? const []).any((host) => host.id == id);
-  }
-
   /// What the saved host does for this device.
   String get hostRole {
     final speech = live.remoteProcessing, text = live.remoteLlm;
@@ -206,9 +200,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
         AltRow(
           name: t('share'),
           // Where it is reached and what it serves, once it is.
-          value: sharing
-              ? '${live.sharedHost.address} · ${live.sharedHost.info['model']}'
-              : null,
+          value: sharing ? live.sharedHost.address : null,
           control: AltSwitch(
             key: const Key('sharing'),
             value: sharing,
@@ -267,16 +259,14 @@ class _DevicesScreenState extends State<DevicesScreen> {
     final connected = hostConnected;
     final address =
         Uri.tryParse(connection.address)?.authority ?? connection.address;
-    // Where a connected host was also found: on this network.
-    final place = hostNearby ? ' · ${t('sameNetwork')}' : '';
     final (label, icon, tint) = switch (live.hostStatus) {
       HostStatus.online => (
-        '${t('hostConnected')}$place',
+        t('hostConnected'),
         AltIcons.checkCircle,
         colors.onSurfaceVariant,
       ),
       HostStatus.busy => (
-        '${t('hostConnected')} · ${t('hostBusy')}$place',
+        '${t('hostConnected')}${t('comma')}${t('hostBusy')}',
         AltIcons.checkCircle,
         colors.onSurfaceVariant,
       ),
@@ -284,7 +274,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
         // After a restart the last sighting is unknown, not "never".
         live.hostSeen == null
             ? t('hostOffline')
-            : '${t('hostOffline')} · ${seenText(live.hostSeen)}',
+            : '${t('hostOffline')}${t('comma')}${seenText(live.hostSeen)}',
         AltIcons.cloudOff,
         colors.error,
       ),
@@ -415,8 +405,10 @@ class _DevicesScreenState extends State<DevicesScreen> {
           AltRow(
             key: ValueKey('nearby-${host.id}'),
             name: host.name,
-            value:
-                '${host.address} · ${t(host.busy ? 'hostBusy' : 'hostOnline')}',
+            // Found means it answers; only a busy one says so.
+            value: host.busy
+                ? '${host.address}${t('comma')}${t('hostBusy')}'
+                : host.address,
             control: OutlinedButton(
               clipBehavior: Clip.none,
               onPressed: pairing ? null : () => manual(host.address),

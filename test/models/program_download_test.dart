@@ -356,7 +356,7 @@ void main() {
         .where((p) => p.engine == ProgramEngine.whisper)
         .toList();
     expect(whisper.map((p) => p.variant), ['NVIDIA GPU', 'CPU']);
-    expect(whisper.first.label, 'whisper.cpp 1.9.4 · NVIDIA GPU');
+    expect(whisper.first.label, 'whisper.cpp 1.9.4 NVIDIA GPU');
     expect(
       ModelCatalog.programs.where((p) => p.engine == ProgramEngine.transcribe),
       hasLength(1),

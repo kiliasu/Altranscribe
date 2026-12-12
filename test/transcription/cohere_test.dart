@@ -217,7 +217,7 @@ void main() {
     final record = (await controller.store.loadRecords()).single;
     expect(record.status, 'completed');
     expect(record.speechProvider, 'cohere');
-    expect(record.speechModel, 'Cohere Transcribe 2.0 · Nano (0.45B)');
+    expect(record.speechModel, 'Cohere Transcribe 2.0 Nano (0.45B)');
     expect(record.lines.map((line) => line.text), [
       'First one.',
       'Second one.',

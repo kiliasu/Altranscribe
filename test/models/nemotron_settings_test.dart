@@ -130,8 +130,8 @@ void main() {
         endsWith('/nemotron-en-0.6b'),
       );
       expect(live.engine, same(live.nemotronEngine));
-      expect(live.sessionModel, 'Nemotron Streaming · English (0.6B)');
-      expect(find.textContaining('Nemotron · English · CPU'), findsOneWidget);
+      expect(live.sessionModel, 'Nemotron Streaming English (0.6B)');
+      expect(find.textContaining('Nemotron English'), findsOneWidget);
 
       // A model that is not on disk cannot be chosen.
       await tester.tap(entry);
@@ -210,7 +210,7 @@ void main() {
       // Without any model the start page says so.
       await tester.tap(find.byKey(const Key('nav-0')));
       await tester.pumpAndSettle();
-      expect(find.textContaining('Multilingual · CPU · 未下载'), findsWidgets);
+      expect(find.textContaining('Nemotron Multilingual，未下载'), findsWidgets);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     },

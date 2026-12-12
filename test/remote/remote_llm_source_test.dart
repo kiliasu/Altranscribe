@@ -40,10 +40,10 @@ void main() {
       expect(live.sessionLlmModel, 'gemma-test');
       await tester.pumpWidget(AltranscribeApp(realtime: live));
       await tester.pumpAndSettle();
-      expect(find.text('Remote · gemma-test'), findsOneWidget);
+      expect(find.text('Study PC 上的 gemma-test'), findsOneWidget);
 
       await openTranslation(tester);
-      expect(find.text('Study PC · ollama'), findsOneWidget);
+      expect(find.text('Study PC 上的 ollama'), findsOneWidget);
       expect(find.byKey(const Key('llm-source-host')), findsOneWidget);
       // Every model the host lists can be chosen; its own is marked as default.
       expect(
@@ -64,7 +64,7 @@ void main() {
       expect(live.hostLlm, isTrue);
       expect(live.remoteLlmModel, 'other-model');
       expect(live.sessionLlmModel, 'other-model');
-      expect(find.text('Remote · other-model'), findsOneWidget);
+      expect(find.text('Study PC 上的 other-model'), findsOneWidget);
 
       await openTranslation(tester);
       await tester.tap(find.byKey(const Key('llm-source-own')));
@@ -87,7 +87,7 @@ void main() {
       expect(live.llmProvider, LlmProvider.openAICompatible);
       expect(live.translationModel, 'test-model');
       expect(live.sessionLlmProvider, 'openAICompatible');
-      expect(find.text('OpenAI compatible · test-model'), findsOneWidget);
+      expect(find.text('OpenAI compatible test-model'), findsOneWidget);
 
       // Switching back to the host needs no model of its own.
       await openTranslation(tester);
@@ -111,7 +111,7 @@ void main() {
       await tester.tap(find.text('保存'));
       await tester.pumpAndSettle();
       expect(live.remoteLlmModel, isEmpty);
-      expect(find.text('Remote · gemma-test'), findsOneWidget);
+      expect(find.text('Study PC 上的 gemma-test'), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     },
@@ -186,7 +186,7 @@ void main() {
     expect(live.translator, same(live.remoteTranslator));
     expect(live.recordSummarizer, same(live.remoteSummarizer));
     expect(live.sessionLlmProvider, 'remote');
-    expect(find.text('Remote · gemma-test'), findsOneWidget);
+    expect(find.text('Study PC 上的 gemma-test'), findsOneWidget);
 
     // Forgetting the host returns the text work to the own service.
     live.remoteConnection.address = '';

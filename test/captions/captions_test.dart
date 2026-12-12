@@ -273,7 +273,12 @@ void main() {
         ),
       ),
     );
-    expect(find.textContaining('悬浮字幕 · 正在采集'), findsOneWidget);
+    // The window's name, and its state apart from it.
+    expect(find.text('悬浮字幕'), findsOneWidget);
+    expect(
+      tester.widget<Text>(find.byKey(const Key('caption-status'))).data,
+      '正在采集',
+    );
     await tester.tap(find.byKey(const Key('caption-sentences')));
     await tester.pumpAndSettle();
     final slider = find.byKey(const Key('caption-sentences-slider'));

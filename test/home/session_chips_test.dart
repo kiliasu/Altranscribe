@@ -47,10 +47,8 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
       // The file panel names the chosen provider and model, not the
       // service's default, and counts the translated lines.
-      expect(
-        find.textContaining('翻译为简体中文 · OpenAI · gpt-test'),
-        findsOneWidget,
-      );
+      expect(find.textContaining('翻译为简体中文'), findsOneWidget);
+      expect(find.textContaining('gpt-test'), findsOneWidget);
       expect(find.textContaining('Ollama'), findsNothing);
       expect(find.textContaining('已翻译 0 / 2 句'), findsOneWidget);
       expect(live.fileTranslationSlots, 8);

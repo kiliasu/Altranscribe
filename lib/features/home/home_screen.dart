@@ -332,7 +332,9 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
               const SizedBox(width: 12),
               Flexible(
                 child: Text(
-                  '$label · ${saved.displayTitle}',
+                  t('savedTitle')
+                      .replaceFirst('{label}', label)
+                      .replaceFirst('{title}', saved.displayTitle),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: text.labelLarge,
@@ -1226,35 +1228,92 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
         : null,
   );
 
+  /// The speech model chosen, by its name; a remote host's by the host's.
   String get modelSummary {
     if (live.remoteProcessing) {
-      if (live.remoteConnection.name.isEmpty) {
-        return '${t('remoteHost')} · ${t('noRemote')}';
-      }
-      return '${t('remoteHost')} · ${live.remoteConnection.name.isEmpty ? t('noRemote') : live.remoteConnection.name} · ${live.sessionModel}';
+      final host = live.remoteConnection.name;
+      return host.isEmpty
+          ? t('noRemote')
+          : t('onHost')
+                .replaceFirst('{host}', host)
+                .replaceFirst('{name}', live.sessionModel);
     }
+    return speechModelName;
+  }
+
+  /// A model that runs on this computer or at a provider, as it is called.
+  String get speechModelName {
     if (live.speechProvider == SpeechProvider.nemotron) {
-      return 'Nemotron · ${ModelCatalog.nemotron(live.nemotronModel)?.shortLabel ?? live.nemotronModel} · CPU';
+      return 'Nemotron ${ModelCatalog.nemotron(live.nemotronModel)?.shortLabel ?? live.nemotronModel}';
     }
-    if (live.transcribeSpeech) {
-      return 'Transcribe · NVFP4 · GPU';
-    }
+    if (live.transcribeSpeech) return 'Nemotron 3.5 Transcribe';
     if (live.cohereSpeech) {
-      return 'Cohere Transcribe 2.0 · ${ModelCatalog.cohere(live.cohereModel)?.shortLabel ?? live.cohereModel}';
+      return 'Cohere Transcribe 2.0 ${ModelCatalog.cohere(live.cohereModel)?.shortLabel ?? live.cohereModel}';
     }
     if (live.cloudSpeech) {
-      final task = fileMode
-          ? CloudTask.file
-          : directTranslation
-          ? CloudTask.translate
-          : CloudTask.live;
-      return '${live.speechProvider.label} · ${live.cloudModel(task)}';
+      return '${live.speechProvider.label} ${cloudModelName(cloudTask)}';
     }
     final filename = live.model.split(RegExp(r'[/\\]')).last;
     final model = ModelCatalog.models
         .where((item) => item.filename == filename)
         .firstOrNull;
-    return 'Whisper · ${model?.label ?? (filename.isEmpty ? t('noModelConfigured') : filename)} · ${live.computeMode.name == 'automatic' ? t('automatic') : live.computeMode.name.toUpperCase()}';
+    if (model != null) return 'Whisper ${model.label}';
+    return filename.isEmpty ? t('noModelConfigured') : filename;
+  }
+
+  /// What a hosted model is used for on the start page, or in the session.
+  CloudTask get cloudTask => (session ? live.processingFiles : fileMode)
+      ? CloudTask.file
+      : (session ? live.cloudDirectTranslation : directTranslation)
+      ? CloudTask.translate
+      : CloudTask.live;
+
+  /// A hosted model by the name its picker gives it.
+  String cloudModelName(CloudTask task) => live.speechProvider
+      .modelFor(
+        task,
+        session
+            ? live.record?.speechModel ?? live.cloudModel(task)
+            : live.cloudModel(task),
+      )
+      .label;
+
+  /// What a session transcribes with, by name, and lighter, where it runs:
+  /// this computer's GPU or CPU, a host, or a provider.
+  (String, String?) get speechChip {
+    if (live.cloudSpeech) {
+      return (cloudModelName(cloudTask), live.speechProvider.label);
+    }
+    if (live.remoteProcessing) {
+      final host = live.remoteConnection.name;
+      return (live.sessionModel, host.isEmpty ? null : host);
+    }
+    final backend = live.speechBackend;
+    return (
+      speechModelName,
+      backend.startsWith('GPU')
+          ? 'GPU'
+          : backend.startsWith('CPU')
+          ? 'CPU'
+          : null,
+    );
+  }
+
+  /// The text model, by name, and lighter, where it runs.
+  (String, String?) get llmChip {
+    if (live.remoteLlm) {
+      final host = live.remoteConnection.name;
+      final model = live.sessionLlmModel;
+      return (
+        model.isEmpty ? t('remoteHostLlm') : model,
+        host.isEmpty ? null : host,
+      );
+    }
+    final provider = live.llmProvider.label;
+    final cpu = live.translator.backend.startsWith('CPU');
+    final model = live.translationModel;
+    if (model.isEmpty) return (provider, cpu ? 'CPU' : null);
+    return (model, cpu ? '$provider${t('comma')}CPU' : provider);
   }
 
   /// The chosen on-device model is not on disk, for example after removal.
@@ -1289,15 +1348,13 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
             catalog.receivedBytes == 0);
     // A program is unpacked once it has arrived.
     final unpacking = catalog.downloadStage == DownloadStage.installing;
-    final name = model is NemotronModel
-        ? 'Nemotron · ${model.shortLabel}'
-        : model is TranscribeModel
-        ? 'Transcribe · NVFP4'
-        : model is CohereModel
+    final name =
+        model is NemotronModel ||
+            model is TranscribeModel ||
+            model is CohereModel ||
+            model is ProgramPackage
         ? model.label
-        : model is ProgramPackage
-        ? model.label
-        : 'Whisper · ${model.label}';
+        : 'Whisper ${model.label}';
     return Column(
       key: const Key('home-model-download'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1311,23 +1368,54 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
               : catalog.receivedBytes / model.bytes,
         ),
         const SizedBox(height: 4),
-        Text(
-          '${t('modelDownloading')} · $name · ${catalog.downloadStage == DownloadStage.retrying
-              ? t('modelRetrying')
-              : waiting
-              ? t('modelConnecting')
-              : unpacking
-              ? t('programUnpacking')
-              : '${catalog.receivedBytes * 100 ~/ model.bytes}%'}',
+        DefaultTextStyle.merge(
           style: text.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  t('downloadingName').replaceFirst('{name}', name),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Text(
+                catalog.downloadStage == DownloadStage.retrying
+                    ? t('modelRetrying')
+                    : waiting
+                    ? t('modelConnecting')
+                    : unpacking
+                    ? t('programUnpacking')
+                    : '${catalog.receivedBytes * 100 ~/ model.bytes}%',
+                style: const TextStyle(
+                  fontFeatures: [FontFeature.tabularFigures()],
+                ),
+              ),
+            ],
+          ),
         ),
       ],
     );
   }
 
-  String get llmSummary => live.remoteLlm
-      ? 'Remote · ${live.sessionLlmModel.isEmpty ? t('remoteHostLlm') : live.sessionLlmModel}'
-      : '${live.llmProvider.label} · ${live.translationModel.isEmpty ? t('noModelConfigured') : live.translationModel}';
+  /// The text model chosen, by its name; a host's by the host's.
+  String get llmSummary {
+    if (live.remoteLlm) {
+      final host = live.remoteConnection.name;
+      final model = live.sessionLlmModel;
+      return model.isEmpty || host.isEmpty
+          ? t('remoteHostLlm')
+          : t('onHost')
+                .replaceFirst('{host}', host)
+                .replaceFirst('{name}', model);
+    }
+    final provider = live.llmProvider.label;
+    final model = live.translationModel;
+    return model.isEmpty
+        ? '$provider${t('comma')}${t('noModelConfigured')}'
+        : '$provider $model';
+  }
 
   String get audioSummary =>
       live.microphoneDevice.isEmpty && live.systemDevice.isEmpty
@@ -1569,7 +1657,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
             key: const Key('home-speech-model'),
             name: t('modelsEntry'),
             value: localModelMissing
-                ? '$modelSummary · ${t('model_missing')}'
+                ? '$modelSummary${t('comma')}${t('model_missing')}'
                 : modelSummary,
             onTap: modelSettings,
             footer: AltReveal(child: downloadProgress()),
@@ -1813,7 +1901,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
               colors.error,
               modelUnconfigured
                   ? t('noSpeechModel')
-                  : '$modelSummary · ${t('model_missing')}',
+                  : '$modelSummary${t('comma')}${t('model_missing')}',
             )
           : noProgram
           ? (
@@ -1953,7 +2041,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
       LlmCheckState.checking => t('llmChecking'),
       LlmCheckState.ready => t('llmReady'),
       LlmCheckState.failed =>
-        '${t('llmCheckFailed')} · ${issue(check!.error!)}',
+        '${t('llmCheckFailed')}${t('colon')}${issue(check!.error!)}',
     };
     return AltStatusLine(
       key: ValueKey('check ${state?.name}'),
@@ -2641,29 +2729,45 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
             ),
           ),
           if (task != null)
-            ElapsedText(
-              key: const Key('file-progress-label'),
-              since: task.stageStarted,
-              label: (_) => fileProgressLabel,
-              style: muted?.copyWith(
-                fontFeatures: const [FontFeature.tabularFigures()],
-              ),
+            Row(
+              children: [
+                Expanded(
+                  child: ElapsedText(
+                    key: const Key('file-progress-label'),
+                    since: task.stageStarted,
+                    label: (_) => fileProgressParts.$1,
+                    style: muted?.copyWith(
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+                ElapsedText(
+                  key: const Key('file-time-left'),
+                  since: task.stageStarted,
+                  label: (_) => fileProgressParts.$2 ?? '',
+                  style: muted?.copyWith(
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
             ),
         ], gap: 8),
         Wrap(
           spacing: 16,
           runSpacing: 6,
           children: [
-            metaItem(AltIcons.memory, live.speechBackend),
+            metaItem(AltIcons.memory, speechChip.$1, quiet: speechChip.$2),
             if (translating)
               metaItem(
                 AltIcons.translate,
-                '${t('translateTo').replaceFirst('{language}', targetLanguage)} · ${live.llmBackend}',
+                t('translateTo').replaceFirst('{language}', targetLanguage),
+                quiet: llmChip.$1,
               ),
             if (live.generateSummary)
               metaItem(
                 AltIcons.autoAwesome,
-                '${t('summaryShort')} · ${live.llmBackend}',
+                t('summaryShort'),
+                quiet: translating ? null : llmChip.$1,
               ),
           ],
         ),
@@ -2811,12 +2915,13 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
 
   /// The stage's measure, the time it has taken, and once there is enough
   /// to go on, its speed and the time left.
-  String get fileProgressLabel {
+  /// How far the file has come in its stage, and once there is enough to go
+  /// on, about how long is left.
+  (String, String?) get fileProgressParts {
     final task = live.fileTask;
     final record = live.record;
-    if (task == null) return '';
+    if (task == null) return ('', null);
     final now = DateTime.now();
-    final elapsed = now.difference(task.stageStarted);
     final measured = task.progressAt?.difference(task.stageStarted);
     final parts = <String>[];
     Duration? left;
@@ -2845,18 +2950,10 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                   .replaceFirst('{done}', durationLabel(processed))
                   .replaceFirst('{total}', durationLabel(total)),
       );
-      if (task.decodedMs > task.processedMs) {
-        parts.add(
-          '${t('audioRead')} ${durationLabel(Duration(milliseconds: task.decodedMs))}',
-        );
-      }
       if (processed.inSeconds >= 5 &&
           measured != null &&
           measured.inMilliseconds >= 1000) {
         final speed = processed.inMilliseconds / measured.inMilliseconds;
-        parts.add(
-          t('realTimeSpeed').replaceFirst('{speed}', speed.toStringAsFixed(1)),
-        );
         if (total != null) {
           left =
               (total - processed) * (1 / speed) -
@@ -2864,23 +2961,36 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
         }
       }
     }
-    parts.add(t('elapsedTime').replaceFirst('{time}', durationLabel(elapsed)));
-    if (left != null && left.inSeconds >= 1) {
-      parts.add(t('timeLeft').replaceFirst('{time}', durationLabel(left)));
-    }
-    return parts.join(' · ');
+    return (
+      parts.firstOrNull ?? '',
+      left != null && left.inSeconds >= 1
+          ? t('timeLeft').replaceFirst('{time}', durationLabel(left))
+          : null,
+    );
   }
 
-  /// A quiet line of what something runs on: its icon and its name.
-  Widget metaItem(IconData icon, String value) => Row(
+  /// A quiet line of what something runs on: its icon and its name, then
+  /// lighter, where it runs or what it uses.
+  Widget metaItem(IconData icon, String value, {String? quiet}) => Row(
     mainAxisSize: MainAxisSize.min,
     children: [
       Icon(icon, size: 16, color: colors.onSurfaceVariant),
       const SizedBox(width: 6),
       Flexible(
-        child: Text(
-          value,
-          style: text.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+        child: Text.rich(
+          TextSpan(
+            text: value,
+            children: [
+              if (quiet != null) ...[
+                const WidgetSpan(child: SizedBox(width: 6)),
+                TextSpan(
+                  text: quiet,
+                  style: TextStyle(color: colors.onSurfaceVariant),
+                ),
+              ],
+            ],
+          ),
+          style: text.bodySmall?.copyWith(color: colors.onSurface),
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
         ),
@@ -2941,10 +3051,14 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                 spacing: 16,
                 runSpacing: 4,
                 children: [
-                  metaItem(AltIcons.memory, live.speechBackend),
+                  metaItem(
+                    AltIcons.memory,
+                    speechChip.$1,
+                    quiet: speechChip.$2,
+                  ),
                   if ((translate && live.record?.directTranslation != true) ||
                       live.generateSummary)
-                    metaItem(AltIcons.translate, live.llmBackend),
+                    metaItem(AltIcons.translate, llmChip.$1, quiet: llmChip.$2),
                 ],
               ),
             ],

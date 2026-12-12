@@ -264,19 +264,30 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
               subtitle: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    '${model.size} · ${t(controller.catalog.downloadingModel == model ? 'modelDownloading' : 'model_${(available[model.id] ?? ModelAvailability.missing).name}')}',
-                  ),
+                  Text(switch ((
+                    controller.catalog.downloadingModel == model,
+                    available[model.id],
+                  )) {
+                    (true, _) => t('modelDownloading'),
+                    (_, ModelAvailability.incomplete) =>
+                      '${model.size}${t('comma')}${t('model_incomplete')}',
+                    _ => model.size,
+                  }),
                   if (model is FolderModel)
                     Text(
                       '${t('modelLicense')}: ${model.licenseName}',
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
-                  if (model is ProgramPackage)
+                  if (model is ProgramPackage) ...[
                     Text(
-                      '${model.name} ${model.version} · ${model.licenseName}',
+                      '${model.name} ${model.version}',
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
+                    Text(
+                      '${t('modelLicense')}: ${model.licenseName}',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
                   if (catalog.downloadingModel == model) ...[
                     LinearProgressIndicator(
                       key: const Key('model-download-progress'),
@@ -765,8 +776,21 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
       if (cloudModels != null)
         for (final task in CloudTask.values)
           for (final model in provider.models(task))
-            Text(
-              '${model.id} · ${t(cloudModels!.contains(model.id) ? 'cloudListed' : 'cloudNotListed')}',
+            Row(
+              children: [
+                Expanded(child: Text(model.id)),
+                const SizedBox(width: 12),
+                Text(
+                  t(
+                    cloudModels!.contains(model.id)
+                        ? 'cloudListed'
+                        : 'cloudNotListed',
+                  ),
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
             ),
     ] else ...[
       ...modelTiles(

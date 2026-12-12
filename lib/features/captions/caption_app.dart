@@ -274,6 +274,13 @@ class _CaptionPanelState extends State<CaptionPanel> {
                               color: colors.onSurfaceVariant,
                             ),
                             const SizedBox(width: 10),
+                            Text(
+                              t('floatingCaptions'),
+                              style: Theme.of(context).textTheme.labelLarge,
+                            ),
+                            const SizedBox(width: 12),
+                            // The state stands apart from the name, beside
+                            // its mark.
                             if (live || paused) ...[
                               // Steady, so the panel never redraws for it.
                               PulsingDot(
@@ -283,25 +290,16 @@ class _CaptionPanelState extends State<CaptionPanel> {
                                 pulsing: false,
                                 size: 8,
                               ),
-                              const SizedBox(width: 8),
+                              const SizedBox(width: 6),
                             ],
                             Expanded(
-                              child: Text.rich(
-                                TextSpan(
-                                  text: t('floatingCaptions'),
-                                  children: [
-                                    TextSpan(
-                                      text: ' · $status',
-                                      style: TextStyle(
-                                        color: colors.onSurfaceVariant,
-                                      ),
-                                    ),
-                                  ],
-                                ),
+                              child: Text(
+                                status,
                                 key: const Key('caption-status'),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: Theme.of(context).textTheme.labelLarge,
+                                style: Theme.of(context).textTheme.labelLarge
+                                    ?.copyWith(color: colors.onSurfaceVariant),
                               ),
                             ),
                           ],

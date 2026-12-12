@@ -91,7 +91,7 @@ void main() {
       final live = pairedWithStudy([study, lab]);
       await openDevices(tester, live);
 
-      expect(status(tester), '已连接 · 同一网络');
+      expect(status(tester), '已连接');
       expect(find.text('Study PC'), findsOneWidget);
       expect(find.textContaining('192.168.1.20:8178'), findsOneWidget);
       expect(find.textContaining('负责转录和翻译'), findsOneWidget);
@@ -105,7 +105,7 @@ void main() {
       live.speechProvider = SpeechProvider.nemotron;
       live.show(HostStatus.busy);
       await tester.pumpAndSettle();
-      expect(status(tester), '已连接 · 忙碌 · 同一网络');
+      expect(status(tester), '已连接，忙碌');
       expect(find.textContaining('负责翻译和摘要'), findsOneWidget);
       live.hostLlm = false;
       live.show(HostStatus.busy);
@@ -115,7 +115,7 @@ void main() {
       // An unreachable host says so and can be checked again.
       live.show(HostStatus.offline);
       await tester.pumpAndSettle();
-      expect(status(tester), startsWith('离线 · '));
+      expect(status(tester), startsWith('离线，'));
       final before = live.probes;
       await tester.tap(find.byKey(const Key('recheck-host')));
       await tester.pumpAndSettle();

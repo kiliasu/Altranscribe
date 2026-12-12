@@ -145,9 +145,14 @@ void main() {
       expect(
         find.descendant(
           of: progress,
-          matching: find.textContaining(
-            'Whisper · Tiny · ${catalog.receivedBytes * 100 ~/ tiny.bytes}%',
-          ),
+          matching: find.textContaining('Whisper Tiny'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: progress,
+          matching: find.text('${catalog.receivedBytes * 100 ~/ tiny.bytes}%'),
         ),
         findsOneWidget,
       );

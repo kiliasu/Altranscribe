@@ -167,7 +167,7 @@ class ProgramPackage extends SpeechModel {
   /// What the build runs on, which tells the builds of one release apart.
   final String variant;
   @override
-  String get label => '$name $version · $variant';
+  String get label => '$name $version $variant';
   @override
   final int bytes;
   final ProgramEngine engine;
@@ -263,7 +263,7 @@ class ModelCatalog extends ChangeNotifier {
   static const nemotronModels = [
     NemotronModel(
       'nemotron-en-0.6b',
-      'Nemotron Streaming · English (0.6B)',
+      'Nemotron Streaming English (0.6B)',
       'English',
       repo: 'csukuangfj2/sherpa-onnx-nemotron-speech-streaming-en-0.6b-560ms-int8-2026-04-25',
       revision: '52056fdc070914a48dcd68b31b44d6a6f5b85902',
@@ -297,7 +297,7 @@ class ModelCatalog extends ChangeNotifier {
     ),
     NemotronModel(
       'nemotron-3.5-0.6b',
-      'Nemotron 3.5 Streaming · Multilingual (0.6B)',
+      'Nemotron 3.5 Streaming Multilingual (0.6B)',
       'Multilingual',
       repo: 'csukuangfj2/sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-560ms-int8-2026-06-11',
       revision: 'ab43d895f5985b1bbab8b6eac8607fcdc05343f3',
@@ -341,7 +341,7 @@ class ModelCatalog extends ChangeNotifier {
   static const transcribeModels = [
     TranscribeModel(
       'nemotron-transcribe-nvfp4',
-      'Nemotron 3.5 Transcribe · NVFP4 (30B-A4B)',
+      'Nemotron 3.5 Transcribe NVFP4 (30B-A4B)',
       repo: 'AtomicChat/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B-GGUF',
       revision: 'dbd06c5cad7a2f33c8e06be2fb3ef814dbd9aa59',
       files: [
@@ -371,7 +371,7 @@ class ModelCatalog extends ChangeNotifier {
   static const cohereModels = [
     CohereModel(
       'cohere-transcribe-2-q8',
-      'Cohere Transcribe 2.0 · 2B',
+      'Cohere Transcribe 2.0 (2B)',
       '2B',
       repo: 'cstr/cohere-transcribe-2.0-GGUF',
       revision: '22225efed010d41d55c7b6e188111088fab07be4',
@@ -388,7 +388,7 @@ class ModelCatalog extends ChangeNotifier {
     ),
     CohereModel(
       'cohere-transcribe-2-nano-q8',
-      'Cohere Transcribe 2.0 · Nano (0.45B)',
+      'Cohere Transcribe 2.0 Nano (0.45B)',
       'Nano',
       repo: 'cstr/cohere-transcribe-2.0-nano-GGUF',
       revision: 'e6ea048e799a67d0d41085ccb48d72f34a6aaecb',
@@ -474,7 +474,7 @@ class ModelCatalog extends ChangeNotifier {
       'crispasr-0.8.59-vulkan',
       name: 'CrispASR',
       version: '0.8.59',
-      variant: 'GPU · Vulkan',
+      variant: 'Vulkan GPU',
       engine: ProgramEngine.cohere,
       url: 'https://github.com/CrispStrobe/CrispASR/releases/download/v0.8.59/crispasr-windows-x86_64-vulkan.zip',
       bytes: 38182166,

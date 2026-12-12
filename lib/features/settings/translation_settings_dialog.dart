@@ -145,7 +145,10 @@ class _TranslationSettingsState
     if (info == null) return t('noRemote');
     if (model == null) return t('hostLlmNone');
     final name = controller.remoteConnection.name;
-    return '${name.isEmpty ? t('noRemote') : name} · ${info['llmProvider']}';
+    if (name.isEmpty) return t('noRemote');
+    return t('onHost')
+        .replaceFirst('{host}', name)
+        .replaceFirst('{name}', '${info['llmProvider']}');
   }
 
   List<Widget> sourceSection() => [

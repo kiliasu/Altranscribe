@@ -80,6 +80,15 @@ class TranscriptTile extends StatelessWidget {
                 : 'tagTranslationQueued',
           )
         : null;
+    final origin = t(
+      line.source == 'file'
+          ? 'file'
+          : line.source == 'system'
+          ? 'systemAudio'
+          : 'microphone',
+    );
+    final time =
+        '${line.timingEstimated ? '≈ ' : ''}${Duration(milliseconds: line.startMs).toString().split('.').first}';
     final label = text.labelMedium?.copyWith(
       color: fade(colors.onSurfaceVariant),
       fontFeatures: const [FontFeature.tabularFigures()],
@@ -139,21 +148,24 @@ class TranscriptTile extends StatelessWidget {
               Expanded(
                 child: Text.rich(
                   TextSpan(
-                    text:
-                        '${t(line.source == 'file'
-                            ? 'file'
-                            : line.source == 'system'
-                            ? 'systemAudio'
-                            : 'microphone')} · ${line.timingEstimated ? '≈ ' : ''}${Duration(milliseconds: line.startMs).toString().split('.').first}',
                     children: [
-                      if (tag != null)
+                      // Without its icon, the line names its source.
+                      if (compact) ...[
+                        TextSpan(text: origin),
+                        const WidgetSpan(child: SizedBox(width: 10)),
+                      ],
+                      TextSpan(text: time),
+                      if (tag != null) ...[
+                        const WidgetSpan(child: SizedBox(width: 10)),
                         TextSpan(
-                          text: ' · $tag',
+                          text: tag,
                           style: TextStyle(color: fade(colors.onSurface)),
                         ),
+                      ],
                     ],
                   ),
                   key: const Key('transcript-status'),
+                  semanticsLabel: [origin, time, ?tag].join(' '),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: label,

@@ -71,8 +71,8 @@ void main() {
         find.byKey(const Key('download-nemo-speech-0.3.0-cuda')),
         findsOneWidget,
       );
-      expect(find.textContaining('509 MB · 未下载'), findsOneWidget);
-      expect(find.text('NeMo-Speech.cpp 0.3.0 · Apache 2.0'), findsOneWidget);
+      expect(find.text('509 MB'), findsOneWidget);
+      expect(find.text('NeMo-Speech.cpp 0.3.0'), findsOneWidget);
       expect(find.text('nemo-speech.exe'), findsNothing);
 
       await tester.tap(find.text('保存'));
@@ -103,8 +103,8 @@ void main() {
           'NVIDIA-Nemotron-3.5-Transcribe-30B-A4B-AD-NVFP4.gguf',
         ),
       );
-      expect(live.sessionModel, 'Nemotron 3.5 Transcribe · NVFP4 (30B-A4B)');
-      expect(find.textContaining('Transcribe · NVFP4 · GPU'), findsOneWidget);
+      expect(live.sessionModel, 'Nemotron 3.5 Transcribe NVFP4 (30B-A4B)');
+      expect(find.textContaining('Nemotron 3.5 Transcribe'), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     },
@@ -148,7 +148,7 @@ void main() {
       // A local model would share the GPU: live sessions translate after
       // stopping, and the button leads to the one global LLM setting.
       expect(status(), contains('停止转录后翻译'));
-      expect(find.text('Ollama · test-model'), findsOneWidget);
+      expect(find.text('Ollama test-model'), findsOneWidget);
       await tap(find.byKey(const Key('set-live-cloud')));
       expect(find.byType(TranslationSettingsDialog), findsOneWidget);
       await tap(find.byKey(const Key('provider-openAI')));
@@ -158,11 +158,11 @@ void main() {
       // The cloud model is the one in use everywhere and needs no loading.
       expect(status(), contains('云端模型'));
       expect(prepare, findsNothing);
-      expect(find.text('OpenAI · test-model'), findsOneWidget);
+      expect(find.text('OpenAI test-model'), findsOneWidget);
       await tap(find.text('文件'));
       expect(status(), contains('云端模型'));
       expect(prepare, findsNothing);
-      expect(find.text('OpenAI · test-model'), findsOneWidget);
+      expect(find.text('OpenAI test-model'), findsOneWidget);
 
       // Back to the local model, opened from the engines.
       await tap(find.byKey(const Key('home-text-model')));
@@ -172,7 +172,7 @@ void main() {
       expect(live.llmProvider, LlmProvider.ollama);
       expect(status(), contains('转录完成后准备文字模型'));
       expect(prepare, findsNothing);
-      expect(find.text('Ollama · test-model'), findsOneWidget);
+      expect(find.text('Ollama test-model'), findsOneWidget);
       await tap(find.text('实时'));
       expect(status(), contains('停止转录后翻译'));
 

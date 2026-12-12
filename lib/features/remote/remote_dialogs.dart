@@ -278,13 +278,6 @@ class _SharedHostState extends State<SharedHostDialog> {
     super.dispose();
   }
 
-  /// " · 3 models available" when the shared service lists more than one.
-  String sharedModelCount(Object? listed) {
-    final count = listed is List ? listed.length : 0;
-    if (count < 2) return '';
-    return widget.english ? ' · $count models available' : ' · 共 $count 个模型可选';
-  }
-
   PairingInvite invite(String code) => PairingInvite(
     address: host.address,
     code: code,
@@ -346,7 +339,10 @@ class _SharedHostState extends State<SharedHostDialog> {
         ),
         Center(
           child: Text(
-            '${t('pairingCode')} · ${minutes.toString().padLeft(2, '0')}:${seconds.toString().padLeft(2, '0')}',
+            t('expiresIn').replaceFirst(
+              '{time}',
+              '${minutes.toString().padLeft(2, '0')}:${seconds.toString().padLeft(2, '0')}',
+            ),
             style: text.bodySmall,
           ),
         ),
@@ -386,12 +382,11 @@ class _SharedHostState extends State<SharedHostDialog> {
         child: SingleChildScrollView(
           child: altDialogBody([
             if (host.running) ...[
-              Text('${host.info['model']} · ${host.info['backend']}'),
+              Text('${host.info['model']}'),
               Text(
                 host.info['llmModel'] == null
                     ? t('llmNotShared')
-                    : '${host.info['llmProvider']} · ${host.info['llmModel']}'
-                          '${sharedModelCount(host.info['llmModels'])}',
+                    : '${host.info['llmProvider']} ${host.info['llmModel']}',
               ),
               const SizedBox(height: 16),
               Text(t('remoteAddress')),
@@ -418,7 +413,7 @@ class _SharedHostState extends State<SharedHostDialog> {
                     for (final item in addresses)
                       AltSelectItem(
                         item.$2.address,
-                        '${item.$1} · ${item.$2.address}',
+                        '${item.$1} ${item.$2.address}',
                       ),
                   ],
                   onChanged: editable
@@ -479,7 +474,7 @@ class _SharedHostState extends State<SharedHostDialog> {
                 name: t('shareTranslation'),
                 value: widget.controller.llmProvider.isCloud
                     ? t('remoteLocalOnly')
-                    : '${widget.controller.llmProvider.label} · ${widget.controller.translationModel}',
+                    : '${widget.controller.llmProvider.label} ${widget.controller.translationModel}',
                 on: translation,
                 onChanged:
                     editable &&

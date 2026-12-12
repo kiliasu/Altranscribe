@@ -133,10 +133,10 @@ void main() {
       Future<void> open() => tap(find.text('转录模型'));
       await open();
       await tap(find.byKey(const Key('speech-provider-cohere')));
-      expect(find.textContaining('2.31 GB · 未下载'), findsOneWidget);
-      expect(find.textContaining('504 MB · 未下载'), findsOneWidget);
+      expect(find.text('2.31 GB'), findsOneWidget);
+      expect(find.text('504 MB'), findsOneWidget);
       expect(find.text('许可证: Apache 2.0'), findsNWidgets(2));
-      expect(find.text('CrispASR 0.8.59 · MIT'), findsNWidgets(3));
+      expect(find.text('CrispASR 0.8.59'), findsNWidgets(3));
 
       // Without a model there is nothing to save.
       await tap(find.text('保存'));
@@ -163,7 +163,7 @@ void main() {
       await tap(find.text('保存'));
       expect(live.cohereExecutable, contains(cpu));
       expect(find.text('尚未安装 Cohere 的运行程序'), findsNothing);
-      expect(find.textContaining('Cohere Transcribe 2.0 · Nano'), findsWidgets);
+      expect(find.textContaining('Cohere Transcribe 2.0 Nano'), findsWidgets);
 
       // The choice is there the next time the app starts.
       final restarted = controller(store);
@@ -257,7 +257,7 @@ void main() {
 
       await tap(find.byKey(const Key('speech-provider-cohere')));
       await tester.pumpAndSettle();
-      expect(find.textContaining('504 MB · Not downloaded'), findsOneWidget);
+      expect(find.text('504 MB'), findsOneWidget);
       await tap(find.byKey(const Key('download-$nano')));
       expect(find.byKey(const Key('model-download-progress')), findsOneWidget);
       expect(find.text('252.2 MB / 504 MB'), findsOneWidget);
@@ -310,7 +310,7 @@ void main() {
     // A search for an installed program prefers a build for the GPU.
     expect(builds.map((program) => program.variant), [
       'NVIDIA GPU',
-      'GPU · Vulkan',
+      'Vulkan GPU',
       'CPU',
     ]);
   });

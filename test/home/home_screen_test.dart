@@ -389,7 +389,7 @@ void main() {
     // A saved transcript needs no word for it; its day, length and lines.
     expect(find.textContaining('Saved'), findsNothing);
     expect(
-      find.textContaining(RegExp(r'^Today \d\d:\d\d · .*1 segments$')),
+      find.textContaining(RegExp(r'^Today \d\d:\d\d · \d+:\d\d$')),
       findsOneWidget,
     );
     // The sidebar names it too; the library's row opens it here.
@@ -859,7 +859,7 @@ void main() {
       translator.failure = 'llmUnavailable';
       await tester.tap(find.text('重新检查'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('文字模型不可用 · 无法连接文字模型'), findsOneWidget);
+      expect(find.textContaining('文字模型不可用：无法连接文字模型'), findsOneWidget);
       rendered('19-llm-failed');
       tester.view.physicalSize = const Size(390, 844);
       await tester.pumpAndSettle();

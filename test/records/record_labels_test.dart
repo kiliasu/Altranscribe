@@ -70,18 +70,18 @@ void main() {
     // Titled: its day, how long it runs and its lines. Saved goes unsaid.
     expect(
       recordLine(record(title: 'Interview'), false, now: now),
-      '昨天 22:03 · 1:35 · 2 段',
+      '昨天 22:03 · 1:35',
     );
     expect(
       recordLine(record(inputFile: r'C:\a\talk.m4a'), true, now: now),
-      'Yesterday 22:03 · 1:35 · 2 segments',
+      'Yesterday 22:03 · 1:35',
     );
     // Untitled, the title is the date already.
-    expect(recordLine(record(), false, now: now), '1:35 · 2 段');
+    expect(recordLine(record(), false, now: now), '1:35');
     // Nothing recognized: no length to give.
     expect(
       recordLine(record(title: 'Empty', lines: 0), false, now: now),
-      '昨天 22:03 · 0 段',
+      '昨天 22:03 · 无语音',
     );
     // Any other state is named.
     expect(
@@ -90,7 +90,7 @@ void main() {
         false,
         now: now,
       ),
-      '昨天 22:03 · 1:35 · 2 段 · 上次意外中断',
+      '昨天 22:03 · 1:35 · 上次意外中断',
     );
   });
 }

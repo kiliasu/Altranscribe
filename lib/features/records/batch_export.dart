@@ -274,7 +274,7 @@ class _BatchExportDialogState extends State<_BatchExportDialog> {
                   t('exportSomeFailed')
                       .replaceFirst('{count}', '${failures.length}'),
                   for (final (name, reason) in failures.take(5))
-                    '$name · $reason',
+                    '$name${t('colon')}$reason',
                   if (failures.length > 5) '…',
                   t('exportedCount').replaceFirst('{count}', '$files'),
                 ].join('\n'),

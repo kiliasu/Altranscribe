@@ -181,9 +181,9 @@ void main() {
       // Without a program the fold that holds the programs stands open.
       expect(find.text('程序与后端'), findsOneWidget);
       expect(find.text('NVIDIA GPU'), findsOneWidget);
-      expect(find.text('675 MB · 未下载'), findsOneWidget);
-      expect(find.text('9 MB · 未下载'), findsOneWidget);
-      expect(find.text('whisper.cpp 1.9.4 · MIT'), findsNWidgets(2));
+      expect(find.text('675 MB'), findsOneWidget);
+      expect(find.text('9 MB'), findsOneWidget);
+      expect(find.text('whisper.cpp 1.9.4'), findsNWidgets(2));
       // The build for the CPU is told from the compute choice by its tile.
       expect(
         find.descendant(
@@ -215,7 +215,7 @@ void main() {
       // Downloading shows where it is, under the list it belongs to.
       await tap(tester, find.byKey(const Key('download-$cpu')));
       expect(catalog.downloadingModel?.id, cpu);
-      expect(find.text('9 MB · 下载中'), findsOneWidget);
+      expect(find.text('下载中'), findsOneWidget);
       expect(find.byKey(const Key('model-download-progress')), findsOneWidget);
       expect(find.byKey(const Key('cancel-model-download')), findsOneWidget);
       // One download at a time: the other build waits.
@@ -229,7 +229,13 @@ void main() {
       // Once it has arrived it is unpacked, and the bar follows that.
       catalog.report(DownloadStage.installing, unpacked: .25);
       await tester.pump();
-      expect(find.text('正在解压…'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text('正在解压…'),
+        ),
+        findsOneWidget,
+      );
       expect(
         tester
             .widget<LinearProgressIndicator>(
@@ -244,7 +250,7 @@ void main() {
       await tester.pumpAndSettle();
       final program = catalog.file(catalog.package(cpu)).path;
       expect(find.byKey(const Key('download-$cpu')), findsNothing);
-      expect(find.text('9 MB · 已下载'), findsOneWidget);
+      expect(find.text('9 MB'), findsOneWidget);
       expect(tile(tester, cpu).enabled, isTrue);
       expect(chosen(tester), cpu);
       expect(live.executable, program);
@@ -262,7 +268,7 @@ void main() {
       await tap(tester, find.byKey(const Key('remove-$cpu')));
       expect(find.text('移除程序'), findsWidgets);
       expect(
-        find.textContaining('whisper.cpp 1.9.4 · CPU\n9 MB'),
+        find.textContaining('whisper.cpp 1.9.4 CPU\n9 MB'),
         findsOneWidget,
       );
       expect(find.textContaining('文件将从这台设备删除'), findsOneWidget);
@@ -292,20 +298,34 @@ void main() {
       await tap(tester, find.text('取消'));
       expect(find.byKey(const Key('home-model-download')), findsOneWidget);
       expect(
-        find.textContaining('下载中 · whisper.cpp 1.9.4 · NVIDIA GPU · 49%'),
+        find.textContaining('正在下载 whisper.cpp 1.9.4 NVIDIA GPU'),
         findsOneWidget,
       );
+      expect(find.text('49%'), findsOneWidget);
       catalog.report(DownloadStage.installing, unpacked: .5);
       await tester.pump();
       expect(
-        find.textContaining('whisper.cpp 1.9.4 · NVIDIA GPU · 正在解压…'),
+        find.textContaining('正在下载 whisper.cpp 1.9.4 NVIDIA GPU'),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('home-model-download')),
+          matching: find.text('正在解压…'),
+        ),
         findsOneWidget,
       );
 
       // Opened again, the panel shows the same download; nothing is chosen.
       await tap(tester, find.byKey(const Key('choose-model')));
       expect(find.byKey(const Key('model-download-progress')), findsOneWidget);
-      expect(find.text('正在解压…'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text('正在解压…'),
+        ),
+        findsOneWidget,
+      );
       expect(chosen(tester), isNull);
 
       // It ends while this second panel is open: the program is in use
@@ -422,7 +442,7 @@ void main() {
       await tap(tester, find.byKey(const Key('speech-provider-transcribe')));
       expect(find.text('Transcribe 程序'), findsOneWidget);
       expect(find.text('NVIDIA GPU'), findsOneWidget);
-      expect(find.text('NeMo-Speech.cpp 0.3.0 · Apache 2.0'), findsOneWidget);
+      expect(find.text('NeMo-Speech.cpp 0.3.0'), findsOneWidget);
       // Whisper's builds are not offered to this engine.
       expect(find.byKey(const Key('program-$cuda')), findsNothing);
       expect(chosen(tester), isNull);
