@@ -266,6 +266,32 @@ void main() {
     bool? checked(WidgetTester tester, String id) =>
         tester.widget<Checkbox>(box(id)).value;
 
+    testWidgets('picking slides the boxes in, and a picked row says so', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      await open(tester);
+      final title = row('Alpha plan');
+      final before = tester.getTopLeft(title).dx;
+      await tester.tap(select);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 60));
+      // On its way, not there yet.
+      final moving = tester.getTopLeft(title).dx;
+      await tester.pumpAndSettle();
+      final after = tester.getTopLeft(title).dx;
+      expect(after, greaterThan(before));
+      expect(moving, allOf(greaterThan(before), lessThan(after)));
+      await tap(tester, title);
+      expect(
+        tester.getSemantics(
+          find.ancestor(of: title, matching: find.byType(Semantics)).first,
+        ),
+        containsSemantics(hasCheckedState: true, isChecked: true),
+      );
+      semantics.dispose();
+    });
+
     testWidgets('rows are picked by hand, all at once or by a search', (
       tester,
     ) async {
