@@ -1,6 +1,7 @@
 import 'package:altranscribe/app/theme/app_theme.dart';
 import 'package:altranscribe/shared/ui/alt_icons.dart';
 import 'package:altranscribe/shared/ui/notice.dart';
+import 'package:altranscribe/shared/ui/tones.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -45,7 +46,7 @@ void main() {
                 as BoxDecoration)
             .color!;
     final colors = theme.colorScheme;
-    expect(fill('Audio goes to the provider.'), colors.surfaceContainerHigh);
+    expect(fill('Audio goes to the provider.'), colors.fieldTone);
     expect(fill('System audio is unavailable.'), colors.tertiaryContainer);
     expect(fill('The model could not be loaded.'), colors.errorContainer);
     expect(find.byIcon(AltIcons.info), findsOneWidget);

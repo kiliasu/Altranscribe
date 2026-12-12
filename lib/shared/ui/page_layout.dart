@@ -229,8 +229,8 @@ Widget pageEmptyState(
         icon: icon,
         size: 96,
         iconSize: 44,
-        background: Theme.of(context).colorScheme.secondaryContainer,
-        foreground: Theme.of(context).colorScheme.onSecondaryContainer,
+        background: Theme.of(context).colorScheme.fieldTone,
+        foreground: Theme.of(context).colorScheme.onSurfaceVariant,
       ),
       const SizedBox(height: AltGap.xl),
       Text(
@@ -428,6 +428,31 @@ Widget pageBlock(Widget child) => Padding(
   ),
   child: child,
 );
+
+/// Builds its child knowing whether the pointer is over it or focus is
+/// within it, for what shows only then, such as a row's actions.
+class AltHover extends StatefulWidget {
+  const AltHover({super.key, required this.builder});
+  final Widget Function(BuildContext context, bool active) builder;
+  @override
+  State<AltHover> createState() => _AltHoverState();
+}
+
+class _AltHoverState extends State<AltHover> {
+  bool hovered = false;
+  bool focused = false;
+  @override
+  Widget build(BuildContext context) => MouseRegion(
+    onEnter: (_) => setState(() => hovered = true),
+    onExit: (_) => setState(() => hovered = false),
+    child: Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onFocusChange: (value) => setState(() => focused = value),
+      child: widget.builder(context, hovered || focused),
+    ),
+  );
+}
 
 /// The title over a group of rows: small, set apart by weight, not colour.
 TextStyle? pageSectionStyle(BuildContext context) =>

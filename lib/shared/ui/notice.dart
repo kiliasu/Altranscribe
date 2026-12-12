@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:altranscribe/shared/ui/tones.dart';
 
 import 'alt_icons.dart';
 
@@ -52,7 +53,7 @@ class AltNotice extends StatelessWidget {
         AltIcons.warning,
       ),
       NoticeTone.info => (
-        colors.surfaceContainerHigh,
+        colors.fieldTone,
         colors.onSurfaceVariant,
         AltIcons.info,
       ),

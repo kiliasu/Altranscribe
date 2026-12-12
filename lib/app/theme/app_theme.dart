@@ -159,6 +159,15 @@ ThemeData altranscribeTheme(
         ),
       ),
     ),
+    popupMenuTheme: PopupMenuThemeData(
+      color: colors.floatTone,
+      surfaceTintColor: Colors.transparent,
+      elevation: 4,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: colors.hairlineTone),
+      ),
+    ),
     cardTheme: CardThemeData(
       elevation: 0,
       color: colors.surfaceContainerLow,
@@ -168,9 +177,9 @@ ThemeData altranscribeTheme(
     dialogTheme: DialogThemeData(
       elevation: 6,
       barrierColor: const Color(0x52000000),
-      backgroundColor: colors.surfaceContainerHigh,
+      backgroundColor: colors.floatTone,
       surfaceTintColor: Colors.transparent,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
       titleTextStyle: style(20, 28, 600, 0),
       contentTextStyle: type.bodyMedium?.copyWith(
         color: colors.onSurfaceVariant,

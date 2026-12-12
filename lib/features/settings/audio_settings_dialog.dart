@@ -68,12 +68,10 @@ class _AudioSettingsState extends SettingsDialogState<AudioSettingsDialog> {
                 isDense: false,
                 style: Theme.of(context).textTheme.bodyLarge,
                 icon: const Icon(AltIcons.arrowDropDown),
-                decoration: InputDecoration(
+                decoration: const InputDecoration(
                   contentPadding: EdgeInsets.zero,
                   isCollapsed: true,
-                  fillColor: Theme.of(context)
-                      .colorScheme
-                      .surfaceContainerLowest,
+                  filled: false,
                   border: InputBorder.none,
                   enabledBorder: InputBorder.none,
                 ),

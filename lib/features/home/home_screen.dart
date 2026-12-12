@@ -1029,8 +1029,8 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
         boxShadow: altFloatingShadow,
       ),
       child: Material(
-        color: colors.primaryContainer,
-        borderRadius: BorderRadius.circular(999),
+        color: colors.floatTone,
+        shape: StadiumBorder(side: BorderSide(color: colors.hairlineTone)),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(20, 8, 8, 8),
           child: Row(
@@ -1042,9 +1042,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                       .replaceFirst('{count}', '${records.length}'),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: text.labelLarge?.copyWith(
-                    color: colors.onPrimaryContainer,
-                  ),
+                  style: text.labelLarge,
                 ),
               ),
               const SizedBox(width: 16),
@@ -1068,7 +1066,6 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                 key: const Key('end-selection'),
                 tooltip: t('endSelection'),
                 onPressed: () => setState(() => picked = null),
-                color: colors.onPrimaryContainer,
                 icon: const Icon(AltIcons.close),
               ),
             ],

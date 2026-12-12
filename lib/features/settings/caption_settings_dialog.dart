@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:altranscribe/shared/ui/tones.dart';
 
 import 'package:altranscribe/shared/ui/expressive.dart';
 import 'package:altranscribe/shared/ui/page_layout.dart';
@@ -33,7 +34,7 @@ class _CaptionSettingsState extends SettingsDialogState<CaptionSettingsDialog> {
       key: const Key('caption-sample'),
       padding: const EdgeInsets.all(AltGap.l),
       decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surfaceContainerLowest,
+        color: Theme.of(context).colorScheme.fieldTone,
         borderRadius: BorderRadius.circular(altInnerRadius),
       ),
       child: Text(

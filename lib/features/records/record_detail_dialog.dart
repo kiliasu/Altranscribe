@@ -9,10 +9,10 @@ import 'package:altranscribe/shared/ui/notice.dart';
 
 import 'package:altranscribe/app/l10n/strings.dart';
 import 'package:altranscribe/shared/ui/alt_icons.dart';
-import 'package:altranscribe/shared/ui/expressive.dart';
 import 'package:altranscribe/features/transcription/realtime_controller.dart';
 
 import 'package:altranscribe/shared/ui/page_layout.dart';
+import 'package:altranscribe/shared/ui/tones.dart';
 import 'package:altranscribe/shared/ui/motion.dart';
 import 'package:altranscribe/app/l10n/localized_issue.dart';
 import 'package:altranscribe/shared/ui/transcript_tile.dart';
@@ -45,7 +45,7 @@ class RecordDetailDialog extends StatelessWidget {
             vertical: 24,
           ),
           constraints: BoxConstraints(
-            maxWidth: 560,
+            maxWidth: 640,
             maxHeight: MediaQuery.sizeOf(context).height * .85,
           ),
           titlePadding: const EdgeInsets.fromLTRB(24, 24, 24, 4),
@@ -53,7 +53,7 @@ class RecordDetailDialog extends StatelessWidget {
           actionsPadding: const EdgeInsets.fromLTRB(24, 4, 24, 24),
           title: Text(record.displayTitle),
           content: SizedBox(
-            width: 512,
+            width: 592,
             // Lines are built as they scroll into view, so a transcript of
             // an hour opens as quickly as a short one. A short one keeps the
             // dialog no taller than it needs. The text fades out under the
@@ -71,36 +71,23 @@ class RecordDetailDialog extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: [
-                            Chip(
-                              visualDensity: altChipDensity,
-                              avatarBoxConstraints: altChipIconBounds,
-                              // A tick only for what is simply saved.
-                              avatar: Icon(switch (record.status) {
-                                'completed' => AltIcons.check,
-                                'error' || 'interrupted' => AltIcons.warning,
-                                _ => AltIcons.schedule,
-                              }, size: 18),
-                              label: Text(t('recordStatus_${record.status}')),
-                            ),
-                            Chip(
-                              visualDensity: altChipDensity,
-                              avatarBoxConstraints: altChipIconBounds,
-                              avatar: const Icon(AltIcons.schedule, size: 18),
-                              label: Text(record.dateTimeLabel),
-                            ),
-                            Chip(
-                              visualDensity: altChipDensity,
-                              avatarBoxConstraints: altChipIconBounds,
-                              avatar: const Icon(AltIcons.segment, size: 18),
-                              label: Text(
-                                '${record.lines.length} ${t('segments')}',
-                              ),
-                            ),
-                          ],
+                        // One line of what it is; its state only where it
+                        // is other than saved.
+                        Text(
+                          [
+                            if (record.status != 'completed')
+                              t('recordStatus_${record.status}'),
+                            record.dateTimeLabel,
+                            '${record.lines.length} ${t('segments')}',
+                          ].join(' · '),
+                          key: const Key('record-meta'),
+                          style: text.bodyMedium?.copyWith(
+                            color:
+                                record.status == 'error' ||
+                                    record.status == 'interrupted'
+                                ? colors.error
+                                : colors.onSurfaceVariant,
+                          ),
                         ),
                         if (record.cleanupStatus != 'none') ...[
                           const SizedBox(height: 12),
@@ -117,29 +104,26 @@ class RecordDetailDialog extends StatelessWidget {
                                 children: [
                                   Icon(
                                     AltIcons.autoAwesome,
-                                    size: 18,
-                                    color: colors.onTertiaryContainer,
+                                    size: 16,
+                                    color: colors.onSurfaceVariant,
                                   ),
                                   const SizedBox(width: 6),
                                   Text(
                                     t('generatedSummary'),
-                                    style: text.labelLarge?.copyWith(
-                                      fontWeight: FontWeight.w700,
-                                      color: colors.onTertiaryContainer,
-                                    ),
+                                    style: pageSectionStyle(context),
                                   ),
                                 ],
                               ),
                               SelectableText(
                                 record.summary!,
                                 style: text.bodyMedium?.copyWith(
-                                  color: colors.onTertiaryContainer,
+                                  color: colors.onSurface,
                                 ),
                               ),
                             ], gap: 6),
                             radius: altInnerRadius,
                             padding: const EdgeInsets.all(16),
-                            color: colors.tertiaryContainer,
+                            color: colors.fieldTone,
                           ),
                           const SizedBox(height: 16),
                         ],

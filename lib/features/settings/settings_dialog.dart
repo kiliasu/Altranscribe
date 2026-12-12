@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:altranscribe/shared/ui/tones.dart';
 import 'package:altranscribe/shared/ui/notice.dart';
 import 'package:altranscribe/shared/ui/page_layout.dart';
 
@@ -76,7 +77,7 @@ abstract class SettingsDialogState<T extends SettingsDialog> extends State<T>
   Widget gap() => const SizedBox(height: AltGap.m);
 
   Widget choices(List<Widget> children) => Material(
-    color: Theme.of(context).colorScheme.surfaceContainerLowest,
+    color: Theme.of(context).colorScheme.fieldTone,
     borderRadius: BorderRadius.circular(altInnerRadius),
     clipBehavior: Clip.antiAlias,
     child: Column(children: children),
