@@ -96,34 +96,52 @@ abstract class SettingsDialogState<T extends SettingsDialog> extends State<T>
     title: Text(t(title)),
     content: SizedBox(
       width: 512 + 2 * altRowBleed,
-      // What scrolls fades under the title and above the buttons.
-      child: EdgeFade(
-        top: 12,
-        bottom: 16,
-        color: DialogTheme.of(context).backgroundColor,
-        // At rest the first and last controls are drawn whole.
-        scrollAware: true,
-        child: SingleChildScrollView(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              for (final child in [
-                if (controller.active && !allowDuringSession) ...[
-                  AltNotice(t('settingsLocked')),
-                  gap(),
-                ],
-                ...contents(),
-                if (busy) ...[gap(), const LinearProgressIndicator()],
-                if (error != null) ...[
-                  gap(),
-                  AltNotice.error(error!, selectable: true),
-                ],
-              ])
-                altBleeds(child) ? child : pageInset(child),
-            ],
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Flexible(
+            child: EdgeFade(
+              top: 12,
+              bottom: 16,
+              color: DialogTheme.of(context).backgroundColor,
+              scrollAware: true,
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (final child in [
+                      if (controller.active && !allowDuringSession) ...[
+                        AltNotice(t('settingsLocked')),
+                        gap(),
+                      ],
+                      ...contents(),
+                      if (busy) ...[gap(), const LinearProgressIndicator()],
+                    ])
+                      altBleeds(child) ? child : pageInset(child),
+                  ],
+                ),
+              ),
+            ),
           ),
-        ),
+          // Show failures beside the actions even when the form is long.
+          // A verbose service reply scrolls independently of the controls.
+          if (error != null) ...[
+            gap(),
+            pageInset(
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.sizeOf(context).height * .2,
+                ),
+                child: SingleChildScrollView(
+                  primary: false,
+                  child: AltNotice.error(error!, selectable: true),
+                ),
+              ),
+            ),
+          ],
+        ],
       ),
     ),
     actions: [

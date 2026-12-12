@@ -122,6 +122,7 @@ abstract class TranslationService {
 class LocalLlmService implements TranslationService {
   LocalLlmService({this.cloudApi, this.warmUp = false});
   final CloudApi? cloudApi;
+  Completer<void>? _cancelPreparation;
 
   /// The size Ollama lists for [model], through its own API beside a
   /// compatible `/v1` address too; null for other servers.
@@ -344,32 +345,35 @@ class LocalLlmService implements TranslationService {
         .toList();
   }
 
+  /// Listing never borrows the connection used by a running translation.
+  CloudApi _listingClient() {
+    final shared = cloudApi;
+    if (shared == null) throw StateError('cloudKeyMissing');
+    return CloudApi(shared.credentials, clientFactory: shared.clientFactory);
+  }
+
+  Future<List<String>> _cloudModels(CloudApi api, LlmProvider provider) async =>
+      (await api.models(provider.cloud))
+          .where(
+            (model) =>
+                (model.startsWith('gpt-') ||
+                    model.startsWith('gemini-') ||
+                    model.startsWith('claude-')) &&
+                !RegExp(
+                  r'transcribe|translate|live|realtime|audio|image|omni|tts|robotics|embedding|codex|search',
+                ).hasMatch(model),
+          )
+          .toList();
+
   @override
   Future<List<String>> models(
     String address, {
     LlmProvider provider = LlmProvider.ollama,
   }) async {
     if (provider.isCloud) {
-      final shared = cloudApi;
-      if (shared == null) throw StateError('cloudKeyMissing');
-      // A separate connection: listing models must never close the client
-      // that a running session is translating through.
-      final api = CloudApi(
-        shared.credentials,
-        clientFactory: shared.clientFactory,
-      );
+      final api = _listingClient();
       try {
-        return (await api.models(provider.cloud))
-            .where(
-              (model) =>
-                  (model.startsWith('gpt-') ||
-                      model.startsWith('gemini-') ||
-                      model.startsWith('claude-')) &&
-                  !RegExp(
-                    r'transcribe|translate|live|realtime|audio|image|omni|tts|robotics|embedding|codex|search',
-                  ).hasMatch(model),
-            )
-            .toList();
+        return await _cloudModels(api, provider);
       } finally {
         api.close();
       }
@@ -406,10 +410,27 @@ class LocalLlmService implements TranslationService {
       }
       final api = cloudApi;
       if (api == null) throw StateError('cloudKeyMissing');
-      if (!(await models(address, provider: provider)).contains(model)) {
-        throw const FormatException('translationModelMissing');
+      final listing = _listingClient();
+      final cancelled = _cancelPreparation = Completer<void>();
+      Future<void> connect() async {
+        final listed = await _cloudModels(listing, provider);
+        if (cancelled.isCompleted) return;
+        if (!listed.contains(model)) {
+          throw const FormatException('translationModelMissing');
+        }
+        await api.prepare(provider.cloud);
       }
-      await api.prepare(provider.cloud);
+
+      try {
+        // A pending credential read may not even have an HTTP client yet.
+        await Future.any<void>([connect(), cancelled.future]);
+        if (cancelled.isCompleted) throw StateError('cloudCancelled');
+      } finally {
+        listing.close();
+        if (identical(_cancelPreparation, cancelled)) {
+          _cancelPreparation = null;
+        }
+      }
       _model = model;
       _provider = provider;
       backend = '${provider.label} · $model';
@@ -1434,6 +1455,8 @@ class LocalLlmService implements TranslationService {
 
   @override
   void stop() {
+    _cancelPreparation?.complete();
+    _cancelPreparation = null;
     cloudApi?.close();
     _client?.close(force: true);
     _client = null;

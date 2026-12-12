@@ -34,6 +34,7 @@ class CloudKeyEditor extends StatefulWidget {
 
 class CloudKeyEditorState extends State<CloudKeyEditor> {
   final input = TextEditingController();
+  int _readRequest = 0;
   bool configured = false, busy = false;
   String? error;
   String t(String key) => strings[key]![widget.english ? 1 : 0];
@@ -56,13 +57,14 @@ class CloudKeyEditorState extends State<CloudKeyEditor> {
 
   Future<void> load() async {
     final name = widget.credentialName;
+    final request = ++_readRequest;
+    bool current() =>
+        mounted && request == _readRequest && name == widget.credentialName;
     try {
       final value = (await widget.credentials.readNamed(name)).isNotEmpty;
-      if (mounted && name == widget.credentialName) {
-        setState(() => configured = value);
-      }
+      if (current()) setState(() => configured = value);
     } catch (_) {
-      if (mounted) setState(() => error = t('cloudKeyReadFailed'));
+      if (current()) setState(() => error = t('cloudKeyReadFailed'));
     }
   }
 
@@ -75,6 +77,7 @@ class CloudKeyEditorState extends State<CloudKeyEditor> {
 
   Future<void> persist(String value) async {
     final name = widget.credentialName;
+    _readRequest++;
     await widget.credentials.writeNamed(name, value);
     if (!mounted || name != widget.credentialName) return;
     input.clear();
@@ -89,12 +92,16 @@ class CloudKeyEditorState extends State<CloudKeyEditor> {
       busy = true;
       error = null;
     });
+    final name = widget.credentialName;
     try {
       await persist(remove ? '' : input.text);
-      if (mounted) widget.onChanged?.call();
-      if (mounted && !remove) await widget.onSaved?.call();
+      if (!mounted || name != widget.credentialName) return;
+      widget.onChanged?.call();
+      if (!remove) await widget.onSaved?.call();
     } catch (_) {
-      if (mounted) setState(() => error = t('cloudKeySaveFailed'));
+      if (mounted && name == widget.credentialName) {
+        setState(() => error = t('cloudKeySaveFailed'));
+      }
     } finally {
       if (mounted) setState(() => busy = false);
     }

@@ -67,6 +67,7 @@ class _TranslationSettingsState
   }
 
   List<String> models = [];
+  int _listRequest = 0;
   bool connected = false;
   bool verified = false;
   @override
@@ -83,13 +84,29 @@ class _TranslationSettingsState
     super.dispose();
   }
 
-  /// Opening the dialog or switching services lists the models quietly:
-  /// without a saved key there is nothing to list yet, and the key field
-  /// already says so.
+  /// Opening, resuming or switching services only reads saved credentials.
+  /// On a switch, the previous service's editor may still be mounted.
   @override
-  Future<void> load() => listModels(quietWithoutKey: true);
+  Future<void> load() => listModels(automatic: true);
 
-  Future<void> listModels({bool quietWithoutKey = false}) async {
+  Future<void> _saveCompatibleKey() async {
+    if (usingHost || provider != LlmProvider.openAICompatible) return;
+    final editor = compatibleEditor.currentState;
+    if (editor != null && editor.widget.credentialName == credentialName) {
+      await editor.savePending();
+    }
+  }
+
+  Future<void> listModels({bool automatic = false}) async {
+    final request = ++_listRequest;
+    final service = provider;
+    final endpoint = address.text;
+    bool current() =>
+        mounted &&
+        request == _listRequest &&
+        !usingHost &&
+        provider == service &&
+        address.text == endpoint;
     if (mounted) {
       setState(() {
         connected = false;
@@ -105,27 +122,32 @@ class _TranslationSettingsState
       return;
     }
     try {
-      await compatibleEditor.currentState?.savePending();
+      if (!automatic) {
+        await _saveCompatibleKey();
+        if (!current()) return;
+      }
       final result = await controller.localTranslator.models(
-        address.text,
-        provider: provider,
+        endpoint,
+        provider: service,
       );
-      if (mounted) {
+      if (current()) {
         setState(() {
           models = result;
           connected = true;
         });
       }
-    } on SocketException {
-      throw const FormatException('llmUnavailable');
-    } on StateError catch (e) {
-      if (quietWithoutKey && e.message == 'cloudKeyMissing') return;
+    } catch (e) {
+      if (!current()) return;
+      if (e is SocketException) throw const FormatException('llmUnavailable');
+      if (automatic && e is StateError && e.message == 'cloudKeyMissing') {
+        return;
+      }
       rethrow;
     }
   }
 
   Future<void> checkConnection() async {
-    await compatibleEditor.currentState?.savePending();
+    await _saveCompatibleKey();
     if (selected.isEmpty) {
       throw const FormatException('translationModelMissing');
     }
@@ -433,7 +455,7 @@ class _TranslationSettingsState
   @override
   Future<void> save() async {
     if (!serviceChanged) {
-      await compatibleEditor.currentState?.savePending();
+      await _saveCompatibleKey();
       saveTranslationChoices();
       await controller.saveSettings();
       return;
@@ -451,7 +473,7 @@ class _TranslationSettingsState
     }
     if (provider == LlmProvider.openAICompatible) {
       final base = LocalLlmService.serviceAddress(address.text, provider);
-      await compatibleEditor.currentState?.savePending();
+      await _saveCompatibleKey();
       if (selected.isEmpty) {
         throw const FormatException('translationModelMissing');
       }
