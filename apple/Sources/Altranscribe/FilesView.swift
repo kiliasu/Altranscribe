@@ -10,7 +10,7 @@ struct FilesView: View {
         // While the queue works on a file, the page shows the text it is producing.
         ZStack {
             if model.queue.isEmpty {
-                FilesWelcome(model: model).transition(.page)
+                FilesWelcome().transition(.page)
             } else if model.queueRunning, let run = model.fileRun {
                 FileProgress(model: model, run: run)
                     .id(run.recordID)
@@ -45,41 +45,35 @@ struct FilesView: View {
     }
 }
 
-/// The panel at the foot of the files page: the transport while the queue runs, the composer while files wait or are
-/// done. With no files the composer stands in the middle of the page instead.
+/// The foot of the files page: the bar files are added and started from, and the transport in its place while the
+/// queue runs.
 private struct FilesDock: View {
     let model: AppModel
     var body: some View {
         ZStack {
             if model.queueRunning {
                 FilesTransport(model: model).docked().transition(.swap)
-            } else if !model.queue.isEmpty {
-                SessionComposer(model: model, live: false).docked().transition(.swap)
+            } else {
+                CaptureBar(model: model, live: false).docked().transition(.swap)
             }
         }
         .animation(Motion.content, value: model.queueRunning)
     }
 }
 
-/// The empty files page: what it takes, and the panel files are added and started from. Files dropped anywhere on the
-/// page arrive too.
+/// The empty files page: what it takes, in one line. Files dropped anywhere on the page arrive, as do those added from
+/// the bar below.
 private struct FilesWelcome: View {
-    let model: AppModel
     var body: some View {
-        ScrollView {
-            VStack(spacing: 28) {
-                HeroSymbol(name: "tray.and.arrow.down")
-                SessionComposer(model: model, live: false)
-                    .padding(.horizontal, Measure.panelMargin)
-            }
-            // Sits a little above the middle, where the eye expects it, as on the live page.
-            .padding(.top, 40)
+        Text(L("Drop Audio or Video"))
+            .font(.title2)
+            .foregroundStyle(.tertiary)
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 32)
+            // A little above the middle, where the eye expects it.
             .padding(.bottom, 88)
-            .frame(maxWidth: .infinity)
-        }
-        .defaultScrollAnchor(.center, for: .alignment)
-        .scrollBounceBehavior(.basedOnSize)
-        .fadesUnderBars()
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .accessibilityAddTraits(.isStaticText)
     }
 }
 
@@ -92,6 +86,15 @@ private struct QueueList: View {
                 ForEach(Array(model.queue.enumerated()), id: \.element.id) { index, item in
                     if index > 0 { Divider() }
                     QueueRow(model: model, item: item)
+                }
+                if !model.queueRunning, model.queue.contains(where: { $0.status == .completed }) {
+                    Button(L("Clear Completed")) { model.clearCompletedQueue() }
+                        .buttonStyle(.borderless)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                        .padding(.top, 12)
+                        .transition(.opacity)
                 }
             }
             .frame(maxWidth: Measure.column)
@@ -161,7 +164,7 @@ private struct QueueRow: View {
                         .animation(Motion.content, value: item.progress)
                         .transition(.opacity)
                 } else if let error = item.error {
-                    Text(error.text).font(.caption).foregroundStyle(.red).lineLimit(2).transition(.opacity)
+                    Text(error.text).font(.caption).foregroundStyle(.secondary).lineLimit(2).transition(.opacity)
                 } else if item.status == .cancelled {
                     Text(L("Stopped")).font(.caption).foregroundStyle(.secondary).transition(.opacity)
                 } else if item.status == .waiting, let duration = item.duration {
@@ -231,7 +234,7 @@ private struct FailureMark: View {
     var animated: Bool
     @State private var attempts = 0
     var body: some View {
-        Image(systemName: "exclamationmark.circle.fill")
+        Image(systemName: "exclamationmark.triangle.fill")
             .foregroundStyle(.red)
             .symbolEffect(.wiggle, value: attempts)
             .onAppear { if animated { attempts += 1 } }

@@ -496,24 +496,6 @@ struct TextModelPicker: View {
     }
 }
 
-/// The symbol a page starts from, alone: no backing shape and no words around it.
-struct HeroSymbol: View {
-    let name: String
-    var active = false
-
-    var body: some View {
-        Image(systemName: name)
-            .font(.system(size: 56, weight: .light))
-            .symbolRenderingMode(.hierarchical)
-            .foregroundStyle(.secondary)
-            .contentTransition(.symbolEffect(.replace))
-            .symbolEffect(.breathe, isActive: active)
-            // A speaker carries its weight on the left: move it so it looks centred.
-            .offset(x: name.hasPrefix("speaker") ? 2 : 0)
-            .accessibilityHidden(true)
-    }
-}
-
 /// The one sentence that says why Start is unavailable, with the one action that fixes it, in the panel that holds Start.
 struct BlockerNotice: View {
     let blocker: Blocker
@@ -559,13 +541,6 @@ func durationText(_ seconds: Double) -> String {
 
 func languageName(_ code: String) -> String {
     AppSettings.languages.first { $0.0 == code }?.1 ?? code
-}
-
-extension AudioSource {
-    /// A filled variant for places where the symbol stands alone and needs more weight.
-    var heroSymbol: String {
-        switch self { case .microphone: "mic.fill"; case .system: "speaker.wave.2.fill"; case .file: "doc.text.fill" }
-    }
 }
 
 /// The same caption controls are available in Settings and directly on the floating panel.

@@ -26,7 +26,7 @@ import AltranscribeCore
         XCTAssertEqual(model.settings.microphoneDeviceUID, settings.microphoneDeviceUID, "Listening to the Mac keeps the microphone for next time")
         XCTAssertEqual(model.sourceChoice, .system)
         // Either source, with a microphone that is there or one that is not, fits the narrowest page.
-        let view = NSHostingController(rootView: SessionComposer(model: model, live: true).docked())
+        let view = NSHostingController(rootView: CaptureBar(model: model, live: true).docked())
         for choice in [SourceChoice.microphone(nil), .microphone(settings.microphoneDeviceUID), .system] {
             model.sourceChoice = choice
             XCTAssertLessThanOrEqual(view.sizeThatFits(in: CGSize(width: 590, height: 400)).width, 590)

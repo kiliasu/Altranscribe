@@ -4,7 +4,7 @@ import SwiftUI
 import AltranscribeCore
 
 /// The library around a session: what a dropped folder adds, what the search keeps, what a transcript's
-/// commands need before they run, and how the notice above Start wraps.
+/// commands need before they run, how the notice above Start wraps, and how the bar and the sidebar's rows look.
 @MainActor final class LibraryTests: XCTestCase {
     private func temporaryModel() -> (AppModel, URL) {
         let root = temporaryRoot()
@@ -211,18 +211,38 @@ import AltranscribeCore
         XCTAssertEqual(FlowLayout.rowLengths([], in: 580, spacing: 8), [0])
     }
 
-    /// The composer keeps its two rows, nothing wrapped, from a wide window down to the narrowest page: the 860-point
-    /// window beside the 270-point sidebar.
-    func testComposerKeepsItsRowsDownToTheNarrowestPage() {
+    /// The capture bar stays one row from a wide window down to the narrowest page, the 860-point window beside the
+    /// 270-point sidebar, and the notice above Start never changes its height, so the page does not move for it.
+    func testCaptureBarStaysOneRowDownToTheNarrowestPage() {
         let (model, _) = temporaryModel()
         model.settings.speechProvider = .appleSpeech
         model.settings.translate = true; model.settings.summarize = true; model.settings.textModel = "a-text-model"
         for live in [true, false] {
-            let composer = NSHostingController(rootView: SessionComposer(model: model, live: live).docked())
-            let wide = composer.sizeThatFits(in: CGSize(width: 1_000, height: 400))
-            let narrow = composer.sizeThatFits(in: CGSize(width: 590, height: 400))
+            let bar = NSHostingController(rootView: CaptureBar(model: model, live: live).docked())
+            let wide = bar.sizeThatFits(in: CGSize(width: 1_000, height: 400))
+            let narrow = bar.sizeThatFits(in: CGSize(width: 590, height: 400))
             XCTAssertLessThanOrEqual(narrow.width, 590)
             XCTAssertEqual(narrow.height, wide.height, live ? "live" : "files")
+            // An engine that is ready, and no text model for the summary: the notice says so above Start.
+            model.settings.speechProvider = .gemini; model.settings.textModel = ""
+            XCTAssertNotNil(model.blocker(live: live))
+            XCTAssertEqual(bar.sizeThatFits(in: CGSize(width: 590, height: 400)).height, wide.height, "The notice stands over the page")
+            model.settings.speechProvider = .appleSpeech; model.settings.textModel = "a-text-model"
+        }
+    }
+
+    /// A failed transcript's row keeps its red wash under the selection, a press and the pointer; other rows have none.
+    func testFailedRowsKeepTheirWashUnderEveryVeil() {
+        func check(_ fill: SidebarRowFill, _ wash: Color?, _ veil: Color, _ message: String = "") {
+            XCTAssertEqual(fill.wash, wash, message)
+            XCTAssertEqual(fill.veil, veil, message)
+        }
+        for failed in [false, true] {
+            let wash: Color? = failed ? .rowFailed : nil
+            check(SidebarRowFill(failed: failed, selected: false, hovering: false, pressed: false), wash, .clear)
+            check(SidebarRowFill(failed: failed, selected: false, hovering: true, pressed: false), wash, .rowHover)
+            check(SidebarRowFill(failed: failed, selected: false, hovering: true, pressed: true), wash, .rowPressed)
+            check(SidebarRowFill(failed: failed, selected: true, hovering: true, pressed: true), wash, .rowSelected, "The selection is the strongest veil")
         }
     }
 
@@ -264,3 +284,4 @@ import AltranscribeCore
         XCTAssertEqual(missing.failed, ["Biology"]); XCTAssertNotNil(missing.reason)
     }
 }
+

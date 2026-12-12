@@ -1,47 +1,48 @@
 import SwiftUI
 import AltranscribeCore
 
-/// The floating panel a session starts from: what goes in, how it is recognized and what is made of it, and Start.
-/// It stands in the middle of an empty page and at the foot of a page with content. While work runs, a transport
-/// of the same shape takes its place.
-struct SessionComposer: View {
+/// The bar a session starts from, at the foot of the live and files pages: one row of pop-up buttons in three groups —
+/// what goes in, how it is recognized, what is made of it — ending in Start. What keeps Start from working, or what
+/// just finished, stands in a small pill above Start. While work runs, the transport takes the bar's place.
+struct CaptureBar: View {
     @Bindable var model: AppModel
     let live: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ComposerInput(model: model, live: live)
-            HStack(spacing: 6) {
-                // Where the row is short, the chips with the shortest values drop their words first.
-                ViewThatFits(in: .horizontal) {
-                    ComposerChips(model: model, live: live, fit: .full)
-                    ComposerChips(model: model, live: live, fit: .compact)
-                    ComposerChips(model: model, live: live, fit: .minimal)
-                }
-                .layoutPriority(1)
-                .disabled(model.busy)
-                if model.hasSessionOptions(live: live) {
-                    OptionsChip(model: model, live: live)
-                        .disabled(model.busy)
-                }
-                Spacer(minLength: 8)
-                StartButton(model: model, live: live)
+        HStack(spacing: 4) {
+            // Where the row is short, the items with the shortest values drop their words first.
+            ViewThatFits(in: .horizontal) {
+                BarItems(model: model, live: live, fit: .full)
+                BarItems(model: model, live: live, fit: .compact)
+                BarItems(model: model, live: live, fit: .tight)
+                BarItems(model: model, live: live, fit: .minimal)
             }
+            .layoutPriority(1)
+            if model.hasSessionOptions(live: live) {
+                OptionsChip(model: model, live: live)
+                    .disabled(model.busy)
+            }
+            StartButton(model: model, live: live)
+                .padding(.leading, 4)
         }
-        .composerPanel()
+        .padding(6)
+        .glassEffect(.regular, in: .capsule)
+        .overlay(alignment: .topTrailing) {
+            NoticePill(model: model, live: live)
+                .frame(maxWidth: 460, alignment: .trailing)
+                .fixedSize(horizontal: false, vertical: true)
+                // Above the bar's end, over the button it explains; an overlay, so the page never moves for it.
+                .alignmentGuide(.top) { $0[.bottom] + 8 }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(L("Transcription Controls"))
+        .frame(maxWidth: Measure.panel)
         .onChange(of: model.busy) { _, busy in if busy { model.showsOptions = false } }
     }
 }
 
 extension View {
-    /// The glass and measure of the panel under a page, shared by the composer and the transports.
-    func composerPanel() -> some View {
-        padding(12)
-            .frame(maxWidth: Measure.panel)
-            .glassEffect(.regular, in: .rect(cornerRadius: Radius.panel))
-    }
-
-    /// A panel at the foot of a page, on the reading column's edges.
+    /// A bar at the foot of a page, centred on it, on the reading column's edges at most.
     func docked() -> some View {
         padding(.horizontal, Measure.panelMargin)
             .padding(.bottom, 12)
@@ -49,35 +50,8 @@ extension View {
     }
 }
 
-/// The first row: the source of a live session or the files to add, and on the right what keeps Start from working,
-/// or what just finished.
-private struct ComposerInput: View {
-    @Bindable var model: AppModel
-    let live: Bool
-
-    var body: some View {
-        HStack(spacing: 12) {
-            if live {
-                SourceChip(model: model)
-                    .disabled(model.busy)
-            } else {
-                Button { model.chooseFiles() } label: { ChipLabel(title: L("Add Files…"), symbol: "plus", iconOnly: true) }
-                    .buttonStyle(.plain)
-                    .help(L("Add Files…") + " ⌘O")
-                    .accessibilityLabel(L("Add Files…"))
-                if model.queue.isEmpty {
-                    Text(L("Drop Audio or Video"))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-            }
-            Spacer(minLength: 0)
-            ComposerStatus(model: model, live: live)
-        }
-    }
-}
-
-private struct ComposerStatus: View {
+/// What keeps Start from working, with the action that fixes it, or the acknowledgement that a session was saved.
+private struct NoticePill: View {
     let model: AppModel
     let live: Bool
     @State private var acknowledgedSave: Date?
@@ -89,17 +63,20 @@ private struct ComposerStatus: View {
 
     var body: some View {
         let blocker = model.busy ? nil : model.blocker(live: live)
-        ZStack(alignment: .trailing) {
+        ZStack(alignment: .bottomTrailing) {
             if let blocker {
-                BlockerNotice(blocker: blocker, model: model).transition(.opacity)
+                BlockerNotice(blocker: blocker, model: model)
+                    .pill()
+                    .transition(.rise)
             } else if acknowledgingSave {
-                Label(L("Saved"), systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(.green)
-                    .transition(.opacity)
-            } else if !live, !model.queueRunning, model.queue.contains(where: { $0.status == .completed }) {
-                Button { model.clearCompletedQueue() } label: { ChipLabel(title: L("Clear Completed"), symbol: "checkmark.circle", quiet: true) }
-                    .buttonStyle(.plain)
-                    .transition(.opacity)
+                Label {
+                    Text(L("Saved"))
+                } icon: {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                }
+                .font(.callout)
+                .pill()
+                .transition(.rise)
             }
         }
         .animation(Motion.content, value: blocker)
@@ -113,63 +90,117 @@ private struct ComposerStatus: View {
     }
 }
 
-/// The second row's chips that carry a value. Three versions of the row, from all words to mostly symbols.
-private struct ComposerChips: View {
-    enum Fit { case full, compact, minimal }
+private extension View {
+    func pill() -> some View {
+        padding(.vertical, 6)
+            .padding(.leading, 12)
+            .padding(.trailing, 6)
+            .frame(minHeight: 36)
+            .glassEffect(.regular, in: .rect(cornerRadius: Radius.region))
+    }
+}
+
+/// The bar's items before Options and Start, in four versions from all words to all symbols.
+private struct BarItems: View {
+    enum Fit: Int, Comparable {
+        case full, compact, tight, minimal
+        static func < (a: Fit, b: Fit) -> Bool { a.rawValue < b.rawValue }
+    }
     @Bindable var model: AppModel
     let live: Bool
     let fit: Fit
 
     var body: some View {
         let settings = model.settings
-        HStack(spacing: 6) {
-            ModelChip(model: model, live: live)
-                .layoutPriority(-1)
-            if settings.speechProvider == .appleSpeech || settings.offersLanguageChoice(live: live) {
-                LanguageChip(model: model, live: live, iconOnly: fit != .full)
+        HStack(spacing: 4) {
+            if live {
+                SourceChip(model: model, fit: fit)
+                    .disabled(model.busy)
+            } else {
+                Button { model.chooseFiles() } label: {
+                    BarItemLabel(title: L("Add Files"), symbol: "plus", iconOnly: fit >= .tight)
+                }
+                .buttonStyle(.plain)
+                .help(L("Add Files…") + " ⌘O")
+                .accessibilityLabel(L("Add Files…"))
             }
-            TranslateChip(model: model, live: live, iconOnly: fit == .minimal)
-            SummaryChip(model: model, iconOnly: fit != .full)
+            BarDivider()
+            Group {
+                ModelChip(model: model, live: live, iconOnly: fit == .minimal)
+                    .layoutPriority(-1)
+                if settings.speechProvider == .appleSpeech || settings.offersLanguageChoice(live: live) {
+                    LanguageChip(model: model, live: live, iconOnly: fit > .full)
+                }
+                BarDivider()
+                TranslateChip(model: model, live: live, iconOnly: fit >= .tight)
+                SummaryChip(model: model, iconOnly: fit > .full)
+            }
+            .disabled(model.busy)
         }
     }
 }
 
-/// A control in the panel: a capsule with no fill at rest, veiled under the pointer and filled while it is on. A value
-/// reads in the text colour; a choice that is off reads quieter.
-struct ChipLabel: View {
+/// The line between two groups of the bar's items.
+private struct BarDivider: View {
+    var body: some View {
+        Rectangle()
+            .fill(Color.primary.opacity(0.12))
+            .frame(width: 1, height: 20)
+            .padding(.horizontal, 4)
+            .accessibilityHidden(true)
+    }
+}
+
+/// An item of a bar: a capsule with no fill at rest, veiled under the pointer and filled while it is on. A value reads
+/// in the text colour, a choice that is off reads quieter, and an item that opens a list says so with a chevron.
+struct BarItemLabel: View {
     let title: String
     let symbol: String
+    var menu = false
     var on = false
     var quiet = false
     var iconOnly = false
+    var maxTextWidth: CGFloat?
+    var truncation: Text.TruncationMode = .tail
     @State private var hovering = false
     @Environment(\.isEnabled) private var enabled
 
     var body: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: 6) {
             Image(systemName: symbol)
             if !iconOnly {
-                Text(title)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                text
+                if menu {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(.tertiary)
+                        .padding(.leading, -1)
+                }
             }
         }
         .font(.callout)
-        .foregroundStyle(quiet || !enabled ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
-        .padding(.horizontal, iconOnly ? 0 : 10)
-        .frame(minWidth: 28, minHeight: 28)
+        .foregroundStyle(!enabled ? AnyShapeStyle(.tertiary) : quiet ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
+        .padding(.horizontal, iconOnly ? 0 : 12)
+        .frame(minWidth: 36, minHeight: 36)
         .background(Capsule().fill(on ? Color.rowSelected : hovering && enabled ? Color.rowHover : .clear))
         .contentShape(.capsule)
         .onHover { hovering = $0 }
-        .animation(.easeOut(duration: 0.15), value: hovering)
+        // The veil comes at once under the pointer and fades as the pointer leaves.
+        .animation(hovering ? nil : .easeOut(duration: 0.15), value: hovering)
+    }
+
+    @ViewBuilder private var text: some View {
+        let label = Text(title).lineLimit(1).truncationMode(truncation)
+        if let maxTextWidth { label.frame(maxWidth: maxTextWidth, alignment: .leading).fixedSize(horizontal: false, vertical: true) }
+        else { label }
     }
 }
 
-/// A chip that opens a menu of its values.
-private struct MenuChip<Content: View>: View {
+/// An item that opens a menu of its values.
+private struct MenuItem<Content: View>: View {
     let name: String
     let value: String
-    let label: ChipLabel
+    let label: BarItemLabel
     @ViewBuilder let content: () -> Content
 
     var body: some View {
@@ -185,6 +216,7 @@ private struct MenuChip<Content: View>: View {
 
 private struct SourceChip: View {
     @Bindable var model: AppModel
+    let fit: BarItems.Fit
     @State private var microphones = MicrophoneList()
 
     var body: some View {
@@ -195,8 +227,9 @@ private struct SourceChip: View {
         case .microphone(nil): defaultName ?? L("System Default")
         case .microphone(let uid?): microphones.devices.first { $0.id == uid }?.name ?? L("Unavailable Microphone")
         }
-        MenuChip(name: L("Audio Source"), value: name,
-                 label: ChipLabel(title: name, symbol: model.source == .system ? "speaker.wave.2" : "mic")) {
+        MenuItem(name: L("Audio Source"), value: name,
+                 label: BarItemLabel(title: name, symbol: model.source == .system ? "speaker.wave.2" : "mic", menu: true,
+                                     iconOnly: fit >= .tight, maxTextWidth: fit == .full ? 200 : 120, truncation: .middle)) {
             Picker(L("Audio Source"), selection: $model.sourceChoice) {
                 Section(L("Microphone")) {
                     Text(defaultName.map { L("System Default · %@", $0) } ?? L("System Default")).tag(SourceChoice.microphone(nil))
@@ -212,7 +245,6 @@ private struct SourceChip: View {
             .pickerStyle(.inline)
             .labelsHidden()
         }
-        .frame(maxWidth: 220, alignment: .leading)
         .fixedSize()
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in microphones.refresh() }
     }
@@ -221,11 +253,12 @@ private struct SourceChip: View {
 private struct ModelChip: View {
     @Bindable var model: AppModel
     let live: Bool
+    let iconOnly: Bool
     @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         let title = model.speechTitle(live: live)
-        MenuChip(name: L("Speech Model"), value: title, label: ChipLabel(title: title, symbol: "waveform")) {
+        MenuItem(name: L("Speech Model"), value: title, label: BarItemLabel(title: title, symbol: "waveform", menu: true, iconOnly: iconOnly)) {
             let groups = model.speechMenu(live: live)
             Picker(L("Speech Model"), selection: Binding(get: { model.speechChoice(live: live) },
                                                          set: { model.selectSpeech($0, live: live) })) {
@@ -259,8 +292,8 @@ private struct LanguageChip: View {
         let settings = model.settings
         if settings.speechProvider == .appleSpeech {
             let current = settings.appleSpeechLocale
-            MenuChip(name: L("Language"), value: localeName(current),
-                     label: ChipLabel(title: localeName(current), symbol: "character.bubble", iconOnly: iconOnly)) {
+            MenuItem(name: L("Language"), value: localeName(current),
+                     label: BarItemLabel(title: localeName(current), symbol: "character.bubble", menu: true, iconOnly: iconOnly)) {
                 Picker(L("Language"), selection: Binding(get: { current }, set: { model.settings.appleSpeechLocaleID = $0 })) {
                     if !model.appleSpeechLocales.contains(current) { Text(localeName(current)).tag(current) }
                     ForEach(model.appleSpeechLocales, id: \.self) { Text(localeName($0)).tag($0) }
@@ -271,7 +304,8 @@ private struct LanguageChip: View {
         } else {
             let spoken = settings.spokenLanguage
             let title = spoken == "auto" ? L("Automatic") : languageName(spoken)
-            MenuChip(name: L("Language"), value: title, label: ChipLabel(title: title, symbol: "character.bubble", iconOnly: iconOnly)) {
+            MenuItem(name: L("Language"), value: title,
+                     label: BarItemLabel(title: title, symbol: "character.bubble", menu: true, iconOnly: iconOnly)) {
                 Picker(L("Language"), selection: $model.settings.spokenLanguage) {
                     ForEach(settings.languageChoices, id: \.0) { Text($0.1).tag($0.0) }
                 }
@@ -294,8 +328,9 @@ private struct TranslateChip: View {
     var body: some View {
         let settings = model.settings
         let title = settings.translate ? languageName(settings.targetLanguage) : L("Translate")
-        MenuChip(name: L("Translation"), value: settings.translate ? title : L("Off"),
-                 label: ChipLabel(title: title, symbol: "translate", on: settings.translate, quiet: !settings.translate, iconOnly: iconOnly)) {
+        MenuItem(name: L("Translation"), value: settings.translate ? title : L("Off"),
+                 label: BarItemLabel(title: title, symbol: "translate", menu: true, on: settings.translate, quiet: !settings.translate,
+                                     iconOnly: iconOnly)) {
             Picker(L("Translation"), selection: Binding<String?>(get: { settings.translate ? settings.targetLanguage : nil }, set: { value in
                 if let value { model.settings.targetLanguage = value }
                 model.settings.translate = value != nil
@@ -325,7 +360,7 @@ private struct SummaryChip: View {
     var body: some View {
         let on = model.settings.summarize
         Button { model.settings.summarize.toggle() } label: {
-            ChipLabel(title: L("Summary"), symbol: "text.append", on: on, quiet: !on, iconOnly: iconOnly)
+            BarItemLabel(title: L("Summary"), symbol: "text.append", on: on, quiet: !on, iconOnly: iconOnly)
         }
         .buttonStyle(.plain)
         .help(L("Summary"))
@@ -342,11 +377,11 @@ private struct OptionsChip: View {
 
     var body: some View {
         Button {
-            // A click on the chip first closes the open popover as a click outside it; it must not open it again.
+            // A click on the item first closes the open popover as a click outside it; it must not open it again.
             if model.showsOptions { model.showsOptions = false }
             else if Date.now.timeIntervalSince(closedAt) > 0.3 { model.showsOptions = true }
         } label: {
-            ChipLabel(title: L("Options"), symbol: "slider.horizontal.3", on: model.showsOptions, iconOnly: true)
+            BarItemLabel(title: L("Options"), symbol: "slider.horizontal.3", on: model.showsOptions, iconOnly: true)
         }
         .buttonStyle(.plain)
         .help(L("Options") + " ⇧⌘O")
@@ -366,20 +401,15 @@ private struct StartButton: View {
     var body: some View {
         Group {
             if live {
-                Button(L("Start"), systemImage: "record.circle.fill") { model.startLive() }
-                    .tint(.red)
+                Button(L("Start"), systemImage: "record.circle") { model.startLive() }
                     .disabled(model.busy || !model.canStart(live: true))
                     .help(L("Start Transcription") + " ⇧⌘R")
             } else {
                 Button(L("Start"), systemImage: "play.fill") { model.startQueue() }
-                    .tint(.accentColor)
                     .disabled(model.busy || !model.canStart(live: false) || !model.queue.contains { $0.status == .waiting })
             }
         }
-        // Tinted glass: a solid fill on the panel's glass reads washed out in the dark appearance.
-        .buttonStyle(.glassProminent)
-        .buttonBorderShape(.capsule)
-        .controlSize(.large)
+        .buttonStyle(PrimaryCapsuleStyle())
         .fixedSize()
     }
 }
@@ -436,9 +466,9 @@ struct SessionOptions: View {
     }
 }
 
-/// The live page's transport while a session starts, runs and finishes: its state on the left, its controls on the right.
-/// Nothing here reads the transcript, the clock or the input level, which change many times a second while
-/// recording: the views that show them do.
+/// The live page's transport while a session starts, runs and finishes, in the bar's place and shape: its state on the
+/// left, its controls on the right, Stop in Start's seat. Nothing here reads the transcript, the clock or the input
+/// level, which change many times a second while recording: the views that show them do.
 struct TransportBar: View {
     @Bindable var model: AppModel
     @State private var confirmDiscard = false
@@ -448,7 +478,9 @@ struct TransportBar: View {
             HStack(spacing: 0) { status }
             HStack(spacing: 0) { actions }
         }
-        .composerPanel()
+        .padding(6)
+        .glassEffect(.regular, in: .capsule)
+        .frame(maxWidth: Measure.transport)
         .confirmationDialog(L("Discard this recording?"), isPresented: $confirmDiscard) {
             Button(L("Discard"), role: .destructive) { model.cancel(discardRecording: true) }
         } message: { DiscardMessage(model: model) }
@@ -465,22 +497,22 @@ struct TransportBar: View {
                 LevelMeter(model: model)
                 PendingTranslations(model: model)
             }
-            .padding(.leading, 6)
+            .padding(.leading, 10)
         } else {
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
                 Text(model.status.text).foregroundStyle(.secondary)
             }
-            .padding(.leading, 6)
+            .padding(.leading, 10)
         }
     }
 
     @ViewBuilder private var actions: some View {
         if model.isCapturing {
-            HStack(spacing: 6) {
+            HStack(spacing: 4) {
                 Button { model.togglePause() } label: {
-                    ChipLabel(title: model.phase == .paused ? L("Resume") : L("Pause"),
-                              symbol: model.phase == .paused ? "play.fill" : "pause.fill", iconOnly: true)
+                    BarItemLabel(title: model.phase == .paused ? L("Resume") : L("Pause"),
+                                 symbol: model.phase == .paused ? "play.fill" : "pause.fill", iconOnly: true)
                         .contentTransition(.symbolEffect(.replace))
                 }
                 .buttonStyle(.plain)
@@ -488,21 +520,20 @@ struct TransportBar: View {
                 .accessibilityLabel(model.phase == .paused ? L("Resume") : L("Pause"))
                 Menu {
                     Button(L("Discard Recording…"), systemImage: "trash", role: .destructive) { confirmDiscard = true }
-                } label: { ChipLabel(title: L("More"), symbol: "ellipsis", iconOnly: true) }
+                } label: { BarItemLabel(title: L("More"), symbol: "ellipsis", iconOnly: true) }
                 .menuStyle(.button)
                 .buttonStyle(.plain)
                 .menuIndicator(.hidden)
                 .help(L("More"))
                 .accessibilityLabel(L("More"))
                 Button(L("Stop"), systemImage: "stop.fill") { model.stopAndSave() }
-                    .buttonStyle(.glassProminent)
-                    .buttonBorderShape(.capsule)
-                    .controlSize(.large)
-                    .tint(.red)
+                    .buttonStyle(PrimaryCapsuleStyle(role: .stop))
+                    .fixedSize()
+                    .padding(.leading, 4)
                     .help(L("Stop and Save") + " ⇧⌘S")
             }
         } else {
-            Button { model.cancel() } label: { ChipLabel(title: L("Cancel"), symbol: "xmark") }
+            Button { model.cancel() } label: { BarItemLabel(title: L("Cancel"), symbol: "xmark") }
                 .buttonStyle(.plain)
         }
     }
@@ -544,13 +575,13 @@ private struct SessionClock: View {
 }
 
 /// The files page's transport while the queue works: the file, its place in the queue, what is being done and the time
-/// left, with the progress across the panel.
+/// left, with the progress across the panel. Files added now join the queue after the ones before them.
 struct FilesTransport: View {
     let model: AppModel
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .center, spacing: 8) {
+            HStack(alignment: .center, spacing: 4) {
                 if let run = model.fileRun {
                     FileRunSummary(model: model, run: run)
                 } else {
@@ -558,12 +589,12 @@ struct FilesTransport: View {
                     Text(model.status.text).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 8)
-                // Files added now join the queue after the ones before them.
-                Button { model.chooseFiles() } label: { ChipLabel(title: L("Add Files…"), symbol: "plus", iconOnly: true) }
+                Button { model.chooseFiles() } label: { BarItemLabel(title: L("Add Files"), symbol: "plus", iconOnly: true) }
                     .buttonStyle(.plain)
                     .help(L("Add Files…") + " ⌘O")
                     .accessibilityLabel(L("Add Files…"))
-                Button { model.cancel() } label: { ChipLabel(title: L("Stop"), symbol: "stop.fill") }
+                // Work on files is not a recording, so its Stop is not red.
+                Button { model.cancel() } label: { BarItemLabel(title: L("Stop"), symbol: "stop.fill", on: true) }
                     .buttonStyle(.plain)
                     .help(L("Stop"))
             }
@@ -571,7 +602,9 @@ struct FilesTransport: View {
                 FileRunProgress(run: run)
             }
         }
-        .composerPanel()
+        .padding(12)
+        .frame(maxWidth: Measure.panel)
+        .glassEffect(.regular, in: .rect(cornerRadius: Radius.panel))
     }
 }
 
@@ -599,6 +632,7 @@ private struct FileRunSummary: View {
             .foregroundStyle(.secondary)
             .lineLimit(1)
         }
+        .padding(.leading, 4)
         .animation(Motion.quick, value: run.stage)
     }
 

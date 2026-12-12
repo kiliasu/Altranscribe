@@ -32,7 +32,8 @@ struct Sidebar: View {
                         case .header(_, let title):
                             SidebarHeader(title: title)
                         case .record(let record, let kind):
-                            SidebarRow(destination: .transcript(record.id), selection: $model.destination, focus: focus) { _, hovering in
+                            SidebarRow(destination: .transcript(record.id), selection: $model.destination, failed: record.status == .failed,
+                                       focus: focus) { _, hovering in
                                 RecordRow(record: record, kind: kind, isLive: capturing && record.id == model.activeRecordID, hovering: hovering)
                                     .equatable()
                             } actions: {
@@ -154,14 +155,16 @@ private final class TypedPrefix {
 private struct SidebarRow<Label: View, Actions: View>: View {
     let destination: Destination
     @Binding var selection: Destination?
+    var failed = false
     let focus: () -> Void
     @ViewBuilder let label: (_ selected: Bool, _ hovering: Bool) -> Label
     let actions: (() -> Actions)?
     @State private var hovering = false
 
-    init(destination: Destination, selection: Binding<Destination?>, focus: @escaping () -> Void,
+    init(destination: Destination, selection: Binding<Destination?>, failed: Bool = false, focus: @escaping () -> Void,
          @ViewBuilder label: @escaping (_ selected: Bool, _ hovering: Bool) -> Label, @ViewBuilder actions: @escaping () -> Actions) {
-        self.destination = destination; _selection = selection; self.focus = focus; self.label = label; self.actions = actions
+        self.destination = destination; _selection = selection; self.failed = failed; self.focus = focus; self.label = label
+        self.actions = actions
     }
 
     var body: some View {
@@ -172,7 +175,7 @@ private struct SidebarRow<Label: View, Actions: View>: View {
         } label: {
             label(selected, hovering)
         }
-        .buttonStyle(SidebarRowStyle(selected: selected, hovering: hovering))
+        .buttonStyle(SidebarRowStyle(selected: selected, hovering: hovering, failed: failed))
         .focusable(false)
         .overlay(alignment: .trailing) {
             if hovering, let actions {
@@ -207,26 +210,41 @@ extension SidebarRow where Actions == EmptyView {
 private struct SidebarRowStyle: ButtonStyle {
     let selected: Bool
     let hovering: Bool
+    let failed: Bool
     @Environment(\.colorSchemeContrast) private var contrast
 
     func makeBody(configuration: Configuration) -> some View {
-        let fill: Color = selected ? .rowSelected : configuration.isPressed ? .rowPressed : hovering ? .rowHover : .clear
+        let fill = SidebarRowFill(failed: failed, selected: selected, hovering: hovering, pressed: configuration.isPressed)
+        let shape = RoundedRectangle(cornerRadius: Radius.row, style: .continuous)
         configuration.label
             .padding(.horizontal, 8)
             .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
             .contentShape(.rect)
             .background {
-                RoundedRectangle(cornerRadius: Radius.row, style: .continuous)
-                    .fill(fill)
-                    // The veil comes at once under the pointer and fades as the pointer leaves.
-                    .animation(hovering || selected ? nil : .easeOut(duration: 0.15), value: fill)
-            }
-            .overlay {
-                if selected && contrast == .increased {
-                    RoundedRectangle(cornerRadius: Radius.row, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.5), lineWidth: 1)
+                ZStack {
+                    if let wash = fill.wash { shape.fill(wash) }
+                    shape.fill(fill.veil)
+                        // The veil comes at once under the pointer and fades as the pointer leaves.
+                        .animation(hovering || selected ? nil : .easeOut(duration: 0.15), value: fill.veil)
                 }
             }
+            .overlay {
+                if contrast == .increased && (selected || failed) {
+                    shape.strokeBorder(selected ? Color.primary.opacity(0.5) : Color(nsColor: .systemRed).opacity(0.6), lineWidth: 1)
+                }
+            }
+    }
+}
+
+/// A sidebar row's fills, bottom to top: the red wash of a transcript that failed, then the veil of the selection, a
+/// press or the pointer. The wash stays under every veil, so a failure still shows on the selected row.
+struct SidebarRowFill: Equatable {
+    let wash: Color?
+    let veil: Color
+
+    init(failed: Bool, selected: Bool, hovering: Bool, pressed: Bool) {
+        wash = failed ? .rowFailed : nil
+        veil = selected ? .rowSelected : pressed ? .rowPressed : hovering ? .rowHover : .clear
     }
 }
 
@@ -316,7 +334,7 @@ private struct FilesRow: View {
     }
 }
 
-/// One transcript in the sidebar: its title, and its length or what went wrong. The day is the header's and the rest
+/// One transcript in the sidebar: its title, and its length or the mark of what went wrong. The day is the header's and the rest
 /// is the page's. It keeps only what it shows and compares by that, so the words a running session adds to its
 /// transcript do not redraw the row.
 private struct RecordRow: View, Equatable {
@@ -352,9 +370,10 @@ private struct RecordRow: View, Equatable {
 
     @ViewBuilder private var trailing: some View {
         if status == .interrupted || status == .failed {
-            Image(systemName: "exclamationmark.circle.fill")
-                .font(.caption)
-                .foregroundStyle(status == .failed ? .red : .orange)
+            // Round and red means recording, in the Live row; a failure is a triangle on its own wash.
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Color(nsColor: status == .failed ? .systemRed : .systemOrange))
                 .help(status.title)
         } else if duration > 0 {
             Text(durationText(Double(duration)))
@@ -372,7 +391,7 @@ private struct RecordRow: View, Equatable {
         }
         var parts = [date]
         if duration > 0 { parts.append(durationText(Double(duration))) }
-        if status == .interrupted || status == .failed { parts.append(status.title) }
+        if status == .interrupted || status == .failed { parts.insert(status.title, at: 0) }
         return parts.joined(separator: ", ")
     }
 }
