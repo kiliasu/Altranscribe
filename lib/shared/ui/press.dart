@@ -92,6 +92,7 @@ class AltTap extends StatefulWidget {
     this.borderRadius = const BorderRadius.all(Radius.circular(10)),
     this.selected = false,
     this.fill,
+    this.focusNode,
   });
   final Widget child;
   final VoidCallback? onTap;
@@ -100,6 +101,10 @@ class AltTap extends StatefulWidget {
 
   /// Its colour at rest, such as a field's; the shades lie over it.
   final Color? fill;
+
+  /// Where a menu that opens from it keeps the keyboard, so that Escape
+  /// closes the menu and not what holds it.
+  final FocusNode? focusNode;
 
   /// Shaded as chosen, as the page in view is in the sidebar.
   final bool selected;
@@ -135,6 +140,7 @@ class _AltTapState extends State<AltTap> {
     final fill = base == null ? shade : Color.alphaBlend(shade, base);
     return FocusableActionDetector(
       enabled: enabled,
+      focusNode: widget.focusNode,
       mouseCursor: enabled ? SystemMouseCursors.click : MouseCursor.defer,
       onShowHoverHighlight: (value) => setState(() => hovered = value),
       onShowFocusHighlight: (value) => setState(() => focused = value),

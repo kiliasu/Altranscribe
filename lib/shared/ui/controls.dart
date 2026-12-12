@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import 'alt_icons.dart';
@@ -240,15 +242,24 @@ class AltSelect<T> extends StatefulWidget {
 class _AltSelectState<T> extends State<AltSelect<T>> {
   final menu = MenuController();
   final field = GlobalKey();
+  final focus = FocusNode(debugLabel: 'AltSelect');
   double width = 0;
+
+  @override
+  void dispose() {
+    focus.dispose();
+    super.dispose();
+  }
 
   void toggle() {
     if (menu.isOpen) {
       menu.close();
       return;
     }
-    // The menu is at least as wide as the field it opens from.
+    // The menu is at least as wide as the field it opens from, and the
+    // field holds the keyboard while it is open, so Escape closes it.
     setState(() => width = field.currentContext?.size?.width ?? 0);
+    focus.requestFocus();
     menu.open();
   }
 
@@ -273,6 +284,7 @@ class _AltSelectState<T> extends State<AltSelect<T>> {
         );
     Widget trigger = AltTap(
       fill: colors.fieldTone,
+      focusNode: focus,
       onTap: enabled ? toggle : null,
       child: SizedBox(
         key: field,
@@ -302,10 +314,13 @@ class _AltSelectState<T> extends State<AltSelect<T>> {
     }
     final anchor = MenuAnchor(
       controller: menu,
+      childFocusNode: focus,
+      // A click outside closes the menu alone, not the dialog under it.
+      consumeOutsideTap: true,
       alignmentOffset: const Offset(0, 4),
       style: MenuStyle(
         minimumSize: WidgetStatePropertyAll(Size(width, 0)),
-        maximumSize: const WidgetStatePropertyAll(Size(480, 320)),
+        maximumSize: WidgetStatePropertyAll(Size(math.max(width, 480), 320)),
       ),
       menuChildren: [
         for (final item in widget.items)
@@ -327,7 +342,7 @@ class _AltSelectState<T> extends State<AltSelect<T>> {
 }
 
 /// A button that opens a short menu of what else can be done.
-class AltMenuButton extends StatelessWidget {
+class AltMenuButton extends StatefulWidget {
   const AltMenuButton({
     super.key,
     required this.items,
@@ -341,18 +356,41 @@ class AltMenuButton extends StatelessWidget {
   final bool enabled;
 
   @override
+  State<AltMenuButton> createState() => _AltMenuButtonState();
+}
+
+class _AltMenuButtonState extends State<AltMenuButton> {
+  final focus = FocusNode(debugLabel: 'AltMenuButton');
+
+  @override
+  void dispose() {
+    focus.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) => MenuAnchor(
+    childFocusNode: focus,
+    consumeOutsideTap: true,
     alignmentOffset: const Offset(0, 4),
     menuChildren: [
-      for (final (label, onTap) in items)
+      for (final (label, onTap) in widget.items)
         MenuItemButton(onPressed: onTap, child: Text(label)),
     ],
     builder: (context, menu, _) => IconButton(
-      tooltip: tooltip,
-      onPressed: enabled
-          ? () => menu.isOpen ? menu.close() : menu.open()
+      focusNode: focus,
+      tooltip: widget.tooltip,
+      onPressed: widget.enabled
+          ? () {
+              if (menu.isOpen) {
+                menu.close();
+                return;
+              }
+              focus.requestFocus();
+              menu.open();
+            }
           : null,
-      icon: Icon(icon, size: 20),
+      icon: Icon(widget.icon, size: 20),
     ),
   );
 }
@@ -658,10 +696,12 @@ class AltSliderRow extends StatelessWidget implements AltRowLike {
             icon: Icon(icon, size: 18),
           );
     final reading = SizedBox(
-      width: 36,
+      width: 44,
       child: Text(
         value,
         textAlign: TextAlign.end,
+        softWrap: false,
+        overflow: TextOverflow.visible,
         style: text.labelLarge?.copyWith(
           color: colors.onSurfaceVariant,
           fontFeatures: const [FontFeature.tabularFigures()],
@@ -702,7 +742,7 @@ class AltSliderRow extends StatelessWidget implements AltRowLike {
                       (lessIcon == null ? 0 : 32) +
                       (moreIcon == null ? 0 : 32) +
                       200 +
-                      36,
+                      44,
                   child: track,
                 ),
               ],
