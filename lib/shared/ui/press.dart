@@ -1,0 +1,199 @@
+import 'package:material_ui/material_ui.dart';
+
+import 'motion.dart';
+import 'tones.dart';
+
+/// How a press is shown everywhere in place of ink: a faint shade comes
+/// quickly as the pointer arrives, a deeper one at once as it presses, and
+/// either leaves gently. Nothing spreads, grows or lifts.
+abstract final class AltPress {
+  static const hoverIn = Duration(milliseconds: 80);
+  static const pressIn = Duration(milliseconds: 50);
+  static const out = Duration(milliseconds: 160);
+  static const curve = Curves.easeOut;
+
+  /// The time a shade takes to reach its new strength.
+  static Duration of(
+    BuildContext context, {
+    required bool pressed,
+    required bool hovered,
+  }) => AltMotion.reduced(context)
+      ? Duration.zero
+      : pressed
+      ? pressIn
+      : hovered
+      ? hoverIn
+      : out;
+}
+
+/// The keyboard's place: a two-pixel ring in ink, two pixels outside the
+/// control and rounded with it. Drawn only when focus came by keyboard.
+class AltFocusRing extends StatelessWidget {
+  const AltFocusRing({
+    super.key,
+    required this.visible,
+    required this.borderRadius,
+    required this.child,
+  });
+  final bool visible;
+  final BorderRadius borderRadius;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => CustomPaint(
+    foregroundPainter: visible
+        ? _RingPainter(borderRadius, Theme.of(context).colorScheme.onSurface)
+        : null,
+    child: child,
+  );
+}
+
+class _RingPainter extends CustomPainter {
+  const _RingPainter(this.radius, this.color);
+  final BorderRadius radius;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    // The stroke's middle lies three pixels out: a two-pixel gap, then the
+    // two-pixel ring.
+    const out = 3.0;
+    Radius grow(Radius r) => Radius.elliptical(r.x + out, r.y + out);
+    final rect = (Offset.zero & size).inflate(out);
+    canvas.drawRRect(
+      RRect.fromRectAndCorners(
+        rect,
+        topLeft: grow(radius.topLeft),
+        topRight: grow(radius.topRight),
+        bottomLeft: grow(radius.bottomLeft),
+        bottomRight: grow(radius.bottomRight),
+      ),
+      Paint()
+        ..color = color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_RingPainter old) =>
+      radius != old.radius || color != old.color;
+}
+
+/// Something that can be pressed that is not a button: a row, an entry in
+/// the sidebar, a card. It shades as [AltPress] says, rings for the
+/// keyboard, and answers Enter and Space as a tap.
+class AltTap extends StatefulWidget {
+  const AltTap({
+    super.key,
+    required this.child,
+    this.onTap,
+    this.onLongPress,
+    this.borderRadius = const BorderRadius.all(Radius.circular(10)),
+    this.selected = false,
+  });
+  final Widget child;
+  final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
+  final BorderRadius borderRadius;
+
+  /// Shaded as chosen, as the page in view is in the sidebar.
+  final bool selected;
+
+  @override
+  State<AltTap> createState() => _AltTapState();
+}
+
+class _AltTapState extends State<AltTap> {
+  bool hovered = false;
+  bool pressed = false;
+  bool focused = false;
+
+  bool get enabled => widget.onTap != null || widget.onLongPress != null;
+
+  void press(bool value) {
+    if (pressed != value) setState(() => pressed = value);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final down = enabled && pressed;
+    final over = enabled && hovered;
+    final fill = down
+        ? colors.pressedTone
+        : widget.selected
+        ? colors.selectedTone
+        : over
+        ? colors.hoverTone
+        : colors.hoverTone.withValues(alpha: 0);
+    return FocusableActionDetector(
+      enabled: enabled,
+      mouseCursor: enabled ? SystemMouseCursors.click : MouseCursor.defer,
+      onShowHoverHighlight: (value) => setState(() => hovered = value),
+      onShowFocusHighlight: (value) => setState(() => focused = value),
+      actions: {
+        ActivateIntent: CallbackAction<ActivateIntent>(
+          onInvoke: (_) {
+            widget.onTap?.call();
+            return null;
+          },
+        ),
+      },
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapDown: enabled ? (_) => press(true) : null,
+        onTapUp: enabled ? (_) => press(false) : null,
+        onTapCancel: enabled ? () => press(false) : null,
+        onTap: widget.onTap,
+        onLongPress: widget.onLongPress,
+        child: AltFocusRing(
+          visible: focused && enabled,
+          borderRadius: widget.borderRadius,
+          child: AnimatedContainer(
+            duration: AltPress.of(
+              context,
+              pressed: down,
+              hovered: over && !widget.selected,
+            ),
+            curve: AltPress.curve,
+            decoration: BoxDecoration(
+              color: fill,
+              borderRadius: widget.borderRadius,
+            ),
+            child: widget.child,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A button's shade, drawn by the button themes in place of ink: [hover]
+/// while pointed at, [pressed] while held, and the focus ring.
+ButtonLayerBuilder altStateLayer({
+  required Color hover,
+  required Color pressed,
+  required BorderRadius borderRadius,
+}) => (context, states, child) {
+  final disabled = states.contains(WidgetState.disabled);
+  final down = !disabled && states.contains(WidgetState.pressed);
+  final over = !disabled && states.contains(WidgetState.hovered);
+  return AltFocusRing(
+    visible: !disabled && states.contains(WidgetState.focused),
+    borderRadius: borderRadius,
+    child: AnimatedContainer(
+      duration: AltPress.of(context, pressed: down, hovered: over),
+      curve: AltPress.curve,
+      decoration: BoxDecoration(
+        color: down
+            ? pressed
+            : over
+            ? hover
+            : hover.withValues(alpha: 0),
+        borderRadius: borderRadius,
+      ),
+      child: child,
+    ),
+  );
+};

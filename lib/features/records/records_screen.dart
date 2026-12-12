@@ -20,6 +20,8 @@ import 'package:altranscribe/shared/ui/confirmation_dialog.dart';
 import 'record_detail_dialog.dart';
 import 'record_labels.dart';
 
+import 'package:altranscribe/shared/ui/press.dart';
+
 class RecordsScreen extends StatefulWidget {
   const RecordsScreen({
     super.key,
@@ -249,75 +251,69 @@ class _RecordsScreenState extends State<RecordsScreen> {
             color: colors.hairlineTone,
           ),
         AltHover(
-          builder: (context, shown) => Material(
-            color: picked ? colors.selectedTone : Colors.transparent,
-            borderRadius: BorderRadius.circular(10),
-            child: InkWell(
-              borderRadius: BorderRadius.circular(10),
-              hoverColor: colors.hoverTone,
-              highlightColor: colors.pressedTone,
-              onTap: !selecting
-                  ? () => showRecord(record)
-                  : exportable
-                  ? () => toggle(record)
-                  : null,
-              onLongPress: !selecting && exportable && widget.onSelect != null
-                  ? () => toggle(record)
-                  : null,
-              child: Padding(
-                padding: EdgeInsetsDirectional.fromSTEB(
-                  altRowBleed,
-                  altRowPadding,
-                  compact ? AltGap.xs : AltGap.s,
-                  altRowPadding,
-                ),
-                child: Row(
-                  children: [
-                    AltReveal(
-                      axis: Axis.horizontal,
-                      child: selecting
-                          ? Padding(
-                              padding: const EdgeInsetsDirectional.only(
-                                end: AltGap.s,
-                              ),
-                              child: Checkbox(
-                                key: ValueKey('select-${record.id}'),
-                                semanticLabel: record.displayTitle,
-                                value: picked,
-                                onChanged: exportable
-                                    ? (_) => toggle(record)
-                                    : null,
-                              ),
-                            )
-                          : null,
-                    ),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            record.displayTitle,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: text.bodyLarge,
-                          ),
-                          Text(
-                            recordLine(record, widget.english),
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: text.bodyMedium?.copyWith(
-                              color: colors.onSurfaceVariant,
+          builder: (context, shown) => AltTap(
+            selected: picked,
+            onTap: !selecting
+                ? () => showRecord(record)
+                : exportable
+                ? () => toggle(record)
+                : null,
+            onLongPress: !selecting && exportable && widget.onSelect != null
+                ? () => toggle(record)
+                : null,
+            child: Padding(
+              padding: EdgeInsetsDirectional.fromSTEB(
+                altRowBleed,
+                altRowPadding,
+                compact ? AltGap.xs : AltGap.s,
+                altRowPadding,
+              ),
+              child: Row(
+                children: [
+                  AltReveal(
+                    axis: Axis.horizontal,
+                    child: selecting
+                        ? Padding(
+                            padding: const EdgeInsetsDirectional.only(
+                              end: AltGap.s,
                             ),
+                            child: Checkbox(
+                              key: ValueKey('select-${record.id}'),
+                              semanticLabel: record.displayTitle,
+                              value: picked,
+                              onChanged: exportable
+                                  ? (_) => toggle(record)
+                                  : null,
+                            ),
+                          )
+                        : null,
+                  ),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          record.displayTitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: text.bodyLarge,
+                        ),
+                        Text(
+                          recordLine(record, widget.english),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: text.bodyMedium?.copyWith(
+                            color: colors.onSurfaceVariant,
                           ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
-                    if (!selecting) ...[
-                      const SizedBox(width: AltGap.s),
-                      compact ? more : actions(shown),
-                    ],
+                  ),
+                  if (!selecting) ...[
+                    const SizedBox(width: AltGap.s),
+                    compact ? more : actions(shown),
                   ],
-                ),
+                ],
               ),
             ),
           ),

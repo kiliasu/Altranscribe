@@ -40,6 +40,7 @@ import 'package:altranscribe/data/services/files/text_cleanup.dart';
 import 'package:altranscribe/data/services/files/audio_file_decoder.dart';
 import 'package:altranscribe/shared/platform/mobile_platform.dart';
 import 'package:altranscribe/data/services/cloud/cloud_provider.dart';
+import 'package:altranscribe/shared/ui/press.dart';
 
 class AltranscribeHome extends StatefulWidget {
   const AltranscribeHome({
@@ -784,22 +785,16 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
   );
 
   /// A transcript in the sidebar: its title, opening it.
-  Widget railRecord(TranscriptRecord record) => Material(
-    type: MaterialType.transparency,
-    child: InkWell(
-      key: ValueKey('rail-${record.id}'),
-      borderRadius: BorderRadius.circular(10),
-      hoverColor: colors.hoverTone,
-      highlightColor: colors.pressedTone,
-      onTap: () => showRecord(record),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        child: Text(
-          record.displayTitle,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: text.bodyMedium?.copyWith(color: colors.onSurfaceVariant),
-        ),
+  Widget railRecord(TranscriptRecord record) => AltTap(
+    key: ValueKey('rail-${record.id}'),
+    onTap: () => showRecord(record),
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      child: Text(
+        record.displayTitle,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: text.bodyMedium?.copyWith(color: colors.onSurfaceVariant),
       ),
     ),
   );
@@ -810,39 +805,33 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
       selected: i == page,
       // The page in view is a shade of grey, as in current desktop
       // apps; the accent is kept for what the page asks one to do.
-      child: AnimatedContainer(
-        duration: navigationDuration,
-        curve: AltMotion.quickCurve,
-        decoration: BoxDecoration(
-          color: i == page ? colors.selectedTone : Colors.transparent,
-          borderRadius: BorderRadius.circular(10),
-        ),
-        child: TextButton(
-          key: ValueKey('nav-$i'),
-          onPressed: () => selectPage(i),
-          style: TextButton.styleFrom(
-            minimumSize: const Size(0, 40),
+      child: AltTap(
+        key: ValueKey('nav-$i'),
+        selected: i == page,
+        onTap: () => selectPage(i),
+        child: SizedBox(
+          height: 40,
+          child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12),
-            backgroundColor: Colors.transparent,
-            foregroundColor: i == page
-                ? colors.onSurface
-                : colors.onSurfaceVariant,
-            overlayColor: colors.onSurface,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(10),
+            child: Row(
+              children: [
+                Icon(
+                  pageIcons[i],
+                  size: 20,
+                  fill: i == page ? 1 : 0,
+                  color: i == page ? colors.onSurface : colors.onSurfaceVariant,
+                ),
+                const SizedBox(width: 12),
+                Text(
+                  t(pageKeys[i]),
+                  style: text.labelLarge?.copyWith(
+                    color: i == page
+                        ? colors.onSurface
+                        : colors.onSurfaceVariant,
+                  ),
+                ),
+              ],
             ),
-          ),
-          child: Row(
-            children: [
-              Icon(
-                pageIcons[i],
-                size: 20,
-                fill: i == page ? 1 : 0,
-                color: i == page ? colors.onSurface : colors.onSurfaceVariant,
-              ),
-              const SizedBox(width: 12),
-              Text(t(pageKeys[i]), style: text.labelLarge),
-            ],
           ),
         ),
       ),
@@ -1208,7 +1197,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
     String title,
     String subtitle,
     VoidCallback onTap,
-  ) => InkWell(
+  ) => AltTap(
     onTap: onTap,
     child: Padding(
       padding: const EdgeInsetsDirectional.fromSTEB(
@@ -2284,9 +2273,9 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
           side: BorderSide(color: colors.hairlineTone),
         ),
         clipBehavior: Clip.antiAlias,
-        child: InkWell(
+        child: AltTap(
           key: const Key('restore-session'),
-          hoverColor: colors.hoverTone,
+          borderRadius: BorderRadius.circular(altHeroRadius),
           onTap: restoreSession,
           child: Padding(
             padding: const EdgeInsets.all(16),

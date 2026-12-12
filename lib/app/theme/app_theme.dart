@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'package:altranscribe/shared/ui/expressive.dart';
+import 'package:altranscribe/shared/ui/press.dart';
 import 'package:altranscribe/shared/ui/tones.dart';
 
 enum AppPalette { amber, baseline }
@@ -144,6 +145,13 @@ ThemeData altranscribeTheme(
     scaffoldBackgroundColor: colors.surface,
     visualDensity: VisualDensity.standard,
     materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    // Nothing ripples: a press is a shade that comes and goes
+    // (lib/shared/ui/press.dart), drawn by the controls themselves.
+    splashFactory: NoSplash.splashFactory,
+    splashColor: Colors.transparent,
+    highlightColor: Colors.transparent,
+    hoverColor: Colors.transparent,
+    focusColor: Colors.transparent,
     // What is selected is a shade of grey; the accent is for main actions.
     navigationBarTheme: NavigationBarThemeData(
       backgroundColor: colors.surface,
@@ -240,12 +248,21 @@ ThemeData altranscribeTheme(
       ),
       contentPadding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
     ),
+    // Buttons are rounded rectangles, not pills, and shade rather than
+    // ripple; the accent's own shade is a touch of its ink.
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
-        minimumSize: const Size(40, 40),
+        minimumSize: const Size(40, 36),
         padding: const EdgeInsets.symmetric(horizontal: 16),
         textStyle: type.labelLarge,
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        overlayColor: Colors.transparent,
+        backgroundBuilder: altStateLayer(
+          hover: colors.onPrimary.withValues(alpha: .08),
+          pressed: colors.onPrimary.withValues(alpha: .16),
+          borderRadius: BorderRadius.circular(10),
+        ),
       ),
     ),
     textButtonTheme: TextButtonThemeData(
@@ -255,17 +272,50 @@ ThemeData altranscribeTheme(
         textStyle: type.labelLarge,
         foregroundColor: colors.onSurface,
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        overlayColor: Colors.transparent,
+        backgroundBuilder: altStateLayer(
+          hover: colors.hoverTone,
+          pressed: colors.pressedTone,
+          borderRadius: BorderRadius.circular(8),
+        ),
       ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
-        minimumSize: const Size(40, 40),
+        minimumSize: const Size(40, 36),
         padding: const EdgeInsets.symmetric(horizontal: 16),
         textStyle: type.labelLarge,
         foregroundColor: colors.onSurface,
         side: BorderSide(color: colors.hairlineTone),
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        overlayColor: Colors.transparent,
+        backgroundBuilder: altStateLayer(
+          hover: colors.hoverTone,
+          pressed: colors.pressedTone,
+          borderRadius: BorderRadius.circular(10),
+        ),
       ),
+    ),
+    iconButtonTheme: IconButtonThemeData(
+      style:
+          IconButton.styleFrom(
+            minimumSize: const Size(36, 36),
+            iconSize: 20,
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            foregroundColor: colors.onSurfaceVariant,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(8),
+            ),
+            overlayColor: Colors.transparent,
+          ).copyWith(
+            backgroundBuilder: altStateLayer(
+              hover: colors.hoverTone,
+              pressed: colors.pressedTone,
+              borderRadius: BorderRadius.circular(8),
+            ),
+          ),
     ),
     // What is on or chosen reads in the page's ink, not its accent, which
     // is left to the page's main action.

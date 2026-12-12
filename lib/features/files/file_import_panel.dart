@@ -14,6 +14,7 @@ import 'package:altranscribe/shared/ui/tones.dart';
 import 'package:altranscribe/data/services/files/audio_file_decoder.dart';
 import 'package:altranscribe/data/services/files/media_paths.dart';
 import 'package:altranscribe/shared/platform/mobile_platform.dart';
+import 'package:altranscribe/shared/ui/press.dart';
 
 /// Asks the panel to open the file picker, as its own button does.
 class FilePickRequest extends ChangeNotifier {
@@ -157,9 +158,9 @@ class _FileImportPanelState extends State<FileImportPanel> {
                 foregroundPainter: _DropOutline(
                   dragging ? colors.onSurfaceVariant : colors.hairlineTone,
                 ),
-                child: InkWell(
+                child: AltTap(
                   onTap: choose,
-                  hoverColor: colors.hoverTone,
+                  borderRadius: BorderRadius.circular(altInnerRadius),
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(minHeight: 140),
                     child: Padding(

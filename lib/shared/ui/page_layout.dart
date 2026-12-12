@@ -5,6 +5,7 @@ import 'alt_icons.dart';
 import 'expressive.dart';
 import 'motion.dart';
 import 'tones.dart';
+import 'press.dart';
 
 /// The spacing scale. Every gap and inset on the pages is one of these
 /// steps, so what belongs together stands closer than what does not.
@@ -267,7 +268,7 @@ class AltEntryRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
-    return InkWell(
+    return AltTap(
       onTap: onTap,
       child: Padding(
         padding: const EdgeInsetsDirectional.fromSTEB(
@@ -350,8 +351,8 @@ class _AltFoldState extends State<AltFold> {
       children: [
         Semantics(
           expanded: open,
-          child: InkWell(
-            borderRadius: BorderRadius.circular(8),
+          child: AltTap(
+            borderRadius: const BorderRadius.all(Radius.circular(8)),
             onTap: () => setState(() => open = !open),
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 10),
@@ -624,15 +625,6 @@ class AltRow extends StatelessWidget {
       ),
     );
     if (onTap == null) return body;
-    return Material(
-      type: MaterialType.transparency,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(10),
-        hoverColor: colors.hoverTone,
-        highlightColor: colors.pressedTone,
-        child: body,
-      ),
-    );
+    return AltTap(onTap: onTap, child: body);
   }
 }
