@@ -27,7 +27,7 @@ public enum GeminiSpeechModels {
 
     /// A model as the pickers list it: the older generation is marked, the way OpenAI's older models are.
     public static func title(_ model: String) -> String {
-        [file, liveTranscription, liveTranslation].contains { $0.dropFirst().contains(model) } ? model + " · " + L("legacy") : model
+        [file, liveTranscription, liveTranslation].contains { $0.dropFirst().contains(model) } ? L("%@ (legacy)", model) : model
     }
 
     /// How long one connection may carry a session before a new one takes over: when the replacement is

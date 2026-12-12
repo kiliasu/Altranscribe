@@ -20,7 +20,7 @@ public struct NemotronModel: Identifiable, Sendable {
 
     // The same immutable ONNX exports and hashes as the dev branch's model catalog.
     public static let catalog = [
-        NemotronModel(id: "nemotron-en-0.6b", title: "Nemotron Streaming · English (0.6B)",
+        NemotronModel(id: "nemotron-en-0.6b", title: "Nemotron Streaming English (0.6B)",
             repository: "csukuangfj2/sherpa-onnx-nemotron-speech-streaming-en-0.6b-560ms-int8-2026-04-25",
             revision: "52056fdc070914a48dcd68b31b44d6a6f5b85902", multilingual: false, files: [
                 File(name: "encoder.int8.onnx", bytes: 652916849, sha256: "7d932213491ad355c6e5576705dc3494731a52af87d7a1b954559340147909d8"),
@@ -28,7 +28,7 @@ public struct NemotronModel: Identifiable, Sendable {
                 File(name: "joiner.int8.onnx", bytes: 1735862, sha256: "a35eac38a22ebceb04d230ed7afe0d68f446ba6914a036b97f14fece95967e23"),
                 File(name: "tokens.txt", bytes: 8952, sha256: "dc0b4584ab2e4ddbf888425c076c61b736e7356a015250db7d307e6f1a8188ff")
             ]),
-        NemotronModel(id: "nemotron-3.5-0.6b", title: "Nemotron 3.5 Streaming · Multilingual (0.6B)",
+        NemotronModel(id: "nemotron-3.5-0.6b", title: "Nemotron 3.5 Streaming Multilingual (0.6B)",
             repository: "csukuangfj2/sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-560ms-int8-2026-06-11",
             revision: "ab43d895f5985b1bbab8b6eac8607fcdc05343f3", multilingual: true, files: [
                 File(name: "encoder.int8.onnx", bytes: 657601403, sha256: "012e9321373af99021415e0b0eb3ec827b4be3153be6f30d9b448fe65e896e68"),

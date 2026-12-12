@@ -241,16 +241,27 @@ public struct AppSettings: Codable, Equatable, Sendable {
         guard speechProvider == .compatible else { return speechProvider.title }
         let host = URL(string: speechBaseURL)?.host?.lowercased() ?? ""
         if host == "api.openai.com" { return "OpenAI" }
-        return L("Custom Server") + (host.isEmpty ? "" : " · " + host)
+        // Another server is named by its host, which says more than "custom".
+        return host.isEmpty ? L("Custom Server") : host
     }
     /// Records keep model identifiers; show them the way the settings name them.
     public static func speechModelDisplayName(_ stored: String) -> String {
         if let nemotron = NemotronModel.catalog.first(where: { $0.id == stored }) {
-            return nemotron.multilingual ? L("Nemotron 3.5 · Multilingual") : L("Nemotron · English")
+            return nemotron.multilingual ? L("Nemotron 3.5 Multilingual") : L("Nemotron English")
         }
-        if let fluid = FluidAudioModel(rawValue: stored) { return fluid.title }
+        if let fluid = FluidAudioModel(rawValue: stored) { return fluid.shortTitle }
         if stored == CohereModel.id { return CohereModel.title }
+        // Records keep the system's name of the transcriber and its locale; the locale is shown as the language.
+        if stored.hasPrefix(appleSpeechModelPrefix) { return SpeechProvider.appleSpeech.title }
         return stored
+    }
+    /// How a record names Apple's transcriber, followed by the locale it used.
+    public static let appleSpeechModelPrefix = "Apple SpeechTranscriber"
+    /// The locale an Apple Speech record was made in, from its stored model name.
+    public static func appleSpeechLocale(of stored: String) -> String? {
+        guard stored.hasPrefix(appleSpeechModelPrefix) else { return nil }
+        let locale = stored.dropFirst(appleSpeechModelPrefix.count).drop { !$0.isLetter }
+        return locale.isEmpty ? nil : String(locale)
     }
     /// The text service as it is offered: Ollama, OpenAI and any other server all use the compatible API and
     /// are told apart by their address.
@@ -271,7 +282,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         let service = textService
         guard service == .custom else { return service.title }
         let host = URL(string: textBaseURL)?.host?.lowercased() ?? ""
-        return service.title + (host.isEmpty ? "" : " · " + host)
+        return host.isEmpty ? service.title : host
     }
     /// Choose a text service as it is offered. A custom server's address is kept while another service is in use.
     public mutating func switchTextService(to service: TextService) {

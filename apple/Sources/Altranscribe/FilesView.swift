@@ -6,11 +6,11 @@ struct FilesView: View {
     @State private var targeted = false
 
     var body: some View {
-        // The welcome page hands over to the queue when the first file arrives, and returns when the last leaves.
+        // The start page hands over to the queue when the first file arrives, and returns when the last leaves.
         // While the queue works on a file, the page shows the text it is producing.
         ZStack {
             if model.queue.isEmpty {
-                FilesWelcome().transition(.page)
+                FilesHome(model: model).transition(.page)
             } else if model.queueRunning, let run = model.fileRun {
                 FileProgress(model: model, run: run)
                     .id(run.recordID)
@@ -58,22 +58,6 @@ private struct FilesDock: View {
             }
         }
         .animation(Motion.content, value: model.queueRunning)
-    }
-}
-
-/// The empty files page: what it takes, in one line. Files dropped anywhere on the page arrive, as do those added from
-/// the bar below.
-private struct FilesWelcome: View {
-    var body: some View {
-        Text(L("Drop Audio or Video"))
-            .font(.title2)
-            .foregroundStyle(.tertiary)
-            .multilineTextAlignment(.center)
-            .padding(.horizontal, 32)
-            // A little above the middle, where the eye expects it.
-            .padding(.bottom, 88)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .accessibilityAddTraits(.isStaticText)
     }
 }
 

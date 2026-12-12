@@ -7,7 +7,8 @@ struct BatchExportRequest: Identifiable {
     struct Item: Identifiable {
         let id: UUID
         let title: String
-        let detail: String
+        let date: String
+        let duration: String?
     }
     let id = UUID()
     let items: [Item]
@@ -15,9 +16,8 @@ struct BatchExportRequest: Identifiable {
 
     init(records: [TranscriptRecord], selection: Set<UUID>) {
         items = records.map { record in
-            let date = Localization.date(record.createdAt)
-            return Item(id: record.id, title: record.title,
-                        detail: record.duration > 0 ? date + " · " + durationText(record.duration) : date)
+            Item(id: record.id, title: record.title, date: Localization.date(record.createdAt),
+                 duration: record.duration > 0 ? durationText(record.duration) : nil)
         }
         self.selection = selection
     }
@@ -78,9 +78,15 @@ struct BatchExportView: View {
             Toggle(isOn: Binding(get: { selection.contains(item.id) }, set: { on in
                 if on { selection.insert(item.id) } else { selection.remove(item.id) }
             })) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(item.title).lineLimit(1).truncationMode(.middle)
-                    Text(item.detail).font(.subheadline).foregroundStyle(.secondary)
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.title).lineLimit(1).truncationMode(.middle)
+                        Text(item.date).font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 8)
+                    if let duration = item.duration {
+                        Text(duration).font(.caption.monospacedDigit()).foregroundStyle(.tertiary)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(.rect)
@@ -89,7 +95,7 @@ struct BatchExportView: View {
             .padding(.vertical, 2)
             .listRowSeparator(.hidden)
             .accessibilityLabel(item.title)
-            .accessibilityHint(item.detail)
+            .accessibilityHint([item.date, item.duration].compactMap { $0 }.joined(separator: ", "))
         }
         .listStyle(.inset)
         .scrollContentBackground(.hidden)

@@ -7,13 +7,6 @@ public enum FluidAudioModel: String, CaseIterable, Identifiable, Sendable {
     case ultra = "parakeet-ultra-coreml"
 
     public var id: String { rawValue }
-    public var title: String {
-        switch self {
-        case .english: L("Parakeet v2 · English")
-        case .multilingual: L("Parakeet v3 · Multilingual")
-        case .ultra: L("Parakeet Ultra · Multilingual")
-        }
-    }
     /// The model's own name, for lists that already say the engine.
     public var shortTitle: String {
         switch self { case .english: "Parakeet v2"; case .multilingual: "Parakeet v3"; case .ultra: "Parakeet Ultra" }

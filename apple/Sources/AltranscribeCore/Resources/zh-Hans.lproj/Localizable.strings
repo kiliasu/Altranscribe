@@ -7,7 +7,6 @@
 "%@ needs %@ of free space, and %@ is available." = "请腾出空间后下载 %@（需要 %@，可用 %@）。";
 "%@ of %@" = "%@/%@";
 "%@ of %@ Exported" = "已导出 %@／%@ 项";
-"14 Languages" = "14 种语言";
 "25 European Languages" = "25 种欧洲语言";
 "A renewed cloud connection ended before its final text was confirmed. Review the text around that point." = "连接曾短暂中断，请检查此处前后的文字。";
 "About %@ left" = "约剩 %@";
@@ -136,7 +135,6 @@
 "Keep Working" = "继续处理";
 "Language" = "语言";
 "Language model download required" = "此语言需要下载。";
-"legacy" = "旧版";
 "Light" = "浅色";
 "Listening" = "正在聆听";
 "Live" = "实时转写";
@@ -155,9 +153,7 @@
 "More" = "更多";
 "Multilingual" = "多语言";
 "Names and terms, separated by commas" = "姓名、术语，用逗号分隔";
-"Nemotron 3.5 · Multilingual" = "Nemotron 3.5 · 多语言";
 "Nemotron is not loaded." = "模型尚未就绪，请重试。";
-"Nemotron · English" = "Nemotron · 英语";
 "No API key is saved for %@. Add one in Settings." = "请添加 %@ 的 API 密钥。";
 "No display is available for system audio capture." = "请连接显示器后再录制系统声音。";
 "No microphone is available." = "请连接麦克风。";
@@ -174,9 +170,6 @@
 "Open System Settings" = "打开系统设置";
 "Open Transcript" = "打开记录";
 "Options" = "选项";
-"Parakeet Ultra · Multilingual" = "Parakeet Ultra · 多语言";
-"Parakeet v2 · English" = "Parakeet v2 · 英语";
-"Parakeet v3 · Multilingual" = "Parakeet v3 · 多语言";
 "Paste Key" = "粘贴密钥";
 "Pause" = "暂停";
 "Pause / Resume" = "暂停／继续";
@@ -248,7 +241,6 @@
 "System audio capture stopped. Start a new session to continue." = "系统声音已中断，请重新开始。";
 "System audio could not be captured. Try again, and restart the Mac if it keeps failing." = "无法录制系统声音，请重试；仍不行请重新启动 Mac。";
 "System Default" = "跟随系统";
-"System Default · %@" = "跟随系统 · %@";
 "Text" = "文本";
 "Text Model" = "文本模型";
 "Text Settings…" = "文本设置…";
@@ -333,3 +325,8 @@
 "Translation" = "翻译";
 "Transcription Controls" = "转写控制";
 "Add Files" = "添加文件";
+"%@ (legacy)" = "%@（旧版）";
+"System Default (%@)" = "跟随系统（%@）";
+"Nemotron English" = "Nemotron 英语";
+"Nemotron 3.5 Multilingual" = "Nemotron 3.5 多语言";
+"Recent" = "最近";

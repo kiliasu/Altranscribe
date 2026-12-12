@@ -380,7 +380,15 @@ struct RecordHeader: View {
             // A large title's first stroke starts inside its box: line the stroke up with the edge below.
             .padding(.leading, compact ? -0.5 : -1.5)
             if !compact {
-                facts
+                FlowLayout(spacing: 10, lineSpacing: 4) {
+                    facts
+                    if record.status == .interrupted || record.status == .failed {
+                        Label(record.status.title, systemImage: "exclamationmark.triangle.fill")
+                            .labelStyle(StatusTagStyle())
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(Color(nsColor: record.status == .failed ? .systemRed : .systemOrange))
+                    }
+                }
             }
             if let error = record.error {
                 Label(error.text, systemImage: "exclamationmark.bubble")
@@ -401,16 +409,9 @@ struct RecordHeader: View {
         .animation(Motion.content, value: record.error)
     }
 
-    /// When and how long; a transcript that did not finish says so in its colour.
+    /// When and how long: two facts of one rank on one line, the one place they are joined by a dot.
     private var facts: some View {
-        var line = AttributedString(Localization.date(record.createdAt))
-        if record.duration > 0 { line += AttributedString(" · " + durationText(record.duration)) }
-        if record.status == .interrupted || record.status == .failed {
-            var status = AttributedString(record.status.title)
-            status.foregroundColor = record.status == .failed ? .red : .orange
-            line += AttributedString(" · ") + status
-        }
-        return Text(line)
+        Text(Localization.date(record.createdAt) + (record.duration > 0 ? " · " + durationText(record.duration) : ""))
             .font(.subheadline)
             .foregroundStyle(.secondary)
     }
@@ -515,7 +516,7 @@ private struct RecordInfo: View {
                 LabeledContent(L("Created"), value: Localization.date(record.createdAt))
                 if record.duration > 0 { LabeledContent(L("Duration"), value: durationText(record.duration)) }
                 LabeledContent(L("Source"), value: record.source.title)
-                LabeledContent(L("Language"), value: languageName(record.language) + (record.targetLanguage.map { " → " + languageName($0) } ?? ""))
+                LabeledContent(L("Language"), value: spokenLanguage + (record.targetLanguage.map { " → " + languageName($0) } ?? ""))
                 LabeledContent(L("Model"), value: AppSettings.speechModelDisplayName(record.speechModel))
                 if record.status != .completed { LabeledContent(L("Status"), value: record.status.title) }
                 if record.hasRecording == true {
@@ -531,5 +532,22 @@ private struct RecordInfo: View {
         .scrollDisabled(true)
         .frame(width: 300)
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// The language that was spoken; Apple's transcriber also keeps its region.
+    private var spokenLanguage: String {
+        if let locale = AppSettings.appleSpeechLocale(of: record.speechModel),
+           let name = InterfaceLanguage.current.locale.localizedString(forIdentifier: locale) { return name }
+        return languageName(record.language)
+    }
+}
+
+/// A status after a line of facts: its mark close to its word.
+private struct StatusTagStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 4) {
+            configuration.icon
+            configuration.title
+        }
     }
 }

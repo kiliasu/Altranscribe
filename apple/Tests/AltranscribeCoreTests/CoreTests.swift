@@ -141,8 +141,8 @@ final class CoreTests: XCTestCase {
         settings = fresh
         XCTAssertEqual(GeminiSpeechModels.file, ["gemini-transcribe-1", "gemini-3.5-transcribe"])
         XCTAssertEqual(GeminiSpeechModels.title("gemini-4-live-translate"), "gemini-4-live-translate")
-        XCTAssertEqual(GeminiSpeechModels.title("gemini-3.5-live-translate-preview"), "gemini-3.5-live-translate-preview · " + L("legacy"))
-        XCTAssertEqual(Localization.text("legacy", language: .simplifiedChinese), "旧版")
+        XCTAssertEqual(GeminiSpeechModels.title("gemini-3.5-live-translate-preview"), L("%@ (legacy)", "gemini-3.5-live-translate-preview"))
+        XCTAssertEqual(Localization.text("%@ (legacy)", language: .simplifiedChinese), "%@（旧版）")
         XCTAssertEqual(GeminiSpeechModels.title("my-tuned-model"), "my-tuned-model", "A name typed in long ago is shown as it is")
         XCTAssertEqual(settings.liveSpeechModelChoices(direct: false), ["gemini-transcribe-live-1", "gemini-3.5-transcribe-live"])
         XCTAssertEqual(settings.liveSpeechModelChoices(direct: true), ["gemini-4-live-translate", "gemini-3.5-live-translate-preview"])
@@ -210,14 +210,37 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(settings.effectiveGeminiSpeechModel, "gemini-transcribe-1")
 
         settings.speechProvider = .compatible; settings.speechBaseURL = "http://127.0.0.1:8080/v1"
-        XCTAssertEqual(settings.speechServiceTitle, L("Custom Server") + " · 127.0.0.1")
+        XCTAssertEqual(settings.speechServiceTitle, "127.0.0.1", "Another server is named by its host")
         settings.speechBaseURL = "https://api.openai.com/v1"
         XCTAssertEqual(settings.speechServiceTitle, "OpenAI")
         settings.speechProvider = .gemini
         XCTAssertEqual(settings.speechServiceTitle, "Gemini")
-        XCTAssertEqual(AppSettings.speechModelDisplayName("nemotron-en-0.6b"), L("Nemotron · English"))
-        XCTAssertEqual(AppSettings.speechModelDisplayName("parakeet-tdt-0.6b-v3-coreml"), L("Parakeet v3 · Multilingual"))
+        XCTAssertEqual(AppSettings.speechModelDisplayName("nemotron-en-0.6b"), L("Nemotron English"))
+        XCTAssertEqual(AppSettings.speechModelDisplayName("parakeet-tdt-0.6b-v3-coreml"), "Parakeet v3")
         XCTAssertEqual(AppSettings.speechModelDisplayName("gpt-transcribe"), "gpt-transcribe")
+        XCTAssertEqual(AppSettings.speechModelDisplayName("Apple SpeechTranscriber · en-US"), SpeechProvider.appleSpeech.title,
+                       "Records from before keep their stored name and show the engine")
+        XCTAssertEqual(AppSettings.appleSpeechLocale(of: "Apple SpeechTranscriber · en-US"), "en-US")
+        XCTAssertNil(AppSettings.appleSpeechLocale(of: "nemotron-en-0.6b"))
+    }
+
+    /// "·" joins the date and length under a transcript's title and nothing else: no string, model name or service
+    /// name may bring one back.
+    func testNoStringOrNameJoinsWordsWithADot() throws {
+        for language in ["en", "zh-Hans"] {
+            let folder = try XCTUnwrap(Localization.resources.url(forResource: language, withExtension: "lproj"))
+            let strings = try XCTUnwrap(NSDictionary(contentsOf: folder.appendingPathComponent("Localizable.strings")) as? [String: String])
+            XCTAssertFalse(strings.contains { $0.key.contains("·") || $0.value.contains("·") }, language)
+        }
+        var settings = AppSettings()
+        settings.speechProvider = .compatible; settings.speechBaseURL = "http://127.0.0.1:8080/v1"
+        settings.textProvider = .compatible; settings.textBaseURL = "https://llm.example.com/v1"
+        XCTAssertFalse(settings.speechServiceTitle.contains("·") || settings.textServiceTitle.contains("·"))
+        let stored = NemotronModel.catalog.map(\.id) + FluidAudioModel.allCases.map(\.id) + [CohereModel.id, "Apple SpeechTranscriber · en-US"]
+        XCTAssertFalse(stored.map(AppSettings.speechModelDisplayName).contains { $0.contains("·") })
+        XCTAssertFalse(NemotronModel.catalog.contains { $0.title.contains("·") })
+        let models = GeminiSpeechModels.file + GeminiSpeechModels.liveTranscription + GeminiSpeechModels.liveTranslation
+        XCTAssertFalse(models.map(GeminiSpeechModels.title).contains { $0.contains("·") })
     }
 
     func testTextServicesAreToldApartByAddressAndACustomServerIsKept() {
@@ -231,7 +254,7 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(settings.textService, .custom)
         XCTAssertEqual(settings.textBaseURL, "", "A custom server starts with an empty address")
         settings.textBaseURL = "https://llm.example.com/v1"
-        XCTAssertEqual(settings.textServiceTitle, L("Custom Server") + " · llm.example.com")
+        XCTAssertEqual(settings.textServiceTitle, "llm.example.com")
         settings.switchTextService(to: .anthropic)
         XCTAssertEqual(settings.textProvider, .anthropic)
         settings.switchTextService(to: .custom)

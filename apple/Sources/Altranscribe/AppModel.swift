@@ -383,7 +383,7 @@ private actor RecordWriter {
             }
         case .compatible:
             var choices = OpenAITranscriptionModel.allCases.map {
-                SpeechModelChoice(id: $0.rawValue, title: $0.isDeprecated ? $0.rawValue + " · " + L("legacy") : $0.rawValue)
+                SpeechModelChoice(id: $0.rawValue, title: $0.isDeprecated ? L("%@ (legacy)", $0.rawValue) : $0.rawValue)
             }
             // A model named in Settings for another server stays the one in use and is shown as such.
             let current = settings.effectiveSpeechModel
@@ -427,15 +427,17 @@ private actor RecordWriter {
         if live && settings.usesCloudLive { settings.selectLiveSpeechModel(model, direct: settings.usesDirectSpeechTranslation) }
         else { selectedSpeechModel = model }
     }
-    /// The engine and model in use as the composer names them: the engine, and its model where it has a choice.
-    func speechTitle(live: Bool) -> String {
+    /// The engine and model in use as the bar names them: the engine, and its model where it has a choice and the model's
+    /// name does not already say the engine. A model's legacy mark is for the menu, not the bar.
+    func speechTitle(live: Bool) -> (engine: String, model: String?) {
         let engine = settings.speechProvider
-        guard let id = speechChoice(live: live).model else { return engine.title }
+        guard let id = speechChoice(live: live).model else { return (engine.title, nil) }
         let models = live && settings.usesCloudLive
-            ? settings.liveSpeechModelChoices(direct: settings.usesDirectSpeechTranslation).map { SpeechModelChoice(id: $0, title: GeminiSpeechModels.title($0)) }
+            ? settings.liveSpeechModelChoices(direct: settings.usesDirectSpeechTranslation).map { SpeechModelChoice(id: $0, title: $0) }
             : speechModelChoices
-        guard let title = models.first(where: { $0.id == id })?.title else { return engine.title }
-        return title.localizedCaseInsensitiveContains(engine.title) ? title : engine.title + " · " + title
+        guard let choice = models.first(where: { $0.id == id }) else { return (engine.title, nil) }
+        let title = engine == .compatible || engine == .gemini ? choice.id : choice.title
+        return title.localizedCaseInsensitiveContains(engine.title) ? (title, nil) : (engine.title, title)
     }
     /// Whether the session options have anything to show: the text model, vocabulary, or how the audio is taken.
     func hasSessionOptions(live: Bool) -> Bool {
@@ -551,7 +553,10 @@ private actor RecordWriter {
         if let activity { ProcessInfo.processInfo.endActivity(activity); self.activity = nil }
     }
     private func createRecord(source: AudioSource, file: URL?, duration: Double? = nil, configuration: AppSettings) throws -> UUID {
-        let title = file?.deletingPathExtension().lastPathComponent ?? "\(source.title) · \(Localization.date(.now))"
+        // A session is named by its source and the time it began: the day is the sidebar's header, and the time tells
+        // the day's sessions apart.
+        let title = file?.deletingPathExtension().lastPathComponent
+            ?? source.title + " " + Date.now.formatted(.dateTime.hour().minute().locale(InterfaceLanguage.current.locale))
         let speechModel: String
         if source != .file && configuration.usesCloudLive { speechModel = configuration.liveSpeechModel }
         else { switch configuration.speechProvider {

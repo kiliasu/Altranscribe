@@ -552,7 +552,7 @@ private final class ResponseGate: @unchecked Sendable {
         app.settings.speechProvider = .gemini
         XCTAssertEqual(app.selectedSpeechModel, "gemini-transcribe-1")
         XCTAssertEqual(app.speechModelChoices.map(\.id), ["gemini-transcribe-1", "gemini-3.5-transcribe"])
-        XCTAssertEqual(app.speechModelChoices.map(\.title), ["gemini-transcribe-1", "gemini-3.5-transcribe · " + L("legacy")],
+        XCTAssertEqual(app.speechModelChoices.map(\.title), ["gemini-transcribe-1", L("%@ (legacy)", "gemini-3.5-transcribe")],
                        "The newer model comes first and the older one is marked")
         app.selectedSpeechModel = "gemini-3.5-transcribe"
         XCTAssertEqual(app.settings.effectiveGeminiSpeechModel, "gemini-3.5-transcribe", "The older model stays selectable")
@@ -565,11 +565,13 @@ private final class ResponseGate: @unchecked Sendable {
         XCTAssertEqual(files.map(\.engine), [.appleSpeech, .whisper, .compatible, .gemini])
         XCTAssertEqual(files[0].models, [])
         XCTAssertEqual(app.speechChoice(live: false), SpeechChoice(engine: .whisper, model: base))
-        XCTAssertEqual(app.speechTitle(live: false), "Whisper · Base")
+        XCTAssertEqual(app.speechTitle(live: false).engine, "Whisper")
+        XCTAssertEqual(app.speechTitle(live: false).model, "Base", "The engine, then its model in the quieter tone")
         app.selectSpeech(SpeechChoice(engine: .gemini, model: "gemini-transcribe-1"), live: false)
         XCTAssertEqual(app.settings.speechProvider, .gemini)
         XCTAssertEqual(app.settings.effectiveGeminiSpeechModel, "gemini-transcribe-1", "One choice sets the engine and its model")
-        XCTAssertEqual(app.speechTitle(live: false), "gemini-transcribe-1")
+        XCTAssertEqual(app.speechTitle(live: false).engine, "gemini-transcribe-1", "A model that says its engine stands alone")
+        XCTAssertNil(app.speechTitle(live: false).model)
         // Live sessions use the online engines' live models; a service with one live model is one entry.
         app.settings.speechBaseURL = "https://api.openai.com/v1"
         let live = app.speechMenu(live: true)
@@ -578,7 +580,8 @@ private final class ResponseGate: @unchecked Sendable {
         XCTAssertEqual(live.first { $0.engine == .gemini }?.models.map(\.id), GeminiSpeechModels.liveTranscription)
         app.selectSpeech(SpeechChoice(engine: .compatible), live: true)
         XCTAssertEqual(app.speechChoice(live: true), SpeechChoice(engine: .compatible))
-        XCTAssertEqual(app.speechTitle(live: true), "OpenAI")
+        XCTAssertEqual(app.speechTitle(live: true).engine, "OpenAI")
+        XCTAssertNil(app.speechTitle(live: true).model)
     }
 
     /// Settings has no "Use" button: downloads choose their model, and deleting the model in use moves the engine to

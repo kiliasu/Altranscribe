@@ -246,6 +246,34 @@ import AltranscribeCore
         }
     }
 
+    /// A start page's cards: the newest finished transcripts of its kind, in order, at most as many as asked for, with
+    /// a short excerpt from the summary or the first lines.
+    func testStartPageCardsShowTheNewestOfTheirKind() {
+        func record(_ title: String, _ source: AudioSource, _ status: RecordStatus = .completed, summary: String? = nil) -> TranscriptRecord {
+            var record = TranscriptRecord(title: title, source: source, language: "en", speechModel: "test")
+            record.status = status
+            record.summary = summary
+            record.segments = [TranscriptSegment(start: 0, end: 2, text: "First line\nof \(title)"), TranscriptSegment(start: 2, end: 4, text: "and more")]
+            return record
+        }
+        let records = [record("Recording now", .microphone, .inProgress), record("Lecture", .microphone), record("Podcast", .file),
+                       record("Meeting", .system, .failed), record("Call", .microphone, summary: "A short summary.")]
+        XCTAssertEqual(RecentCard.make(records, files: false, limit: 6).map(\.title), ["Lecture", "Meeting", "Call"],
+                       "Live sessions only, newest first, none still being recorded")
+        XCTAssertEqual(RecentCard.make(records, files: true, limit: 6).map(\.title), ["Podcast"])
+        XCTAssertEqual(RecentCard.make(records, files: false, limit: 2).map(\.title), ["Lecture", "Meeting"])
+        XCTAssertEqual(RecentCard.make(records, files: false, limit: 0), [])
+        XCTAssertEqual(RecentCard.excerpt(records[1]), "First line of Lecture and more", "The first lines, on one line")
+        XCTAssertEqual(RecentCard.excerpt(records[4]), "A short summary.", "The summary comes first")
+        var long = record("Long", .microphone)
+        long.segments = (0..<200).map { TranscriptSegment(start: Double($0), end: Double($0) + 1, text: "word word word word") }
+        XCTAssertLessThanOrEqual(RecentCard.excerpt(long).count, 240)
+        XCTAssertEqual(ShelfRows.count(height: 448, fixed: 136), 2)
+        XCTAssertEqual(ShelfRows.count(height: 688, fixed: 136), 3)
+        XCTAssertEqual(ShelfRows.count(height: 300, fixed: 136), 1, "At least one row")
+        XCTAssertEqual(ShelfRows.count(height: 1200, fixed: 136), 3, "At most three rows")
+    }
+
     func testBatchExportStartsFromWhatIsSelectedAndWritesCurrentText() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let folder = root.appendingPathComponent("Export")

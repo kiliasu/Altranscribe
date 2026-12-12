@@ -168,6 +168,8 @@ struct BarItemLabel: View {
     var iconOnly = false
     var maxTextWidth: CGFloat?
     var truncation: Text.TruncationMode = .tail
+    /// A second part of the value in the quieter tone, such as a model after its engine.
+    var detail: String?
     @State private var hovering = false
     @Environment(\.isEnabled) private var enabled
 
@@ -195,8 +197,18 @@ struct BarItemLabel: View {
         .animation(hovering ? nil : .easeOut(duration: 0.15), value: hovering)
     }
 
+    private var value: AttributedString {
+        var value = AttributedString(title)
+        if let detail {
+            var quiet = AttributedString(" " + detail)
+            if enabled { quiet.foregroundColor = .secondary }
+            value += quiet
+        }
+        return value
+    }
+
     @ViewBuilder private var text: some View {
-        let label = Text(title).lineLimit(1).truncationMode(truncation)
+        let label = Text(value).lineLimit(1).truncationMode(truncation)
         if let maxTextWidth { label.frame(maxWidth: maxTextWidth, alignment: .leading).fixedSize(horizontal: false, vertical: true) }
         else { label }
     }
@@ -238,7 +250,7 @@ private struct SourceChip: View {
                                      iconOnly: fit >= .tight, maxTextWidth: fit == .full ? 200 : 120, truncation: .middle)) {
             Picker(L("Audio Source"), selection: $model.sourceChoice) {
                 Section(L("Microphone")) {
-                    Text(defaultName.map { L("System Default · %@", $0) } ?? L("System Default")).tag(SourceChoice.microphone(nil))
+                    Text(defaultName.map { L("System Default (%@)", $0) } ?? L("System Default")).tag(SourceChoice.microphone(nil))
                     ForEach(microphones.devices) { Text($0.name).tag(SourceChoice.microphone($0.id)) }
                     if let selected, !microphones.devices.contains(where: { $0.id == selected }) {
                         Text(L("Unavailable Microphone")).tag(SourceChoice.microphone(selected))
@@ -263,7 +275,8 @@ private struct ModelChip: View {
 
     var body: some View {
         let title = model.speechTitle(live: live)
-        MenuItem(name: L("Speech Model"), value: title, label: BarItemLabel(title: title, symbol: "waveform", menu: true, iconOnly: iconOnly)) {
+        MenuItem(name: L("Speech Model"), value: [title.engine, title.model].compactMap { $0 }.joined(separator: " "),
+                 label: BarItemLabel(title: title.engine, symbol: "waveform", menu: true, iconOnly: iconOnly, detail: title.model)) {
             let groups = model.speechMenu(live: live)
             Picker(L("Speech Model"), selection: Binding(get: { model.speechChoice(live: live) },
                                                          set: { model.selectSpeech($0, live: live) })) {

@@ -144,7 +144,7 @@ private struct SpeechSettings: View {
                 }
                 engine(.cohere) {
                     ModelRow(title: CohereModel.title,
-                             fact: L("14 Languages") + " · " + Localization.byteCount(CohereModel.pinned.bytes), card: CohereModel.modelCard,
+                             fact: Localization.byteCount(CohereModel.pinned.bytes), card: CohereModel.modelCard,
                              state: state(id: CohereModel.id, installed: cohereInstalled), model: model,
                              download: { model.downloadCohere() },
                              delete: { deletion = ModelDeletion(url: CohereModel.pinned.directory(in: model.paths.models), engine: .cohere) })

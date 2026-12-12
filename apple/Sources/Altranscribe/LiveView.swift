@@ -19,7 +19,7 @@ struct LiveView: View {
     }
 }
 
-/// The live page's content: the session's transcript, or nothing until the first session, with the bar at its foot.
+/// The live page's content: the session's transcript, or the start page until the first session, with the bar at its foot.
 /// The transcript changes with every word that is recognized; reading it here keeps those changes away from the
 /// page's toolbar, and the bar does not read it at all.
 private struct LiveSession: View {
@@ -41,7 +41,7 @@ private struct LiveSession: View {
     }
 
     var body: some View {
-        // A new session's transcript comes in over the empty page; starting another blurs it away.
+        // A new session's transcript takes the start page's place; starting another blurs it away.
         let record = record
         ZStack {
             if let record {
@@ -50,7 +50,7 @@ private struct LiveSession: View {
                 }
                 .transition(.page)
             } else {
-                Color.clear
+                LiveHome(model: model).transition(.page)
             }
         }
         .animation(Motion.content, value: record?.id)

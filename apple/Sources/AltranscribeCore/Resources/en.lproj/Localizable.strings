@@ -7,7 +7,6 @@
 "%@ needs %@ of free space, and %@ is available." = "Free up space to download %@ (it needs %@; %@ is available).";
 "%@ of %@" = "%@ of %@";
 "%@ of %@ Exported" = "%@ of %@ Exported";
-"14 Languages" = "14 Languages";
 "25 European Languages" = "25 European Languages";
 "A renewed cloud connection ended before its final text was confirmed. Review the text around that point." = "Check the text around this point; the connection dropped briefly.";
 "About %@ left" = "About %@ left";
@@ -136,7 +135,6 @@
 "Keep Working" = "Keep Working";
 "Language" = "Language";
 "Language model download required" = "This language needs a download.";
-"legacy" = "legacy";
 "Light" = "Light";
 "Listening" = "Listening";
 "Live" = "Live";
@@ -155,9 +153,7 @@
 "More" = "More";
 "Multilingual" = "Multilingual";
 "Names and terms, separated by commas" = "Names and terms, separated by commas";
-"Nemotron 3.5 · Multilingual" = "Nemotron 3.5 · Multilingual";
 "Nemotron is not loaded." = "The model isn't ready; try again.";
-"Nemotron · English" = "Nemotron · English";
 "No API key is saved for %@. Add one in Settings." = "Add an API key for %@.";
 "No display is available for system audio capture." = "Connect a display to capture system audio.";
 "No microphone is available." = "Connect a microphone.";
@@ -174,9 +170,6 @@
 "Open System Settings" = "Open System Settings";
 "Open Transcript" = "Open Transcript";
 "Options" = "Options";
-"Parakeet Ultra · Multilingual" = "Parakeet Ultra · Multilingual";
-"Parakeet v2 · English" = "Parakeet v2 · English";
-"Parakeet v3 · Multilingual" = "Parakeet v3 · Multilingual";
 "Paste Key" = "Paste Key";
 "Pause" = "Pause";
 "Pause / Resume" = "Pause / Resume";
@@ -248,7 +241,6 @@
 "System audio capture stopped. Start a new session to continue." = "Start a new session to continue; system audio stopped.";
 "System audio could not be captured. Try again, and restart the Mac if it keeps failing." = "Try again, or restart your Mac if system audio still can't be captured.";
 "System Default" = "System Default";
-"System Default · %@" = "System Default · %@";
 "Text" = "Text";
 "Text Model" = "Text Model";
 "Text Settings…" = "Text Settings…";
@@ -333,3 +325,8 @@
 "Translation" = "Translation";
 "Transcription Controls" = "Transcription Controls";
 "Add Files" = "Add Files";
+"%@ (legacy)" = "%@ (legacy)";
+"System Default (%@)" = "System Default (%@)";
+"Nemotron English" = "Nemotron English";
+"Nemotron 3.5 Multilingual" = "Nemotron 3.5 Multilingual";
+"Recent" = "Recent";
