@@ -780,3 +780,17 @@ const strings = <String, List<String>>{
   "tagUnconfirmed": ["待确认", "Unconfirmed"],
   "tagTranslating": ["翻译中", "Translating"],
 };
+
+/// [state] after [name] as a sentence goes on: after a comma, and in
+/// English with its first word in lower case unless it is an abbreviation
+/// such as CPU.
+String afterComma(String name, String state, bool english) {
+  if (!english) return '$name，$state';
+  final lower =
+      state.length > 1 &&
+          state[0] != state[0].toLowerCase() &&
+          state[1] == state[1].toLowerCase()
+      ? '${state[0].toLowerCase()}${state.substring(1)}'
+      : state;
+  return '$name, $lower';
+}

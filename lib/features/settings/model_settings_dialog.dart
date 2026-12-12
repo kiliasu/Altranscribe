@@ -10,6 +10,7 @@ import 'package:altranscribe/shared/ui/confirmation_dialog.dart';
 import 'package:altranscribe/shared/ui/alt_icons.dart';
 import 'package:altranscribe/shared/ui/expressive.dart';
 import 'package:altranscribe/shared/ui/page_layout.dart';
+import 'package:altranscribe/app/l10n/strings.dart';
 import 'package:altranscribe/data/services/cloud/cloud_api.dart';
 import 'package:altranscribe/data/services/cloud/cloud_provider.dart';
 import 'package:altranscribe/data/services/models/model_catalog.dart';
@@ -269,8 +270,11 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
                     available[model.id],
                   )) {
                     (true, _) => t('modelDownloading'),
-                    (_, ModelAvailability.incomplete) =>
-                      '${model.size}${t('comma')}${t('model_incomplete')}',
+                    (_, ModelAvailability.incomplete) => afterComma(
+                      model.size,
+                      t('model_incomplete'),
+                      widget.english,
+                    ),
                     _ => model.size,
                   }),
                   if (model is FolderModel)

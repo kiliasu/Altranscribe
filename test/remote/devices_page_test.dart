@@ -202,7 +202,7 @@ void main() {
     final address = find.text('192.168.1.20:8178');
     final state = find.byKey(const Key('host-status'));
     expect(
-      find.descendant(of: state, matching: find.textContaining('Busy')),
+      find.descendant(of: state, matching: find.textContaining('busy')),
       findsOneWidget,
     );
     expect(

@@ -53,7 +53,7 @@ String recordLine(TranscriptRecord record, bool english, {DateTime? now}) {
     if (titled) recordDate(record.createdAt, english, now: now),
     if (record.lines.isNotEmpty)
       durationLabel(Duration(milliseconds: record.lines.last.endMs))
-    else
+    else if (record.status != 'recording')
       t('noSpeechShort'),
     if (record.status != 'completed') t('recordStatus_${record.status}'),
   ].join(' · ');

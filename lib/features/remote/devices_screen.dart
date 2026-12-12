@@ -266,7 +266,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
         colors.onSurfaceVariant,
       ),
       HostStatus.busy => (
-        '${t('hostConnected')}${t('comma')}${t('hostBusy')}',
+        afterComma(t('hostConnected'), t('hostBusy'), english),
         AltIcons.checkCircle,
         colors.onSurfaceVariant,
       ),
@@ -274,7 +274,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
         // After a restart the last sighting is unknown, not "never".
         live.hostSeen == null
             ? t('hostOffline')
-            : '${t('hostOffline')}${t('comma')}${seenText(live.hostSeen)}',
+            : afterComma(t('hostOffline'), seenText(live.hostSeen), english),
         AltIcons.cloudOff,
         colors.error,
       ),
@@ -407,7 +407,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
             name: host.name,
             // Found means it answers; only a busy one says so.
             value: host.busy
-                ? '${host.address}${t('comma')}${t('hostBusy')}'
+                ? afterComma(host.address, t('hostBusy'), english)
                 : host.address,
             control: OutlinedButton(
               clipBehavior: Clip.none,

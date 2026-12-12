@@ -1236,9 +1236,18 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
           ? t('noRemote')
           : t('onHost')
                 .replaceFirst('{host}', host)
-                .replaceFirst('{name}', live.sessionModel);
+                .replaceFirst('{name}', remoteModelName);
     }
     return speechModelName;
+  }
+
+  /// The model a host serves, as the catalog calls its file.
+  String get remoteModelName {
+    final file = live.sessionModel.split(RegExp(r'[/\\]')).last;
+    final model = ModelCatalog.models
+        .where((item) => item.filename == file)
+        .firstOrNull;
+    return model == null ? file : 'Whisper ${model.label}';
   }
 
   /// A model that runs on this computer or at a provider, as it is called.
@@ -1264,19 +1273,23 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
   /// What a hosted model is used for on the start page, or in the session.
   CloudTask get cloudTask => (session ? live.processingFiles : fileMode)
       ? CloudTask.file
-      : (session ? live.cloudDirectTranslation : directTranslation)
+      : (session ? live.record?.directTranslation == true : directTranslation)
       ? CloudTask.translate
       : CloudTask.live;
 
-  /// A hosted model by the name its picker gives it.
-  String cloudModelName(CloudTask task) => live.speechProvider
-      .modelFor(
-        task,
-        session
-            ? live.record?.speechModel ?? live.cloudModel(task)
-            : live.cloudModel(task),
-      )
-      .label;
+  /// A hosted model by the name its picker gives it. A session's is the
+  /// one its record names, found whatever it is used for.
+  String cloudModelName(CloudTask task) {
+    final id = session
+        ? live.record?.speechModel ?? live.cloudModel(task)
+        : live.cloudModel(task);
+    for (final each in CloudTask.values) {
+      for (final model in live.speechProvider.models(each)) {
+        if (model.id == id) return model.label;
+      }
+    }
+    return live.speechProvider.modelFor(task, id).label;
+  }
 
   /// What a session transcribes with, by name, and lighter, where it runs:
   /// this computer's GPU or CPU, a host, or a provider.
@@ -1286,7 +1299,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
     }
     if (live.remoteProcessing) {
       final host = live.remoteConnection.name;
-      return (live.sessionModel, host.isEmpty ? null : host);
+      return (remoteModelName, host.isEmpty ? null : host);
     }
     final backend = live.speechBackend;
     return (
@@ -1313,7 +1326,10 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
     final cpu = live.translator.backend.startsWith('CPU');
     final model = live.translationModel;
     if (model.isEmpty) return (provider, cpu ? 'CPU' : null);
-    return (model, cpu ? '$provider${t('comma')}CPU' : provider);
+    return (
+      model,
+      cpu ? afterComma(provider, 'CPU', widget.english) : provider,
+    );
   }
 
   /// The chosen on-device model is not on disk, for example after removal.
@@ -1413,7 +1429,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
     final provider = live.llmProvider.label;
     final model = live.translationModel;
     return model.isEmpty
-        ? '$provider${t('comma')}${t('noModelConfigured')}'
+        ? afterComma(provider, t('noModelConfigured'), widget.english)
         : '$provider $model';
   }
 
@@ -1657,7 +1673,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
             key: const Key('home-speech-model'),
             name: t('modelsEntry'),
             value: localModelMissing
-                ? '$modelSummary${t('comma')}${t('model_missing')}'
+                ? afterComma(modelSummary, t('model_missing'), widget.english)
                 : modelSummary,
             onTap: modelSettings,
             footer: AltReveal(child: downloadProgress()),
@@ -1901,7 +1917,11 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
               colors.error,
               modelUnconfigured
                   ? t('noSpeechModel')
-                  : '$modelSummary${t('comma')}${t('model_missing')}',
+                  : afterComma(
+                      modelSummary,
+                      t('model_missing'),
+                      widget.english,
+                    ),
             )
           : noProgram
           ? (

@@ -1,3 +1,4 @@
+import 'package:altranscribe/app/l10n/strings.dart';
 import 'package:altranscribe/data/models/transcript_record.dart';
 import 'package:altranscribe/features/records/record_labels.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -91,6 +92,31 @@ void main() {
         now: now,
       ),
       '昨天 22:03 · 1:35 · 上次意外中断',
+    );
+  });
+
+  test('a transcript only just begun is not one without speech', () {
+    final now = DateTime(2026, 12, 12, 9);
+    final started = TranscriptRecord(
+      id: 'new',
+      createdAt: DateTime(2026, 12, 12, 8, 59),
+      language: 'en',
+      title: 'Talk',
+      sources: ['microphone'],
+      lines: [],
+    )..status = 'recording';
+    expect(recordLine(started, false, now: now), '今天 08:59 · 转录中');
+    started.status = 'completed';
+    expect(recordLine(started, false, now: now), '今天 08:59 · 无语音');
+  });
+
+  test('a state after a name reads on as a sentence', () {
+    expect(afterComma('已连接', '忙碌', false), '已连接，忙碌');
+    expect(afterComma('Connected', 'Busy', true), 'Connected, busy');
+    expect(afterComma('Ollama', 'CPU', true), 'Ollama, CPU');
+    expect(
+      afterComma('Whisper Large v3 Turbo', 'Not downloaded', true),
+      'Whisper Large v3 Turbo, not downloaded',
     );
   });
 }
