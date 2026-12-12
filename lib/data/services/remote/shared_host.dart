@@ -52,6 +52,22 @@ class SharedHost extends ChangeNotifier {
   final _requests = <Future<void>>{};
   bool get running => _server != null;
   int get pending => _speech.pending + _llm.pending;
+
+  Future<List<(String, InternetAddress)>> availableAddresses() =>
+      sharingAddresses();
+
+  /// A compatible service may be online even though it has no fixed provider.
+  /// Decide before preparation, which can read a key and warm up the model.
+  static bool canShareTranslation(LlmProvider provider, String address) {
+    if (provider.isCloud) return false;
+    try {
+      final base = LocalLlmService.serviceAddress(address, provider);
+      return !LocalLlmService.isOnline(base);
+    } on FormatException {
+      return false;
+    }
+  }
+
   void _notify() {
     if (!_disposed) notifyListeners();
   }
@@ -74,7 +90,7 @@ class SharedHost extends ChangeNotifier {
     if (!privateAddress(bindAddress) || port < 0 || port > 65535) {
       throw const FormatException('remoteAddressInvalid');
     }
-    if (shareTranslation && llmProvider.isCloud) {
+    if (shareTranslation && !canShareTranslation(llmProvider, llmAddress)) {
       throw const FormatException('remoteLocalOnly');
     }
     busy = true;
@@ -83,7 +99,6 @@ class SharedHost extends ChangeNotifier {
     try {
       var llmModels = const <String>[];
       if (shareTranslation) {
-        LocalLlmService.serviceAddress(llmAddress, llmProvider);
         await translator.prepare(llmAddress, llmModel, provider: llmProvider);
         _llmAddress = llmAddress;
         _llmProvider = llmProvider;

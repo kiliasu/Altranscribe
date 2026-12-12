@@ -62,13 +62,13 @@ class _RemoteConnectionState extends State<RemoteConnectionDialog> {
     });
     try {
       final target = address.text.trim();
-      final code = secret.text.trim();
+      final input = secret.text.trim();
       if (target.startsWith('altranscribe://')) {
         await widget.controller.pairWithInvite(target);
-      } else if (PairingInvite.codePattern.hasMatch(code)) {
+      } else if (PairingInvite.manualCode(input) case final code?) {
         await widget.controller.pairWithHost(target, code);
       } else {
-        await widget.controller.connectRemote(target, code, '');
+        await widget.controller.connectRemote(target, input, '');
       }
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
@@ -172,9 +172,7 @@ class _SharedHostState extends State<SharedHostDialog> {
   String? model;
   List<WhisperModel> models = [];
   late ComputeMode compute = widget.controller.computeMode;
-  late bool translation =
-      !widget.controller.llmProvider.isCloud &&
-      widget.controller.translationModel.isNotEmpty;
+  bool wantsTranslation = true;
   bool loading = true;
   String? error;
   Timer? clock;
@@ -207,7 +205,7 @@ class _SharedHostState extends State<SharedHostDialog> {
 
   Future<void> load() async {
     try {
-      final found = await sharingAddresses();
+      final found = await host.availableAddresses();
       final available = await widget.controller.catalog.scan();
       if (!mounted) return;
       setState(() {
@@ -232,7 +230,7 @@ class _SharedHostState extends State<SharedHostDialog> {
     }
   }
 
-  Future<void> start() async {
+  Future<void> start({required bool shareTranslation}) async {
     final selectedPort = int.tryParse(port.text);
     if (selectedPort == null || selectedPort < 1 || selectedPort > 65535) {
       setState(() => error = t('remotePortInvalid'));
@@ -253,7 +251,7 @@ class _SharedHostState extends State<SharedHostDialog> {
         ),
         compute: compute,
         directory: controller.store.directory,
-        shareTranslation: translation,
+        shareTranslation: shareTranslation,
         llmProvider: controller.llmProvider,
         llmAddress: controller.translationAddress,
         llmModel: controller.translationModel,
@@ -374,6 +372,14 @@ class _SharedHostState extends State<SharedHostDialog> {
   @override
   Widget build(BuildContext context) {
     final editable = !loading && !host.busy && !host.running;
+    final controller = widget.controller;
+    final localText = SharedHost.canShareTranslation(
+      controller.llmProvider,
+      controller.translationAddress,
+    );
+    final canShareText =
+        localText && controller.translationModel.trim().isNotEmpty;
+    final shareText = canShareText && wantsTranslation;
     return AlertDialog(
       title: Text(t('shareLocalModels')),
       contentPadding: altDialogPadding,
@@ -472,15 +478,12 @@ class _SharedHostState extends State<SharedHostDialog> {
               AltSwitchRow(
                 key: const Key('share-translation'),
                 name: t('shareTranslation'),
-                value: widget.controller.llmProvider.isCloud
-                    ? t('remoteLocalOnly')
-                    : '${widget.controller.llmProvider.label} ${widget.controller.translationModel}',
-                on: translation,
-                onChanged:
-                    editable &&
-                        !widget.controller.llmProvider.isCloud &&
-                        widget.controller.translationModel.isNotEmpty
-                    ? (value) => setState(() => translation = value)
+                value: localText
+                    ? '${controller.llmProvider.label} ${controller.translationModel}'
+                    : t('remoteLocalOnly'),
+                on: shareText,
+                onChanged: editable && canShareText
+                    ? (value) => setState(() => wantsTranslation = value)
                     : null,
               ),
             ],
@@ -509,7 +512,7 @@ class _SharedHostState extends State<SharedHostDialog> {
           FilledButton(
             key: const Key('start-sharing'),
             onPressed: editable && model != null && selectedAddress != null
-                ? start
+                ? () => start(shareTranslation: shareText)
                 : null,
             child: Text(t('startSharing')),
           ),

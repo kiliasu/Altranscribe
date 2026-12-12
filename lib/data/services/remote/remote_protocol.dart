@@ -79,6 +79,13 @@ class PairingInvite {
   final String address, code, name, hostId;
   static final codePattern = RegExp(r'^\d{6}$');
 
+  /// The host displays two groups of three digits. Only normalize a code,
+  /// leaving legacy tokens and the invite wire format alone.
+  static String? manualCode(String input) {
+    final digits = input.replaceAll(RegExp(r'\s+'), '');
+    return codePattern.hasMatch(digits) ? digits : null;
+  }
+
   Uri toUri() => Uri(
     scheme: 'altranscribe',
     host: 'pair',
