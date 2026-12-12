@@ -52,10 +52,29 @@ struct FileRun: Equatable {
     private(set) var updated = Date()
 }
 
-/// One model the current engine can use without downloading anything.
+/// One model an engine can use without downloading anything.
 struct SpeechModelChoice: Identifiable, Hashable {
     let id: String
     let title: String
+}
+
+/// An entry of the speech model menu: an engine that takes no model choice, or one of an engine's models.
+struct SpeechChoice: Hashable {
+    let engine: SpeechProvider
+    var model: String?
+}
+
+/// An engine in the speech model menu, with the models it offers; none when the engine is one choice by itself.
+struct SpeechMenuGroup: Identifiable {
+    let engine: SpeechProvider
+    let models: [SpeechModelChoice]
+    var id: SpeechProvider { engine }
+}
+
+/// Where a live session listens: a microphone, the one that follows the system when `nil`, or what the Mac plays.
+enum SourceChoice: Hashable {
+    case microphone(String?)
+    case system
 }
 
 struct QueuedFile: Identifiable {
@@ -92,7 +111,12 @@ private actor RecordWriter {
 
 @MainActor @Observable final class AppModel {
     var settings = AppSettings()
-    var destination: Destination? = .live
+    var destination: Destination? = .live {
+        didSet { if destination != oldValue { showsOptions = false; showsInfo = false } }
+    }
+    /// The session options' popover on the composer, and a transcript's Info popover; each closes with its page.
+    var showsOptions = false
+    var showsInfo = false
     var settingsPage: SettingsPage = .general
     /// The engine whose group Settings ▸ Speech opens with, when it is opened to set that engine up.
     var settingsFocus: SpeechProvider?
@@ -333,10 +357,11 @@ private actor RecordWriter {
     }
     /// What the current engine can switch to in place: installed local models, the cloud file models,
     /// or the languages Apple's transcriber supports. Downloading stays in Settings.
-    var speechModelChoices: [SpeechModelChoice] {
+    var speechModelChoices: [SpeechModelChoice] { speechModelChoices(for: settings.speechProvider) }
+    func speechModelChoices(for provider: SpeechProvider) -> [SpeechModelChoice] {
         _ = modelRevision
         let models = paths.models
-        switch settings.speechProvider {
+        switch provider {
         case .whisper:
             var choices = WhisperModel.catalog
                 .filter { FileManager.default.fileExists(atPath: models.appendingPathComponent($0.filename).path) }
@@ -366,6 +391,63 @@ private actor RecordWriter {
             return (models.contains(current) ? models : models + [current]).map { SpeechModelChoice(id: $0, title: GeminiSpeechModels.title($0)) }
         }
     }
+    /// What the speech model menu offers for live sessions or files: each engine with the models it has installed or
+    /// offers. An engine without a choice of model is one entry; one with nothing installed is reached through Settings.
+    func speechMenu(live: Bool) -> [SpeechMenuGroup] {
+        SpeechProvider.choices(live: live, current: settings.speechProvider).compactMap { engine in
+            var options = settings
+            options.speechProvider = engine
+            if live && options.usesCloudLive {
+                let models = options.liveSpeechModelChoices(direct: options.usesDirectSpeechTranslation)
+                return SpeechMenuGroup(engine: engine, models: models.map { SpeechModelChoice(id: $0, title: GeminiSpeechModels.title($0)) })
+            }
+            switch engine {
+            case .appleSpeech: return SpeechMenuGroup(engine: engine, models: [])
+            case .cohere: return speechModelChoices(for: .cohere).isEmpty ? nil : SpeechMenuGroup(engine: engine, models: [])
+            default:
+                let models = speechModelChoices(for: engine)
+                return models.isEmpty ? nil : SpeechMenuGroup(engine: engine, models: models)
+            }
+        }
+    }
+    /// The menu's entry for the engine and model in use.
+    func speechChoice(live: Bool) -> SpeechChoice {
+        let engine = settings.speechProvider
+        if live && settings.usesCloudLive { return SpeechChoice(engine: engine, model: engine == .gemini ? settings.liveSpeechModel : nil) }
+        return engine == .appleSpeech || engine == .cohere ? SpeechChoice(engine: engine) : SpeechChoice(engine: engine, model: selectedSpeechModel)
+    }
+    /// Switches engine and model in one step.
+    func selectSpeech(_ choice: SpeechChoice, live: Bool) {
+        settings.speechProvider = choice.engine
+        guard let model = choice.model else { return }
+        if live && settings.usesCloudLive { settings.selectLiveSpeechModel(model, direct: settings.usesDirectSpeechTranslation) }
+        else { selectedSpeechModel = model }
+    }
+    /// The engine and model in use as the composer names them: the engine, and its model where it has a choice.
+    func speechTitle(live: Bool) -> String {
+        let engine = settings.speechProvider
+        guard let id = speechChoice(live: live).model else { return engine.title }
+        let models = live && settings.usesCloudLive
+            ? settings.liveSpeechModelChoices(direct: settings.usesDirectSpeechTranslation).map { SpeechModelChoice(id: $0, title: GeminiSpeechModels.title($0)) }
+            : speechModelChoices
+        guard let title = models.first(where: { $0.id == id })?.title else { return engine.title }
+        return title.localizedCaseInsensitiveContains(engine.title) ? title : engine.title + " · " + title
+    }
+    /// Whether the session options have anything to show: the text model, vocabulary, or how the audio is taken.
+    func hasSessionOptions(live: Bool) -> Bool {
+        live || settings.speechProvider.isLocal || settings.supportsVocabulary(live: false)
+            || (settings.needsTextModel(live: false) && settings.textProvider != .apple)
+    }
+    var sourceChoice: SourceChoice {
+        get { source == .system ? .system : .microphone(settings.microphoneDeviceUID) }
+        set {
+            switch newValue {
+            case .system: source = .system
+            case .microphone(let uid): source = .microphone; settings.microphoneDeviceUID = uid
+            }
+        }
+    }
+
     /// The current engine's model, as one of `speechModelChoices`.
     var selectedSpeechModel: String {
         get {

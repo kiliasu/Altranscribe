@@ -6,7 +6,7 @@ import AudioToolbox
 import AltranscribeCore
 
 @MainActor final class MicrophoneSelectionTests: XCTestCase {
-    func testSelectionPersistsAndFitsBeforeStarting() throws {
+    func testSelectionPersistsAndTheSourceMenuWritesIt() throws {
         var settings = AppSettings()
         let legacy = try JSONEncoder().encode(settings)
         XCTAssertNil(try JSONDecoder().decode(AppSettings.self, from: legacy).microphoneDeviceUID)
@@ -15,69 +15,24 @@ import AltranscribeCore
                        settings.microphoneDeviceUID)
         XCTAssertThrowsError(try MicrophoneDevice.resolve(settings.microphoneDeviceUID), "A missing selection must never fall back to the default microphone")
 
-        let root = temporaryRoot()
-        let model = AppModel(paths: AppPaths(root: root))
-        let selection = Binding(get: { model.settings.microphoneDeviceUID }, set: { model.settings.microphoneDeviceUID = $0 })
-        let picker = NSHostingController(rootView: MicrophonePicker(selection: selection).disabled(false))
-        let window = NSWindow(contentViewController: picker)
-        window.isReleasedWhenClosed = false
-        window.makeKeyAndOrderFront(nil)
-        defer { window.close() }
-        settle(0.1)
-        func popup(in view: NSView) -> NSPopUpButton? {
-            (view as? NSPopUpButton) ?? view.subviews.compactMap { popup(in: $0) }.first
+        // The source menu writes the source and the microphone in one choice.
+        let model = AppModel(paths: AppPaths(root: temporaryRoot()))
+        XCTAssertEqual(model.sourceChoice, .microphone(nil))
+        model.sourceChoice = .microphone(settings.microphoneDeviceUID)
+        XCTAssertEqual(model.source, .microphone)
+        XCTAssertEqual(model.settings.microphoneDeviceUID, settings.microphoneDeviceUID)
+        model.sourceChoice = .system
+        XCTAssertEqual(model.source, .system)
+        XCTAssertEqual(model.settings.microphoneDeviceUID, settings.microphoneDeviceUID, "Listening to the Mac keeps the microphone for next time")
+        XCTAssertEqual(model.sourceChoice, .system)
+        // Either source, with a microphone that is there or one that is not, fits the narrowest page.
+        let view = NSHostingController(rootView: SessionComposer(model: model, live: true).docked())
+        for choice in [SourceChoice.microphone(nil), .microphone(settings.microphoneDeviceUID), .system] {
+            model.sourceChoice = choice
+            XCTAssertLessThanOrEqual(view.sizeThatFits(in: CGSize(width: 590, height: 400)).width, 590)
         }
-        let control = try XCTUnwrap(popup(in: picker.view), "Use the native microphone popup, including its title and keyboard support")
-        XCTAssertFalse(control.title.isEmpty)
-        XCTAssertGreaterThan(control.numberOfItems, 0)
-        if let device = MicrophoneDevice.available().first(where: { $0.audioID == MicrophoneDevice.defaultID }) {
-            // Closed, the control names the microphone in use; its menu says that the first entry follows the system.
-            let delegate = try XCTUnwrap(control.menu?.delegate)
-            let menu = try XCTUnwrap(control.menu)
-            XCTAssertEqual(control.title, device.name)
-            delegate.menuWillOpen?(menu)
-            XCTAssertEqual(menu.items.first?.title, L("System Default · %@", device.name))
-            delegate.menuDidClose?(menu)
-            XCTAssertEqual(control.title, device.name)
-        }
-        XCTAssertFalse(control.isBordered, "The system glass effect must be the only background")
-        let frame = control.frame
-        XCTAssertEqual(frame.height, 28, "The entire large glass button must be clickable, including its vertical margins")
-        XCTAssertTrue(window.makeFirstResponder(control))
-        let responder = window.firstResponder
-        let coordinator = try XCTUnwrap(control.target as? MicrophonePopup.Coordinator)
-        for reduceMotion in [false, true] where control.numberOfItems > 1 {
-            for index in [1, 0] {
-                coordinator.reduceMotion = reduceMotion
-                control.selectItem(at: index)
-                control.sendAction(control.action, to: control.target)
-                let uid = try XCTUnwrap(control.selectedItem?.representedObject as? String)
-                XCTAssertEqual(model.settings.microphoneDeviceUID, uid.isEmpty ? nil : uid)
-                let fade = try XCTUnwrap(control.layer?.animation(forKey: kCATransition) as? CATransition)
-                XCTAssertEqual(fade.type, .fade)
-                XCTAssertEqual(fade.duration, reduceMotion ? 0.1 : 0.24)
-                settle(0.04)
-                XCTAssertTrue(popup(in: picker.view) === control, "Selection changes must retain the native control")
-                XCTAssertTrue(window.firstResponder === responder)
-                XCTAssertEqual(control.frame, frame, "Fade the contents without resizing the native control")
-            }
-        }
-        settle(0.15)
-        XCTAssertNil(control.layer?.animation(forKey: kCATransition))
-        picker.rootView = MicrophonePicker(selection: selection).disabled(true)
-        settle(0.05)
-        XCTAssertFalse(control.isEnabled)
-
-        let view = NSHostingController(rootView: TransportBar(model: model).padding(.horizontal, 20))
-        for source in [AudioSource.microphone, .system] {
-            model.source = source
-            for uid in [nil, settings.microphoneDeviceUID] {
-                model.settings.microphoneDeviceUID = uid
-                let size = view.sizeThatFits(in: CGSize(width: 390, height: 250))
-                XCTAssertLessThanOrEqual(size.width, 390, "The microphone menu must fit the narrow detail column")
-                XCTAssertLessThan(size.height, 220)
-            }
-        }
+        model.sourceChoice = .microphone(nil)
+        XCTAssertNil(model.settings.microphoneDeviceUID)
     }
 
     func testSelectedAudioUnitKeepsSystemDefaultUnchanged() throws {

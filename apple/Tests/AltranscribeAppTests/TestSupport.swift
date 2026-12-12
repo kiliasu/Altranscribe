@@ -32,14 +32,6 @@ extension XCTestCase {
             .filter { $0.contains("doesn't satisfy") }
     }
 
-    /// Runs `body` with the inspector shown, as it is by default, and puts the saved preference back afterwards.
-    func withInspectorShown(_ body: () throws -> Void) rethrows {
-        let previous = UserDefaults.standard.object(forKey: "showInspector")
-        UserDefaults.standard.set(true, forKey: "showInspector")
-        defer { UserDefaults.standard.set(previous, forKey: "showInspector") }
-        try body()
-    }
-
     /// The main window's content in a window of the given size, closed when the test ends.
     @MainActor func mainWindow(_ model: AppModel, size: NSSize) -> NSWindow {
         let window = NSWindow(contentViewController: NSHostingController(rootView: ContentView(model: model)))

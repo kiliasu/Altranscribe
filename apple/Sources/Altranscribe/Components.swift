@@ -419,14 +419,19 @@ struct RecordActions: View {
             model.renamingRecordID = record.id
         }
         .disabled(model.busy)
-        Button(L("Generate Summary"), systemImage: "text.append") {
+        Button(L("Summarize"), systemImage: "text.append") {
             model.destination = .transcript(record.id)
             model.postProcess(record, summary: true)
         }
         .disabled(model.busy || record.segments.isEmpty)
-        Button(L("Translate Transcript"), systemImage: "translate") {
-            model.destination = .transcript(record.id)
-            model.postProcess(record, summary: false)
+        Menu(L("Translate To"), systemImage: "translate") {
+            ForEach(AppSettings.languages.filter { $0.0 != "auto" }, id: \.0) { language in
+                Button(language.1) {
+                    model.settings.targetLanguage = language.0
+                    model.destination = .transcript(record.id)
+                    model.postProcess(record, summary: false)
+                }
+            }
         }
         .disabled(model.busy || record.segments.isEmpty)
         if let path = record.sourcePath {
@@ -458,60 +463,36 @@ struct ExportMenu: View {
     }
 }
 
-/// The model a live cloud session uses in one mode. Services with a single model only name it.
-/// The language translations are made into.
-struct TargetLanguagePicker: View {
-    @Bindable var model: AppModel
-    var body: some View {
-        Picker(L("To"), selection: $model.settings.targetLanguage) {
-            ForEach(AppSettings.languages.filter { $0.0 != "auto" }, id: \.0) { Text($0.1).tag($0.0) }
-        }
-    }
-}
-
-/// The text model of the service chosen in Settings, chosen in place. Its last item opens Settings ▸ Text,
-/// where the service, its other models and its key are set up.
+/// The text model of the service chosen in Settings, chosen in place. Settings ▸ Text sets up the service, its other
+/// models and its key.
 struct TextModelPicker: View {
     @Bindable var model: AppModel
     @Environment(\.openSettings) private var openSettings
-    /// Renews the picker after its last item is chosen, so it shows the model again rather than that item.
-    @State private var shown = 0
-    private static let settingsTag = "\u{1}settings"
 
     var body: some View {
         let settings = model.settings
         let current = settings.effectiveTextModel
         let options = settings.textModelPresets
-        Picker(L("Text Model"), selection: Binding(get: { current }, set: { value in
-            if value == Self.settingsTag {
-                shown += 1
-                model.settingsPage = .text
-                openSettings()
-            } else {
-                model.settings.textModel = value
-                model.settings.textModelOverride = nil
+        LabeledContent(L("Text Model")) {
+            Menu {
+                Picker(L("Text Model"), selection: Binding(get: { current }, set: { value in
+                    model.settings.textModel = value
+                    model.settings.textModelOverride = nil
+                })) {
+                    if !current.isEmpty && !options.contains(current) { Text(current).tag(current) }
+                    ForEach(options, id: \.self) { Text($0).tag($0) }
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+                Divider()
+                Button(L("Text Settings…")) {
+                    model.settingsPage = .text
+                    openSettings()
+                }
+            } label: {
+                Text(current.isEmpty ? L("Choose…") : current)
             }
-        })) {
-            if current.isEmpty { Text(L("Choose…")).tag("") }
-            else if !options.contains(current) { Text(current).tag(current) }
-            ForEach(options, id: \.self) { Text($0).tag($0) }
-            Divider()
-            Text(L("Text Settings…")).tag(Self.settingsTag)
-        }
-        .id(shown)
-    }
-}
-
-/// The inspector's toolbar button. One symbol in one place on every page; its name says what the column holds.
-struct InspectorToggle: ToolbarContent {
-    @Binding var isPresented: Bool
-    var title = L("Options")
-    var body: some ToolbarContent {
-        ToolbarItem {
-            Button { withAnimation(Motion.content) { isPresented.toggle() } } label: {
-                Label(title, systemImage: "sidebar.trailing")
-            }
-            .help(title + " ⌃⌘I")
+            .fixedSize()
         }
     }
 }
@@ -534,21 +515,22 @@ struct HeroSymbol: View {
     }
 }
 
-/// The one sentence that says why Start is unavailable, with the one action that fixes it. It stands just above
-/// the button it explains.
+/// The one sentence that says why Start is unavailable, with the one action that fixes it, in the panel that holds Start.
 struct BlockerNotice: View {
     let blocker: Blocker
     let model: AppModel
     @Environment(\.openSettings) private var openSettings
 
     var body: some View {
-        FlowLayout(alignment: .center, spacing: 4, lineSpacing: 4) {
+        HStack(spacing: 6) {
             if blocker.working {
                 ProgressView().controlSize(.small)
             } else {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
             }
-            Text(blocker.text.text).foregroundStyle(.secondary)
+            Text(blocker.text.text)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             if let title = blocker.actionTitle {
                 Button(title, action: perform)
                     .buttonStyle(.bordered)
@@ -556,7 +538,6 @@ struct BlockerNotice: View {
             }
         }
         .font(.callout)
-        .multilineTextAlignment(.center)
     }
 
     private func perform() {

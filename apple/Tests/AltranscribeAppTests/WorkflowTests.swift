@@ -525,7 +525,7 @@ private final class ResponseGate: @unchecked Sendable {
         }
     }
 
-    func testInspectorListsInstalledModelsAndSwitchesInPlace() throws {
+    func testModelMenuOffersWhatIsInstalledAndSwitchesInOneStep() throws {
         let root = temporaryRoot()
         let app = app(at: root)
         try app.paths.prepare()
@@ -556,6 +556,28 @@ private final class ResponseGate: @unchecked Sendable {
         app.selectedSpeechModel = "gemini-3.5-transcribe"
         XCTAssertEqual(app.settings.effectiveGeminiSpeechModel, "gemini-3.5-transcribe", "The older model stays selectable")
         XCTAssertEqual(app.selectedSpeechModel, "gemini-3.5-transcribe")
+
+        // The menu: each engine with its installed or offered models; an engine without a choice is one entry, and one
+        // with nothing installed is reached through Settings.
+        app.settings.speechProvider = .whisper; app.settings.modelPath = base
+        let files = app.speechMenu(live: false)
+        XCTAssertEqual(files.map(\.engine), [.appleSpeech, .whisper, .compatible, .gemini])
+        XCTAssertEqual(files[0].models, [])
+        XCTAssertEqual(app.speechChoice(live: false), SpeechChoice(engine: .whisper, model: base))
+        XCTAssertEqual(app.speechTitle(live: false), "Whisper · Base")
+        app.selectSpeech(SpeechChoice(engine: .gemini, model: "gemini-transcribe-1"), live: false)
+        XCTAssertEqual(app.settings.speechProvider, .gemini)
+        XCTAssertEqual(app.settings.effectiveGeminiSpeechModel, "gemini-transcribe-1", "One choice sets the engine and its model")
+        XCTAssertEqual(app.speechTitle(live: false), "gemini-transcribe-1")
+        // Live sessions use the online engines' live models; a service with one live model is one entry.
+        app.settings.speechBaseURL = "https://api.openai.com/v1"
+        let live = app.speechMenu(live: true)
+        XCTAssertFalse(live.contains { $0.engine == .cohere })
+        XCTAssertEqual(live.first { $0.engine == .compatible }?.models, [])
+        XCTAssertEqual(live.first { $0.engine == .gemini }?.models.map(\.id), GeminiSpeechModels.liveTranscription)
+        app.selectSpeech(SpeechChoice(engine: .compatible), live: true)
+        XCTAssertEqual(app.speechChoice(live: true), SpeechChoice(engine: .compatible))
+        XCTAssertEqual(app.speechTitle(live: true), "OpenAI")
     }
 
     /// Settings has no "Use" button: downloads choose their model, and deleting the model in use moves the engine to

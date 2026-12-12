@@ -3,14 +3,14 @@ import SwiftUI
 @testable import Altranscribe
 import AltranscribeCore
 
-/// The main window with the inspector open, at its smallest and its full size, on each page and in each state a
-/// page can be in. A layout feedback loop makes AppKit raise "more Update Constraints in Window passes than there are
+/// The main window at its smallest and its full size, on each page and in each state a page can be in, with the
+/// session options and a transcript's Info open. A layout feedback loop makes AppKit raise "more Update Constraints in Window passes than there are
 /// views", which XCTest reports here instead of the app crashing. The loop itself can need the app's scene window, so
 /// its cause is checked too: SwiftUI reports an AppKit control that had to be given a size it cannot have, which a
 /// transition that scales a page did on every frame.
 @MainActor final class LayoutStabilityTests: XCTestCase {
     override func setUp() async throws {
-        // The inspector reads API keys; keep them away from the person's real Keychain items.
+        // The window reads which services have API keys; keep them away from the person's real Keychain items.
         KeychainStore.service = "app.altranscribe.mac.api.tests"
     }
 
@@ -21,11 +21,7 @@ import AltranscribeCore
                                     $0.cloudDirectTranslation = false }),
             ("missing models", { $0.speechProvider = .whisper; $0.modelPath = ""; $0.summarize = true; $0.textModel = "" })
         ]
-        // The inspector's advanced audio options open too: its longest labels.
-        let advanced = UserDefaults.standard.object(forKey: "inspectorAdvanced")
-        UserDefaults.standard.set(true, forKey: "inspectorAdvanced")
-        defer { UserDefaults.standard.set(advanced, forKey: "inspectorAdvanced") }
-        withInspectorShown {
+        do {
             for size in [NSSize(width: 860, height: 600), NSSize(width: 1316, height: 855)] {
                 for (name, configure) in configurations {
                     let root = temporaryRoot()
@@ -44,8 +40,13 @@ import AltranscribeCore
                     }
                     XCTAssertTrue(window.isVisible, "\(name) at \(size)")
                     guard name == "cloud translation" else { continue }
-                    // Inspector rows and the notice above Start come and go as the engine and text processing change.
+                    // The composer's chips and its notice come and go as the engine and text processing change.
+                    model.destination = .transcript(record.id)
+                    model.showsInfo = true
+                    settle(0.4)
                     model.destination = .live
+                    model.showsOptions = true
+                    settle(0.4)
                     model.settings.translate = false; model.settings.speechProvider = .nemotron
                     settle(0.4)
                     model.settings.summarize = true; model.settings.textModel = ""
@@ -82,13 +83,13 @@ import AltranscribeCore
         XCTAssertTrue(faults.isEmpty, "SwiftUI reported \(faults.count) invalid control sizes, such as: \(faults.prefix(2))")
     }
 
-    /// A session's transcript on the live page, over each state of the bar under it, while the window is
-    /// resized down to its minimum and back. The bar's size feeds the minimum width of the window's columns:
-    /// a bar that reported more than it needs made the window require more room than its minimum size
-    /// allows, and AppKit looped through layout passes until it stopped the app.
+    /// A session's transcript on the live page, over each state of the panel under it, while the window is
+    /// resized down to its minimum and back. Had the panel's size raised the minimum width of the window's
+    /// columns, the window would require more room than its minimum size allows, and AppKit would loop through
+    /// layout passes until it stopped the app.
     func testLivePageSettlesWhileTheWindowResizes() throws {
-        withInspectorShown {
-            // Idle after a finished session is the bar's widest state; recording and paused are its busiest.
+        do {
+            // Idle after a finished session shows the composer; recording and paused are the transport's busiest.
             for phase: SessionPhase in [.idle, .recording, .paused, .finishing] {
                 let model = AppModel(paths: AppPaths(root: temporaryRoot()))
                 model.settings.translate = true

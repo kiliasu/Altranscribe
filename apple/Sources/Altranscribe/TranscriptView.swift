@@ -29,6 +29,8 @@ struct TranscriptScroll<Header: View>: View {
     /// The title is being edited. It is the first thing in the transcript, so the view goes to the top:
     /// chosen from a menu while reading further down, the field would otherwise open out of sight.
     var editingTitle = false
+    /// Offered on the summary card while the pointer is on it.
+    var summarizeAgain: (() -> Void)?
     private let header: (TranscriptRecord) -> Header
     @AppStorage("transcriptTextSize") private var textSize = 15.0
     @Environment(\.appearsActive) private var appearsActive
@@ -40,8 +42,9 @@ struct TranscriptScroll<Header: View>: View {
     @State private var surroundings = Surroundings()
 
     init(record: TranscriptRecord, live: LiveState? = nil, highlight: String = "", editingTitle: Bool = false,
-         @ViewBuilder header: @escaping (TranscriptRecord) -> Header) {
-        self.record = record; self.live = live; self.highlight = highlight; self.editingTitle = editingTitle; self.header = header
+         summarizeAgain: (() -> Void)? = nil, @ViewBuilder header: @escaping (TranscriptRecord) -> Header) {
+        self.record = record; self.live = live; self.highlight = highlight; self.editingTitle = editingTitle
+        self.summarizeAgain = summarizeAgain; self.header = header
         _follow = State(initialValue: live != nil)
     }
 
@@ -80,7 +83,7 @@ struct TranscriptScroll<Header: View>: View {
             LazyVStack(alignment: .leading, spacing: 0) {
                 header(record)
                 if let summary = record.summary {
-                    SummaryCard(summary: summary, textSize: textSize, highlight: highlight)
+                    SummaryCard(summary: summary, textSize: textSize, highlight: highlight, summarizeAgain: summarizeAgain)
                         .padding(.bottom, 24)
                 }
                 ForEach(record.segments) { segment in
@@ -99,7 +102,7 @@ struct TranscriptScroll<Header: View>: View {
                     ListeningIndicator(state: live, textSize: textSize, stampWidth: stamp)
                 }
             }
-            .frame(maxWidth: 680, alignment: .leading)
+            .frame(maxWidth: Measure.column, alignment: .leading)
             .padding(.horizontal, 32)
             .frame(maxWidth: .infinity)
         }
@@ -311,11 +314,26 @@ struct SummaryCard: View {
     let summary: String
     let textSize: Double
     var highlight = ""
+    var summarizeAgain: (() -> Void)?
+    @State private var hovering = false
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Label(L("Summary"), systemImage: "sparkles")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.secondary)
+            HStack {
+                Label(L("Summary"), systemImage: "sparkles")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 8)
+                if let summarizeAgain {
+                    Button(action: summarizeAgain) { Image(systemName: "arrow.clockwise") }
+                        .buttonStyle(.borderless)
+                        .foregroundStyle(.secondary)
+                        .help(L("Summarize Again"))
+                        .accessibilityLabel(L("Summarize Again"))
+                        .opacity(hovering ? 1 : 0)
+                        .animation(Motion.quick, value: hovering)
+                }
+            }
             Text(SearchHighlight.marked(summary, highlight))
                 .font(.system(size: textSize))
                 .lineSpacing(textSize * 0.3)
@@ -325,11 +343,12 @@ struct SummaryCard: View {
         .padding(16)
         // Content layer: a standard fill in the grouped radius, no outline.
         .background(.fill.quaternary, in: .rect(cornerRadius: Radius.group))
+        .onHover { hovering = $0 }
     }
 }
 
 /// The title at the top of a transcript, over one quiet line: when it was made and how long it is. Double-click the
-/// title, or choose Rename, to edit it in place. The other facts are in the Info inspector. A live session's header
+/// title, or choose Rename, to edit it in place. The other facts are in the Info popover. A live session's header
 /// is its title alone; the bar below has its time.
 struct RecordHeader: View {
     @Bindable var model: AppModel
@@ -407,7 +426,6 @@ struct RecordHeader: View {
 struct TranscriptPage: View {
     @Bindable var model: AppModel
     let record: TranscriptRecord
-    @AppStorage("showInspector") private var showInspector = true
 
     private var live: LiveState? {
         if let run = model.fileRun, run.recordID == record.id { return LiveState(run.stage) }
@@ -421,7 +439,8 @@ struct TranscriptPage: View {
     }
 
     var body: some View {
-        TranscriptScroll(record: record, live: live, highlight: model.search, editingTitle: model.renamingRecordID == record.id) { record in
+        TranscriptScroll(record: record, live: live, highlight: model.search, editingTitle: model.renamingRecordID == record.id,
+                         summarizeAgain: model.busy || live != nil ? nil : { model.postProcess(record, summary: true) }) { record in
             RecordHeader(model: model, record: record)
             if model.postProcessingID == record.id {
                 HStack(spacing: 8) {
@@ -470,7 +489,41 @@ struct TranscriptPage: View {
                 .help(L("More"))
             }
             ToolbarSpacer(.fixed)
-            InspectorToggle(isPresented: $showInspector, title: L("Info"))
+            ToolbarItem {
+                Button { model.showsInfo.toggle() } label: { Label(L("Info"), systemImage: "info.circle") }
+                    .help(L("Info") + " ⌘I")
+                    .popover(isPresented: $model.showsInfo, arrowEdge: .bottom) { RecordInfo(model: model, record: record) }
+            }
         }
+    }
+}
+
+/// A saved transcript's facts, in the popover of the toolbar's Info button.
+private struct RecordInfo: View {
+    let model: AppModel
+    let record: TranscriptRecord
+
+    var body: some View {
+        Form {
+            Section {
+                LabeledContent(L("Created"), value: Localization.date(record.createdAt))
+                if record.duration > 0 { LabeledContent(L("Duration"), value: durationText(record.duration)) }
+                LabeledContent(L("Source"), value: record.source.title)
+                LabeledContent(L("Language"), value: languageName(record.language) + (record.targetLanguage.map { " → " + languageName($0) } ?? ""))
+                LabeledContent(L("Model"), value: AppSettings.speechModelDisplayName(record.speechModel))
+                if record.status != .completed { LabeledContent(L("Status"), value: record.status.title) }
+                if record.hasRecording == true {
+                    FileRow(title: L("Recording"), url: model.paths.recording(record)).disabled(model.busy)
+                }
+                if let path = record.sourcePath {
+                    FileRow(title: L("File"), url: URL(fileURLWithPath: path))
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
+        .scrollDisabled(true)
+        .frame(width: 300)
+        .fixedSize(horizontal: false, vertical: true)
     }
 }

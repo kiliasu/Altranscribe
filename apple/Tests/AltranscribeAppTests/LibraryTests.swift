@@ -208,17 +208,19 @@ import AltranscribeCore
         XCTAssertEqual(FlowLayout.rowLengths([], in: 580, spacing: 8), [0])
     }
 
-    func testIdleBarStandsOnOneLineInTheDefaultWindow() {
+    /// The composer keeps its two rows, nothing wrapped, from a wide window down to the narrowest page: the 860-point
+    /// window beside the 270-point sidebar.
+    func testComposerKeepsItsRowsDownToTheNarrowestPage() {
         let (model, _) = temporaryModel()
-        let bar = NSHostingController(rootView: TransportBar(model: model).padding(.horizontal, 20))
-        let wide = bar.sizeThatFits(in: CGSize(width: 1_000, height: 300))
-        // The default 1,240-point window, less its 240-point sidebar and 280-point inspector.
-        XCTAssertEqual(bar.sizeThatFits(in: CGSize(width: 720, height: 300)).height, wide.height,
-                       "The source, the microphone and Start fit one line")
-        // The narrowest the column gets: the 860-point window with the widest sidebar and inspector.
-        let narrow = bar.sizeThatFits(in: CGSize(width: 270, height: 300))
-        XCTAssertLessThanOrEqual(narrow.width, 270)
-        XCTAssertGreaterThan(narrow.height, wide.height, "Two lines where one does not fit")
+        model.settings.speechProvider = .appleSpeech
+        model.settings.translate = true; model.settings.summarize = true; model.settings.textModel = "a-text-model"
+        for live in [true, false] {
+            let composer = NSHostingController(rootView: SessionComposer(model: model, live: live).docked())
+            let wide = composer.sizeThatFits(in: CGSize(width: 1_000, height: 400))
+            let narrow = composer.sizeThatFits(in: CGSize(width: 590, height: 400))
+            XCTAssertLessThanOrEqual(narrow.width, 590)
+            XCTAssertEqual(narrow.height, wide.height, live ? "live" : "files")
+        }
     }
 
     func testBatchExportStartsFromWhatIsSelectedAndWritesCurrentText() async throws {

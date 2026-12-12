@@ -45,7 +45,6 @@
 "Check the API key and model access." = "Check the API key and that it can use this model.";
 "Check the endpoint and model name." = "Check the server address and model name.";
 "Choose" = "Choose";
-"Choose Files…" = "Choose Files…";
 "Choose Folder" = "Choose Folder";
 "Choose Folder…" = "Choose Folder…";
 "Choose Model File…" = "Choose Model File…";
@@ -95,11 +94,9 @@
 "Download or select a Whisper model in Settings first." = "Download a Whisper model in Settings.";
 "Download the selected Nemotron model in Settings first." = "Download a Nemotron model in Settings.";
 "Downloading…" = "Downloading…";
-"Download…" = "Download…";
 "Drop Audio or Video" = "Drop Audio or Video";
 "Duration" = "Duration";
 "Enable Apple Intelligence in System Settings to use the on-device text model." = "Turn on Apple Intelligence in System Settings.";
-"Engine" = "Engine";
 "English" = "English";
 "Enter a complete API URL without credentials, query parameters or a username." = "Enter only the server address, such as https://example.com/v1.";
 "Enter a text model name in Settings." = "Check the model name in Settings.";
@@ -119,7 +116,6 @@
 "Gemini accepts up to 1,000 vocabulary terms." = "Shorten the vocabulary to 1,000 terms or fewer.";
 "Gemini did not return a complete text result." = "The service's reply was incomplete; try again.";
 "General" = "General";
-"Generate Summary" = "Generate Summary";
 "Hide Captions" = "Hide Captions";
 "HTTP %@. Check the API key and model access." = "Check the API key and that it can use this model (HTTP %@).";
 "HTTP %@. Check the endpoint and model name." = "Check the server address and model name (HTTP %@).";
@@ -151,7 +147,6 @@
 "Make Text Smaller" = "Make Text Smaller";
 "Media File" = "File";
 "Microphone" = "Microphone";
-"Microphone: %@" = "Microphone: %@";
 "Model" = "Model";
 "Model Card & License" = "Model Card & License";
 "Model checksum failed. The download was not installed." = "Download the model again; the file was damaged on the way.";
@@ -302,7 +297,6 @@
 "This model requires Realtime transcription. Choose a file transcription model instead." = "Choose another model; this one can't transcribe files.";
 "This timestamp is estimated" = "This timestamp is estimated";
 "Title" = "Title";
-"To" = "To";
 "Today" = "Today";
 "Transcribing" = "Transcribing";
 "Transcribing audio" = "Transcribing audio";
@@ -311,12 +305,10 @@
 "Transcription could not keep up. Capture stopped and text was retained. Try a smaller model." = "Choose a smaller model; this Mac couldn't keep up and the session stopped.";
 "Transcripts" = "Transcripts";
 "Translate" = "Translate";
-"Translate Transcript" = "Translate Transcript";
 "Translate With" = "Translate With";
 "Translating" = "Translating";
 "Translating %@/%@" = "Translating %@/%@";
 "Translating…" = "Translating…";
-"Translation & Summary" = "Translation & Summary";
 "Translation is falling behind. The original text was saved; translate it later from Library." = "Translate this transcript again after the session; translation fell behind.";
 "Translation Only" = "Translation Only";
 "Translation or summary is enabled. Configure a text model in Settings first." = "Choose a text model for translation and summaries.";
@@ -331,3 +323,11 @@
 "Workspace ID" = "Workspace ID";
 "Yesterday" = "Yesterday";
 "%@ waiting" = "%@ waiting";
+"Get Info" = "Get Info";
+"Off" = "Off";
+"On" = "On";
+"Options…" = "Options…";
+"Speech Model" = "Speech Model";
+"Summarize Again" = "Summarize Again";
+"Translate To" = "Translate To";
+"Translation" = "Translation";

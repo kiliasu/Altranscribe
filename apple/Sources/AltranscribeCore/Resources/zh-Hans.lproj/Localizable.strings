@@ -45,7 +45,6 @@
 "Check the API key and model access." = "请检查 API 密钥及其是否可用此模型。";
 "Check the endpoint and model name." = "请检查服务器地址和模型名称。";
 "Choose" = "选择";
-"Choose Files…" = "选择文件…";
 "Choose Folder" = "选择文件夹";
 "Choose Folder…" = "选择文件夹…";
 "Choose Model File…" = "选择模型文件…";
@@ -95,11 +94,9 @@
 "Download or select a Whisper model in Settings first." = "请在设置中下载 Whisper 模型。";
 "Download the selected Nemotron model in Settings first." = "请在设置中下载 Nemotron 模型。";
 "Downloading…" = "正在下载…";
-"Download…" = "下载…";
 "Drop Audio or Video" = "拖入音频或视频";
 "Duration" = "时长";
 "Enable Apple Intelligence in System Settings to use the on-device text model." = "请在系统设置中打开 Apple 智能。";
-"Engine" = "引擎";
 "English" = "英语";
 "Enter a complete API URL without credentials, query parameters or a username." = "请只填写服务器地址，例如 https://example.com/v1。";
 "Enter a text model name in Settings." = "请在设置中检查模型名称。";
@@ -119,7 +116,6 @@
 "Gemini accepts up to 1,000 vocabulary terms." = "请将词汇表缩减到 1,000 项以内。";
 "Gemini did not return a complete text result." = "服务返回的内容不完整，请重试。";
 "General" = "通用";
-"Generate Summary" = "生成摘要";
 "Hide Captions" = "隐藏字幕";
 "HTTP %@. Check the API key and model access." = "请检查 API 密钥及其是否可用此模型（HTTP %@）。";
 "HTTP %@. Check the endpoint and model name." = "请检查服务器地址和模型名称（HTTP %@）。";
@@ -151,7 +147,6 @@
 "Make Text Smaller" = "缩小文字";
 "Media File" = "文件";
 "Microphone" = "麦克风";
-"Microphone: %@" = "麦克风：%@";
 "Model" = "模型";
 "Model Card & License" = "模型说明与许可";
 "Model checksum failed. The download was not installed." = "模型下载时损坏，请重新下载。";
@@ -302,7 +297,6 @@
 "This model requires Realtime transcription. Choose a file transcription model instead." = "此模型无法转写文件，请换一个模型。";
 "This timestamp is estimated" = "此时间为估计值";
 "Title" = "标题";
-"To" = "译为";
 "Today" = "今天";
 "Transcribing" = "正在转写";
 "Transcribing audio" = "正在转写音频";
@@ -311,12 +305,10 @@
 "Transcription could not keep up. Capture stopped and text was retained. Try a smaller model." = "这台 Mac 处理不过来，转写已停止，请换用更小的模型。";
 "Transcripts" = "转写记录";
 "Translate" = "翻译";
-"Translate Transcript" = "翻译记录";
 "Translate With" = "翻译方式";
 "Translating" = "正在翻译";
 "Translating %@/%@" = "正在翻译 %@/%@";
 "Translating…" = "正在翻译…";
-"Translation & Summary" = "翻译与摘要";
 "Translation is falling behind. The original text was saved; translate it later from Library." = "翻译没有跟上，请在结束后重新翻译这份记录。";
 "Translation Only" = "仅显示译文";
 "Translation or summary is enabled. Configure a text model in Settings first." = "请选择用于翻译和摘要的文本模型。";
@@ -331,3 +323,11 @@
 "Workspace ID" = "工作区 ID";
 "Yesterday" = "昨天";
 "%@ waiting" = "%@ 个等待中";
+"Get Info" = "显示简介";
+"Off" = "关闭";
+"On" = "打开";
+"Options…" = "选项…";
+"Speech Model" = "语音模型";
+"Summarize Again" = "重新生成摘要";
+"Translate To" = "翻译为";
+"Translation" = "翻译";

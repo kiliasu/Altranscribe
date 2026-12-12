@@ -85,12 +85,23 @@ import AltranscribeCore
                 Button(L("Export Multiple…")) { model.chooseBatchExport() }
                     .keyboardShortcut("e", modifiers: [.command, .shift])
                 Divider()
+                Button(L("Get Info")) { model.showsInfo.toggle() }
+                    .keyboardShortcut("i")
+                    .disabled(selectedTranscript == nil)
                 Button(L("Rename…")) { model.renamingRecordID = selectedTranscript }
                     .disabled(selectedTranscript == nil || model.busy)
-                Button(L("Generate Summary")) { if let record = selectedRecord() { model.postProcess(record, summary: true) } }
+                Button(L("Summarize")) { if let record = selectedRecord() { model.postProcess(record, summary: true) } }
                     .disabled(selectedTranscript == nil || model.busy)
-                Button(L("Translate Transcript")) { if let record = selectedRecord() { model.postProcess(record, summary: false) } }
-                    .disabled(selectedTranscript == nil || model.busy)
+                Menu(L("Translate To")) {
+                    ForEach(AppSettings.languages.filter { $0.0 != "auto" }, id: \.0) { language in
+                        Button(language.1) {
+                            guard let record = selectedRecord() else { return }
+                            model.settings.targetLanguage = language.0
+                            model.postProcess(record, summary: false)
+                        }
+                    }
+                }
+                .disabled(selectedTranscript == nil || model.busy)
                 Divider()
                 // No shortcut: ⌘⌫ belongs to the text being edited, a title or the search. The Delete key
                 // deletes the transcript selected in the sidebar.
@@ -114,7 +125,6 @@ import AltranscribeCore
                 Divider()
             }
             SidebarCommands()
-            InspectorCommands()
             CommandMenu(L("Transcription")) {
                 Button(L("Start Transcription")) { model.startLive() }
                     .keyboardShortcut("r", modifiers: [.command, .shift]).disabled(model.busy)
@@ -125,6 +135,13 @@ import AltranscribeCore
                     .keyboardShortcut("s", modifiers: [.command, .shift])
                     .disabled(model.phase != .recording && model.phase != .paused)
                 Divider()
+                // The options of the next session, on the page it starts from.
+                Button(L("Options…")) {
+                    if case .transcript = model.destination { model.destination = .live }
+                    model.showsOptions = true
+                }
+                .keyboardShortcut("o", modifiers: [.command, .shift])
+                .disabled(model.busy)
                 Toggle(L("Captions"), isOn: $model.captionsVisible)
                     .keyboardShortcut("c", modifiers: [.command, .shift])
             }
