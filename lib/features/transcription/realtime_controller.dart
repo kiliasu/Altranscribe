@@ -883,7 +883,9 @@ class RealtimeController extends ChangeNotifier {
   /// with defaults, so it waits for the next save.
   void remember(String key, Object? value) {
     if (jsonEncode(interface[key]) == jsonEncode(value)) return;
-    interface[key] = value;
+    // The form mutates its list in place. Comparing against that same list
+    // would lose every change after the first save.
+    interface[key] = value is List ? List.unmodifiable(value) : value;
     if (!initialized || _disposed) return;
     unawaited(
       store.saveSettings(_settings()).catchError((Object e) {

@@ -146,6 +146,46 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets(
+    'refinement and spellings survive leaving before starting a task',
+    (tester) async {
+      useWindow(tester, const Size(1186, 813));
+      final store = RememberingStore();
+      final live = controller(store);
+      addTearDown(live.dispose);
+      await tester.pumpWidget(AltranscribeApp(realtime: live));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('文件').first);
+      await tester.pumpAndSettle();
+      final refine = find.byKey(const Key('refine'));
+      await tester.ensureVisible(refine);
+      await tester.tap(refine);
+      await tester.pumpAndSettle();
+      final saved = store.saved['interface']! as Map;
+      expect(saved['fileOptions'], [true, true, true, false]);
+      final option = find.byKey(const Key('file-option-1'));
+      await tester.ensureVisible(option);
+      await tester.tap(option);
+      await tester.pumpAndSettle();
+      expect((store.saved['interface']! as Map)['fileOptions'], [
+        true,
+        false,
+        true,
+        false,
+      ]);
+      final spellings = find.byKey(const Key('preferred-spellings'));
+      await tester.ensureVisible(spellings);
+      await tester.enterText(spellings, 'Neverland');
+      await tester.pumpWidget(const SizedBox());
+      final next = controller(RememberingStore(store.saved));
+      addTearDown(next.dispose);
+      await tester.pumpWidget(AltranscribeApp(realtime: next));
+      await tester.pumpAndSettle();
+      expect(tester.widget<AltChoice>(option).selected, isFalse);
+      expect(tester.widget<TextFormField>(spellings).initialValue, 'Neverland');
+    },
+  );
+
   testWidgets('a first run follows the system language only when asked to', (
     tester,
   ) async {

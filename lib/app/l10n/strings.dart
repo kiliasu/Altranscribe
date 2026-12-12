@@ -335,6 +335,10 @@ const strings = <String, List<String>>{
   "fileFormats": ["MP3、WAV、M4A、FLAC、MP4", "MP3, WAV, M4A, FLAC, MP4"],
   "chooseFiles": ["选择文件", "Choose files"],
   "dropFiles": ["将音频或视频文件拖到这里", "Drop audio or video files here"],
+  "fileQueueLocked": [
+    "本次处理结束后可更改文件",
+    "You can change files when processing ends.",
+  ],
   "removeFile": ["移出队列", "Remove from queue"],
   "startFiles": ["开始处理文件", "Process files"],
   "cancelFile": ["取消并保留进度", "Cancel & keep progress"],

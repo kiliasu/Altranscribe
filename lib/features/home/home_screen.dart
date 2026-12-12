@@ -1506,15 +1506,14 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
     // place.
     AltSwap(
       child: fileMode
-          ? IgnorePointer(
+          ? FileImportPanel(
               key: const ValueKey('files'),
-              ignoring: session,
-              child: FileImportPanel(
-                paths: filePaths,
-                english: widget.english,
-                openRequest: openFiles,
-                onChanged: (paths) => setState(() => filePaths = paths),
-              ),
+              paths: filePaths,
+              english: widget.english,
+              openRequest: session ? null : openFiles,
+              onChanged: session
+                  ? null
+                  : (paths) => setState(() => filePaths = paths),
             )
           : AltSection(
               key: const ValueKey('sources'),
@@ -1659,7 +1658,10 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                             helperMaxLines: 3,
                             counterText: '',
                           ),
-                          onChanged: (value) => preferredSpellings = value,
+                          onChanged: (value) {
+                            preferredSpellings = value;
+                            live.remember('spellings', value);
+                          },
                         ),
                       ),
                     ],

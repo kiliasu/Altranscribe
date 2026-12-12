@@ -30,7 +30,10 @@ class FileImportPanel extends StatefulWidget {
     this.openRequest,
   });
   final List<String> paths;
-  final ValueChanged<List<String>> onChanged;
+
+  /// Null while this queue is being processed, including in the mini view.
+  final ValueChanged<List<String>>? onChanged;
+  bool get enabled => onChanged != null;
   final bool english;
   final FilePickRequest? openRequest;
   @override
@@ -51,6 +54,7 @@ class _FileImportPanelState extends State<FileImportPanel> {
   @override
   void didUpdateWidget(FileImportPanel oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!widget.enabled) dragging = false;
     if (oldWidget.openRequest == widget.openRequest) return;
     oldWidget.openRequest?.removeListener(choose);
     widget.openRequest?.addListener(choose);
@@ -63,6 +67,7 @@ class _FileImportPanelState extends State<FileImportPanel> {
   }
 
   Future<void> addPaths(Iterable<String> paths) async {
+    if (!widget.enabled) return;
     final accepted = <String>[];
     final rejected = <String>[];
     for (final path in paths) {
@@ -73,7 +78,7 @@ class _FileImportPanelState extends State<FileImportPanel> {
         accepted.add(isDocumentUri(path) ? path : File(path).absolute.path);
       }
     }
-    if (!mounted) return;
+    if (!mounted || !widget.enabled) return;
     final next = [...widget.paths];
     for (final path in accepted) {
       if (!next.any(
@@ -91,10 +96,11 @@ class _FileImportPanelState extends State<FileImportPanel> {
           ? null
           : '${t('unsupportedFile')}: ${rejected.join(', ')}';
     });
-    widget.onChanged(next);
+    widget.onChanged?.call(next);
   }
 
   Future<void> choose() async {
+    if (!widget.enabled) return;
     try {
       if (MobilePlatform.android) {
         final paths = await MobilePlatform.chooseFiles();
@@ -108,7 +114,7 @@ class _FileImportPanelState extends State<FileImportPanel> {
       );
       if (mounted) await addPaths(files.map((file) => file.path));
     } catch (e) {
-      if (mounted) setState(() => error = e.toString());
+      if (mounted && widget.enabled) setState(() => error = e.toString());
     }
   }
 
@@ -118,10 +124,13 @@ class _FileImportPanelState extends State<FileImportPanel> {
     return DropTarget(
       key: const Key('file-drop-target'),
       enable:
+          widget.enabled &&
           !MobilePlatform.android &&
           (ModalRoute.of(context)?.isCurrent ?? true),
       onDragEntered: (_) => setState(() => dragging = true),
-      onDragExited: (_) => setState(() => dragging = false),
+      onDragExited: (_) {
+        if (dragging) setState(() => dragging = false);
+      },
       onDragDone: (details) => addPaths(details.files.map((file) => file.path)),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -141,7 +150,7 @@ class _FileImportPanelState extends State<FileImportPanel> {
                   ),
                   TextButton.icon(
                     key: const Key('choose-files'),
-                    onPressed: choose,
+                    onPressed: widget.enabled ? choose : null,
                     icon: const Icon(AltIcons.add, size: AltIconSize.inline),
                     label: Text(t('addFiles')),
                   ),
@@ -159,7 +168,7 @@ class _FileImportPanelState extends State<FileImportPanel> {
                   dragging ? colors.onSurfaceVariant : colors.hairlineTone,
                 ),
                 child: AltTap(
-                  onTap: choose,
+                  onTap: widget.enabled ? choose : null,
                   borderRadius: BorderRadius.circular(AltRadius.inner),
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(minHeight: 140),
@@ -180,7 +189,9 @@ class _FileImportPanelState extends State<FileImportPanel> {
                           Text(
                             // A phone has nothing to drag from.
                             t(
-                              MobilePlatform.android
+                              !widget.enabled
+                                  ? 'fileQueueLocked'
+                                  : MobilePlatform.android
                                   ? 'tapToChooseFiles'
                                   : 'dropFiles',
                             ),
@@ -188,13 +199,15 @@ class _FileImportPanelState extends State<FileImportPanel> {
                             style: Theme.of(context).textTheme.titleMedium
                                 ?.copyWith(fontWeight: FontWeight.w500),
                           ),
-                          const SizedBox(height: 4),
-                          Text(
-                            t('fileFormats'),
-                            textAlign: TextAlign.center,
-                            style: Theme.of(context).textTheme.bodySmall
-                                ?.copyWith(color: colors.onSurfaceVariant),
-                          ),
+                          if (widget.enabled) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              t('fileFormats'),
+                              textAlign: TextAlign.center,
+                              style: Theme.of(context).textTheme.bodySmall
+                                  ?.copyWith(color: colors.onSurfaceVariant),
+                            ),
+                          ],
                           if (widget.paths.isNotEmpty) ...[
                             const SizedBox(height: 16),
                             Wrap(
@@ -208,9 +221,11 @@ class _FileImportPanelState extends State<FileImportPanel> {
                                     label: mediaFileName(widget.paths[i]),
                                     removeKey: ValueKey('remove-file-$i'),
                                     removeTooltip: t('removeFile'),
-                                    onRemove: () => widget.onChanged(
-                                      [...widget.paths]..removeAt(i),
-                                    ),
+                                    onRemove: widget.enabled
+                                        ? () => widget.onChanged?.call(
+                                            [...widget.paths]..removeAt(i),
+                                          )
+                                        : null,
                                   ),
                               ],
                             ),
