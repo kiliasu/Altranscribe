@@ -19,28 +19,52 @@ public actor MediaDecoder {
 
     public func open(_ url: URL) async throws -> Double {
         try Task.checkCancellation()
+        cancel()
         gain = 1
-        let duration = try await openReader(url)
+        let asset = AVURLAsset(url: url)
+        let track = try await audioTrack(in: asset)
+        let duration = try await asset.load(.duration).seconds
+        let range = try await track.load(.timeRange)
+        let sourceOrigin = max(0, range.start.seconds.isFinite ? range.start.seconds : 0)
+        let firstSample = Int(sourceOrigin * 16_000)
+        try openReader(asset, track: track, firstSample: firstSample)
         if boostQuietAudio {
             // One gain for the whole file keeps its dynamics, chunks and timing, and a loud passage
             // near the end limits it too. So the file is read through once before it is decoded.
             var level = QuietAudioLevel()
             while let chunk = try next() { level.measure(chunk.samples) }
             gain = level.gain
-            _ = try await openReader(url)
+            try openReader(asset, track: track, firstSample: firstSample)
         }
-        return duration
+        return duration.isFinite ? max(duration, 0) : 0
     }
 
-    private func openReader(_ url: URL) async throws -> Double {
-        let asset = AVURLAsset(url: url)
-        guard let track = try await asset.loadTracks(withMediaType: .audio).first else {
+    /// AVFoundation exposes the container's default playback state through isEnabled.
+    /// An alternate language or a silent stem can precede the intended audio in the file.
+    private func audioTrack(in asset: AVURLAsset) async throws -> AVAssetTrack {
+        var decodable: [AVAssetTrack] = []
+        var enabled: [AVAssetTrack] = []
+        for track in try await asset.loadTracks(withMediaType: .audio) {
+            try Task.checkCancellation()
+            let (canDecode, isEnabled) = try await track.load(.isDecodable, .isEnabled)
+            guard canDecode else { continue }
+            decodable.append(track)
+            if isEnabled { enabled.append(track) }
+        }
+        // Some files lack an enabled track. A single decodable track is still unambiguous.
+        let choices = enabled.isEmpty ? decodable : enabled
+        guard let track = choices.first else {
             throw AppError("This file has no readable audio track.")
         }
-        let duration = try await asset.load(.duration).seconds
-        let range = try await track.load(.timeRange)
-        let sourceOrigin = max(0, range.start.seconds.isFinite ? range.start.seconds : 0)
-        delivered = Int(sourceOrigin * 16_000)
+        guard choices.count == 1 else {
+            throw AppError("Multiple audio tracks. Export the track you want as a separate file.")
+        }
+        return track
+    }
+
+    private func openReader(_ asset: AVURLAsset, track: AVAssetTrack, firstSample: Int) throws {
+        try Task.checkCancellation()
+        delivered = firstSample
         expectedSamples = delivered
         pending = []
         deferredBuffer = nil
@@ -56,8 +80,11 @@ public actor MediaDecoder {
         reader.add(output)
         guard reader.startReading() else { throw decodeError() }
         self.reader = reader; self.output = output
-        return duration.isFinite ? max(duration, 0) : 0
     }
+
+    /// A file is complete only after AVFoundation explicitly reaches EOF and every buffered sample
+    /// was delivered. Duration metadata can include video after the audio track ends.
+    public var reachedEnd: Bool { reader?.status == .completed && pending.isEmpty && deferredBuffer == nil }
 
     public func next() throws -> AudioChunk? {
         try Task.checkCancellation()
@@ -68,7 +95,8 @@ public actor MediaDecoder {
             expectedSamples = delivered + pending.count
             deferredBuffer = nil
         }
-        while pending.count < chunkSize, let sample = output.copyNextSampleBuffer() {
+        // Look one buffer ahead at an exact chunk boundary, so the last full chunk also sees EOF.
+        while pending.count <= chunkSize, let sample = output.copyNextSampleBuffer() {
             try Task.checkCancellation()
             guard let block = CMSampleBufferGetDataBuffer(sample) else { continue }
             let length = CMBlockBufferGetDataLength(block)

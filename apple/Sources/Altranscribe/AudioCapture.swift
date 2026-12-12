@@ -3,6 +3,13 @@ import Accelerate
 import AudioToolbox
 import AltranscribeCore
 
+/// The source ended unexpectedly after all buffered samples were queued for recognition.
+/// The session can still finish its pending speech before reporting the original error.
+struct CaptureSourceInterruption: LocalizedError, Sendable {
+    let cause: AppError
+    var errorDescription: String? { cause.errorDescription }
+}
+
 /// Audio callbacks and the chunk buffer are confined to this serial queue.
 final class CaptureSink: @unchecked Sendable {
     let queue = DispatchQueue(label: "app.altranscribe.capture", qos: .userInitiated, autoreleaseFrequency: .workItem)
@@ -76,17 +83,23 @@ final class CaptureSink: @unchecked Sendable {
                 }
                 if let recording { try write(recorded, to: recording) }
             } catch {
-                fail(AppError("Could not save the recording. Capture stopped; the transcript and any recorded audio were retained.")); return
+                terminate(AppError("Could not save the recording. Capture stopped; the transcript and any recorded audio were retained.")); return
             }
         }
+        do { try convertInput(input) }
+        catch { terminate(error) }
+    }
+
+    private func convertInput(_ input: AVAudioPCMBuffer) throws {
         if converter?.inputFormat != input.format {
+            try flushConverter()
             converter = AVAudioConverter(from: input.format, to: target)
             // An input that could not be mixed by hand still gives both of its channels, not only the first.
             if input.format.channelCount == 2 { converter?.downmix = true }
         }
-        guard let converter else { fail(AppError("Could not convert the input audio format.")); return }
+        guard let converter else { throw AppError("Could not convert the input audio format.") }
         var offset: AVAudioFrameCount = 0
-        convert(converter) { requested, status in
+        try convert(converter) { requested, status in
             guard offset < input.frameLength else { status.pointee = .noDataNow; return nil }
             let count = min(requested, input.frameLength - offset)
             let part = Self.copy(input, offset: offset, count: count)
@@ -153,32 +166,33 @@ final class CaptureSink: @unchecked Sendable {
         }
     }
 
-    private func convert(_ converter: AVAudioConverter, input: AVAudioConverterInputBlock) {
-        guard let output = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: 4096) else { return }
-        while !finished {
+    private func convert(_ converter: AVAudioConverter, input: AVAudioConverterInputBlock) throws {
+        guard let output = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: 4096) else {
+            throw AppError("Audio conversion failed.")
+        }
+        while true {
             var error: NSError?
             output.frameLength = 0
             let result = converter.convert(to: output, error: &error, withInputFrom: input)
-            guard result != .error, error == nil else {
-                fail(AppError("Audio conversion failed.")); return
-            }
+            guard result != .error, error == nil else { throw AppError("Audio conversion failed.") }
             if let channel = output.floatChannelData?[0], output.frameLength > 0 {
-                accept(Array(UnsafeBufferPointer(start: channel, count: Int(output.frameLength))))
+                try accept(Array(UnsafeBufferPointer(start: channel, count: Int(output.frameLength))))
             }
             if result != .haveData || output.frameLength == 0 { break }
         }
     }
 
-    private func flushConverter() {
+    private func flushConverter() throws {
         guard let converter else { return }
-        convert(converter) { _, status in status.pointee = .endOfStream; return nil }
-        converter.reset()
+        try convert(converter) { _, status in status.pointee = .endOfStream; return nil }
+        // A stop while paused must not send a second end-of-stream to an empty converter.
+        self.converter = nil
     }
 
-    private func accept(_ samples: [Float]) {
+    private func accept(_ samples: [Float]) throws {
         if samples.isEmpty { return }
         let samples = adaptiveGain ? gain.process(samples) : samples
-        for chunk in chunker.append(samples) { emit(chunk) }
+        for chunk in chunker.append(samples) { try emit(chunk) }
         // One level about ten times a second, whatever the size of the source's buffers: a microphone
         // delivers a tenth of a second at a time, system audio about a hundredth.
         levelEnergy += samples.reduce(Float.zero) { $0 + $1 * $1 }
@@ -188,27 +202,51 @@ final class CaptureSink: @unchecked Sendable {
         levelEnergy = 0; levelSamples = 0
     }
 
-    private func emit(_ chunk: AudioChunk) {
-        if case .dropped = continuation.yield(chunk) {
-            fail(AppError("Transcription could not keep up. Capture stopped and text was retained. Try a smaller model."))
+    private func emit(_ chunk: AudioChunk) throws {
+        let result = continuation.yield(chunk)
+        if case .terminated = result { throw CancellationError() }
+        if case .dropped = result {
+            throw AppError("Transcription could not keep up. Capture stopped and text was retained. Try a smaller model.")
         }
     }
-    private func closeRecording() {
+
+    /// A pause and both ways of ending input share the same boundary. A conversion or delivery
+    /// failure leaves this path immediately, so a failed converter or a full stream is never retried.
+    private func drain() throws {
+        try flushConverter()
+        if let tail = chunker.flush() { try emit(tail) }
+    }
+
+    private func terminate(_ error: Error? = nil) {
+        guard !finished else { return }
+        finished = true
         if let recording {
             recordedDuration = Double(recordingFrames) / recording.processingFormat.sampleRate
             recording.close()
             self.recording = nil
         }
+        continuation.finish(throwing: error)
     }
-    private func fail(_ error: Error) { closeRecording(); finished = true; continuation.finish(throwing: error) }
+
+    private func finishInput(interruption: AppError? = nil) {
+        guard !finished else { return }
+        do { try drain() }
+        catch { terminate(error); return }
+        terminate(interruption.map { CaptureSourceInterruption(cause: $0) })
+    }
+
     func microphoneChanged() {
-        queue.async { self.fail(AppError("The microphone changed or disconnected. Select a microphone and start a new recording.")) }
+        interrupted(AppError("The microphone changed or disconnected. Select a microphone and start a new recording."))
+    }
+    func interrupted(_ error: AppError) {
+        queue.async { self.finishInput(interruption: error) }
     }
     func setPaused(_ value: Bool) {
         queue.async {
+            guard !self.finished, value != self.paused else { return }
             if value {
-                self.flushConverter()
-                if let tail = self.chunker.flush() { self.emit(tail) }
+                do { try self.drain() }
+                catch { self.terminate(error); return }
             }
             self.paused = value
         }
@@ -216,19 +254,11 @@ final class CaptureSink: @unchecked Sendable {
     @discardableResult func finish() async -> Double? {
         await withCheckedContinuation { done in
             queue.async {
-                if !self.finished {
-                    self.flushConverter()
-                    if let tail = self.chunker.flush() { self.emit(tail) }
-                    self.closeRecording()
-                    self.finished = true
-                    self.continuation.finish()
-                }
+                self.finishInput()
                 done.resume(returning: self.recordedDuration)
             }
         }
     }
-    /// The source stopped for good after capture had started.
-    func interrupted(_ error: AppError) { queue.async { self.fail(error) } }
 }
 
 @MainActor final class AudioCapture {

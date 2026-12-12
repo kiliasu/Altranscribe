@@ -349,10 +349,12 @@ public actor CloudSpeechSession {
                 throw AppError("The API returned an invalid response.")
             }
             let updates = connection.state.receive(event)
-            if let error = connection.state.failure { reject(id, with: error); return }
+            // A final packet can carry both the last usable deltas and an interruption. Deliver
+            // its text before stopping capture so the saved interruption includes what arrived.
             if id == active || retiring[id] != nil {
                 for update in updates { try await onUpdate(update) }
             }
+            if let error = connection.state.failure { reject(id, with: error); return }
             handleExpiry(id)
         } catch is CancellationError { }
         catch { reject(id, with: error as? AppError ?? AppError("The API returned an invalid response.")) }
@@ -383,11 +385,11 @@ public actor CloudSpeechSession {
 
     private func disconnected(_ id: UUID) {
         guard !cancelled, let connection = connections[id] else { return }
-        if connection.state.closed || (connection.state.finishing && connection.state.generationComplete) { return }
+        let state = connection.state
+        if state.closed || (state.finishing && (state.direct ? state.directTailConfirmed : state.generationComplete)) { return }
         let status = connection.socket.httpStatus
         if status != 429, status != 401, status != 403 {
             // The socket can close just after the last OpenAI transcript arrives, before drain polls again.
-            let state = connection.state
             if state.finishing, state.provider == .compatible, !state.direct, !connection.sending,
                !state.completed.isEmpty, connection.transcriptionAcknowledged { return }
         }
@@ -437,9 +439,8 @@ public actor CloudSpeechSession {
         else {
             retiring[id] = Task {
                 defer { close(id) }
-                try await finalizeLines(of: connection)
                 let state = connection.state
-                if state.direct { return state.generationComplete }
+                if state.direct { return try await finalizeConfirmedTranslation(of: connection) }
                 if state.awaitingOutput || state.mayOweText { throw Self.connectionLost }
                 return true
             }
@@ -466,13 +467,18 @@ public actor CloudSpeechSession {
         }
     }
 
-    /// Hands over every line a direct translation received as final. Its protocol never marks one.
-    private func finalizeLines(of connection: Connection) async throws {
-        guard connection.state.direct else { return }
-        for key in connection.state.lines.keys.sorted() {
-            let range = (connection.state.lines[key]!.start, connection.state.lines[key]!.end)
-            try await onUpdate(connection.state.emit(key, finalized: true, range: range))
+    /// A pause, transport close, or stretch of silence is not a final acknowledgement. Earlier
+    /// bilingual prefixes have already been delivered; leave the latest line recoverable as a draft.
+    private func finalizeConfirmedTranslation(of connection: Connection) async throws -> Bool {
+        let state = connection.state
+        guard state.directTailConfirmed else { return false }
+        for key in state.directKeysInOrder {
+            guard state.lastText == connection.state.lastText else { return false }
+            if let line = state.lines[key] {
+                try await onUpdate(CloudSpeechUpdate(segment: line, finalized: true, directLine: state.directLine(for: key)))
+            }
         }
+        return state.lastText == connection.state.lastText
     }
 
     private func scheduleRenewal() {
@@ -535,7 +541,7 @@ public actor CloudSpeechSession {
 
     private func finishRetiring(_ id: UUID) async {
         guard let task = retiring[id] else { return }
-        do { let confirmed = try await task.value; allConfirmed = allConfirmed && confirmed }
+        do { if try await !task.value { unconfirmedRenewal() } }
         catch is CancellationError { }
         catch { unconfirmedRenewal() }
         retiring.removeValue(forKey: id)
@@ -554,7 +560,7 @@ public actor CloudSpeechSession {
         try check()
         if let active { let confirmed = try await drain(active); allConfirmed = allConfirmed && confirmed }
         for task in retiring.values {
-            do { let confirmed = try await task.value; allConfirmed = allConfirmed && confirmed }
+            do { if try await !task.value { unconfirmedRenewal() } }
             catch is CancellationError { throw CancellationError() }
             catch { unconfirmedRenewal() }
         }
@@ -564,7 +570,9 @@ public actor CloudSpeechSession {
 
     private func drain(_ id: UUID) async throws -> Bool {
         guard let connection = connections[id] else { throw CancellationError() }
-        connection.state.finishing = true; connection.state.generationComplete = false
+        connection.state.finishing = true
+        // New voice or text clears a direct confirmation. A quiet pause leaves a genuine one valid.
+        if !connection.state.direct { connection.state.generationComplete = false }
         defer { close(id) }
         let sendDeadline = ContinuousClock.now.advanced(by: drainTimeout)
         while connection.sending {
@@ -595,11 +603,8 @@ public actor CloudSpeechSession {
             } else if settings.speechProvider == .compatible {
                 if settings.usesDirectSpeechTranslation ? state.closed : connection.transcriptionAcknowledged { return true }
             } else if settings.usesDirectSpeechTranslation {
-                let line = state.lines[state.directKey]
-                let hasText = !state.hasVoice || (!(line?.text.isEmpty ?? true) && !(line?.translation?.isEmpty ?? true))
-                if hasText && max(ended, state.lastText).duration(to: .now) >= tuning.directSettle {
-                    try await finalizeLines(of: connection)
-                    return state.generationComplete
+                if (!state.hasVoice || state.directPairAvailable) && max(ended, state.lastText).duration(to: .now) >= tuning.directSettle {
+                    return try await finalizeConfirmedTranslation(of: connection)
                 }
             } else if !state.awaitingOutput && !state.mayOweText {
                 return true
@@ -610,14 +615,13 @@ public actor CloudSpeechSession {
                     !state.turnHasText && connection.delivering == 0 {
                     // No reply can mean noise or delayed speech. Keep listening for the entire drain
                     // budget, then retain the received text without claiming the service confirmed it.
-                    warning = incomplete
+                    warning = warning ?? incomplete
                     return false
                 }
                 if settings.speechProvider == .gemini && settings.usesDirectSpeechTranslation && connection.delivering == 0 {
                     // Sound that was never speech, or a last sentence whose translation did not arrive:
                     // the lines received so far are the session's result, with a note, not a failure.
-                    try await finalizeLines(of: connection)
-                    warning = incomplete
+                    warning = warning ?? incomplete
                     return false
                 }
                 throw incomplete

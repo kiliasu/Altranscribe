@@ -1,8 +1,16 @@
 import Foundation
+import NaturalLanguage
 
 public struct CloudSpeechUpdate: Sendable {
     public let segment: TranscriptSegment
     public let finalized: Bool
+    /// A continuous bilingual stream can leave a sentence behind. Independent timestamped
+    /// windows accept out-of-order input and output until the service closes the session.
+    public enum DirectLine: Sendable, Equatable {
+        case continuous(UUID)
+        case timedWindow
+    }
+    public let directLine: DirectLine?
 }
 
 extension AppSettings {
@@ -43,13 +51,13 @@ extension AppSettings {
                 throw AppError("Vocabulary hints for this model cannot contain < or >.")
             }
             var transcription: [String: Any] = ["model": liveSpeechModel]
-            if sourceLanguage != "auto" { transcription["languages"] = [sourceLanguage] }
+            if recognitionLanguage != "auto" { transcription["languages"] = [recognitionLanguage] }
             if !vocabularyTerms.isEmpty { transcription["keywords"] = vocabularyTerms }
             return ["type": "session.update", "session": ["type": "transcription", "audio": ["input": [
                 "format": ["type": "audio/pcm", "rate": 24000], "transcription": transcription, "turn_detection": NSNull()]]]]
         }
         guard direct || vocabularyTerms.count <= 1000 else { throw AppError("Gemini accepts up to 1,000 vocabulary terms.") }
-        var transcription: [String: Any] = ["languageCodes": sourceLanguage == "auto" ? [] : [geminiLanguage]]
+        var transcription: [String: Any] = ["languageCodes": recognitionLanguage == "auto" ? [] : [geminiLanguage]]
         if !vocabularyTerms.isEmpty { transcription["customVocabulary"] = vocabularyTerms }
         var setup: [String: Any] = ["model": "models/\(liveSpeechModel)",
                                   "inputAudioTranscription": direct ? [:] : transcription]
@@ -98,16 +106,45 @@ struct CloudSpeechState {
     var mayOweText: Bool { provider == .gemini && !direct && unansweredActivities > 0 }
     var windowShouldCommit: Bool { windowDuration >= Self.maxWindowSeconds || (windowHasVoice && quiet >= Self.quietBoundarySeconds) }
     var activityShouldEnd: Bool { windowHasVoice && (quiet >= Self.quietBoundarySeconds || windowDuration >= Self.maxActivitySeconds) }
-    /// Direct translation has no turn events, so lines are cut where both streams paused after a sentence.
+    /// Direct translation has no per-sentence acknowledgement. The input and output may arrive separately.
     var directKey: String { "stream:\(sequence)" }
+    let streamID = UUID()
+    func directLine(for key: String) -> CloudSpeechUpdate.DirectLine? {
+        guard direct else { return nil }
+        return key.hasPrefix("window:") ? .timedWindow : .continuous(streamID)
+    }
+    var directInputSeen = false, directOutputSeen = false
+    var directPairAvailable: Bool {
+        guard let tail = lines[directKey], generationComplete || (directInputSeen && directOutputSeen) else { return false }
+        return tail.text.contains(where: Self.isWord) && tail.translation?.contains(where: Self.isWord) == true
+    }
+    var directTailConfirmed: Bool {
+        guard direct, failure == nil else { return false }
+        if provider == .compatible { return closed }
+        guard !awaitingOutput else { return false }
+        return lines.isEmpty ? !hasVoice : generationComplete && directPairAvailable
+    }
+    var directKeysInOrder: [String] {
+        lines.keys.sorted {
+            let a = lines[$0]!.start, b = lines[$1]!.start
+            return a == b ? $0.compare($1, options: .numeric) == .orderedAscending : a < b
+        }
+    }
 
     mutating func accept(_ chunk: AudioChunk) {
         if first == nil { first = chunk.start; windowStart = chunk.start }
+        let resumed = direct && hasVoice && quietBoundary
         end = chunk.start + chunk.duration; lastAudio = .now
         let voice = !chunk.samples.isEmpty && sqrt(chunk.samples.reduce(Float.zero) { $0 + $1 * $1 } / Float(chunk.samples.count)) >= 0.002
         if voice {
             if !windowHasVoice { unansweredActivities += 1 }
             hasVoice = true; windowHasVoice = true; awaitingOutput = true
+            if direct {
+                generationComplete = false
+                // Even the first completion signal for the preceding phrase may arrive
+                // after speech resumes. Require new evidence on both sides of the gap.
+                if resumed { directInputSeen = false; directOutputSeen = false }
+            }
         }
         quiet = voice ? 0 : quiet + chunk.duration
         // A Gemini activity stays open through silence and its length is capped only once it holds
@@ -135,7 +172,7 @@ struct CloudSpeechState {
         if let text { line.text = text }
         if let translation { line.translation = translation }
         lines[key] = line
-        return CloudSpeechUpdate(segment: line, finalized: finalized)
+        return CloudSpeechUpdate(segment: line, finalized: finalized, directLine: directLine(for: key))
     }
 
     mutating func receive(_ event: [String: Any]) -> [CloudSpeechUpdate] {
@@ -178,19 +215,21 @@ struct CloudSpeechState {
             case "session.input_transcript.delta", "session.output_transcript.delta":
                 guard let delta = event["delta"] as? String else { return invalid() }
                 let input = event["type"] as? String == "session.input_transcript.delta"
-                let key: String, range: (Double, Double)
-                if let elapsed = event["elapsed_ms"] as? Double, elapsed.isFinite, elapsed >= 0 {
-                    let bucket = Int(elapsed / 5000)
-                    key = "window:\(bucket)"
-                    let start = (first ?? 0) + Double(bucket * 5)
-                    range = (start, max(start, min(end, start + 5)))
-                } else { key = rolledDirectKey(); range = (windowStart, end) }
+                guard !delta.isEmpty else { return [] }
+                guard let elapsed = event["elapsed_ms"] as? Double, elapsed.isFinite, elapsed >= 0 else {
+                    return appendDirect(input: input ? delta : nil, output: input ? nil : delta)
+                }
+                // A timestamp identifies the original window even when its translation arrives late.
+                let bucket = Int(elapsed / 5000), key = "window:\(bucket)"
+                let start = (first ?? 0) + Double(bucket * 5)
                 lastText = .now
                 return [emit(key, text: input ? (lines[key]?.text ?? "") + delta : nil,
-                             translation: input ? nil : (lines[key]?.translation ?? "") + delta, range: range)]
+                             translation: input ? nil : (lines[key]?.translation ?? "") + delta,
+                             range: (start, max(start, min(end, start + 5))))]
             case "session.closed":
+                guard !closed else { return [] }
                 closed = true
-                return lines.keys.sorted().map { emit($0, finalized: true, range: (lines[$0]!.start, lines[$0]!.end)) }
+                return directKeysInOrder.map { CloudSpeechUpdate(segment: lines[$0]!, finalized: true, directLine: directLine(for: $0)) }
             default: break
             }
             return []
@@ -205,12 +244,7 @@ struct CloudSpeechState {
         let output = (content["outputTranscription"] as? [String: Any])?["text"] as? String
         var updates: [CloudSpeechUpdate] = []
         if direct {
-            if input != nil || output != nil {
-                let key = rolledDirectKey()
-                lastText = .now
-                updates.append(emit(key, text: (lines[key]?.text ?? "") + (input ?? ""),
-                                    translation: (lines[key]?.translation ?? "") + (output ?? ""), range: (windowStart, end)))
-            }
+            updates = appendDirect(input: input, output: output)
         } else {
             if interim != nil || input != nil { turnHasText = true; lastText = .now }
             if let interim {
@@ -223,7 +257,12 @@ struct CloudSpeechState {
             }
         }
         if content["generationComplete"] as? Bool == true || content["turnComplete"] as? Bool == true {
-            awaitingOutput = false; generationComplete = true
+            // A late second completion signal cannot confirm new voice. Both sides must have
+            // advanced since the previous confirmation, even if they share one growing line.
+            if !direct || directPairAvailable {
+                awaitingOutput = false; generationComplete = true
+                directInputSeen = false; directOutputSeen = false
+            }
             // A turn's text answers one activity; a second signal for the same turn does not.
             if turnHasText { unansweredActivities = max(0, unansweredActivities - 1) }
             turnHasText = false
@@ -233,18 +272,115 @@ struct CloudSpeechState {
         return updates
     }
 
-    /// Start a new direct translation line once both streams stayed quiet after a finished sentence,
-    /// so captions and the record read sentence by sentence instead of as one growing paragraph.
-    private mutating func rolledDirectKey() -> String {
-        let key = directKey
-        guard let line = lines[key], !(line.translation ?? "").isEmpty, Self.endsSentence(line.text),
-              lastText.duration(to: .now) >= directSegmentGap else { return key }
-        sequence += 1; windowStart = end
-        return directKey
+    /// Both streams are deltas. Keep the tail on one ID until there is a bilingual prefix to leave
+    /// behind. In particular, if the speaker has already begun B when A's translation arrives, revise
+    /// A's existing ID down to A, then move the remainder to B once. Only protocol confirmation
+    /// can settle the tail. Neither a pause nor a transport close is an acknowledgement.
+    private mutating func appendDirect(input: String?, output: String?) -> [CloudSpeechUpdate] {
+        guard input?.isEmpty == false || output?.isEmpty == false else { return [] }
+        let now = ContinuousClock.now
+        if let line = lines[directKey], lastText.duration(to: now) >= directSegmentGap,
+           input?.contains(where: Self.isWord) == true, let translation = line.translation,
+           translation.contains(where: Self.isWord), !Self.hasAnotherSentence(translation),
+           !Self.pendingNumber(in: translation),
+           let stop = Self.sentenceEnd(in: line.text), !line.text[stop...].contains(where: Self.isWord) {
+            // Some translations omit terminal punctuation. Only a new input after a pause can
+            // advance such a line; a late output-only delta still belongs to it.
+            sequence += 1; windowStart = end
+        }
+        lastText = now
+        if input?.allSatisfy(\.isWhitespace) == false { directInputSeen = true; generationComplete = false }
+        if output?.allSatisfy(\.isWhitespace) == false { directOutputSeen = true; generationComplete = false }
+        var source = (lines[directKey]?.text ?? "") + (input ?? "")
+        var target = (lines[directKey]?.translation ?? "") + (output ?? "")
+        var changes: [CloudSpeechUpdate] = []
+        while let (left, right) = Self.bilingualCut(source, target) {
+            let original = String(source[..<left]), translation = String(target[..<right])
+            if let line = lines[directKey], line.text == original, line.translation == translation {
+                windowStart = line.end
+            } else {
+                // Several sentences may arrive in a single packet. Times, as for every direct line,
+                // are estimates. Apportion the remaining interval by the spoken text.
+                let boundary = windowStart + (end - windowStart) * Double(original.count) / Double(source.count)
+                changes.append(emit(directKey, text: original, translation: translation, range: (windowStart, boundary)))
+                windowStart = boundary
+            }
+            sequence += 1
+            source = String(source[left...]); target = String(target[right...])
+        }
+        let translation = target.allSatisfy(\.isWhitespace) ? nil : target
+        changes.append(emit(directKey, text: source, translation: translation, range: (windowStart, end)))
+        return changes
     }
-    static func endsSentence(_ text: String) -> Bool {
-        guard let last = text.trimmingCharacters(in: .whitespacesAndNewlines).last else { return false }
-        return ".。!！?？…".contains(last)
+
+    private static func isWord(_ character: Character) -> Bool { character.isLetter || character.isNumber }
+
+    /// A long delay is not evidence that the digits after a decimal separator have arrived.
+    private static func pendingNumber(in value: String) -> Bool {
+        guard let last = value.last else { return false }
+        return last.isNumber || (".,٫".contains(last) && value.dropLast().last?.isNumber == true)
+    }
+
+    private static func hasAnotherSentence(_ value: String) -> Bool {
+        guard let stop = sentenceEnd(in: value) else { return false }
+        return value[stop...].contains(where: isWord)
+    }
+
+    private static func sentenceEnd(in value: String) -> String.Index? {
+        var hasWord = false
+        for i in value.indices {
+            let c = value[i]
+            if isWord(c) { hasWord = true }
+            guard hasWord, ".。!！?？…؟।".contains(c) else { continue }
+            var next = value.index(after: i)
+            if c == "." {
+                // A packet may end at the decimal point of an amount. Wait for the next character.
+                if next == value.endIndex, value[value.index(before: i)].isNumber { continue }
+                if next < value.endIndex {
+                    let previous = value.index(before: i)
+                    if value[previous].isNumber && value[next].isNumber { continue }
+                    // Internal dots in names such as example.com and U.S. are not sentence stops.
+                    if value[next].isLetter, value[previous].isLetter,
+                       value[next].isLowercase || previous == value.startIndex || value[value.index(before: previous)].isWhitespace { continue }
+                }
+                if !SpeechSentenceBoundary.isComplete(String(value[...i])) { continue }
+            }
+            while next < value.endIndex, ".。!！?？…؟।’”\"'」』）)]".contains(value[next]) {
+                next = value.index(after: next)
+            }
+            return next
+        }
+        return nil
+    }
+
+    private static func bilingualCut(_ source: String, _ target: String) -> (String.Index, String.Index)? {
+        guard source.contains(where: isWord), target.contains(where: isWord) else { return nil }
+        if let left = sentenceEnd(in: source) {
+            guard source[left...].contains(where: isWord) else { return nil }
+            if let right = sentenceEnd(in: target) { return (left, right) }
+        }
+        // An unpunctuated dictation can last minutes. Bound by text, not capture time (which
+        // includes silence). Leave a tail on both sides and wait for more than a token of translation.
+        let a = source.count, b = target.count
+        guard max(a, b) > 240, min(a, b) >= 24 else { return nil }
+        let share = 180 / Double(max(a, b))
+        guard let left = wordBreak(in: source, share: share), let right = wordBreak(in: target, share: share) else { return nil }
+        return (left, right)
+    }
+
+    private static func wordBreak(in value: String, share: Double) -> String.Index? {
+        let limit = value.index(value.startIndex, offsetBy: Int(Double(value.count) * share))
+        let words = NLTokenizer(unit: .word)
+        words.string = value
+        var cut: String.Index?
+        words.enumerateTokens(in: value.startIndex..<value.endIndex) { range, _ in
+            if range.lowerBound >= limit, value[..<range.lowerBound].contains(where: isWord) {
+                cut = range.lowerBound
+                return false
+            }
+            return true
+        }
+        return cut
     }
 
     private mutating func invalid() -> [CloudSpeechUpdate] {
