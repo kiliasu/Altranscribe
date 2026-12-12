@@ -318,6 +318,9 @@ class RealtimeController extends ChangeNotifier {
   bool get localInferenceAllowed => !MobilePlatform.android;
   bool get remoteProcessing =>
       useRemote && speechProvider == SpeechProvider.whisper;
+  // A forgotten host must not silently switch the destination for audio.
+  bool get remoteHostMissing =>
+      remoteProcessing && remoteConnection.address.isEmpty;
   bool get remoteLlm => hostLlm && remoteConnection.address.isNotEmpty;
 
   /// One of the host's listed models to use instead of its default.
@@ -677,6 +680,7 @@ class RealtimeController extends ChangeNotifier {
   Completer<void>? _savedStop;
   bool backgroundFinishing = false;
   bool _cancelled = false;
+  bool _receivedAudio = false;
   bool _discarding = false;
   bool _disposed = false;
   bool get active => phase != SessionPhase.idle;
@@ -1478,7 +1482,11 @@ class RealtimeController extends ChangeNotifier {
     required String summaryLanguage,
     required CleanupOptions options,
   }) {
-    if (active || removingModel || !initialized || paths.isEmpty) {
+    if (active ||
+        removingModel ||
+        !initialized ||
+        remoteHostMissing ||
+        paths.isEmpty) {
       return Future.value();
     }
     _tasksStarted++;
@@ -1702,11 +1710,16 @@ class RealtimeController extends ChangeNotifier {
     String? targetLanguage,
     String? summaryLanguage,
   }) {
-    if (active || removingModel || !initialized || (!microphone && !system)) {
+    if (active ||
+        removingModel ||
+        !initialized ||
+        remoteHostMissing ||
+        (!microphone && !system)) {
       return Future.value();
     }
     _tasksStarted++;
     _cancelled = false;
+    _receivedAudio = false;
     _directForSession =
         cloudSpeech && cloudDirectTranslation && targetLanguage != null;
     final plan =
@@ -1982,6 +1995,7 @@ class RealtimeController extends ChangeNotifier {
           error = '$source: ${event['message']}';
           if (phase != SessionPhase.loading) unawaited(stop());
         case 'chunk':
+          _receivedAudio = true;
           changed = true;
           // New snapshots supersede older queued previews, never final audio.
           _queue.removeWhere(
@@ -2001,6 +2015,7 @@ class RealtimeController extends ChangeNotifier {
           _queue.add(event);
           _processing ??= _process().whenComplete(() => _processing = null);
         case 'frame':
+          _receivedAudio = true;
           _cloudLive[source]?.add(
             event['pcm'] as Uint8List,
             event['startMs'] as int,
@@ -2487,7 +2502,16 @@ class RealtimeController extends ChangeNotifier {
         await _translations;
       }
       final current = record;
-      if (current != null && _discarding) {
+      // A startup snapshot protects early responses. Cancel before any
+      // audio or text arrives and it is only a placeholder. A silent session
+      // that actually started, a device error, or a late frame stays saved.
+      final cancelledBeforeCapture =
+          wasLoading &&
+          error == null &&
+          !_receivedAudio &&
+          current != null &&
+          current.lines.isEmpty;
+      if (current != null && (_discarding || cancelledBeforeCapture)) {
         try {
           await _deleteStoredRecord(current.id);
           await _reloadRecords();

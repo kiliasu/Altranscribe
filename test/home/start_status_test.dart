@@ -147,6 +147,25 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('a missing host blocks Start and offers the Devices page', (
+    tester,
+  ) async {
+    useWindow(tester, const Size(386, 553));
+    final live = fakeController()..useRemote = true;
+    addTearDown(live.dispose);
+    await tester.pumpWidget(AltranscribeApp(realtime: live));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<FilledButton>(find.byKey(const Key('start'))).onPressed,
+      isNull,
+    );
+    await tester.tap(find.byKey(const Key('choose-host')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('start')), findsNothing);
+    expect(live.useRemote, isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('translation is one switch, and the languages follow it', (
     tester,
   ) async {

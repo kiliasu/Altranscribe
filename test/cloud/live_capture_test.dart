@@ -73,6 +73,31 @@ Future<SocketFixture> transcription() {
 const exporter = TranscriptExporter(ExportLabels());
 
 void main() {
+  test(
+    'cancelling a pending handshake leaves no completed empty record',
+    () async {
+      final waiting = Completer<void>();
+      final fixture = await SocketFixture.start((socket, event) {
+        if (event.containsKey('setup')) waiting.complete();
+      });
+      final audio = FakeAudio();
+      final live = controller(audio, fixture, SpeechProvider.gemini);
+      final starting = live.start(
+        microphone: true,
+        system: false,
+        language: 'en',
+      );
+      await waiting.future.timeout(const Duration(seconds: 4));
+      expect(live.phase, SessionPhase.loading);
+      await live.stopAndSave().timeout(const Duration(seconds: 3));
+      await starting;
+      expect(audio.options, isNull);
+      expect(live.error, isNull);
+      expect(live.records, isEmpty);
+      expect(await live.store.loadRecords(), isEmpty);
+    },
+  );
+
   test('OpenAI subtitle ranges resume on the first captured frame', () async {
     final audio = FakeAudio();
     final live = controller(

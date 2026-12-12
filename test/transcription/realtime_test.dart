@@ -20,7 +20,60 @@ Future<void> until(bool Function() condition) async {
   }
 }
 
+class _StartingAudio extends FakeAudio {
+  final waiting = Completer<void>();
+  final resume = Completer<void>();
+  @override
+  Future<void> start(Map<String, Object?> options) async {
+    waiting.complete();
+    await resume.future;
+    await super.start(options);
+  }
+}
+
 void main() {
+  for (final tail in [false, true]) {
+    test(
+      'cancel during device startup keeps only real content (tail=$tail)',
+      () async {
+        final audio = _StartingAudio();
+        final live = testController(audio: audio)
+          ..initialized = true
+          ..generateSummary = false;
+        addTearDown(live.dispose);
+        final starting = live.start(
+          microphone: true,
+          system: false,
+          language: 'en',
+        );
+        await audio.waiting.future;
+        expect(await live.store.loadRecords(), hasLength(1));
+        if (tail) audio.finalEvents.add(chunk('microphone', 0));
+        final stopping = live.stopAndSave();
+        audio.resume.complete();
+        await Future.wait([starting, stopping]);
+        expect(live.active, isFalse);
+        expect(live.error, isNull);
+        expect(live.records, hasLength(tail ? 1 : 0));
+        expect(await live.store.loadRecords(), hasLength(tail ? 1 : 0));
+        if (tail) {
+          expect(live.records.single.lines, isNotEmpty);
+        } else {
+          expect(live.record, isNull);
+        }
+      },
+    );
+  }
+
+  test('a session that started and stayed silent is retained', () async {
+    final live = fakeController()..generateSummary = false;
+    addTearDown(live.dispose);
+    await live.start(microphone: true, system: false, language: 'en');
+    await live.stop();
+    expect(live.records.single.lines, isEmpty);
+    expect(live.records.single.status, 'completed');
+  });
+
   test(
     'volume history stays independent, bounded, frozen on pause and resets',
     () async {
@@ -180,6 +233,7 @@ void main() {
       await controller.start(microphone: true, system: true, language: 'en');
       await until(() => controller.phase == SessionPhase.idle);
       expect(controller.error, contains('Access denied'));
+      expect(controller.records.single.status, 'error');
       expect((controller.audio as FakeAudio).stops, 1);
     },
   );

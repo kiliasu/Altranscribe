@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:altranscribe/data/services/remote/paired_devices.dart';
+import 'package:altranscribe/data/services/files/text_cleanup.dart';
 import 'package:altranscribe/data/services/remote/remote_protocol.dart';
 import 'package:altranscribe/data/services/remote/shared_host.dart';
 import 'package:altranscribe/features/transcription/realtime_controller.dart';
@@ -15,6 +16,8 @@ import 'remote_test.dart' show startHost;
 /// Keeps the last settings the controller saved.
 class SettingsStore extends MemoryStore {
   Map<String, Object?> saved = {};
+  @override
+  Future<Map<String, dynamic>> loadSettings() async => Map.of(saved);
   @override
   Future<void> saveSettings(Map<String, Object?> value) async =>
       saved = Map.of(value);
@@ -87,6 +90,37 @@ RealtimeController savingController(SettingsStore store) => testController(
 )..initialized = true;
 
 void main() {
+  test('a forgotten host stays unconfigured after restart without changing destinations', () async {
+    final store = SettingsStore();
+    final live = savingController(store)..useRemote = true;
+    addTearDown(live.dispose);
+    live.remoteConnection
+      ..address = 'http://127.0.0.1:8191'
+      ..token = 'a' * 43;
+    await live.forgetHost();
+    expect(live.remoteHostMissing, isTrue);
+    final reopened = savingController(store)..initialized = false;
+    addTearDown(reopened.dispose);
+    await reopened.initialize();
+    expect(reopened.remoteHostMissing, isTrue);
+    await reopened.startFiles(
+      paths: ['a.wav'],
+      language: 'en',
+      summaryLanguage: 'en',
+      options: const CleanupOptions(),
+    );
+    await reopened.start(microphone: true, system: false, language: 'en');
+    expect(reopened.active, isFalse);
+    expect(reopened.error, isNull);
+    expect(reopened.records, isEmpty);
+    expect((reopened.audio as FakeAudio).options, isNull);
+    reopened.useRemote = false;
+    expect(reopened.remoteHostMissing, isFalse);
+    await reopened.start(microphone: true, system: false, language: 'en');
+    expect(reopened.phase, SessionPhase.listening);
+    await reopened.stop();
+  });
+
   test('probing a host refreshes its status, name and shared model', () async {
     final host = SharedHost(engine: FakeEngine(), translator: FakeTranslator());
     await startHost(host);

@@ -1916,6 +1916,8 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
             )
           : noSource
           ? (AltIcons.error, colors.error, t('noSource'))
+          : live.remoteHostMissing
+          ? (AltIcons.error, colors.error, t('noRemote'))
           : unset
           ? (
               AltIcons.error,
@@ -1966,9 +1968,17 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                   problem: tint == colors.error,
                   message: message,
                   action:
-                      (unset || noProgram) &&
+                      live.remoteHostMissing &&
                           !noSource &&
                           !live.backgroundFinishing
+                      ? TextButton(
+                          key: const Key('choose-host'),
+                          onPressed: session ? null : () => selectPage(2),
+                          child: Text(t('connectHost')),
+                        )
+                      : (unset || noProgram) &&
+                            !noSource &&
+                            !live.backgroundFinishing
                       ? TextButton(
                           clipBehavior: Clip.none,
                           key: Key(unset ? 'choose-model' : 'choose-program'),
@@ -2123,6 +2133,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
       !session &&
       live.initialized &&
       !live.removingModel &&
+      !live.remoteHostMissing &&
       !modelUnconfigured &&
       !localModelMissing &&
       !live.programMissing &&
