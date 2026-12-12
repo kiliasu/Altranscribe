@@ -73,18 +73,21 @@ public final class APIClient: Sendable {
             if Task.isCancelled { throw CancellationError() }
             let code = (error as? URLError)?.code
             if code == .timedOut {
-                throw AppError("The service timed out. The request was not retried; try again later or choose another model.")
+                throw AppError("The service timed out. The request was not retried; try again later or choose another model.", affectsService: true)
             }
             if let code, ServiceProblem.offline.contains(code) {
-                throw AppError("This Mac is not connected to the internet. Check the network and try again.")
+                throw AppError("This Mac is not connected to the internet. Check the network and try again.", affectsService: true)
             }
-            throw AppError("Could not connect. Check the API URL, network and local server.")
+            throw AppError("Could not connect. Check the API URL, network and local server.", affectsService: true)
         }
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
             if let problem = ServiceProblem(data: data), problem.unavailableModel {
-                throw AppError("The service does not offer %@ to this API key. Choose another model in Settings.",
-                               Self.requestedModel(request) ?? problem.model ?? L("this model"))
+                let name = Self.requestedModel(request) ?? problem.model ?? L("this model")
+                if let url = request.url, (try? APIEndpoint(url.absoluteString).isLoopback) == true {
+                    throw AppError("This server does not offer %@. Choose another model in Settings.", name, affectsService: true)
+                }
+                throw AppError("The service does not offer %@ to this API key. Choose another model in Settings.", name, affectsService: true)
             }
             let hint: String
             switch code {
@@ -94,7 +97,7 @@ public final class APIClient: Sendable {
             case 503: hint = "HTTP %@. The service is temporarily unavailable. Try again later or choose another model."
             default: hint = "HTTP %@. The request did not complete. It was not retried."
             }
-            throw AppError(hint, String(code))
+            throw AppError(hint, String(code), affectsService: [401, 403, 404, 429, 503].contains(code))
         }
         return (data, http)
     }
@@ -138,8 +141,8 @@ public final class APIClient: Sendable {
             }
             field("model", model)
             field("response_format", "json")
-            if settings.sourceLanguage != "auto" {
-                field(settings.openAITranscriptionModel == .transcribe ? "languages[]" : "language", settings.sourceLanguage)
+            if settings.recognitionLanguage != "auto" {
+                field(settings.openAITranscriptionModel == .transcribe ? "languages[]" : "language", settings.recognitionLanguage)
             }
             if settings.supportsVocabulary && !settings.vocabulary.isEmpty {
                 if settings.openAITranscriptionModel == .transcribe {
@@ -159,10 +162,35 @@ public final class APIClient: Sendable {
             let result = try await send(request(endpoint: settings.speechEndpoint, path: "audio/transcriptions", key: key,
                                                 body: body, contentType: "multipart/form-data; boundary=\(boundary)"))
             guard let value = result["text"] as? String else { throw invalidResponse() }
+            if let timed = Self.timedSegments(result["segments"], text: value, chunk: chunk) { return timed }
             text = value
         }
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return clean.isEmpty ? [] : [TranscriptSegment(start: chunk.start, end: chunk.start + chunk.duration, text: clean, estimated: true)]
+    }
+
+    /// Compatible servers may return native, chunk-relative speech segments even for JSON.
+    /// A partial or inconsistent timeline cannot replace the server's complete transcript.
+    static func timedSegments(_ value: Any?, text: String, chunk: AudioChunk) -> [TranscriptSegment]? {
+        guard let rows = value as? [[String: Any]], !rows.isEmpty else { return nil }
+        func time(_ value: Any?) -> Double? {
+            guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+                  number.doubleValue.isFinite else { return nil }
+            return number.doubleValue
+        }
+        var cursor = 0.0
+        var segments: [TranscriptSegment] = []
+        for row in rows {
+            guard let start = time(row["start"]), let end = time(row["end"]),
+                  start >= cursor, end > start, end <= chunk.duration,
+                  let part = (row["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !part.isEmpty else { return nil }
+            segments.append(TranscriptSegment(start: chunk.start + start, end: chunk.start + end, text: part))
+            cursor = end
+        }
+        let joined = segments.map(\.text).joined()
+        guard joined.filter({ !$0.isWhitespace }) == text.filter({ !$0.isWhitespace }) else { return nil }
+        return segments
     }
 
     public func complete(system: String, user: String, settings: AppSettings, key: String) async throws -> String {
@@ -225,12 +253,13 @@ public final class APIClient: Sendable {
         return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    public func translate(_ text: String, sourceLanguage: String, context: String, settings: AppSettings, key: String) async throws -> String {
+    public func translate(_ text: String, sourceLanguage: String, context: String, settings: AppSettings, key: String,
+                          vocabulary: [String] = []) async throws -> String {
         if sourceLanguage == settings.targetLanguage { return text }
         if settings.textProvider == .apple {
-            return try await NativeAppleText.translate(text, sourceLanguage: sourceLanguage, context: context, settings: settings)
+            return try await NativeAppleText.translate(text, sourceLanguage: sourceLanguage, context: context, settings: settings, vocabulary: vocabulary)
         }
-        let instructions = LineTranslation.instructions(target: settings.targetLanguage, vocabulary: settings.vocabularyTerms)
+        let instructions = LineTranslation.instructions(target: settings.targetLanguage, vocabulary: vocabulary)
         let previous = context.split(whereSeparator: \.isNewline).map(String.init)
         // First with the lines spoken before it. A reply that cannot be this line's translation is most
         // often those lines translated again, so the line is then asked for once more on its own.

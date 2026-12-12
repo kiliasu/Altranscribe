@@ -44,7 +44,7 @@ extension APIClient {
             guard file["state"] as? String == "ACTIVE", let uri = file["uri"] as? String else {
                 throw AppError("The uploaded audio did not finish processing.")
             }
-            var transcription: [String: Any] = ["language_codes": settings.sourceLanguage == "auto" ? [] : [settings.geminiLanguage]]
+            var transcription: [String: Any] = ["language_codes": settings.recognitionLanguage == "auto" ? [] : [settings.geminiLanguage]]
             if !settings.vocabularyTerms.isEmpty { transcription["custom_vocabulary"] = settings.vocabularyTerms }
             let body: [String: Any] = ["model": model, "store": false, "input": [["type": "audio", "uri": uri, "mime_type": "audio/wav"]],
                                        "generation_config": ["transcription_config": transcription]]

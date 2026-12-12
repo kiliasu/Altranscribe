@@ -519,6 +519,28 @@ final class APITests: XCTestCase, @unchecked Sendable {
         XCTAssertEqual(google.value(forHTTPHeaderField: "x-goog-api-key"), "test-key")
         XCTAssertNil(google.value(forHTTPHeaderField: "Authorization"))
     }
+    func testCompatibleTranscriptionRetainsCompleteTimestampsAndRejectsInconsistentOnes() async throws {
+        var settings = AppSettings()
+        settings.speechProvider = .compatible
+        settings.speechBaseURL = "http://localhost:65432/v1"
+        let chunk = AudioChunk(samples: [Float](repeating: 0.1, count: 48_000), start: 600)
+        StubProtocol.handler = { _ in
+            (200, Data(#"{"text":"One. Two.","segments":[{"start":0,"end":1.25,"text":"One."},{"start":1.5,"end":3,"text":" Two."}]}"#.utf8))
+        }
+        let timed = try await client().transcribe(chunk, settings: settings, key: "")
+        XCTAssertEqual(timed.map(\.text), ["One.", "Two."])
+        XCTAssertEqual(timed.map(\.start), [600, 601.5])
+        XCTAssertEqual(timed.map(\.end), [601.25, 603])
+        XCTAssertFalse(timed.contains(where: \.estimated))
+        StubProtocol.handler = { _ in
+            (200, Data(#"{"text":"One. Two.","segments":[{"start":0,"end":1.25,"text":"One."}]}"#.utf8))
+        }
+        let fallback = try await client().transcribe(chunk, settings: settings, key: "")
+        XCTAssertEqual(fallback.map(\.text), ["One. Two."])
+        XCTAssertEqual(fallback.first?.estimated, true)
+        XCTAssertEqual(fallback.first?.end, 603)
+    }
+
     func testOpenAITranscriptionRequestAndEstimatedTimes() async throws {
         let names = OpenAITranscriptionModel.allCases.map(\.rawValue) + ["local-whisper"]
         for name in names {
@@ -575,6 +597,10 @@ final class APITests: XCTestCase, @unchecked Sendable {
         StubProtocol.handler = { _ in (404, Data(#"{"error":{"message":"The model `gpt-9` does not exist or you do not have access to it.","type":"invalid_request_error","code":"model_not_found"}}"#.utf8)) }
         let openAI = await message(settings)
         XCTAssertEqual(openAI, "Choose another model; this API key can't use gpt-9.")
+        settings.textBaseURL = "http://127.0.0.1:65432/v1"
+        let local = await message(settings)
+        XCTAssertEqual(local, "This server does not offer gpt-9. Choose another model in Settings.")
+        settings.textBaseURL = "https://api.openai.com/v1"
         StubProtocol.handler = { _ in (404, Data("<html>Not Found</html>".utf8)) }
         let path = await message(settings)
         XCTAssertEqual(path, "Check the server address and model name (HTTP 404).", "A wrong address is not taken for a missing model")

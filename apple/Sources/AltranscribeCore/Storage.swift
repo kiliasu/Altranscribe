@@ -2,6 +2,19 @@ import Foundation
 import CryptoKit
 import Security
 import LocalAuthentication
+import Synchronization
+
+extension TranscriptRecord {
+    /// Only live sessions own their audio. A recovered unknown source falls back to .file,
+    /// and a saved-recording flag alone must never authorize moving an imported original.
+    public var hasManagedRecording: Bool {
+        guard hasRecording == true, sourcePath == nil else { return false }
+        switch source {
+        case .microphone, .system: return true
+        case .file: return false
+        }
+    }
+}
 
 public struct AppPaths: Sendable {
     public let root: URL
@@ -17,10 +30,15 @@ public struct AppPaths: Sendable {
         guard let filename = record.recordingFilename else { return legacy }
         let folder = record.recordingDirectory.map { URL(fileURLWithPath: $0, isDirectory: true) } ?? recordings
         let current = folder.appendingPathComponent(URL(fileURLWithPath: filename).lastPathComponent)
-        if !FileManager.default.fileExists(atPath: current.path), let previous = record.recordingPreviousPath,
-           FileManager.default.fileExists(atPath: previous) { return URL(fileURLWithPath: previous) }
-        // A failed/interrupted migration must leave the original audio reachable.
-        if !FileManager.default.fileExists(atPath: current.path), FileManager.default.fileExists(atPath: legacy.path) { return legacy }
+        let manager = FileManager.default
+        // A migration persists the new name before moving the UUID file. If that file is
+        // still here, a later arrival at the destination must not take over its association.
+        if record.recordingDirectory == nil, manager.fileExists(atPath: legacy.path) { return legacy }
+        if manager.fileExists(atPath: current.path) { return current }
+        if let previous = record.recordingPreviousPath, manager.fileExists(atPath: previous) {
+            return URL(fileURLWithPath: previous)
+        }
+        if record.recordingDirectory != nil, manager.fileExists(atPath: legacy.path) { return legacy }
         return current
     }
     public static func recordingFilename(for record: TranscriptRecord, title: String? = nil) -> String {
@@ -58,7 +76,24 @@ public struct AppPaths: Sendable {
 
 public struct RecordStore: Sendable {
     public let paths: AppPaths
-    public init(paths: AppPaths = AppPaths()) { self.paths = paths }
+    private let moveToTrash: @Sendable (URL) throws -> URL?
+    private let lastWrite = LastWrite()
+
+    public init(paths: AppPaths = AppPaths()) {
+        self.init(paths: paths) { file in
+            var moved: NSURL?
+            try FileManager.default.trashItem(at: file, resultingItemURL: &moved)
+            return moved.map { $0 as URL }
+        }
+    }
+
+    init(paths: AppPaths, moveToTrash: @escaping @Sendable (URL) throws -> URL?) {
+        self.paths = paths
+        self.moveToTrash = moveToTrash
+    }
+
+    private func file(for id: UUID) -> URL { paths.records.appendingPathComponent("\(id).json") }
+
     public func load() throws -> (records: [TranscriptRecord], unreadable: Int) {
         try paths.prepare()
         var records: [TranscriptRecord] = []
@@ -85,28 +120,71 @@ public struct RecordStore: Sendable {
             return record
         }
     }
+    /// Only the missing media duration belongs to this startup repair. In particular, a partially
+    /// readable transcript is not an instruction to replace the original with its readable lines.
+    public func restoreDuration(_ record: TranscriptRecord) throws {
+        guard record.source == .file, let duration = record.recordingDuration,
+              duration.isFinite, duration > 0 else { return }
+        try fillMissing("recordingDuration", with: duration, in: record)
+    }
+
+    private func fillMissing(_ key: String, with value: Any, in record: TranscriptRecord) throws {
+        let url = file(for: record.id)
+        var data = try Data(contentsOf: url)
+        guard var object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              !object.isEmpty,
+              ((object["id"] as? String).flatMap(UUID.init(uuidString:)) ?? record.id) == record.id,
+              object["sourcePath"] as? String == record.sourcePath else {
+            throw CocoaError(.fileReadCorruptFile, userInfo: [NSFilePathErrorKey: url.path])
+        }
+        // A newer value may have arrived while the media was being inspected. Never replace it.
+        if let existing = object[key], !(existing is NSNull) {
+            guard (existing as? NSObject)?.isEqual(value) == true else {
+                throw CocoaError(.fileWriteFileExists, userInfo: [NSFilePathErrorKey: url.path])
+            }
+            return
+        }
+        if object[key] == nil, !data.contains(0), let opening = data.firstIndex(of: UInt8(ascii: "{")) {
+            // Our encoder omits nil keys. Insert one JSON member into the validated UTF-8 object,
+            // preserving even the original spelling and precision of unknown numeric values.
+            let member = try JSONSerialization.data(withJSONObject: [key: value])
+            var addition = Data(member.dropFirst().dropLast())
+            addition.append(UInt8(ascii: ","))
+            data.insert(contentsOf: addition, at: data.index(after: opening))
+        } else {
+            // Explicit nulls and non-UTF-8 files need a rewrite. Keep the exact input as well.
+            try keepOriginal(data, for: record.id)
+            object[key] = value
+            data = try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
+        }
+        try write(data, to: url)
+    }
+
     public func relocateRecording(_ record: inout TranscriptRecord) throws {
         // A chosen directory belongs to the recording, not to the app's current default.
-        guard record.recordingDirectory == nil else { return }
+        guard record.hasManagedRecording, record.recordingDirectory == nil else { return }
         let original = paths.recording(record)
         guard FileManager.default.fileExists(atPath: original.path) else { return }
-        if record.recordingFilename == nil {
-            record.recordingFilename = AppPaths.recordingFilename(for: record)
-            // Persist the new name first. The resolver still finds the old file until the move succeeds.
-            try save(record)
-        }
-        guard let filename = record.recordingFilename else { return }
+        let filename = record.recordingFilename ?? AppPaths.recordingFilename(for: record)
         let target = paths.recordings.appendingPathComponent(URL(fileURLWithPath: filename).lastPathComponent)
         guard original != target else { return }
+        // An occupied destination blocks both the initial migration and a retry after saving the name.
+        guard !FileManager.default.fileExists(atPath: target.path) else { throw CocoaError(.fileWriteFileExists) }
+        if record.recordingFilename == nil {
+            // Persist the new name first. The resolver still finds the old file until the move succeeds.
+            try fillMissing("recordingFilename", with: filename, in: record)
+            record.recordingFilename = filename
+        }
         try FileManager.default.createDirectory(at: paths.recordings, withIntermediateDirectories: true,
                                                attributes: [.posixPermissions: 0o700])
         try FileManager.default.moveItem(at: original, to: target)
     }
-    public func rename(_ record: TranscriptRecord, title: String) throws -> TranscriptRecord {
+    public func rename(_ record: TranscriptRecord, title: String, origin: TitleOrigin = .manual) throws -> TranscriptRecord {
         var updated = record
         updated.title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !updated.title.isEmpty else { return record }
-        guard record.hasRecording == true else { try save(updated); return updated }
+        updated.titleOrigin = origin
+        guard record.hasManagedRecording else { try save(updated); return updated }
         let manager = FileManager.default
         let original = paths.recording(record)
         guard manager.fileExists(atPath: original.path) else {
@@ -147,38 +225,121 @@ public struct RecordStore: Sendable {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let url = paths.records.appendingPathComponent("\(record.id).json")
-        var snapshot = record
-        // Interim translations are UI feedback, not a saved translation of the final sentence.
-        for index in snapshot.segments.indices where snapshot.segments[index].translationIsProvisional == true {
-            snapshot.segments[index].translation = nil
-            snapshot.segments[index].translationIsProvisional = nil
-            snapshot.segments[index].translationSource = nil
-        }
+        let url = file(for: record.id)
+        var snapshot = record.committedSnapshot
         snapshot.version = 2
-        try encoder.encode(snapshot).write(to: url, options: .atomic)
+        let data = try encoder.encode(snapshot)
+        try protectBeforeRewrite(url, id: record.id, encoder: encoder)
+        try write(data, to: url)
+        let stamp = LastWrite.Stamp(url)
+        lastWrite.stamp.withLock { $0 = stamp }
+    }
+
+    private func write(_ data: Data, to url: URL) throws {
+        try data.write(to: url, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
+
+    /// Live snapshots can be written several times a second. Only check a file for unfamiliar data
+    /// when it is not the snapshot we just wrote. Atomic replacement changes the file number.
+    private final class LastWrite: Sendable {
+        let stamp = Mutex<Stamp?>(nil)
+        struct Stamp: Equatable, Sendable {
+            let file: URL
+            let number, size: UInt64
+            let modified: Date
+            init?(_ url: URL) {
+                guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+                      let number = attributes[.systemFileNumber] as? NSNumber,
+                      let size = attributes[.size] as? NSNumber,
+                      let date = attributes[.modificationDate] as? Date else { return nil }
+                self.file = url
+                self.number = number.uint64Value
+                self.size = size.uint64Value
+                self.modified = date
+            }
+        }
+    }
+
+    private func protectBeforeRewrite(_ url: URL, id: UUID, encoder: JSONEncoder) throws {
+        if let stamp = LastWrite.Stamp(url), lastWrite.stamp.withLock({ $0 == stamp }) { return }
+        let original: Data
+        do { original = try Data(contentsOf: url) }
+        catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile { return }
+        // A strict decode alone is insufficient: Codable also accepts documents with extra fields.
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        if let old = try? decoder.decode(TranscriptRecord.self, from: original),
+           old.id == id, old.version == 2, try encoder.encode(old) == original { return }
+        try keepOriginal(original, for: id)
+    }
+
+    /// Store exact recovery copies outside the library listing. An edit cannot proceed if its
+    /// original cannot be preserved. Deleting the transcript also removes its recovery copies.
+    private func originals(for id: UUID) -> URL {
+        paths.records.appendingPathComponent("Originals/\(id)", isDirectory: true)
+    }
+
+    /// For the transcript's recovery action. A failed backup may leave an empty directory.
+    public func recoveryFolder(for id: UUID) -> URL? {
+        let folder = originals(for: id)
+        guard let items = try? FileManager.default.contentsOfDirectory(
+            at: folder, includingPropertiesForKeys: [.isRegularFileKey], options: .skipsHiddenFiles
+        ) else { return nil }
+        for item in items where item.pathExtension == "json" {
+            if (try? item.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true { return folder }
+        }
+        return nil
+    }
+
+    private func keepOriginal(_ data: Data, for id: UUID) throws {
+        let folder = originals(for: id)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        try write(data, to: folder.appendingPathComponent("\(digest).json"))
+    }
+
     /// Removes a transcript and the recording saved with it. Returns where the files are in the Trash,
     /// which is nowhere when they were removed outright: in a store that keeps no Trash, or
     /// `permanently`, for a session that ended before it held anything worth getting back.
     @discardableResult public func delete(_ id: UUID, permanently: Bool = false) throws -> [URL] {
-        let url = paths.records.appendingPathComponent("\(id).json")
+        let url = file(for: id)
         let record = try read(url)
-        let audio = paths.recording(record)
-        var trashed: [URL] = []
-        for file in [audio, url] where FileManager.default.fileExists(atPath: file.path) {
-            if paths.trashesDeletedFiles && !permanently {
-                // A volume without a Trash refuses; the file is then removed, as the person asked.
-                var moved: NSURL?
-                if (try? FileManager.default.trashItem(at: file, resultingItemURL: &moved)) != nil {
-                    if let moved { trashed.append(moved as URL) }
-                    continue
-                }
-            }
-            try FileManager.default.removeItem(at: file)
+        guard record.id == id else { throw CocoaError(.fileReadCorruptFile, userInfo: [NSFilePathErrorKey: url.path]) }
+        let manager = FileManager.default
+        var files: [URL] = []
+        if record.hasManagedRecording { files.append(paths.recording(record)) }
+        files.append(originals(for: id))
+        files = files.filter { manager.fileExists(atPath: $0.path) }
+        files.append(url) // Keep the transcript in place until all of its companions have moved.
+        guard paths.trashesDeletedFiles && !permanently else {
+            for file in files { try manager.removeItem(at: file) }
+            return []
         }
-        return trashed
+
+        var moved: [(original: URL, trash: URL?)] = []
+        for file in files {
+            do { moved.append((file, try moveToTrash(file))) }
+            catch {
+                // Never fall back to permanent removal. Undo earlier moves without overwriting
+                // anything newly created at the original paths, and identify any manual recovery.
+                var recover: [String] = []
+                for item in moved.reversed() {
+                    guard let trash = item.trash else {
+                        recover.append(item.original.lastPathComponent)
+                        continue
+                    }
+                    do { try manager.moveItem(at: trash, to: item.original) }
+                    catch { recover.append(trash.lastPathComponent) }
+                }
+                if !recover.isEmpty {
+                    throw AppError("Deletion stopped. Restore %@ from the Trash.", recover.joined(separator: ", "))
+                }
+                throw AppError("Could not move %@ to the Trash. Nothing was permanently deleted.", file.lastPathComponent)
+            }
+        }
+        return moved.compactMap { $0.trash }
     }
     public func loadSettings() throws -> AppSettings {
         guard FileManager.default.fileExists(atPath: paths.settings.path) else { return AppSettings() }
@@ -253,6 +414,7 @@ enum Salvage {
                 ?? UUID(uuidString: file.deletingPathExtension().lastPathComponent) else { return nil }
         var fallback = TranscriptRecord(title: file.deletingPathExtension().lastPathComponent, source: .file, language: "auto", speechModel: "")
         fallback.id = id
+        fallback.titleOrigin = nil
         fallback.status = .interrupted
         fallback.createdAt = (try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .now
         guard let base = object(fallback), let line = object(TranscriptSegment(start: 0, end: 0, text: "")) else { return nil }

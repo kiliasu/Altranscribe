@@ -16,6 +16,7 @@ public enum ExportFormat: String, CaseIterable, Identifiable, Sendable {
 
 public enum TranscriptExport {
     public static func render(_ record: TranscriptRecord, as format: ExportFormat, language: InterfaceLanguage = .current) -> String {
+        let record = record.committedSnapshot
         let summaryHeading = Localization.text("Summary", language: language)
         let transcriptHeading = Localization.text("Transcript", language: language)
         let generatedBy = Localization.text("Exported from Altranscribe", language: language)
@@ -55,18 +56,6 @@ public enum TranscriptExport {
                 let lines = cue.lines.map { escapeCue($0).replacingOccurrences(of: "--&gt;", with: "→") }
                 return "\(index + 1)\n\(cueTime(cue.start, separator: ".")) --> \(cueTime(cue.end, separator: "."))\n\(lines.joined(separator: "\n"))\n"
             }).joined(separator: "\n")
-        }
-    }
-    /// One subtitle cue for each line, the translation under the original. A cue ends when its line does,
-    /// or when the next line starts if that is sooner; a line whose end is unknown stays for two seconds.
-    static func cues(_ record: TranscriptRecord) -> [(start: Double, end: Double, lines: [String])] {
-        record.segments.enumerated().map { index, line in
-            let next = index + 1 < record.segments.count ? record.segments[index + 1].start : .infinity
-            let end = line.end > line.start ? line.end : line.start + 2
-            let lines = ([line.text] + (line.translation.map { [$0] } ?? []))
-                .flatMap { $0.split(whereSeparator: \.isNewline) }
-                .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-            return (line.start, max(line.start + 0.1, min(end, next)), lines)
         }
     }
     /// Hours, minutes, seconds and milliseconds: 00:01:02,345 as SubRip writes them, 00:01:02.345 for WebVTT.

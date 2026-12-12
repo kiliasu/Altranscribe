@@ -151,12 +151,29 @@ final class LineTranslationRequestTests: XCTestCase, @unchecked Sendable {
             requests.append(try self.texts(request))
             return try self.reply("<translation>\(self.translation)</translation>")
         }
-        let output = try await client().translate(line, sourceLanguage: "en", context: earlier, settings: settings, key: "test-key")
+        let output = try await client().translate(line, sourceLanguage: "en", context: earlier, settings: settings,
+                                                  key: "test-key", vocabulary: settings.vocabularyTerms)
         XCTAssertEqual(output, translation)
         XCTAssertEqual(requests.count, 1)
         XCTAssertEqual(requests[0].user, LineTranslation.message(line, previous: earlier.components(separatedBy: "\n")))
         XCTAssertEqual(requests[0].system, LineTranslation.instructions(target: "zh", vocabulary: ["CIDR", "子网掩码"]))
         XCTAssertFalse(requests[0].system.contains("run of ones"), "Earlier lines belong to the message, not the instructions")
+    }
+
+    func testStoredVocabularyDoesNotAuthorizeUseByTheTextService() async throws {
+        var configuration = settings
+        configuration.speechProvider = .cohere
+        configuration.vocabulary = "PRIVATE-ASR-TERM, 会议代号"
+        Stub.handler = { request in
+            let submitted = try self.texts(request)
+            XCTAssertEqual(submitted.system, LineTranslation.instructions(target: "zh", vocabulary: []))
+            for term in configuration.vocabularyTerms {
+                XCTAssertFalse(submitted.system.contains(term))
+                XCTAssertFalse(submitted.user.contains(term))
+            }
+            return try self.reply("<translation>\(self.translation)</translation>")
+        }
+        _ = try await client().translate(line, sourceLanguage: "en", context: earlier, settings: configuration, key: "test-key")
     }
 
     func testALineIsAskedForAgainOnItsOwnWhenTheReplyIsNotItsTranslation() async throws {

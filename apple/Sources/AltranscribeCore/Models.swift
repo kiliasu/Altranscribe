@@ -1,9 +1,14 @@
 import Foundation
 
-public struct AppError: LocalizedError, Sendable {
+public struct AppError: LocalizedError, Equatable, Sendable {
     public let message: LocalizedText
-    public init(_ key: String, _ arguments: String...) { message = LocalizedText(key: key, arguments: arguments) }
-    public init(_ message: LocalizedText) { self.message = message }
+    /// A connection, access or quota failure affects other pending requests to the same service.
+    public let affectsService: Bool
+    public init(_ key: String, _ arguments: String..., affectsService: Bool = false) {
+        message = LocalizedText(key: key, arguments: arguments)
+        self.affectsService = affectsService
+    }
+    public init(_ message: LocalizedText) { self.message = message; affectsService = false }
     public var errorDescription: String? { message.text }
 }
 
@@ -117,6 +122,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var boostQuietFiles: Bool?
     public var microphoneVoiceProcessing: Bool?
     public var microphoneDeviceUID: String?
+    /// Older settings remember a device but not the selected input. Files are never a live source.
+    public var liveSource: AudioSource?
     public var saveRecording: Bool? = true
     public var recordingDirectory: String?
     public var captionSentenceCount: Int?
@@ -147,13 +154,14 @@ public struct AppSettings: Codable, Equatable, Sendable {
         case .nemotron where !nemotronModel.multilingual: "en"
         case .fluidAudio: fluidAudioModel == .english ? "en" : "auto"
         case .appleSpeech: Locale(identifier: appleSpeechLocale).language.languageCode?.identifier ?? "en"
-        case .cohere: spokenLanguage
-        default: sourceLanguage
+        default: spokenLanguage
         }
     }
     /// The spoken languages the engine can be told, in the order they are listed.
     public var languageChoices: [(String, String)] {
-        speechProvider == .cohere ? Self.languages.filter { $0.0 == "auto" || CohereModel.languages.contains($0.0) } : Self.languages
+        guard speechProvider == .cohere else { return Self.languages }
+        let standard = Self.languages.filter { $0.0 == "auto" || CohereModel.languages.contains($0.0) }
+        return standard + CohereModel.languages.subtracting(standard.map(\.0)).sorted().map(Self.languageName)
     }
     /// The spoken language as the engine's pickers show it. One the engine does not know is detected instead.
     public var spokenLanguage: String {
@@ -177,7 +185,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
     }
     public var geminiLanguage: String {
-        switch sourceLanguage {
+        switch spokenLanguage {
         case "zh": "cmn-Hans-CN"
         case "en": "en-US"
         case "ja": "ja-JP"
@@ -190,7 +198,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         case "ru": "ru-RU"
         case "ar": "ar-EG"
         case "hi": "hi-IN"
-        default: sourceLanguage
+        default: spokenLanguage
         }
     }
     public var supportsVocabulary: Bool {
@@ -317,10 +325,13 @@ public struct AppSettings: Codable, Equatable, Sendable {
     /// Change the text service or its address, keeping the model chosen for the service being left and
     /// restoring the one chosen earlier for the service being entered, or its first preset.
     public mutating func switchTextService(provider: TextProvider? = nil, baseURL: String? = nil) {
-        var memory = textModels ?? [:]
-        if !effectiveTextModel.isEmpty { memory[textModelKey] = effectiveTextModel }
+        let previous = textModelKey
+        let selection = effectiveTextModel
         if let provider { textProvider = provider }
         if let baseURL { textBaseURL = baseURL }
+        guard textModelKey != previous else { return }
+        var memory = textModels ?? [:]
+        if !selection.isEmpty { memory[previous] = selection }
         textModel = memory[textModelKey] ?? textModelPresets.first ?? ""
         textModelOverride = nil
         textModels = memory
@@ -328,10 +339,10 @@ public struct AppSettings: Codable, Equatable, Sendable {
 
     /// The languages to choose from, named in the interface's language like the rest of the app.
     public static var languages: [(String, String)] {
-        let locale = InterfaceLanguage.current.locale
-        return [("auto", L("Detect Automatically"))] + ["zh", "en", "ja", "ko", "es", "fr", "de", "pt", "it", "ru", "ar", "hi"].map {
-            ($0, locale.localizedString(forLanguageCode: $0) ?? $0)
-        }
+        [("auto", L("Detect Automatically"))] + ["zh", "en", "ja", "ko", "es", "fr", "de", "pt", "it", "ru", "ar", "hi"].map(languageName)
+    }
+    private static func languageName(_ code: String) -> (String, String) {
+        (code, InterfaceLanguage.current.locale.localizedString(forLanguageCode: code) ?? code)
     }
 }
 
@@ -344,6 +355,19 @@ public struct TranscriptSegment: Codable, Equatable, Identifiable, Sendable {
     public var translationError: LocalizedText?
     public var translationIsProvisional: Bool?
     public var translationSource: String?
+    /// A direct speech service's unconfirmed tail can be recovered after a disconnect, but never shared.
+    public var recoveredTranslation: String?
+    public var hasTranslation: Bool { translation?.contains { !$0.isWhitespace } == true }
+    public var displayedTranslation: (text: String, recovered: Bool)? {
+        if let translation, hasTranslation { return (translation, false) }
+        if let recoveredTranslation, recoveredTranslation.contains(where: { !$0.isWhitespace }) {
+            return (recoveredTranslation, true)
+        }
+        return nil
+    }
+    public func matches(_ query: String) -> Bool {
+        text.localizedStandardContains(query) || displayedTranslation?.text.localizedStandardContains(query) == true
+    }
     public var estimated = false
     public init(start: Double, end: Double, text: String, estimated: Bool = false) {
         self.start = start; self.end = end; self.text = text; self.estimated = estimated
@@ -362,10 +386,14 @@ public enum RecordStatus: String, Codable, Sendable {
     }
 }
 
+public enum TitleOrigin: String, Codable, Sendable { case generated, manual }
+
 public struct TranscriptRecord: Codable, Equatable, Identifiable, Sendable {
     public var version = 2
     public var id = UUID()
     public var title: String
+    /// Missing on historical records. Their titles may have been chosen by the user.
+    public var titleOrigin: TitleOrigin?
     public var createdAt = Date()
     public var source: AudioSource
     public var sourcePath: String?
@@ -381,18 +409,31 @@ public struct TranscriptRecord: Codable, Equatable, Identifiable, Sendable {
     public var segments: [TranscriptSegment] = []
     public var summary: String?
     public var summaryLanguage: String?
+    public var summaryRequested: Bool?
     public var error: LocalizedText?
     public init(title: String, source: AudioSource, language: String, speechModel: String) {
-        self.title = title; self.source = source; self.language = language; self.speechModel = speechModel
+        self.title = title; self.titleOrigin = .generated; self.source = source; self.language = language; self.speechModel = speechModel
     }
     public var duration: Double {
         if source == .file, let recordingDuration { return recordingDuration }
         return max(recordingDuration ?? 0, segments.last?.end ?? 0)
     }
     public var fullText: String { segments.map(\.text).joined(separator: "\n") }
+    /// One commit boundary for autosave, copying and export. Keep explicitly marked recovery data
+    /// separate from the confirmed translation, including when a revised source invalidates an old line.
+    public var committedSnapshot: TranscriptRecord {
+        guard segments.contains(where: { $0.translationIsProvisional == true }) else { return self }
+        var copy = self
+        for index in copy.segments.indices where copy.segments[index].translationIsProvisional == true {
+            copy.segments[index].translation = nil
+            copy.segments[index].translationSource = nil
+            copy.segments[index].translationIsProvisional = nil
+        }
+        return copy
+    }
     public func matches(_ query: String) -> Bool {
         if query.isEmpty || title.localizedStandardContains(query) || summary?.localizedStandardContains(query) == true { return true }
-        return segments.contains { $0.text.localizedStandardContains(query) || $0.translation?.localizedStandardContains(query) == true }
+        return segments.contains { $0.matches(query) }
     }
 }
 
