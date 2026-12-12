@@ -6,13 +6,7 @@ Real-time transcription and translation for Windows, Android and macOS. Micropho
 
 [简体中文](README.zh-CN.md)
 
-![Altranscribe transcribing an English lecture into Chinese](docs/images/live-light-en.png)
-
-<details><summary>Dark theme</summary>
-
-![Altranscribe in the dark theme](docs/images/live-dark-en.png)
-
-</details>
+![Altranscribe on Windows transcribing an English astronomy lesson and translating it into Chinese](docs/images/windows/live-en.png)
 
 ## Download
 
@@ -53,11 +47,23 @@ A phone can use your computer's models: turn on sharing on the computer's **Devi
 - File processing can correct names, terms and misheard words and join sentences that recognition split. The originals and each change stay viewable.
 - English and Simplified Chinese interface, light and dark themes, amber or baseline colors.
 
-![Floating bilingual captions](docs/images/captions-en.png)
-
-![A saved transcript with its AI title and summary](docs/images/record-en.png)
-
 Recognition and translation can contain errors, timestamps marked "≈" are estimates, and whether a file opens depends on its actual encoding. Speaker labels and playback inside the app are not available.
+
+## Windows screenshots
+
+These screenshots use a sample lesson on finding the North Star. [View the Windows screenshots from Altranscribe 1.0.0](docs/images/windows/legacy/README.md).
+
+Set **Floating captions** to show the last two sentences and their translations.
+
+![Floating captions in dark mode showing two English sentences and their Chinese translations](docs/images/windows/captions-en.png)
+
+Open a transcript from **Recent** to read its summary, review timestamps or export it.
+
+![A saved transcript titled Finding the North Star with a summary and bilingual text](docs/images/windows/record-en.png)
+
+Switch to **Files** to queue several recordings and choose how to process them.
+
+![Three audio files queued for transcription in the Windows dark theme](docs/images/windows/files-en.png)
 
 ## macOS
 

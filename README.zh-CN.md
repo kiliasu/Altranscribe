@@ -6,13 +6,7 @@ Windows、Android 和 macOS 上的实时转录与翻译应用：把麦克风、�
 
 [English](README.md)
 
-![Altranscribe 正在把英文讲座转录并翻译成中文](docs/images/live-light-zh.png)
-
-<details><summary>深色主题</summary>
-
-![Altranscribe 深色主题](docs/images/live-dark-zh.png)
-
-</details>
+![Windows 版 Altranscribe 正在转录英文天文课，并将内容翻译成中文](docs/images/windows/live-zh.png)
 
 ## 下载使用
 
@@ -53,11 +47,23 @@ Windows、Android 和 macOS 上的实时转录与翻译应用：把麦克风、�
 - 文件处理可以修正人名、术语和听错的词，并合并被切断的句子；原文和每处修改都能查看。
 - 简体中文 / English 界面，明暗主题，琥珀或基线配色。
 
-![双语悬浮字幕](docs/images/captions-zh.png)
-
-![保存后的文稿，带 AI 生成的标题和摘要](docs/images/record-zh.png)
-
 识别和翻译可能出错，带「≈」的时间码是估算值；文件能否读取取决于它的实际编码。目前没有讲者区分和应用内回听。
+
+## Windows 界面
+
+截图中的示例课讲解了怎样找到北极星。[查看 Altranscribe 1.0.0 的 Windows 界面归档](docs/images/windows/legacy/README.zh-CN.md)。
+
+将「悬浮字幕」的句数设为两句，就能同时看到最近两句话的原文和译文。
+
+![深色主题的悬浮字幕窗口，显示最近两句英文及中文译文](docs/images/windows/captions-zh.png)
+
+从「最近记录」打开文稿，可以阅读摘要、核对时间码或导出全文。
+
+![已保存的「怎样找到北极星」文稿，包含摘要和带时间码的双语正文](docs/images/windows/record-zh.png)
+
+切换到「文件」，可以一次添加多段录音，再选择处理方式。
+
+![深色主题的文件转录首页，队列里有三个音频文件](docs/images/windows/files-zh.png)
 
 ## macOS
 
