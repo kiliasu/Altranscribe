@@ -8,6 +8,13 @@ String localizedIssue(String value, bool english) {
   final key =
       platformCode ??
       value.replaceFirst(RegExp(r'^(FormatException|Bad state):\s*'), '');
+  // Older records may have stored the entire response after the status.
+  final http = RegExp(r'^(?:llmHttpError: |HttpException: LLM )(\d{3})(?::|$)')
+      .firstMatch(key);
+  if (http != null) {
+    return t('llmHttpError').replaceFirst('{status}', http[1]!);
+  }
+  if (key.startsWith('HttpException: LLM:')) return t('llmServiceError');
   if (key.startsWith('fileDecodeFailed:')) {
     return '${t('fileDecodeFailed')}\n${key.substring('fileDecodeFailed:'.length).trim()}';
   }

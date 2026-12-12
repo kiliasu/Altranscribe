@@ -542,6 +542,18 @@ const strings = <String, List<String>>{
   "llmAddress": ["服务地址", "Server address"],
   "llmConnected": ["已连接", "Connected"],
   "llmNoModels": ["服务中没有可用模型", "The service has no models"],
+  "llmHttpError": [
+    "文字服务返回 HTTP {status}。请检查服务和模型后重试。",
+    "Text service returned HTTP {status}. Check the service and model, then retry.",
+  ],
+  "llmInvalidResponse": [
+    "无法读取文字服务的响应。请检查接口地址。",
+    "Could not read the text service response. Check the endpoint.",
+  ],
+  "llmServiceError": [
+    "文字服务未能完成请求。请检查模型和服务日志。",
+    "The text service could not complete the request. Check the model and server logs.",
+  ],
   "llmUnavailable": [
     "无法连接文字模型，请检查服务是否已启动。",
     "Cannot reach the text model; check that the service is running.",

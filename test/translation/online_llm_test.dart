@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:altranscribe/data/services/cloud/cloud_api.dart';
+import 'package:altranscribe/app/l10n/localized_issue.dart';
 import 'package:altranscribe/data/services/cloud/credential_store.dart';
 import 'package:altranscribe/data/services/translation/translation_service.dart';
 import 'package:altranscribe/data/services/cloud/cloud_provider.dart';
@@ -30,6 +31,45 @@ String completion(String content, {String finish = 'stop'}) => jsonEncode({
 });
 
 void main() {
+  test(
+    'model listing never passes gateway pages or application errors to the UI',
+    () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      var status = 502;
+      var body = '<html>\n' * 18;
+      server.listen((request) async {
+        request.response.statusCode = status;
+        request.response.write(body);
+        await request.response.close();
+      });
+      final llm = LocalLlmService();
+      addTearDown(llm.stop);
+      Future<String> failure() async {
+        try {
+          await llm.models('http://127.0.0.1:${server.port}');
+        } catch (e) {
+          return e.toString();
+        }
+        fail('Expected the listing to fail');
+      }
+
+      final code = await failure();
+      expect(code, 'llmHttpError: 502');
+      for (final english in [true, false]) {
+        final message = localizedIssue(code, english);
+        expect(message, contains('HTTP 502'));
+        expect(
+          localizedIssue('HttpException: LLM 502: $body', english),
+          message,
+        );
+      }
+      status = 200;
+      expect(await failure(), 'FormatException: llmInvalidResponse');
+      body = jsonEncode({'error': 'server diagnostic'});
+      expect(await failure(), 'FormatException: llmServiceError');
+    },
+  );
   test(
     'address policy keeps keys off plain HTTP and Ollama on this machine',
     () {

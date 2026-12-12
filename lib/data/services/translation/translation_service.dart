@@ -35,9 +35,11 @@ class LlmHttpException extends HttpException {
       ).hasMatch(message);
 
   @override
+  // Keep the response private to compatibility checks. This string is
+  // displayed in the UI and can be saved in a transcript.
   String toString() => [401, 403, 429].contains(statusCode)
       ? 'cloudHttp$statusCode'
-      : super.toString();
+      : 'llmHttpError: $statusCode';
 }
 
 extension LlmProviderInfo on LlmProvider {
@@ -307,9 +309,18 @@ class LocalLlmService implements TranslationService {
           key.isEmpty ? text : text.replaceAll(key, '[redacted]'),
         );
       }
-      final result = jsonDecode(text) as Map<String, dynamic>;
+      final Object? result;
+      try {
+        result = jsonDecode(text);
+      } on FormatException {
+        // Gateways can return a sign-in or error page even with HTTP 200.
+        throw const FormatException('llmInvalidResponse');
+      }
+      if (result is! Map<String, dynamic>) {
+        throw const FormatException('llmInvalidResponse');
+      }
       if (result['error'] != null) {
-        throw HttpException('LLM: ${result['error']}');
+        throw const FormatException('llmServiceError');
       }
       return result;
     } catch (_) {

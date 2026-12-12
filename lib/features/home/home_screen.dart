@@ -1742,7 +1742,22 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
-          ...notices(),
+          // A diagnostic cannot take the whole panel away from the user.
+          if (live.error != null || live.warning != null)
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(context).height * .22,
+              ),
+              child: SingleChildScrollView(
+                key: ValueKey((live.error, live.warning)),
+                primary: false,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: notices(),
+                ),
+              ),
+            ),
           // The saved mark belongs to the page the session ran on; the
           // library lists the saved transcript itself.
           AltReveal(

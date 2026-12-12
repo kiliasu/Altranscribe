@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:altranscribe/app/app.dart';
 import 'package:altranscribe/data/services/files/file_transcriber.dart';
 import 'package:altranscribe/features/transcription/realtime_controller.dart';
+import 'package:altranscribe/shared/platform/mobile_platform.dart';
 import 'package:altranscribe/features/records/records_screen.dart';
 import 'package:altranscribe/app/theme/app_theme.dart';
 import 'package:altranscribe/data/services/transcription/whisper_service.dart';
@@ -89,6 +90,45 @@ void main() {
       live
         ..phase = SessionPhase.idle
         ..fileTask = null;
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
+  );
+
+  testWidgets(
+    'a long diagnostic keeps the file queue and retry action usable',
+    (tester) async {
+      useWindow(tester, const Size(386, 553));
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+      final live = fakeController();
+      addTearDown(live.dispose);
+      live.interface.addAll({
+        'fileMode': true,
+        'english': true,
+        'translate': false,
+      });
+      await tester.pumpWidget(AltranscribeApp(realtime: live));
+      MobilePlatform.importedFiles.value = ['test.wav'];
+      await tester.pumpAndSettle();
+      for (final issue in [
+        'llmHttpError: 502',
+        '长错误信息\n' * 30,
+        'Short error',
+      ]) {
+        live
+          ..error = issue
+          ..notifyListeners();
+        await tester.pumpAndSettle();
+        final start = find.byKey(const Key('start'));
+        final choose = find.byKey(const Key('choose-files'));
+        expect(start.hitTestable(), findsOneWidget);
+        expect(tester.widget<FilledButton>(start).onPressed, isNotNull);
+        await tester.ensureVisible(choose);
+        await tester.pumpAndSettle();
+        expect(choose.hitTestable(), findsOneWidget);
+        expect(find.byKey(const Key('home-error')), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      }
     },
     variant: TargetPlatformVariant.only(TargetPlatform.windows),
   );
