@@ -102,7 +102,8 @@ private struct QueueList: View {
             .frame(maxWidth: .infinity)
         }
         .contentMargins(.top, 24, for: .scrollContent)
-        .contentMargins(.bottom, 32, for: .scrollContent)
+        // Clear of the notice that can stand above the bar's end.
+        .contentMargins(.bottom, 64, for: .scrollContent)
         .fadesUnderBars()
         .animation(Motion.content, value: model.queue.map(\.id))
     }

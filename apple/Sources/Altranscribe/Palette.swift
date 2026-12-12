@@ -78,8 +78,9 @@ struct PrimaryCapsuleStyle: ButtonStyle {
 enum Measure {
     static let column: CGFloat = 680
     static let panel: CGFloat = 704
-    /// The live transport: its state and three controls, no wider.
-    static let transport: CGFloat = 480
+    /// The live transport: its state and three controls on one line, an hour-long clock and a count of lines still to
+    /// translate included, and no wider.
+    static let transport: CGFloat = 520
     /// From the edge of the page to the panel; with the panel's own padding, the column's margin.
     static let panelMargin: CGFloat = 20
 }

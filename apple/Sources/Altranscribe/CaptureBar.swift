@@ -7,15 +7,17 @@ import AltranscribeCore
 struct CaptureBar: View {
     @Bindable var model: AppModel
     let live: Bool
+    /// One list of microphones for the bar, whichever version of its items is shown.
+    @State private var microphones = MicrophoneList()
 
     var body: some View {
         HStack(spacing: 4) {
             // Where the row is short, the items with the shortest values drop their words first.
             ViewThatFits(in: .horizontal) {
-                BarItems(model: model, live: live, fit: .full)
-                BarItems(model: model, live: live, fit: .compact)
-                BarItems(model: model, live: live, fit: .tight)
-                BarItems(model: model, live: live, fit: .minimal)
+                BarItems(model: model, live: live, fit: .full, microphones: microphones)
+                BarItems(model: model, live: live, fit: .compact, microphones: microphones)
+                BarItems(model: model, live: live, fit: .tight, microphones: microphones)
+                BarItems(model: model, live: live, fit: .minimal, microphones: microphones)
             }
             .layoutPriority(1)
             if model.hasSessionOptions(live: live) {
@@ -38,6 +40,9 @@ struct CaptureBar: View {
         .accessibilityLabel(L("Transcription Controls"))
         .frame(maxWidth: Measure.panel)
         .onChange(of: model.busy) { _, busy in if busy { model.showsOptions = false } }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            if live { microphones.refresh() }
+        }
     }
 }
 
@@ -109,12 +114,13 @@ private struct BarItems: View {
     @Bindable var model: AppModel
     let live: Bool
     let fit: Fit
+    let microphones: MicrophoneList
 
     var body: some View {
         let settings = model.settings
         HStack(spacing: 4) {
             if live {
-                SourceChip(model: model, fit: fit)
+                SourceChip(model: model, fit: fit, microphones: microphones)
                     .disabled(model.busy)
             } else {
                 Button { model.chooseFiles() } label: {
@@ -217,7 +223,7 @@ private struct MenuItem<Content: View>: View {
 private struct SourceChip: View {
     @Bindable var model: AppModel
     let fit: BarItems.Fit
-    @State private var microphones = MicrophoneList()
+    let microphones: MicrophoneList
 
     var body: some View {
         let defaultName = microphones.devices.first { $0.audioID == microphones.defaultID }?.name
@@ -246,7 +252,6 @@ private struct SourceChip: View {
             .labelsHidden()
         }
         .fixedSize()
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in microphones.refresh() }
     }
 }
 
