@@ -74,7 +74,7 @@ void main() {
       await tester.tap(find.byKey(const Key('refine')));
       await tester.pumpAndSettle();
       bool option(int index) => tester
-          .widget<FilterChip>(find.byKey(ValueKey('file-option-$index')))
+          .widget<AltChoice>(find.byKey(ValueKey('file-option-$index')))
           .selected;
       expect(
         [option(0), option(1), option(2), option(3)],
@@ -99,7 +99,7 @@ void main() {
     await tester.pumpAndSettle();
 
     bool source(String key) =>
-        tester.widget<FilterChip>(find.byKey(Key(key))).selected;
+        tester.widget<AltChoice>(find.byKey(Key(key))).selected;
     Future<void> tap(String key) async {
       await tester.tap(find.byKey(Key(key)));
       await tester.pumpAndSettle();
@@ -289,7 +289,7 @@ void main() {
       tester.view.physicalSize = const Size(390, 844);
       await tester.pumpAndSettle();
       expect(find.byType(NavigationRail), findsNothing);
-      expect(find.byType(NavigationBar), findsOneWidget);
+      expect(find.byType(AltTabBar), findsOneWidget);
       rendered('09-narrow-en-dark');
       await tester.tap(find.byKey(const Key('start')));
       await tester.pumpAndSettle();

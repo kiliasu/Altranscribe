@@ -110,7 +110,7 @@ void main() {
       for (var i = 0; i < 4; i++) {
         expect(
           tester
-              .widget<FilterChip>(find.byKey(ValueKey('file-option-$i')))
+              .widget<AltChoice>(find.byKey(ValueKey('file-option-$i')))
               .selected,
           i < 3,
         );

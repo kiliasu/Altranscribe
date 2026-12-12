@@ -919,7 +919,11 @@ class _PulsingDotState extends State<PulsingDot> {
   }
 
   void _update() {
-    final pulse = widget.pulsing && !AltMotion.reduced(context);
+    // Out of view, as under a panel that has scrolled away, it rests.
+    final pulse =
+        widget.pulsing &&
+        !AltMotion.reduced(context) &&
+        TickerMode.valuesOf(context).enabled;
     _pace.run(pulse);
     if (!pulse) _opacity = 1;
   }

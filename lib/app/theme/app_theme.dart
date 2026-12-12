@@ -173,6 +173,45 @@ ThemeData altranscribeTheme(
         ),
       ),
     ),
+    // Menus are paper with a hairline; their items shade as rows do.
+    menuTheme: MenuThemeData(
+      style: MenuStyle(
+        backgroundColor: WidgetStatePropertyAll(colors.floatTone),
+        surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
+        elevation: const WidgetStatePropertyAll(8),
+        shadowColor: WidgetStatePropertyAll(
+          Colors.black.withValues(alpha: .35),
+        ),
+        padding: const WidgetStatePropertyAll(EdgeInsets.all(4)),
+        shape: WidgetStatePropertyAll(
+          RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+            side: BorderSide(color: colors.hairlineTone),
+          ),
+        ),
+      ),
+    ),
+    menuButtonTheme: MenuButtonThemeData(
+      style:
+          MenuItemButton.styleFrom(
+            minimumSize: const Size(0, 36),
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            textStyle: type.bodyMedium,
+            foregroundColor: colors.onSurface,
+            iconColor: colors.onSurfaceVariant,
+            overlayColor: Colors.transparent,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(8),
+            ),
+          ).copyWith(
+            backgroundBuilder: altStateLayer(
+              hover: colors.hoverTone,
+              pressed: colors.pressedTone,
+              borderRadius: BorderRadius.circular(8),
+              focusShade: true,
+            ),
+          ),
+    ),
     popupMenuTheme: PopupMenuThemeData(
       color: colors.floatTone,
       surfaceTintColor: Colors.transparent,

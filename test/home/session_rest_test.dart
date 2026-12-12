@@ -51,10 +51,10 @@ void main() {
       for (var i = 0; i < 20; i++) {
         await tester.pump(const Duration(milliseconds: 100));
       }
-      // At the top of a new session the panel is in view: its shape turns
-      // and its wave drifts, at their own slow pace rather than on tickers
-      // that would draw every frame the display can show.
-      expect(AltPace.running, greaterThanOrEqualTo(3));
+      // At the top of a new session the panel is in view: its dot beats
+      // and its levels scroll, at their own slow pace rather than on
+      // tickers that would draw every frame the display can show.
+      expect(AltPace.running, greaterThanOrEqualTo(2));
       expect(runningTickers(), isEmpty);
 
       Future<void> speak(int i) async {

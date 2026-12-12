@@ -91,11 +91,15 @@ class AltTap extends StatefulWidget {
     this.onLongPress,
     this.borderRadius = const BorderRadius.all(Radius.circular(10)),
     this.selected = false,
+    this.fill,
   });
   final Widget child;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
   final BorderRadius borderRadius;
+
+  /// Its colour at rest, such as a field's; the shades lie over it.
+  final Color? fill;
 
   /// Shaded as chosen, as the page in view is in the sidebar.
   final bool selected;
@@ -120,13 +124,15 @@ class _AltTapState extends State<AltTap> {
     final colors = Theme.of(context).colorScheme;
     final down = enabled && pressed;
     final over = enabled && hovered;
-    final fill = down
+    final shade = down
         ? colors.pressedTone
         : widget.selected
         ? colors.selectedTone
         : over
         ? colors.hoverTone
         : colors.hoverTone.withValues(alpha: 0);
+    final base = widget.fill;
+    final fill = base == null ? shade : Color.alphaBlend(shade, base);
     return FocusableActionDetector(
       enabled: enabled,
       mouseCursor: enabled ? SystemMouseCursors.click : MouseCursor.defer,
@@ -171,16 +177,22 @@ class _AltTapState extends State<AltTap> {
 
 /// A button's shade, drawn by the button themes in place of ink: [hover]
 /// while pointed at, [pressed] while held, and the focus ring.
+/// A menu's item, which the keyboard moves through, takes the hover shade
+/// for focus instead of a ring ([focusShade]).
 ButtonLayerBuilder altStateLayer({
   required Color hover,
   required Color pressed,
   required BorderRadius borderRadius,
+  bool focusShade = false,
 }) => (context, states, child) {
   final disabled = states.contains(WidgetState.disabled);
+  final focused = !disabled && states.contains(WidgetState.focused);
   final down = !disabled && states.contains(WidgetState.pressed);
-  final over = !disabled && states.contains(WidgetState.hovered);
+  final over =
+      !disabled &&
+      (states.contains(WidgetState.hovered) || (focusShade && focused));
   return AltFocusRing(
-    visible: !disabled && states.contains(WidgetState.focused),
+    visible: focused && !focusShade,
     borderRadius: borderRadius,
     child: AnimatedContainer(
       duration: AltPress.of(context, pressed: down, hovered: over),

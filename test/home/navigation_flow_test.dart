@@ -8,7 +8,6 @@ import 'package:altranscribe/features/transcription/realtime_controller.dart';
 import 'package:altranscribe/data/services/files/audio_file_decoder.dart';
 import 'package:altranscribe/data/services/files/pause_cutter.dart';
 import 'package:altranscribe/data/services/files/text_cleanup.dart';
-import 'package:altranscribe/shared/ui/expressive.dart';
 import 'package:altranscribe/shared/ui/audio_visualizer.dart';
 import 'package:altranscribe/app/theme/app_theme.dart';
 import 'package:flutter/services.dart';
@@ -201,7 +200,7 @@ void main() {
 
       rendered('13-flow-home');
       // Start stands at the foot of the page, below everything it starts.
-      expect(tester.getSize(find.byKey(const Key('start'))).height, 56);
+      expect(tester.getSize(find.byKey(const Key('start'))).height, 48);
       expect(
         tester.getTopLeft(find.byKey(const Key('start'))).dy,
         greaterThan(
@@ -236,14 +235,7 @@ void main() {
       expect(find.byType(AudioLevelHistory), findsNWidgets(2));
       final microphoneHistory = controller.levelHistory['microphone'];
       final activeRecord = controller.record!.id;
-      final sessionShape = tester
-          .widget<AltLoading>(find.byType(AltLoading).first)
-          .shape;
       await tester.pump(const Duration(seconds: 4));
-      expect(
-        tester.widget<AltLoading>(find.byType(AltLoading).first).shape,
-        sessionShape,
-      );
       rendered('14-flow-session');
       tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
       await tester.pumpAndSettle();
@@ -258,10 +250,6 @@ void main() {
       await tap(const Key('minimize-session'));
       expect(controller.active, true);
       expect(find.byKey(const Key('restore-session')), findsOneWidget);
-      expect(
-        tester.widget<AltLoading>(find.byType(AltLoading).first).shape,
-        sessionShape,
-      );
       expect(
         tester.widget<Text>(find.byKey(const Key('mini-translation'))).data,
         '测试译文',

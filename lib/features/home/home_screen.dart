@@ -469,13 +469,11 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
           onPressed: () => live.setCaptionsVisible(!live.captionsVisible),
           icon: const Icon(AltIcons.subtitles),
         )
-      : FilterChip(
+      : AltChoice(
           key: Key(key),
           selected: live.captionsVisible,
-          avatar: live.captionsVisible
-              ? null
-              : const Icon(AltIcons.subtitles, size: 18),
-          label: Text(t('floatingCaptions')),
+          icon: live.captionsVisible ? AltIcons.check : AltIcons.subtitles,
+          label: t('floatingCaptions'),
           onSelected: live.setCaptionsVisible,
         );
 
@@ -545,7 +543,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
         audioSummary: audioSummary,
       ),
     };
-    final bottom = narrow ? 80.0 : 20.0;
+    final bottom = narrow ? 72.0 : 20.0;
     final side = narrow ? 16.0 : railWidth + 16;
     final scaffold = Scaffold(
       body: SafeArea(
@@ -572,25 +570,13 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                   ),
                 ),
                 if (narrow)
-                  DecoratedBox(
-                    decoration: BoxDecoration(
-                      border: Border(
-                        top: BorderSide(color: colors.hairlineTone),
-                      ),
-                    ),
-                    child: NavigationBar(
-                      selectedIndex: page,
-                      onDestinationSelected: selectPage,
-                      destinations: [
-                        for (var i = 0; i < pageKeys.length; i++)
-                          NavigationDestination(
-                            key: ValueKey('nav-$i'),
-                            icon: Icon(pageIcons[i], fill: 0),
-                            selectedIcon: Icon(pageIcons[i], fill: 1),
-                            label: t(pageKeys[i]),
-                          ),
-                      ],
-                    ),
+                  AltTabBar(
+                    selected: page,
+                    onSelected: selectPage,
+                    items: [
+                      for (var i = 0; i < pageKeys.length; i++)
+                        (pageIcons[i], t(pageKeys[i])),
+                    ],
                   ),
               ],
             ),
@@ -1298,11 +1284,10 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                           systemAudio,
                         ),
                       ])
-                        FilterChip(
+                        AltChoice(
                           key: Key(key),
-                          showCheckmark: false,
-                          avatar: Icon(icon, size: AltIconSize.inline),
-                          label: Text(label),
+                          icon: icon,
+                          label: label,
                           selected: on,
                           onSelected: session
                               ? null
@@ -1373,24 +1358,18 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                         runSpacing: AltGap.s,
                         children: [
                           for (var i = 0; i < fileOptions.length; i++)
-                            FilterChip(
+                            AltChoice(
                               key: ValueKey('file-option-$i'),
-                              visualDensity: altChipDensity,
-                              avatarBoxConstraints: altChipIconBounds,
-                              showCheckmark: false,
-                              avatar: Icon(
-                                fileOptions[i] ? AltIcons.check : AltIcons.add,
-                                size: AltIconSize.inline,
-                              ),
-                              label: Text(
-                                t(
-                                  const [
-                                    'unifyNames',
-                                    'unifyTerms',
-                                    'correctWords',
-                                    'mergeSentences',
-                                  ][i],
-                                ),
+                              icon: fileOptions[i]
+                                  ? AltIcons.check
+                                  : AltIcons.add,
+                              label: t(
+                                const [
+                                  'unifyNames',
+                                  'unifyTerms',
+                                  'correctWords',
+                                  'mergeSentences',
+                                ][i],
                               ),
                               selected: fileOptions[i],
                               onSelected: session
@@ -1596,16 +1575,17 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
     String value,
     ValueChanged<String?> onChanged,
     Key key,
-  ) => PopupMenuButton<String>(
+  ) => AltSelect<String>(
     key: key,
     tooltip: label,
-    enabled: !session,
-    onSelected: onChanged,
-    itemBuilder: (_) => [
+    value: value,
+    items: [
       for (final language in languageCodes.keys)
-        PopupMenuItem(value: language, child: Text(language)),
+        AltSelectItem(language, language),
     ],
-    child: AnimatedBuilder(
+    onChanged: session ? null : onChanged,
+    // While the two swap, each name fades out and the other fades in.
+    display: (context, _) => AnimatedBuilder(
       animation: swapAnimation,
       builder: (context, _) {
         final progress = swapAnimation.value;
@@ -1621,18 +1601,10 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
           opacity: opacity,
           child: Transform.scale(
             scale: .85 + .15 * opacity,
-            child: IgnorePointer(
-              child: OutlinedButton(
-                onPressed: () {},
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(progress < .48 ? previous ?? value : value),
-                    const SizedBox(width: 8),
-                    const Icon(AltIcons.arrowDropDown, size: 20),
-                  ],
-                ),
-              ),
+            alignment: AlignmentDirectional.centerStart,
+            child: Text(
+              progress < .48 ? previous ?? value : value,
+              style: text.bodyLarge,
             ),
           ),
         );
@@ -1853,21 +1825,13 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
   /// set width on a desktop, at the place the session's bar takes after it.
   Widget startButton() => FilledButton.icon(
     key: const Key('start'),
-    style:
-        FilledButton.styleFrom(
-          minimumSize: Size(narrow ? double.infinity : 320, 56),
-          padding: const EdgeInsets.symmetric(horizontal: AltGap.xl),
-          iconSize: AltIconSize.lead,
-          textStyle: text.titleMedium,
-        ).copyWith(
-          shape: WidgetStateProperty.resolveWith(
-            (states) => RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(
-                states.contains(WidgetState.pressed) ? 16 : 999,
-              ),
-            ),
-          ),
-        ),
+    style: FilledButton.styleFrom(
+      minimumSize: Size(narrow ? double.infinity : 320, 48),
+      padding: const EdgeInsets.symmetric(horizontal: AltGap.xl),
+      iconSize: AltIconSize.control,
+      textStyle: text.titleSmall,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+    ),
     onPressed: canStart ? startSession : null,
     icon: Icon(fileMode ? AltIcons.folderOpen : AltIcons.playArrow),
     label: Text(t(fileMode ? 'startFiles' : 'start')),
@@ -2286,10 +2250,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
               children: [
                 Row(
                   children: [
-                    if (paused)
-                      const Icon(AltIcons.pauseCircle, size: 28)
-                    else
-                      AltLoading(size: 28, shape: sessionShape),
+                    sessionMark(),
                     const SizedBox(width: 12),
                     Expanded(child: Text(sessionTitle, style: text.titleSmall)),
                     const SizedBox(width: 8),
@@ -2355,6 +2316,23 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
           ),
         ),
       ),
+    ),
+  );
+
+  /// What the session is doing, as a mark beside its name: a red dot that
+  /// beats while it listens, a still grey one while paused, a turning ring
+  /// while it prepares or finishes.
+  Widget sessionMark() => SizedBox.square(
+    dimension: 16,
+    child: Center(
+      child: switch (live.phase) {
+        SessionPhase.listening => const PulsingDot(color: recordingRed),
+        SessionPhase.paused => PulsingDot(
+          color: colors.onSurfaceVariant,
+          pulsing: false,
+        ),
+        _ => const AltLoading(size: 16),
+      },
     ),
   );
 
@@ -2718,21 +2696,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  AnimatedSwitcher(
-                    duration: AltMotion.quick,
-                    child: paused
-                        ? Icon(
-                            AltIcons.pauseCircle,
-                            key: const ValueKey('paused'),
-                            size: 32,
-                            color: colors.onSurfaceVariant,
-                          )
-                        : AltLoading(
-                            key: const ValueKey('working'),
-                            size: 32,
-                            shape: sessionShape,
-                          ),
-                  ),
+                  sessionMark(),
                   const SizedBox(width: 12),
                   Flexible(
                     child: Column(
@@ -2808,13 +2772,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                 ),
               ],
             ),
-          LayoutBuilder(
-            builder: (context, constraints) => RecordingWave(
-              running: live.phase == SessionPhase.listening,
-              // The histories reserve 96 px for the label and a 16 px gap.
-              historyWidth: constraints.maxWidth - 112,
-            ),
-          ),
+          Divider(height: 1, thickness: 1, color: colors.hairlineTone),
         ], gap: 12),
       ),
       AltReveal(

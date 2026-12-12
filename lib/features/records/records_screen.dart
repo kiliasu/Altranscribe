@@ -21,6 +21,7 @@ import 'record_detail_dialog.dart';
 import 'record_labels.dart';
 
 import 'package:altranscribe/shared/ui/press.dart';
+import 'package:altranscribe/shared/ui/controls.dart';
 
 class RecordsScreen extends StatefulWidget {
   const RecordsScreen({
@@ -219,24 +220,15 @@ class _RecordsScreenState extends State<RecordsScreen> {
             padding: EdgeInsets.all(10),
             child: AltLoading(size: AltIconSize.control),
           )
-        : PopupMenuButton<String>(
+        : AltMenuButton(
             key: ValueKey('more-${record.id}'),
             tooltip: t('moreActions'),
             enabled: editable,
-            icon: const Icon(AltIcons.moreVert, size: AltIconSize.control),
-            onSelected: (action) => switch (action) {
-              'summary' => generateRecordSummary(record),
-              'rename' => renameRecord(record),
-              _ => deleteRecord(record),
-            },
-            itemBuilder: (_) => [
+            items: [
               if (record.needsSummary && record.lines.isNotEmpty)
-                PopupMenuItem(
-                  value: 'summary',
-                  child: Text(t('generateSummary')),
-                ),
-              PopupMenuItem(value: 'rename', child: Text(t('renameTitle'))),
-              PopupMenuItem(value: 'delete', child: Text(t('deleteRecord'))),
+                (t('generateSummary'), () => generateRecordSummary(record)),
+              (t('renameTitle'), () => renameRecord(record)),
+              (t('deleteRecord'), () => deleteRecord(record)),
             ],
           );
     return Column(

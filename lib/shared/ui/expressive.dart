@@ -402,10 +402,15 @@ class _BlobClipper extends CustomClipper<Path> {
   bool shouldReclip(_BlobClipper oldClipper) => false;
 }
 
+/// Work under way: a ring with a gap that turns, in the quiet ink, or in
+/// [color] where it stands on an accent.
 class AltLoading extends StatefulWidget {
-  const AltLoading({super.key, this.size = 40, this.shape = 0});
+  const AltLoading({super.key, this.size = 40, this.shape = 0, this.color});
   final double size;
+
+  /// Kept for the callers that picked one of the old turning shapes.
   final int shape;
+  final Color? color;
   static const shapeCount = 7;
   @override
   State<AltLoading> createState() => _AltLoadingState();
@@ -441,119 +446,14 @@ class _AltLoadingState extends State<AltLoading> {
       child: SizedBox.square(
         dimension: widget.size,
         child: CustomPaint(
-          painter: _LoadingPainter(
+          painter: _RingPainter(
             pace,
-            Theme.of(context).colorScheme.primary,
-            widget.shape,
+            widget.color ?? Theme.of(context).colorScheme.onSurfaceVariant,
           ),
         ),
       ),
     ),
   );
-}
-
-class _LoadingPainter extends CustomPainter {
-  _LoadingPainter(this.pace, this.color, this.shapeIndex)
-    : super(repaint: pace);
-  final AltPace pace;
-  final Color color;
-  final int shapeIndex;
-
-  /// One turn.
-  static const _turn = 3500000;
-  @override
-  void paint(Canvas canvas, Size size) {
-    final progress = pace.elapsed.inMicroseconds % _turn / _turn;
-    canvas.translate(size.width / 2, size.height / 2);
-    canvas.rotate(progress * math.pi * 2);
-    canvas.scale(size.width * .8, size.height * .8);
-    canvas.translate(-.5, -.5);
-    canvas.drawPath(shape(shapeIndex), Paint()..color = color);
-  }
-
-  RRect inset(int index) {
-    final amount = index == 3
-        ? .08
-        : index == 6
-        ? .05
-        : 0.0;
-    final radii = switch (index) {
-      3 => const [
-        Radius.elliptical(.30, .30),
-        Radius.elliptical(.70, .30),
-        Radius.elliptical(.70, .70),
-        Radius.elliptical(.30, .70),
-      ],
-      5 => const [
-        Radius.elliptical(.50, .60),
-        Radius.elliptical(.50, .60),
-        Radius.elliptical(.50, .40),
-        Radius.elliptical(.50, .40),
-      ],
-      6 => const [
-        Radius.circular(.20),
-        Radius.circular(.20),
-        Radius.circular(.20),
-        Radius.circular(.20),
-      ],
-      _ => const [
-        Radius.circular(.50),
-        Radius.circular(.50),
-        Radius.circular(.50),
-        Radius.circular(.50),
-      ],
-    };
-    return RRect.fromRectAndCorners(
-      Rect.fromLTRB(amount, amount, 1 - amount, 1 - amount),
-      topLeft: radii[0],
-      topRight: radii[1],
-      bottomRight: radii[2],
-      bottomLeft: radii[3],
-    );
-  }
-
-  Path shape(int index) {
-    final vertices = switch (index) {
-      0 => const [
-        Offset(.50, 0),
-        Offset(.61, .35),
-        Offset(.98, .35),
-        Offset(.68, .57),
-        Offset(.79, .91),
-        Offset(.50, .70),
-        Offset(.21, .91),
-        Offset(.32, .57),
-        Offset(.02, .35),
-        Offset(.39, .35),
-      ],
-      2 => const [
-        Offset(.50, 0),
-        Offset(.80, .10),
-        Offset(1, .35),
-        Offset(1, .70),
-        Offset(.80, .90),
-        Offset(.50, 1),
-        Offset(.20, .90),
-        Offset(0, .70),
-        Offset(0, .35),
-        Offset(.20, .10),
-      ],
-      4 => const [
-        Offset(.50, 0),
-        Offset(1, .50),
-        Offset(.50, 1),
-        Offset(0, .50),
-      ],
-      _ => null,
-    };
-    return vertices == null
-        ? (Path()..addRRect(inset(index)))
-        : (Path()..addPolygon(vertices, true));
-  }
-
-  @override
-  bool shouldRepaint(_LoadingPainter oldDelegate) =>
-      color != oldDelegate.color || shapeIndex != oldDelegate.shapeIndex;
 }
 
 /// A slider's track: four pixels, round-ended, in ink up to the value and
@@ -643,4 +543,36 @@ class AltSliderThumb extends SliderComponentShape {
       );
     }
   }
+}
+
+/// Three quarters of a ring, two pixels wide with round ends, turning once
+/// in 900 ms.
+class _RingPainter extends CustomPainter {
+  _RingPainter(this.pace, this.color) : super(repaint: pace);
+  final AltPace pace;
+  final Color color;
+  static const _turn = 900000;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final progress = pace.elapsed.inMicroseconds % _turn / _turn;
+    const stroke = 2.0;
+    final rect = (Offset.zero & size).deflate(
+      stroke / 2 + size.shortestSide * .1,
+    );
+    canvas.drawArc(
+      rect,
+      progress * math.pi * 2,
+      math.pi * 1.5,
+      false,
+      Paint()
+        ..color = color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = stroke
+        ..strokeCap = StrokeCap.round,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_RingPainter old) => color != old.color;
 }

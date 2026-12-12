@@ -1,7 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'alt_icons.dart';
 import 'motion.dart';
 import 'press.dart';
+import 'tones.dart';
 
 /// A switch drawn for this app: a 40 by 24 track, ink when on and a shade
 /// of ink when off, with an 18 px disc that slides from end to end. No
@@ -170,6 +172,524 @@ class AltSwitchRow extends StatelessWidget {
             const SizedBox(width: 16),
             AltSwitch(key: switchKey, value: on, onChanged: onChanged),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The label above a field, select or slider, and the control under it:
+/// labels never float inside the control.
+class AltField extends StatelessWidget {
+  const AltField({super.key, required this.label, required this.child});
+  final String label;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Text(
+        label,
+        style: Theme.of(context).textTheme.labelLarge
+            ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
+      ),
+      const SizedBox(height: 6),
+      child,
+    ],
+  );
+}
+
+/// One of the things an [AltSelect] offers.
+class AltSelectItem<T> {
+  const AltSelectItem(this.value, this.label);
+  final T value;
+  final String label;
+}
+
+/// A choice of one from a list: a quiet field that names the choice with a
+/// small chevron, and a menu of paper below it with the current one ticked.
+class AltSelect<T> extends StatefulWidget {
+  const AltSelect({
+    super.key,
+    required this.value,
+    required this.items,
+    required this.onChanged,
+    this.expand = false,
+    this.display,
+    this.tooltip,
+  });
+  final T? value;
+  final List<AltSelectItem<T>> items;
+  final ValueChanged<T>? onChanged;
+
+  /// As wide as it may be, as in a dialog; otherwise as wide as its name.
+  final bool expand;
+
+  /// Draws the name in the field its own way, as the languages do while
+  /// they swap.
+  final Widget Function(BuildContext context, String label)? display;
+  final String? tooltip;
+
+  @override
+  State<AltSelect<T>> createState() => _AltSelectState<T>();
+}
+
+class _AltSelectState<T> extends State<AltSelect<T>> {
+  final menu = MenuController();
+  final field = GlobalKey();
+  double width = 0;
+
+  void toggle() {
+    if (menu.isOpen) {
+      menu.close();
+      return;
+    }
+    // The menu is at least as wide as the field it opens from.
+    setState(() => width = field.currentContext?.size?.width ?? 0);
+    menu.open();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+    final enabled = widget.onChanged != null;
+    final label =
+        widget.items
+            .where((item) => item.value == widget.value)
+            .firstOrNull
+            ?.label ??
+        '';
+    final name =
+        widget.display?.call(context, label) ??
+        Text(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: text.bodyLarge,
+        );
+    Widget trigger = AltTap(
+      fill: colors.fieldTone,
+      onTap: enabled ? toggle : null,
+      child: SizedBox(
+        key: field,
+        height: 36,
+        child: Padding(
+          padding: const EdgeInsetsDirectional.only(start: 12, end: 8),
+          child: Row(
+            mainAxisSize: widget.expand ? MainAxisSize.max : MainAxisSize.min,
+            children: [
+              if (widget.expand)
+                Expanded(child: name)
+              else
+                Flexible(child: name),
+              const SizedBox(width: 6),
+              Icon(
+                AltIcons.expandMore,
+                size: 18,
+                color: colors.onSurfaceVariant,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (widget.tooltip != null) {
+      trigger = Tooltip(message: widget.tooltip, child: trigger);
+    }
+    final anchor = MenuAnchor(
+      controller: menu,
+      alignmentOffset: const Offset(0, 4),
+      style: MenuStyle(
+        minimumSize: WidgetStatePropertyAll(Size(width, 0)),
+        maximumSize: const WidgetStatePropertyAll(Size(480, 320)),
+      ),
+      menuChildren: [
+        for (final item in widget.items)
+          MenuItemButton(
+            onPressed: () => widget.onChanged?.call(item.value),
+            trailingIcon: item.value == widget.value
+                ? const Icon(AltIcons.check, size: 18)
+                : null,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 400),
+              child: Text(item.label, overflow: TextOverflow.ellipsis),
+            ),
+          ),
+      ],
+      child: trigger,
+    );
+    return enabled ? anchor : Opacity(opacity: .5, child: anchor);
+  }
+}
+
+/// A button that opens a short menu of what else can be done.
+class AltMenuButton extends StatelessWidget {
+  const AltMenuButton({
+    super.key,
+    required this.items,
+    this.tooltip,
+    this.icon = AltIcons.moreVert,
+    this.enabled = true,
+  });
+  final List<(String, VoidCallback)> items;
+  final String? tooltip;
+  final IconData icon;
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context) => MenuAnchor(
+    alignmentOffset: const Offset(0, 4),
+    menuChildren: [
+      for (final (label, onTap) in items)
+        MenuItemButton(onPressed: onTap, child: Text(label)),
+    ],
+    builder: (context, menu, _) => IconButton(
+      tooltip: tooltip,
+      onPressed: enabled
+          ? () => menu.isOpen ? menu.close() : menu.open()
+          : null,
+      icon: Icon(icon, size: 20),
+    ),
+  );
+}
+
+/// One of a few things that can each be on or off, or one chosen among
+/// them: a small rounded tag, outlined at rest and shaded when chosen.
+class AltChoice extends StatelessWidget {
+  const AltChoice({
+    super.key,
+    required this.label,
+    required this.selected,
+    required this.onSelected,
+    this.icon,
+  });
+  final String label;
+  final bool selected;
+  final ValueChanged<bool>? onSelected;
+  final IconData? icon;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final ink = selected ? colors.onSurface : colors.onSurfaceVariant;
+    final enabled = onSelected != null;
+    return Semantics(
+      selected: selected,
+      button: true,
+      child: Opacity(
+        opacity: enabled ? 1 : .5,
+        child: AltTap(
+          selected: selected,
+          borderRadius: const BorderRadius.all(Radius.circular(8)),
+          onTap: enabled ? () => onSelected!(!selected) : null,
+          child: Container(
+            height: 32,
+            padding: EdgeInsetsDirectional.only(
+              start: icon == null ? 12 : 8,
+              end: 12,
+            ),
+            // The edge stays, clear once chosen, so the tag keeps its size.
+            decoration: BoxDecoration(
+              border: Border.all(
+                color: selected ? Colors.transparent : colors.hairlineTone,
+              ),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (icon != null) ...[
+                  Icon(icon, size: 18, color: ink),
+                  const SizedBox(width: 6),
+                ],
+                Text(
+                  label,
+                  style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                    color: ink,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// One choice among several in a list: its radio at the start, a name and
+/// what it is beneath, an action at the end, and the whole row choosing.
+/// It belongs inside a [RadioGroup].
+class AltRadioRow<T> extends StatelessWidget {
+  const AltRadioRow({
+    super.key,
+    required this.value,
+    required this.title,
+    this.subtitle,
+    this.trailing,
+    this.enabled = true,
+  });
+  final T value;
+  final Widget title;
+  final Widget? subtitle;
+  final Widget? trailing;
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+    final group = RadioGroup.maybeOf<T>(context);
+    final ink = enabled
+        ? colors.onSurface
+        : colors.onSurface.withValues(alpha: .38);
+    return AltTap(
+      onTap: enabled && group != null ? () => group.onChanged(value) : null,
+      child: Padding(
+        padding: const EdgeInsetsDirectional.fromSTEB(2, 6, 12, 6),
+        child: Row(
+          children: [
+            Radio<T>(value: value, enabled: enabled),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  DefaultTextStyle.merge(
+                    style: text.bodyLarge?.copyWith(color: ink),
+                    child: title,
+                  ),
+                  if (subtitle != null)
+                    DefaultTextStyle.merge(
+                      style: text.bodyMedium?.copyWith(
+                        color: enabled
+                            ? colors.onSurfaceVariant
+                            : colors.onSurfaceVariant.withValues(alpha: .38),
+                      ),
+                      child: subtitle!,
+                    ),
+                ],
+              ),
+            ),
+            if (trailing != null) ...[const SizedBox(width: 8), trailing!],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// A row with a box at its start, the whole row ticking it.
+class AltCheckRow extends StatelessWidget {
+  const AltCheckRow({
+    super.key,
+    required this.title,
+    required this.value,
+    required this.onChanged,
+    this.boxKey,
+  });
+  final Widget title;
+  final bool value;
+  final ValueChanged<bool>? onChanged;
+  final Key? boxKey;
+
+  @override
+  Widget build(BuildContext context) => AltTap(
+    onTap: onChanged == null ? null : () => onChanged!(!value),
+    child: Padding(
+      padding: const EdgeInsetsDirectional.fromSTEB(2, 4, 12, 4),
+      child: Row(
+        children: [
+          Checkbox(
+            key: boxKey,
+            value: value,
+            onChanged: onChanged == null ? null : (v) => onChanged!(v ?? false),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: DefaultTextStyle.merge(
+              style: Theme.of(context).textTheme.bodyLarge,
+              child: title,
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+/// A setting set by sliding: its name at the start, then the slider with
+/// a step either side where it has them, and the value it is at.
+class AltSliderRow extends StatelessWidget {
+  const AltSliderRow({
+    super.key,
+    required this.name,
+    required this.value,
+    required this.slider,
+    this.less,
+    this.more,
+    this.lessIcon,
+    this.moreIcon,
+    this.lessTooltip,
+    this.moreTooltip,
+    this.stacked = false,
+  });
+  final String name;
+
+  /// The value as written, beside the slider.
+  final String value;
+  final Widget slider;
+  final VoidCallback? less, more;
+  final IconData? lessIcon, moreIcon;
+  final String? lessTooltip, moreTooltip;
+
+  /// The name above the slider, where the row is narrow.
+  final bool stacked;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+    Widget step(IconData? icon, VoidCallback? onTap, String? tooltip) =>
+        icon == null
+        ? const SizedBox.shrink()
+        : IconButton(
+            tooltip: tooltip,
+            style: IconButton.styleFrom(minimumSize: const Size(32, 32)),
+            onPressed: onTap,
+            icon: Icon(icon, size: 18),
+          );
+    final reading = SizedBox(
+      width: 36,
+      child: Text(
+        value,
+        textAlign: TextAlign.end,
+        style: text.labelLarge?.copyWith(
+          color: colors.onSurfaceVariant,
+          fontFeatures: const [FontFeature.tabularFigures()],
+        ),
+      ),
+    );
+    final track = Row(
+      children: [
+        step(lessIcon, less, lessTooltip),
+        Expanded(child: slider),
+        step(moreIcon, more, moreTooltip),
+        if (!stacked) reading,
+      ],
+    );
+    final title = Text(name, style: text.bodyLarge);
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      child: stacked
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    Expanded(child: title),
+                    reading,
+                  ],
+                ),
+                track,
+              ],
+            )
+          : Row(
+              children: [
+                Expanded(child: title),
+                const SizedBox(width: 16),
+                SizedBox(
+                  width:
+                      (lessIcon == null ? 0 : 32) +
+                      (moreIcon == null ? 0 : 32) +
+                      200 +
+                      36,
+                  child: track,
+                ),
+              ],
+            ),
+    );
+  }
+}
+
+/// The phone's way between the pages: four equal cells along the foot,
+/// the page in view in ink with its icon filled, the others quieter.
+class AltTabBar extends StatelessWidget {
+  const AltTabBar({
+    super.key,
+    required this.selected,
+    required this.onSelected,
+    required this.items,
+  });
+  final int selected;
+  final ValueChanged<int> onSelected;
+  final List<(IconData, String)> items;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: colors.surface,
+        border: Border(top: BorderSide(color: colors.hairlineTone)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: SizedBox(
+          height: 56,
+          child: Row(
+            children: [
+              for (final (i, (icon, label)) in items.indexed)
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.all(4),
+                    child: Semantics(
+                      selected: i == selected,
+                      child: AltTap(
+                        key: ValueKey('nav-$i'),
+                        onTap: () => onSelected(i),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(
+                              icon,
+                              size: 22,
+                              fill: i == selected ? 1 : 0,
+                              color: i == selected
+                                  ? colors.onSurface
+                                  : colors.onSurfaceVariant,
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: text.labelSmall?.copyWith(
+                                fontSize: 11,
+                                letterSpacing: 0,
+                                fontWeight: i == selected
+                                    ? FontWeight.w600
+                                    : FontWeight.w500,
+                                color: i == selected
+                                    ? colors.onSurface
+                                    : colors.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );
