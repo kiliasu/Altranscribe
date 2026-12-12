@@ -495,6 +495,12 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
     ],
   );
 
+  /// The model [task] uses, by its name, where it is the only one offered.
+  Widget? chosenAlone(CloudTask task) {
+    final offered = provider.models(task);
+    return offered.length == 1 ? Text(offered.single.label) : null;
+  }
+
   /// Picks among the hosted models for [task], where there is more than one,
   /// under the choice it belongs to.
   List<Widget> cloudModelPicker(CloudTask task, {double indent = 50}) {
@@ -508,12 +514,7 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
           height: 32,
           items: [
             for (final model in offered)
-              AltGroupItem(
-                model.legacy
-                    ? '${model.label} · ${t('legacyModel')}'
-                    : model.label,
-                key: Key('cloud-model-${model.id}'),
-              ),
+              AltGroupItem(model.label, key: Key('cloud-model-${model.id}')),
           ],
           selected: {
             offered.indexWhere(
@@ -530,12 +531,9 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
     ];
   }
 
-  /// An engine's name and where it runs; null stands for a remote host.
-  String engineLabel(SpeechProvider? option) => option == null
-      ? 'Whisper · ${t('remoteHost')}'
-      : option.isCloud
-      ? option.label
-      : '${option.label.split(' · ').first} · ${t('onDevice')}';
+  /// An engine by its name; null stands for a remote host.
+  String engineLabel(SpeechProvider? option) =>
+      option == null ? t('remoteHost') : option.label.split(' · ').first;
 
   /// Engines in display order; null stands for a remote Windows host.
   List<SpeechProvider?> get speechOptions => [
@@ -711,11 +709,9 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
                 key: Key('cloud-live-$translate'),
                 value: translate,
                 title: Text(t(translate ? 'cloudDirect' : 'cloudAsr')),
-                subtitle: Text(
-                  cloudChoice[(
-                    provider,
-                    translate ? CloudTask.translate : CloudTask.live,
-                  )]!,
+                // Where there is a choice, it shows below; else the one.
+                subtitle: chosenAlone(
+                  translate ? CloudTask.translate : CloudTask.live,
                 ),
                 enabled: editable,
               ),
@@ -730,12 +726,13 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
       gap(),
       pageGroupTitle(context, t('cloudFileModel')),
       const SizedBox(height: 4),
-      Text(
-        cloudChoice[(provider, CloudTask.file)]!,
-        key: const Key('cloud-file-model'),
-        style: Theme.of(context).textTheme.bodyMedium
-            ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
-      ),
+      if (chosenAlone(CloudTask.file) case final alone?) ...[
+        DefaultTextStyle.merge(
+          style: Theme.of(context).textTheme.bodyMedium
+              ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
+          child: KeyedSubtree(key: const Key('cloud-file-model'), child: alone),
+        ),
+      ],
       const SizedBox(height: 8),
       ...cloudModelPicker(CloudTask.file, indent: 0),
       AltSwitchRow(

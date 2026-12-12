@@ -142,7 +142,7 @@ class _TranslationSettingsState
   String get hostLlmText {
     final info = controller.remoteConnection.info;
     final model = controller.hostLlmModel;
-    if (info == null) return t('hostLlmUnknown');
+    if (info == null) return t('noRemote');
     if (model == null) return t('hostLlmNone');
     final name = controller.remoteConnection.name;
     return '${name.isEmpty ? t('noRemote') : name} · ${info['llmProvider']}';
@@ -370,7 +370,6 @@ class _TranslationSettingsState
             enabled: editable,
             minLines: 2,
             maxLines: 6,
-            decoration: InputDecoration(hintText: t('translationRulesExample')),
           ),
         ),
         gap(),

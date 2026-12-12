@@ -7,6 +7,7 @@ import 'package:altranscribe/data/services/cloud/cloud_file_engine.dart';
 import 'package:altranscribe/data/services/cloud/cloud_live.dart';
 import 'package:altranscribe/data/services/cloud/cloud_provider.dart';
 import 'package:altranscribe/features/settings/model_settings_dialog.dart';
+import 'package:altranscribe/shared/ui/expressive.dart';
 import 'package:altranscribe/features/transcription/realtime_controller.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -49,10 +50,6 @@ void main() {
         oldModels[task],
       ]);
       expect(SpeechProvider.gemini.modelFor(task).id, newModels[task]);
-      expect(SpeechProvider.gemini.models(task).map((model) => model.legacy), [
-        false,
-        true,
-      ]);
       expect(
         SpeechProvider.gemini.modelFor(task, oldModels[task]).id,
         oldModels[task],
@@ -206,20 +203,29 @@ void main() {
     }
 
     await tap(find.text('Open models'));
+    Set<int> picked(CloudTask task) => tester
+        .widget<AltButtonGroup>(find.byKey(Key('cloud-model-${task.name}')))
+        .selected;
     for (final task in CloudTask.values) {
-      expect(find.text(newModels[task]!), findsOneWidget);
-      expect(find.text(oldModels[task]!), findsNothing);
+      expect(picked(task), {0});
     }
-    // The earlier generation says what it is.
+    // Each model goes by its own name, with no word about its age.
     for (final label in [
       'Transcribe Live 1',
-      '3.5 Transcribe Live · Legacy',
+      '3.5 Transcribe Live',
       '4 Live Translate',
-      '3.5 Live Translate · Legacy',
+      '3.5 Live Translate',
       'Transcribe 1',
-      '3.5 Transcribe · Legacy',
+      '3.5 Transcribe',
     ]) {
       expect(find.text(label), findsOneWidget);
+    }
+    // Engines go by their names; the remote host is what it is.
+    expect(find.textContaining('On device'), findsNothing);
+    expect(find.text('Remote host'), findsOneWidget);
+    // Nor does a raw model name repeat the choice beside it.
+    for (final task in CloudTask.values) {
+      expect(find.text(newModels[task]!), findsNothing);
     }
     // OpenAI has one model per task, so there is nothing to pick.
     await tap(find.byKey(const Key('speech-provider-openAI')));
@@ -228,8 +234,9 @@ void main() {
 
     await tap(find.byKey(Key('cloud-model-${oldModels[CloudTask.live]}')));
     await tap(find.byKey(Key('cloud-model-${oldModels[CloudTask.file]}')));
-    expect(find.text(oldModels[CloudTask.live]!), findsOneWidget);
-    expect(find.text(newModels[CloudTask.translate]!), findsOneWidget);
+    expect(picked(CloudTask.live), {1});
+    expect(picked(CloudTask.file), {1});
+    expect(picked(CloudTask.translate), {0});
     // Nothing changes before it is saved.
     expect(controller.cloudModel(CloudTask.live), newModels[CloudTask.live]);
     await tap(find.text('Save'));
@@ -249,7 +256,7 @@ void main() {
     expect(restarted.cloudModel(CloudTask.file), oldModels[CloudTask.file]);
 
     await tap(find.text('Open models'));
-    expect(find.text(oldModels[CloudTask.live]!), findsOneWidget);
+    expect(picked(CloudTask.live), {1});
     await tap(find.byKey(Key('cloud-model-${newModels[CloudTask.live]}')));
     await tap(find.byKey(Key('cloud-model-${newModels[CloudTask.file]}')));
     await tap(find.text('Save'));

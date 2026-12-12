@@ -1,9 +1,5 @@
 const strings = <String, List<String>>{
   'translationRules': ['翻译要求', 'Translation requirements'],
-  'translationRulesExample': [
-    '例如：使用正式语气；Alice 译为“爱丽丝”',
-    'For example: use a formal tone; keep product names in English',
-  ],
   'mergeSentences': ['合并被切断的句子', 'Join fragmented sentences'],
   'tagTranslationQueued': ['待翻译', 'Awaiting translation'],
   'viewOriginals': ['查看原文与修改对照', 'View originals & changes'],
@@ -41,10 +37,6 @@ const strings = <String, List<String>>{
   'mobileRemoteOnly': [
     '手机上只能使用云端服务、在线 OpenAI 兼容服务或远程主机。',
     'On a phone, use a cloud service, an online OpenAI-compatible service or a remote host.',
-  ],
-  'androidSystemAudioHint': [
-    "通话和受保护内容无法采集。",
-    "Calls and protected content cannot be captured.",
   ],
   'androidBackgroundInterrupted': [
     'Android 已结束后台服务，已停止处理并保留完成的文稿。',
@@ -114,7 +106,6 @@ const strings = <String, List<String>>{
   'connectHost': ['连接主机', 'Connect to host'],
   'connectAndUse': ['连接并使用', 'Connect and use'],
   'shareLocalModels': ['共享本机模型', 'Share local models'],
-  'shareLocalHint': ["关闭应用会结束共享。", "Closing the app ends sharing."],
   'sharingDetails': ['地址与配对', 'Address and pairing'],
   'sharingNetwork': ['共享网络', 'Sharing network'],
   'sharingPort': ['端口', 'Port'],
@@ -198,7 +189,6 @@ const strings = <String, List<String>>{
     "直译另计语音输出费用。",
     "Direct translation is also billed for speech output.",
   ],
-  'legacyModel': ['旧版', 'Legacy'],
   'cloudFileModel': ["文件", "Files"],
   'cloudAutoLanguage': ['自动识别语言', 'Detect language automatically'],
   'cloudListed': ['模型列表已列出', 'Listed by the provider'],
@@ -307,10 +297,7 @@ const strings = <String, List<String>>{
     "原文与译文未逐句对齐",
     "Original and translation are not aligned line by line",
   ],
-  'cloudPartialSaved': [
-    '未确认文本 · 连接结束前未收到最终结果',
-    'Unconfirmed text · No final result received before the connection ended',
-  ],
+  'cloudPartialSaved': ["未确认文本", "Unconfirmed text"],
   "processingPrivacy": [
     "本机处理时音频留在电脑上；使用远程主机或云端时，音频与处理所需的文字会发送给所选服务。API Key 和主机令牌使用系统加密存储。删除记录不会删除导入的原始文件。",
     "Local processing keeps audio on this computer. Remote and cloud processing send audio and required text to the selected service. API keys and host tokens use system-encrypted storage. Deleting a transcript does not delete its imported source file.",
@@ -319,7 +306,6 @@ const strings = <String, List<String>>{
   "noModelConfigured": ["尚未配置模型", "No models configured"],
   "translationToggle": ["翻译", "Translate"],
   "modelsEntry": ["转录模型", "Speech model"],
-  "onDevice": ["本机", "On device"],
   "remoteHost": ["远程主机", "Remote host"],
   "transcribe": ["转录", "Transcribe"],
   "library": ["记录", "Library"],
@@ -376,19 +362,10 @@ const strings = <String, List<String>>{
   "fileCleaningTranslation": ["正在整理译文…", "Refining translation…"],
   "processedAudio": ["已转录音频", "Audio transcribed"],
   "audioRead": ["已读取音频", "Audio read"],
-  "cleanup_done": [
-    "文字整理已完成；未找到明确依据的词保持原样。",
-    "Refinement complete; words without clear supporting evidence were kept.",
-  ],
+  "cleanup_done": ["文字整理已完成", "Refinement complete"],
   "cleanup_pending": ["文字整理待完成", "Refinement pending"],
-  "cleanup_failed": [
-    "部分文字整理失败，原文已保留。",
-    "Some refinement failed; originals were preserved.",
-  ],
-  "cleanup_interrupted": [
-    "文字整理未完成，已有内容已保留。",
-    "Refinement interrupted; existing content was preserved.",
-  ],
+  "cleanup_failed": ["部分文字整理失败", "Some refinement failed"],
+  "cleanup_interrupted": ["文字整理未完成", "Refinement interrupted"],
   "incompleteCleanup": [
     "文字模型未返回完整结果，已保留原文。",
     "The text model returned an incomplete result; the original was kept.",
@@ -454,14 +431,8 @@ const strings = <String, List<String>>{
   "recordStatus_completed": ["已保存", "Saved"],
   "recordStatus_recording": ["转录中", "Recording"],
   "recordStatus_finishing": ["已保存，后台收尾中", "Saved · finishing in background"],
-  "recordStatus_error": [
-    "因错误结束 · 已保留结果",
-    "Ended with an error · Results retained",
-  ],
-  "recordStatus_interrupted": [
-    "上次意外中断 · 已恢复结果",
-    "Interrupted · Results recovered",
-  ],
+  "recordStatus_error": ["因错误结束", "Ended with an error"],
+  "recordStatus_interrupted": ["上次意外中断", "Interrupted"],
   "noSpeechRecorded": ["没有识别出语音。", "No speech was recognized."],
   "storedLocally": [
     "文稿保存在本机。原始音频只在内存中处理，不写入录音文件。",
@@ -473,14 +444,8 @@ const strings = <String, List<String>>{
     "Previously selected device is unavailable",
   ],
   "translating": ["正在翻译…", "Translating…"],
-  "translationInterrupted": [
-    "翻译因上次退出而中断，原文已保留。",
-    "Translation was interrupted by the previous exit. Original text was retained.",
-  ],
-  "translationFailed": [
-    "翻译失败，原文已保留。",
-    "Translation failed. Original text was retained.",
-  ],
+  "translationInterrupted": ["翻译中断", "Translation interrupted"],
+  "translationFailed": ["翻译失败", "Translation failed"],
   "translationTooSlow": [
     "翻译积压过多，此段未翻译；原文转录继续。",
     "The translation queue is full. This segment was not translated; transcription continues.",
@@ -506,8 +471,8 @@ const strings = <String, List<String>>{
     "Choose a model under Text model.",
   ],
   "localTranslationOnly": [
-    "请填本机地址，例如 http://127.0.0.1:端口；OpenAI 兼容服务也可填 https:// 在线地址。其他电脑上的模型请在「设备」页连接。",
-    "Enter a local address such as http://127.0.0.1:port; an OpenAI-compatible service may also use an online https:// address. Use models on another computer through the Devices page.",
+    "请填写本机地址或 https:// 在线地址；其他电脑上的模型请在「设备」页连接。",
+    "Enter a local address or an https:// online address; connect models on other computers on the Devices page.",
   ],
   "settingsLocked": [
     "转录期间设置只读，停止后可修改。",
@@ -562,7 +527,7 @@ const strings = <String, List<String>>{
     "请先下载或添加一个完整模型，再选择并保存。",
     "Download or add a complete model, then select it and save.",
   ],
-  "compatibleKeyLabel": ["API Key（在线服务）", "API key (online services)"],
+  "compatibleKeyLabel": ["API Key", "API key"],
   "llmAddress": ["服务地址", "Server address"],
   "llmConnected": ["已连接", "Connected"],
   "llmNoModels": ["服务中没有可用模型", "The service has no models"],
@@ -625,10 +590,7 @@ const strings = <String, List<String>>{
   ],
   "recordNotFound": ["未找到这条记录。", "This record was not found."],
   "recordSummaryReady": ["标题与摘要已保存。", "Title and summary saved."],
-  "generatingSummary": [
-    "原文已保存，正在生成标题与摘要…",
-    "Transcript saved. Generating title and summary…",
-  ],
+  "generatingSummary": ["正在生成标题与摘要…", "Generating title and summary…"],
   "generatedSummary": ["摘要", "Summary"],
   "summaryFailed": [
     "标题与摘要生成失败，原文和译文已保留。",
@@ -639,13 +601,10 @@ const strings = <String, List<String>>{
     "The model did not return a complete, valid title and summary.",
   ],
   "summary_pending": ["标题与摘要待生成。", "Title and summary pending."],
-  "summary_failed": [
-    "标题与摘要生成失败，原文已保留。",
-    "Title and summary generation failed. Transcript retained.",
-  ],
+  "summary_failed": ["标题与摘要生成失败", "Title and summary generation failed"],
   "summary_interrupted": [
-    "标题与摘要生成中断，原文已保留。",
-    "Title and summary generation interrupted. Transcript retained.",
+    "标题与摘要生成中断",
+    "Title and summary generation interrupted",
   ],
   "summary_empty": [
     "没有识别到文字，未生成标题与摘要。",
@@ -660,11 +619,8 @@ const strings = <String, List<String>>{
   "exportVtt": ["字幕 (WebVTT)", "Subtitles (WebVTT)"],
   "exportAudio": ["网页中的播放器", "Player in the page"],
   "exportAudioNone": ["不包含音频", "No audio"],
-  "exportAudioLink": [
-    "引用原文件（仅本机可播放）",
-    "Link the original file (plays on this device only)",
-  ],
-  "exportAudioEmbed": ["嵌入音频（文件会变大）", "Embed the audio (larger file)"],
+  "exportAudioLink": ["引用原文件", "Link the original file"],
+  "exportAudioEmbed": ["嵌入音频", "Embed the audio"],
   "exportSaved": ["已导出到", "Exported to"],
   "exportFailed": ["导出失败", "Export failed"],
   "selectRecords": ["选择", "Select"],
@@ -764,10 +720,6 @@ const strings = <String, List<String>>{
   "llmFromHost": ["主机共享的模型", "The host's shared model"],
   "llmOwnService": ["自行配置的服务", "Your own service"],
   "hostLlmNone": ["主机未共享文字模型。", "The host does not share a text model."],
-  "hostLlmUnknown": [
-    "连接主机后显示模型信息。",
-    "Model details appear once the host is connected.",
-  ],
   "hostModels": ["主机上的模型", "Models on the host"],
   "hostDefaultModel": ["主机默认", "Host default"],
   "refreshHostModels": ["刷新", "Refresh"],

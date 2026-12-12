@@ -12,7 +12,6 @@ class CloudSpeechModel {
     this.id,
     this.label, {
     this.renewAfter = const Duration(minutes: 9),
-    this.legacy = false,
   });
 
   /// The provider's own name for the model, as requests carry it.
@@ -24,9 +23,6 @@ class CloudSpeechModel {
   /// The age at which a live connection is replaced, ahead of the longest
   /// the provider keeps one open.
   final Duration renewAfter;
-
-  /// An earlier generation, kept for those who prefer it.
-  final bool legacy;
 }
 
 extension SpeechProviderInfo on SpeechProvider {
@@ -60,11 +56,7 @@ extension SpeechProviderInfo on SpeechProvider {
     // Google closes these connections after 10 minutes.
     (SpeechProvider.gemini, CloudTask.live) => const [
       CloudSpeechModel('gemini-transcribe-live-1', 'Transcribe Live 1'),
-      CloudSpeechModel(
-        'gemini-3.5-transcribe-live',
-        '3.5 Transcribe Live',
-        legacy: true,
-      ),
+      CloudSpeechModel('gemini-3.5-transcribe-live', '3.5 Transcribe Live'),
     ],
     (SpeechProvider.gemini, CloudTask.translate) => const [
       // Open for up to 60 minutes; the notice comes about 50 seconds before.
@@ -76,12 +68,11 @@ extension SpeechProviderInfo on SpeechProvider {
       CloudSpeechModel(
         'gemini-3.5-live-translate-preview',
         '3.5 Live Translate',
-        legacy: true,
       ),
     ],
     (SpeechProvider.gemini, CloudTask.file) => const [
       CloudSpeechModel('gemini-transcribe-1', 'Transcribe 1'),
-      CloudSpeechModel('gemini-3.5-transcribe', '3.5 Transcribe', legacy: true),
+      CloudSpeechModel('gemini-3.5-transcribe', '3.5 Transcribe'),
     ],
     _ => const [],
   };

@@ -73,10 +73,6 @@ class _AudioSettingsState extends SettingsDialogState<AudioSettingsDialog> {
 
   @override
   List<Widget> contents() => [
-    if (!controller.localInferenceAllowed) ...[
-      Text(t('androidSystemAudioHint')),
-      gap(),
-    ],
     AltSection(
       title: t('microphone'),
       children: [

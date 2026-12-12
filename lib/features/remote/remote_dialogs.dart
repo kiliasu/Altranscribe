@@ -385,8 +385,6 @@ class _SharedHostState extends State<SharedHostDialog> {
         width: 520 + 2 * altRowBleed,
         child: SingleChildScrollView(
           child: altDialogBody([
-            Text(t('shareLocalHint')),
-            const SizedBox(height: 16),
             if (host.running) ...[
               Text('${host.info['model']} · ${host.info['backend']}'),
               Text(
