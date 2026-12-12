@@ -10,16 +10,16 @@ const strings = <String, List<String>>{
     'Preparing names and sentence boundaries…',
   ],
   'incompleteTextPreparation': [
-    '名称或断句识别未完成，已保留原文并继续处理。',
-    'Name or sentence preparation was incomplete; the original text was kept.',
+    "名称或断句识别未完成。",
+    "Name or sentence preparation was incomplete.",
   ],
   'translationTruncated': [
-    '译文过长，重试后仍未完成，原文已保留。',
-    'The translation ran too long even after a retry; the original is kept.',
+    "译文过长，重试后仍未完成。",
+    "The translation ran too long even after a retry.",
   ],
   'translationEmpty': [
-    '模型重试后仍未返回译文，原文已保留。',
-    'The model returned no translation after retrying. Original text was kept.',
+    "模型重试后仍未返回译文。",
+    "The model returned no translation after retrying.",
   ],
   'exportFollowPlayback': ['跟随播放', 'Follow playback'],
   'androidMicrophonePermission': [
@@ -39,12 +39,12 @@ const strings = <String, List<String>>{
     'On a phone, use a cloud service, an online OpenAI-compatible service or a remote host.',
   ],
   'androidBackgroundInterrupted': [
-    'Android 已结束后台服务，已停止处理并保留完成的文稿。',
-    'Android ended the background service. Processing stopped and completed text was kept.',
+    "Android 已结束后台服务，处理已停止。",
+    "Android ended the background service, and processing stopped.",
   ],
   'androidCaptureRevoked': [
-    '系统音频授权已被撤回，已停止采集并保留收到的文字。',
-    'System audio authorization was revoked. Capture stopped and received text was kept.',
+    "系统音频授权已被撤回，采集已停止。",
+    "System audio permission was revoked, and capture stopped.",
   ],
   'remoteNetworkHint': [
     "HTTP 不加密，仅在信任的网络中使用。",
@@ -67,10 +67,7 @@ const strings = <String, List<String>>{
     '主机未提供兼容的本地 Whisper 服务。',
     'The host does not provide a compatible local Whisper service.',
   ],
-  'remoteRequestFailed': [
-    '主机未完成处理，原文和已完成结果仍会保留。',
-    'Host processing failed. Original text and completed results are retained.',
-  ],
+  'remoteRequestFailed': ["主机未完成处理。", "The host did not finish processing."],
   'remoteBusy': ['主机任务已满，请稍后重试。', 'Host queue is full. Try again later.'],
   'remoteHostBusy': [
     '主机服务正在切换，请稍后再试。',
@@ -214,10 +211,7 @@ const strings = <String, List<String>>{
     '无法连接云端服务，请检查网络和 API Key。',
     'Cannot connect to the cloud service. Check your network and API key.',
   ],
-  'cloudDisconnected': [
-    '云端连接中断，已保留收到的文本。',
-    'Cloud connection lost. Received text has been preserved.',
-  ],
+  'cloudDisconnected': ["云端连接中断。", "The cloud connection was lost."],
   'cloudResponseFailed': [
     '云端拒绝了请求。请检查模型权限、所选语言和账户状态。',
     'The provider rejected the request. Check model access, selected languages and account status.',
@@ -257,8 +251,8 @@ const strings = <String, List<String>>{
   ],
   'cloudHttp503': ['云端服务暂时不可用。', 'The provider is temporarily unavailable.'],
   'cloudIncomplete': [
-    '未收到完整的最终结果；已保存收到的内容，请检查记录中的未确认文本。',
-    'Finalization was incomplete. Received content is saved; check unconfirmed text in the record.',
+    "未收到完整的最终结果，请检查记录中的未确认文本。",
+    "The final result was incomplete; check the unconfirmed text in the record.",
   ],
   'cloudRefusal': [
     '云端模型未返回所请求的文本。',
@@ -278,16 +272,16 @@ const strings = <String, List<String>>{
     "The temporary audio at Google could not be deleted; it expires in 48 hours.",
   ],
   'cloudTooSlow': [
-    '云端处理积压，已停止采集并保存收到的内容。',
-    'Cloud processing fell behind. Capture stopped and received content was saved.',
+    "云端处理积压，采集已停止。",
+    "Cloud processing fell behind, and capture stopped.",
   ],
   'cloudSessionExpiring': [
     '云端会话即将到期，正在保存已有内容。',
     'The cloud session is expiring. Saving received content.',
   ],
   'cloudSessionRenewalFailed': [
-    'Gemini 续接未能及时完成，已停止采集并保存收到的内容；请重新开始。',
-    'Gemini could not reconnect in time. Capture stopped and received content was saved; please start again.',
+    "Gemini 续接未能及时完成，采集已停止；请重新开始。",
+    "Gemini could not reconnect in time, and capture stopped; please start again.",
   ],
   'cloudContinuous': [
     "原文与译文未逐句对齐",
@@ -371,8 +365,8 @@ const strings = <String, List<String>>{
   "cleanup_failed": ["部分文字整理失败", "Some refinement failed"],
   "cleanup_interrupted": ["文字整理未完成", "Refinement interrupted"],
   "incompleteCleanup": [
-    "文字模型未返回完整结果，已保留原文。",
-    "The text model returned an incomplete result; the original was kept.",
+    "文字模型未返回完整结果。",
+    "The text model returned an incomplete result.",
   ],
   "unsupportedFile": ["文件不存在或格式不支持", "File missing or unsupported format"],
   "fileMissing": [
@@ -451,12 +445,12 @@ const strings = <String, List<String>>{
   "translationInterrupted": ["翻译中断", "Translation interrupted"],
   "translationFailed": ["翻译失败", "Translation failed"],
   "translationTooSlow": [
-    "翻译积压过多，此段未翻译；原文转录继续。",
-    "The translation queue is full. This segment was not translated; transcription continues.",
+    "翻译积压过多，此段未翻译。",
+    "The translation queue is full, so this segment was not translated.",
   ],
   "incompleteTranslation": [
-    "模型未返回完整译文，原文已保留。",
-    "The model did not return a complete translation. Original text was retained.",
+    "模型未返回完整译文。",
+    "The model did not return a complete translation.",
   ],
   "computeBackend": ["计算后端", "Compute backend"],
   "programAndBackend": ["程序与后端", "Program and backend"],
@@ -596,10 +590,7 @@ const strings = <String, List<String>>{
   "recordSummaryReady": ["标题与摘要已保存。", "Title and summary saved."],
   "generatingSummary": ["正在生成标题与摘要…", "Generating title and summary…"],
   "generatedSummary": ["摘要", "Summary"],
-  "summaryFailed": [
-    "标题与摘要生成失败，原文和译文已保留。",
-    "Title and summary generation failed. Transcript and translations were retained.",
-  ],
+  "summaryFailed": ["标题与摘要生成失败。", "Title and summary generation failed."],
   "incompleteSummary": [
     "模型未返回完整有效的标题与摘要。",
     "The model did not return a complete, valid title and summary.",

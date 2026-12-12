@@ -1229,9 +1229,9 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
   String get modelSummary {
     if (live.remoteProcessing) {
       if (live.remoteConnection.name.isEmpty) {
-        return 'Whisper · ${t('remoteHost')} · ${t('noRemote')}';
+        return '${t('remoteHost')} · ${t('noRemote')}';
       }
-      return 'Whisper · ${t('remoteHost')} · ${live.remoteConnection.name.isEmpty ? t('noRemote') : live.remoteConnection.name} · ${live.sessionModel}';
+      return '${t('remoteHost')} · ${live.remoteConnection.name.isEmpty ? t('noRemote') : live.remoteConnection.name} · ${live.sessionModel}';
     }
     if (live.speechProvider == SpeechProvider.nemotron) {
       return 'Nemotron · ${ModelCatalog.nemotron(live.nemotronModel)?.shortLabel ?? live.nemotronModel} · CPU';
