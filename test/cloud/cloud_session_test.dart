@@ -560,6 +560,81 @@ void main() {
     await expectLater(live.finish(), throwsStateError);
   });
 
+  for (final providerFirst in [false, true]) {
+    test(
+      'a pause preserves an unanswered Gemini row across reconnect (provider closes first=$providerFirst)',
+      () async {
+        final rows = <String, CloudLiveText>{};
+        final errors = <String>[];
+        WebSocket? first;
+        var resumed = false;
+        final fixture = await SocketFixture.start((socket, event) {
+          if (event.containsKey('setup')) {
+            first ??= socket;
+            send(socket, {'setupComplete': {}});
+          }
+          if (socket != first && event['realtimeInput']?['audio'] != null) {
+            resumed = true;
+          }
+          if (event['realtimeInput']?['audioStreamEnd'] == true) {
+            send(socket, {
+              'serverContent': {'generationComplete': true},
+            });
+          }
+        });
+        final live = session(
+          fixture,
+          direct: true,
+          restAfter: Duration(milliseconds: providerFirst ? 1500 : 200),
+          drainTimeout: const Duration(milliseconds: 350),
+          onText: (row) => rows[row.id] = row,
+          onError: errors.add,
+        );
+        await live.start();
+        live.add(voice(16000), 0, 1000);
+        finalText(first!, 'Before the pause.');
+        await until(() => rows.isNotEmpty);
+        // The old connection ends either during the app's rest or when
+        // the server closes it early for inactivity. It owes a translation.
+        if (providerFirst) {
+          await Future<void>.delayed(const Duration(milliseconds: 1200));
+          await first!.close(1008, 'Session closed due to client inactivity.');
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+        } else {
+          await until(
+            () => first!.readyState == WebSocket.closed,
+            within: const Duration(seconds: 7),
+          );
+        }
+        expect(errors, isEmpty);
+        live.add(voice(16000), 90000, 91000);
+        await until(() => resumed);
+        send(fixture.sockets.last, {
+          'serverContent': {
+            'inputTranscription': {'text': 'After the pause.'},
+            'outputTranscription': {'text': '暂停后。'},
+          },
+        });
+        await until(() => rows.length == 2);
+        expect(errors, isEmpty);
+        await expectLater(
+          live.finish(),
+          throwsA(
+            isA<StateError>().having(
+              (error) => error.message,
+              'message',
+              'cloudIncomplete',
+            ),
+          ),
+        );
+        expect(rows.values.first.text, 'Before the pause.');
+        expect(rows.values.first.finalized, isFalse);
+        expect(rows.values.last.translation, '暂停后。');
+        expect(rows.values.last.finalized, isTrue);
+      },
+    );
+  }
+
   test('a paused connection the provider closes first is no failure', () async {
     final texts = <String, CloudLiveText>{};
     final errors = <String>[];

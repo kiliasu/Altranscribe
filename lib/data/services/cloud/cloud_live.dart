@@ -84,8 +84,8 @@ class CloudLive {
 
   /// The provider closed this connection after it had gone [idleAfter]
   /// without audio, as Google does at 120 seconds and without notice, for
-  /// one when the computer slept through a pause. What it heard had been
-  /// answered by then, so this is no lost connection.
+  /// one when the computer slept through a pause. Quiet expiry itself need
+  /// not stop the recording. Any one-sided text is still incomplete.
   final void Function()? onIdleClosed;
   final Duration idleAfter;
   bool _idleClosed = false;
@@ -103,6 +103,13 @@ class CloudLive {
   int _quietBytes = 0, _sequence = 0, _pendingCommits = 0;
   bool _windowHasVoice = false, _awaitingOutput = false;
   String _input = '', _output = '';
+
+  /// A Gemini interpreter can deliver either text first. A completion
+  /// signal or a quiet connection does not supply the missing half.
+  bool get hasUnpairedTranslation =>
+      provider == SpeechProvider.gemini &&
+      directTranslation &&
+      _input.trim().isEmpty != _output.trim().isEmpty;
 
   /// A Gemini interpreter streams all of a connection's text as one, and a
   /// connection can last an hour. Where both texts end a sentence in a
@@ -722,6 +729,10 @@ class CloudLive {
     if (_cancelled) return;
     if (_idleClosed) {
       // Nothing more can come; the streams end with what they hold.
+      if (hasUnpairedTranslation) {
+        cancel();
+        throw StateError('cloudIncomplete');
+      }
       if (provider == SpeechProvider.gemini &&
           directTranslation &&
           (_input.isNotEmpty || _output.isNotEmpty)) {
@@ -770,9 +781,7 @@ class CloudLive {
           final now = DateTime.now();
           // A closed row says nothing about a translation still owed for
           // the open one. Either side can arrive first.
-          final input = _input.trim().isNotEmpty;
-          final output = _output.trim().isNotEmpty;
-          if (input == output) {
+          if (!hasUnpairedTranslation) {
             if (_generationCompleted) break;
             final quietFrom =
                 _lastTranscriptAt == null ||
@@ -781,7 +790,7 @@ class CloudLive {
                 : _lastTranscriptAt!;
             final quietRow = _rows == 0 ? _lastVoiceMs < 0 : !_rowHasSpeech;
             if (now.difference(quietFrom) >= const Duration(seconds: 2) &&
-                (input || quietRow)) {
+                (_input.trim().isNotEmpty || quietRow)) {
               break;
             }
           } else if (_closedByServer) {

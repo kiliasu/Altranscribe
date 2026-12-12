@@ -68,9 +68,10 @@ class CloudLiveSession {
   final _retiring = <CloudLive, Future<void>>{};
   Timer? _prepareTimer, _switchTimer, _expiryTimer, _restTimer;
 
-  /// Connections ended for want of audio. Whatever they still owed came long
-  /// before, so how they close decides nothing about the recording.
+  /// A quiet connection closing is expected. Remember an actual missing
+  /// translation across rests without interrupting the next capture.
   final _rested = <CloudLive>{};
+  bool _incompleteAtRest = false;
 
   /// Audio that arrived while no connection was open, and the one being
   /// opened for it.
@@ -204,6 +205,7 @@ class CloudLiveSession {
     _retiring[previous] = Future<void>.microtask(previous.finish)
         .catchError((Object _) {})
         .whenComplete(() {
+          _incompleteAtRest |= previous.hasUnpairedTranslation;
           _retiring.remove(previous);
           _rested.remove(previous);
         });
@@ -332,6 +334,7 @@ class CloudLiveSession {
         ..._retiring.values,
       ]);
       if (_failure != null) throw StateError(_failure!);
+      if (_incompleteAtRest) throw StateError('cloudIncomplete');
     } finally {
       cancel();
     }
