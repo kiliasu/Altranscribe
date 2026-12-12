@@ -2017,7 +2017,11 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                           !noSource &&
                           !live.backgroundFinishing
                       ? TextButton(
+                          clipBehavior: Clip.none,
                           key: const Key('choose-host'),
+                          style: TextButton.styleFrom(
+                            visualDensity: altChipDensity,
+                          ),
                           onPressed: session ? null : () => selectPage(2),
                           child: Text(t('connectHost')),
                         )
