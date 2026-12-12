@@ -113,34 +113,37 @@ private struct PostProcessingBar: View {
     }
 }
 
-/// The app's one alert for what went wrong: the sentence that says what to do is its title. With Settings open
-/// beside the main window, only the window in front shows it. A permission that is missing adds the way to its
-/// switch in System Settings.
+/// Only the active window picks up a pending error. The alert then owns focus itself.
 struct ErrorAlert: ViewModifier {
     let model: AppModel
+    @State private var windowID = UUID()
     @Environment(\.appearsActive) private var appearsActive
     @Environment(\.openSettings) private var openSettings
 
     func body(content: Content) -> some View {
-        content.alert(model.error?.text ?? "", isPresented: Binding(get: { model.error != nil && appearsActive },
-                                                                    set: { if !$0 && appearsActive { model.error = nil } })) {
-            if let permission = CapturePermission.named(by: model.error) {
-                Button(L("Open System Settings")) {
-                    NSWorkspace.shared.open(permission.settings)
-                    model.error = nil
-                }
-                Button(L("Cancel"), role: .cancel) { model.error = nil }
-            } else if model.error == LocalizedText("Translation or summary needs a text model.") {
-                Button(L("Text Settings…")) {
-                    model.error = nil
-                    model.settingsPage = .text
-                    openSettings()
-                }
-                Button(L("Cancel"), role: .cancel) { model.error = nil }
-            } else {
-                Button(L("OK"), role: .cancel) { model.error = nil }
+        let shown = model.presentedError.flatMap { $0.window == windowID ? $0 : nil }
+        let isPresented = Binding(get: { shown != nil }, set: { visible in
+            if !visible, let shown { model.dismissError(shown.id) }
+        })
+        content
+            .onChange(of: appearsActive && model.canPresentError, initial: true) { _, ready in
+                if ready { model.presentError(in: windowID) }
             }
-        }
+            .onDisappear { model.releaseError(from: windowID) }
+            .alert(shown?.message.text ?? "", isPresented: isPresented, presenting: shown?.message) { message in
+                if let permission = CapturePermission.named(by: message) {
+                    Button(L("Open System Settings")) { NSWorkspace.shared.open(permission.settings) }
+                    Button(L("Cancel"), role: .cancel) {}
+                } else if message == LocalizedText("Translation or summary needs a text model.") {
+                    Button(L("Text Settings…")) {
+                        model.settingsPage = .text
+                        openSettings()
+                    }
+                    Button(L("Cancel"), role: .cancel) {}
+                } else {
+                    Button(L("OK"), role: .cancel) {}
+                }
+            }
     }
 }
 

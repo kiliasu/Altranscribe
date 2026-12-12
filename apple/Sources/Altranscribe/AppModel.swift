@@ -181,7 +181,35 @@ private actor RecordWriter {
             }
         }
     }
-    var error: LocalizedText?
+    /// Main and Settings share one error. Opening a sheet makes its parent inactive, so
+    /// a window claims the message once and keeps it until the sheet is answered.
+    struct PresentedError: Identifiable {
+        let id = UUID()
+        let window: UUID
+        let message: LocalizedText
+    }
+    var error: LocalizedText? {
+        didSet { if error == nil { presentedError = nil } }
+    }
+    private(set) var presentedError: PresentedError?
+    var canPresentError: Bool {
+        error != nil && presentedError == nil && batchExport == nil && pendingDeletion == nil
+    }
+    func presentError(in window: UUID) {
+        guard canPresentError, let error else { return }
+        presentedError = PresentedError(window: window, message: error)
+    }
+    func dismissError(_ id: UUID) {
+        guard let shown = presentedError, shown.id == id else { return }
+        presentedError = nil
+        // Another failure may have arrived while the first sheet was open.
+        if error == shown.message { error = nil }
+    }
+    func releaseError(from window: UUID) {
+        // A closed or rebuilt window leaves the error for the next active window.
+        if presentedError?.window == window { presentedError = nil }
+    }
+
     var downloadID: String?
     private var downloadGeneration = UUID()
     var downloadTask: Task<Void, Never>?
@@ -393,7 +421,7 @@ private actor RecordWriter {
     /// Menu commands and the visible composer share a single destination-aware start action.
     enum StartAction { case live, files }
     var startAction: StartAction? {
-        guard !busy, batchExport == nil, pendingDeletion == nil else { return nil }
+        guard !busy, batchExport == nil, pendingDeletion == nil, error == nil else { return nil }
         switch destination {
         case .live where canStart(live: true): return .live
         case .files where queue.contains(where: { $0.status == .waiting }) && canStart(live: false): return .files
