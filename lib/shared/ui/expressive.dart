@@ -556,8 +556,9 @@ class _LoadingPainter extends CustomPainter {
       color != oldDelegate.color || shapeIndex != oldDelegate.shapeIndex;
 }
 
-/// Custom track geometry with Slider's native input and accessibility.
-class AltSliderTrack extends GappedSliderTrackShape {
+/// A slider's track: four pixels, round-ended, in ink up to the value and
+/// in a shade of ink beyond it, with no gap at the handle and no end dot.
+class AltSliderTrack extends RoundedRectSliderTrackShape {
   const AltSliderTrack();
   @override
   void paint(
@@ -572,68 +573,73 @@ class AltSliderTrack extends GappedSliderTrackShape {
     bool isDiscrete = false,
     bool isEnabled = false,
     double additionalActiveTrackHeight = 2,
+  }) => super.paint(
+    context,
+    offset,
+    parentBox: parentBox,
+    sliderTheme: sliderTheme,
+    enableAnimation: enableAnimation,
+    textDirection: textDirection,
+    thumbCenter: thumbCenter,
+    secondaryOffset: secondaryOffset,
+    isDiscrete: isDiscrete,
+    isEnabled: isEnabled,
+    additionalActiveTrackHeight: 0,
+  );
+}
+
+/// A slider's handle: a sixteen-pixel disc, paper edged with a hairline
+/// and a slight shadow on light, ink on dark, a little larger while held.
+class AltSliderThumb extends SliderComponentShape {
+  const AltSliderThumb({required this.dark, required this.edge});
+  final bool dark;
+  final Color edge;
+  static const radius = 8.0;
+
+  @override
+  Size getPreferredSize(bool isEnabled, bool isDiscrete) =>
+      const Size.fromRadius(radius);
+
+  @override
+  void paint(
+    PaintingContext context,
+    Offset center, {
+    required Animation<double> activationAnimation,
+    required Animation<double> enableAnimation,
+    required bool isDiscrete,
+    required TextPainter labelPainter,
+    required RenderBox parentBox,
+    required SliderThemeData sliderTheme,
+    required TextDirection textDirection,
+    required double value,
+    required double textScaleFactor,
+    required Size sizeWithOverflow,
   }) {
-    final rect = getPreferredRect(
-      parentBox: parentBox,
-      offset: offset,
-      sliderTheme: sliderTheme,
-      isEnabled: isEnabled,
-      isDiscrete: isDiscrete,
-    );
-    final active = Color.lerp(
-      sliderTheme.disabledActiveTrackColor,
-      sliderTheme.activeTrackColor,
-      enableAnimation.value,
-    )!;
-    final inactive = Color.lerp(
-      sliderTheme.disabledInactiveTrackColor,
-      sliderTheme.inactiveTrackColor,
-      enableAnimation.value,
-    )!;
-    final ltr = textDirection == TextDirection.ltr;
-    const outer = Radius.circular(12), inner = Radius.circular(2);
-    final left = Rect.fromLTRB(
-      rect.left,
-      rect.top,
-      math.max(rect.left, thumbCenter.dx - 6),
-      rect.bottom,
-    );
-    final right = Rect.fromLTRB(
-      math.min(rect.right, thumbCenter.dx + 6),
-      rect.top,
-      rect.right,
-      rect.bottom,
-    );
-    if (!left.isEmpty) {
-      context.canvas.drawRRect(
-        RRect.fromRectAndCorners(
-          left,
-          topLeft: outer,
-          bottomLeft: outer,
-          topRight: inner,
-          bottomRight: inner,
+    final canvas = context.canvas;
+    final disc = Path()
+      ..addOval(
+        Rect.fromCircle(
+          center: center,
+          radius: radius * (1 + .12 * activationAnimation.value),
         ),
-        Paint()..color = ltr ? active : inactive,
       );
-    }
-    if (!right.isEmpty) {
-      context.canvas.drawRRect(
-        RRect.fromRectAndCorners(
-          right,
-          topLeft: inner,
-          bottomLeft: inner,
-          topRight: outer,
-          bottomRight: outer,
-        ),
-        Paint()..color = ltr ? inactive : active,
-      );
-    }
-    final stopX = ltr ? rect.right - 20 : rect.left + 20;
-    if (ltr ? stopX > right.left + 2 : stopX < left.right - 2) {
-      context.canvas.drawCircle(
-        Offset(stopX, rect.center.dy),
-        2,
-        Paint()..color = sliderTheme.inactiveTickMarkColor!,
+    if (!dark) canvas.drawShadow(disc, const Color(0xFF000000), 1.5, false);
+    canvas.drawPath(
+      disc,
+      Paint()
+        ..color = Color.lerp(
+          sliderTheme.disabledThumbColor,
+          sliderTheme.thumbColor,
+          enableAnimation.value,
+        )!,
+    );
+    if (!dark) {
+      canvas.drawPath(
+        disc,
+        Paint()
+          ..color = edge
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1,
       );
     }
   }

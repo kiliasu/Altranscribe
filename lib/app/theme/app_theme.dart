@@ -189,12 +189,16 @@ ThemeData altranscribeTheme(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
     ),
     dialogTheme: DialogThemeData(
-      elevation: 6,
+      elevation: 12,
+      shadowColor: Colors.black.withValues(alpha: .45),
       barrierColor: const Color(0x52000000),
       backgroundColor: colors.floatTone,
       surfaceTintColor: Colors.transparent,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-      titleTextStyle: style(20, 28, 600, 0),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(color: colors.hairlineTone),
+      ),
+      titleTextStyle: style(18, 26, 600, 0),
       contentTextStyle: type.bodyMedium?.copyWith(
         color: colors.onSurfaceVariant,
       ),
@@ -227,24 +231,24 @@ ThemeData altranscribeTheme(
       filled: true,
       fillColor: colors.fieldTone,
       border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(10),
         borderSide: BorderSide.none,
       ),
       enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(10),
         borderSide: BorderSide.none,
       ),
       disabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(10),
         borderSide: BorderSide.none,
       ),
       focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(12),
-        borderSide: BorderSide(color: colors.primary, width: 1.5),
+        borderRadius: BorderRadius.circular(10),
+        borderSide: BorderSide(color: colors.onSurface, width: 1.5),
       ),
       errorBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(12),
-        borderSide: BorderSide(color: colors.error),
+        borderRadius: BorderRadius.circular(10),
+        borderSide: BorderSide(color: colors.error, width: 1.5),
       ),
       contentPadding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
     ),
@@ -342,7 +346,20 @@ ThemeData altranscribeTheme(
             : colors.onSurface,
       ),
       checkColor: WidgetStatePropertyAll(colors.surface),
-      overlayColor: _inkOverlay(colors),
+      // The row around a box shades on hover; the box keeps no halo.
+      overlayColor: const WidgetStatePropertyAll(Colors.transparent),
+      splashRadius: 0,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5)),
+      side: WidgetStateBorderSide.resolveWith(
+        (states) => BorderSide(
+          width: 1.5,
+          color: states.contains(WidgetState.selected)
+              ? Colors.transparent
+              : colors.onSurface.withValues(
+                  alpha: states.contains(WidgetState.disabled) ? .2 : .45,
+                ),
+        ),
+      ),
     ),
     radioTheme: RadioThemeData(
       fillColor: WidgetStateProperty.resolveWith(
@@ -350,30 +367,98 @@ ThemeData altranscribeTheme(
             states.contains(WidgetState.selected) &&
                 !states.contains(WidgetState.disabled)
             ? colors.onSurface
-            : null,
+            : states.contains(WidgetState.disabled)
+            ? colors.onSurface.withValues(alpha: .2)
+            : colors.onSurface.withValues(alpha: .45),
       ),
-      overlayColor: _inkOverlay(colors),
+      overlayColor: const WidgetStatePropertyAll(Colors.transparent),
+      splashRadius: 0,
     ),
+    // Progress is a thin line of the accent over a shade of ink.
     progressIndicatorTheme: ProgressIndicatorThemeData(
       color: colors.primary,
       linearTrackColor: colors.trackTone,
-      circularTrackColor: colors.trackTone,
+      circularTrackColor: Colors.transparent,
+      linearMinHeight: 3,
+      borderRadius: BorderRadius.circular(2),
+      trackGap: 0,
+      stopIndicatorRadius: 0,
+      strokeWidth: 2,
+      strokeCap: StrokeCap.round,
     ),
+    // A thin track and a round handle; the value is written beside it.
     sliderTheme: SliderThemeData(
       // ignore: deprecated_member_use
-      year2023: false,
-      trackHeight: 16,
+      year2023: true,
+      trackHeight: 4,
       trackShape: const AltSliderTrack(),
-      trackGap: 6,
-      padding: const EdgeInsets.symmetric(vertical: 14),
-      thumbSize: WidgetStateProperty.resolveWith(
-        (states) => Size(states.contains(WidgetState.pressed) ? 2 : 4, 36),
+      thumbShape: AltSliderThumb(dark: dark, edge: colors.hairlineTone),
+      overlayShape: SliderComponentShape.noOverlay,
+      padding: const EdgeInsets.symmetric(
+        horizontal: AltSliderThumb.radius,
+        vertical: 12,
       ),
       tickMarkShape: SliderTickMarkShape.noTickMark,
-      activeTrackColor: colors.fillTone,
-      thumbColor: colors.onSurface,
-      inactiveTrackColor: colors.trackTone,
-      inactiveTickMarkColor: colors.onSurfaceVariant,
+      showValueIndicator: ShowValueIndicator.never,
+      activeTrackColor: colors.onSurface,
+      inactiveTrackColor: colors.onSurface.withValues(alpha: .16),
+      disabledActiveTrackColor: colors.onSurface.withValues(alpha: .38),
+      disabledInactiveTrackColor: colors.onSurface.withValues(alpha: .12),
+      thumbColor: dark ? colors.onSurface : colors.surfaceContainerLowest,
+      disabledThumbColor: dark
+          ? colors.onSurface.withValues(alpha: .38)
+          : colors.surfaceContainerLowest,
+    ),
+    tooltipTheme: TooltipThemeData(
+      decoration: BoxDecoration(
+        color: colors.inverseSurface,
+        borderRadius: BorderRadius.circular(6),
+      ),
+      textStyle: type.bodySmall?.copyWith(
+        color: colors.onInverseSurface,
+        letterSpacing: 0,
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+      waitDuration: const Duration(milliseconds: 500),
+    ),
+    // A message floats as paper, as the session's bar does.
+    snackBarTheme: SnackBarThemeData(
+      behavior: SnackBarBehavior.floating,
+      backgroundColor: colors.floatTone,
+      contentTextStyle: type.bodyMedium?.copyWith(color: colors.onSurface),
+      actionTextColor: colors.onSurface,
+      elevation: 4,
+      width: 360,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: colors.hairlineTone),
+      ),
+    ),
+    scrollbarTheme: ScrollbarThemeData(
+      thickness: WidgetStateProperty.resolveWith(
+        (states) =>
+            states.contains(WidgetState.hovered) ||
+                states.contains(WidgetState.dragged)
+            ? 8
+            : 6,
+      ),
+      radius: const Radius.circular(3),
+      crossAxisMargin: 2,
+      thumbColor: WidgetStateProperty.resolveWith(
+        (states) => colors.onSurface.withValues(
+          alpha: states.contains(WidgetState.dragged)
+              ? .45
+              : states.contains(WidgetState.hovered)
+              ? .32
+              : .2,
+        ),
+      ),
+      trackVisibility: const WidgetStatePropertyAll(false),
+    ),
+    textSelectionTheme: TextSelectionThemeData(
+      cursorColor: colors.onSurface,
+      selectionColor: colors.onSurface.withValues(alpha: .16),
+      selectionHandleColor: colors.onSurface,
     ),
   );
 }

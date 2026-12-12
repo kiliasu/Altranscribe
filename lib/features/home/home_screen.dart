@@ -2450,8 +2450,6 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
             builder: (context, value, _) => LinearProgressIndicator(
               key: const Key('file-progress'),
               value: fraction == null ? null : value,
-              minHeight: 8,
-              borderRadius: BorderRadius.circular(4),
             ),
           ),
           if (task != null)
