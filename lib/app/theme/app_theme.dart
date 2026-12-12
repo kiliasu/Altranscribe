@@ -235,18 +235,23 @@ ThemeData altranscribeTheme(
       contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
     ),
     // Buttons are rounded rectangles, not pills, and shade rather than
-    // ripple; the accent's own shade is a touch of its ink.
+    // ripple. The main action is in ink, black on light and white on
+    // dark, not in a seed colour; red is kept for recording and harm.
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
         minimumSize: const Size(40, 36),
         padding: const EdgeInsets.symmetric(horizontal: 16),
         textStyle: type.labelLarge,
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        backgroundColor: colors.onSurface,
+        foregroundColor: colors.surface,
+        disabledBackgroundColor: colors.onSurface.withValues(alpha: .12),
+        disabledForegroundColor: colors.onSurface.withValues(alpha: .38),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
         overlayColor: Colors.transparent,
         backgroundBuilder: altStateLayer(
-          hover: colors.onPrimary.withValues(alpha: .08),
-          pressed: colors.onPrimary.withValues(alpha: .16),
+          hover: colors.surface.withValues(alpha: .12),
+          pressed: colors.surface.withValues(alpha: .22),
           borderRadius: BorderRadius.circular(10),
         ),
       ),
@@ -340,9 +345,9 @@ ThemeData altranscribeTheme(
       overlayColor: const WidgetStatePropertyAll(Colors.transparent),
       splashRadius: 0,
     ),
-    // Progress is a thin line of the accent over a shade of ink.
+    // Progress is a thin line of ink over a shade of ink.
     progressIndicatorTheme: ProgressIndicatorThemeData(
-      color: colors.primary,
+      color: colors.onSurface,
       linearTrackColor: colors.trackTone,
       circularTrackColor: Colors.transparent,
       linearMinHeight: 3,

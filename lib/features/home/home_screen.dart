@@ -1670,7 +1670,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
           ? (AltIcons.info, colors.onSurfaceVariant, t('addFilesFirst'))
           : (
               AltIcons.checkCircle,
-              colors.primary,
+              colors.onSurfaceVariant,
               fileMode
                   ? '${filePaths.length} ${t('filesInQueue')}'
                   : modelSummary,

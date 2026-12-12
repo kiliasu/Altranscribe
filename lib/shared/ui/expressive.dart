@@ -376,7 +376,7 @@ class AltBlob extends StatelessWidget {
   Widget build(BuildContext context) => ClipPath(
     clipper: const _BlobClipper(),
     child: ColoredBox(
-      color: background ?? Theme.of(context).colorScheme.primaryContainer,
+      color: background ?? Theme.of(context).colorScheme.fieldTone,
       child: SizedBox.square(
         dimension: size,
         child: Icon(

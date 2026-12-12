@@ -1011,8 +1011,8 @@ class _DrawnCheckmarkState extends State<DrawnCheckmark>
         size: Size.square(widget.size),
         painter: _CheckPainter(
           controller,
-          widget.color ?? colors.primary,
-          widget.checkColor ?? colors.onPrimary,
+          widget.color ?? colors.onSurface,
+          widget.checkColor ?? colors.surface,
         ),
       ),
     );

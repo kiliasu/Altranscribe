@@ -270,13 +270,15 @@ class _CaptionPanelState extends State<CaptionPanel> {
                             Icon(
                               AltIcons.subtitles,
                               size: 20,
-                              color: colors.primary,
+                              color: colors.onSurfaceVariant,
                             ),
                             const SizedBox(width: 10),
                             if (live || paused) ...[
                               // Steady, so the panel never redraws for it.
                               PulsingDot(
-                                color: paused ? colors.tertiary : recordingRed,
+                                color: paused
+                                    ? colors.onSurfaceVariant
+                                    : recordingRed,
                                 pulsing: false,
                                 size: 8,
                               ),
@@ -357,9 +359,18 @@ class _CaptionPanelState extends State<CaptionPanel> {
                                   ),
                                 if (prefs.original &&
                                     (row['original'] as String).isNotEmpty)
+                                  // Beside its translation the spoken text
+                                  // steps back, as in the session's page.
                                   StreamingText(
                                     row['original'] as String,
-                                    style: style,
+                                    style:
+                                        prefs.translation &&
+                                            widget.data['hasTranslation'] ==
+                                                true
+                                        ? style.copyWith(
+                                            color: colors.onSurfaceVariant,
+                                          )
+                                        : style,
                                     active: live && index == rows.length - 1,
                                   ),
                                 if (prefs.translation &&
@@ -381,7 +392,6 @@ class _CaptionPanelState extends State<CaptionPanel> {
                                                 live &&
                                                 index == rows.length - 1,
                                             style: style.copyWith(
-                                              color: colors.primary,
                                               fontWeight: FontWeight.w500,
                                             ),
                                           )
