@@ -150,6 +150,7 @@ const strings = <String, List<String>>{
   'contextAuto': ["自动", "Automatic"],
   'contextCount': ["条数", "Lines"],
   'audioDenoise': ['轻度降噪', 'Gentle noise reduction'],
+  'audioDevice': ["设备", "Device"],
   'audioAutoGain': ['自动音量补正', 'Automatic level adjustment'],
   'volumeHistory': ['音量变化 · 最近约 15 秒', 'Volume · Last ~15 seconds'],
   'palette': ['配色方案', 'Color palette'],

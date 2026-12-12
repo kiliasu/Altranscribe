@@ -20,6 +20,8 @@ import 'package:altranscribe/data/services/transcription/whisper_service.dart';
 import 'settings_dialog.dart';
 import 'cloud_key_editor.dart';
 
+import 'package:altranscribe/shared/ui/controls.dart';
+
 class ModelSettingsDialog extends SettingsDialog {
   const ModelSettingsDialog({
     super.key,
@@ -252,33 +254,28 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
         onChanged: onChanged,
         child: choices([
           for (final model in models)
-            RadioListTile<String>(
+            AltRadioRow<String>(
               key: Key('$keyPrefix-${model.id}'),
-              contentPadding: const EdgeInsets.fromLTRB(8, 0, 16, 0),
-              minTileHeight: 56,
-              controlAffinity: ListTileControlAffinity.leading,
               // The builds of one program differ in what they run on; the
               // program and its release stand with the license.
               title: Text(
                 model is ProgramPackage ? model.variant : model.label,
-                style: const TextStyle(fontSize: 16, letterSpacing: .5),
               ),
               subtitle: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
                     '${model.size} · ${t(controller.catalog.downloadingModel == model ? 'modelDownloading' : 'model_${(available[model.id] ?? ModelAvailability.missing).name}')}',
-                    style: const TextStyle(fontSize: 14, letterSpacing: .25),
                   ),
                   if (model is FolderModel)
                     Text(
                       '${t('modelLicense')}: ${model.licenseName}',
-                      style: const TextStyle(fontSize: 12, letterSpacing: .25),
+                      style: Theme.of(context).textTheme.bodySmall,
                     ),
                   if (model is ProgramPackage)
                     Text(
                       '${model.name} ${model.version} · ${model.licenseName}',
-                      style: const TextStyle(fontSize: 12, letterSpacing: .25),
+                      style: Theme.of(context).textTheme.bodySmall,
                     ),
                   if (catalog.downloadingModel == model) ...[
                     LinearProgressIndicator(
@@ -303,7 +300,7 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
               ),
               // The tile merges its semantics; the tooltip's overlay has to stay
               // inside the button, or its node is sent detached from the tree.
-              secondary: catalog.downloadingModel == model
+              trailing: catalog.downloadingModel == model
                   ? withLocalOverlay(
                       IconButton(
                         key: const Key('cancel-model-download'),
@@ -380,27 +377,23 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
         value,
         onChanged,
         more: [
-          RadioListTile<String>(
+          AltRadioRow<String>(
             key: const Key('program-custom'),
-            contentPadding: const EdgeInsets.fromLTRB(8, 0, 16, 0),
-            minTileHeight: 56,
-            controlAffinity: ListTileControlAffinity.leading,
-            title: Text(
-              t('programCustom'),
-              style: const TextStyle(fontSize: 16, letterSpacing: .5),
-            ),
+            title: Text(t('programCustom')),
             value: customProgram,
             enabled: editable,
           ),
           AltReveal(
             child: value == customProgram
                 ? Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                    child: TextField(
-                      key: const Key('program-path'),
-                      controller: path,
-                      enabled: editable,
-                      decoration: InputDecoration(labelText: fileName),
+                    padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+                    child: AltField(
+                      label: fileName,
+                      child: TextField(
+                        key: const Key('program-path'),
+                        controller: path,
+                        enabled: editable,
+                      ),
                     ),
                   )
                 : null,
@@ -503,7 +496,7 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
 
   /// Picks among the hosted models for [task], where there is more than one,
   /// under the choice it belongs to.
-  List<Widget> cloudModelPicker(CloudTask task, {double indent = 40}) {
+  List<Widget> cloudModelPicker(CloudTask task, {double indent = 50}) {
     final offered = provider.models(task);
     if (offered.length < 2) return const [];
     return [
@@ -561,19 +554,15 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
     // One engine is chosen, so this is the app's single-choice button group,
     // as in the translation settings, not filter chips whose check mark
     // slides in and reflows the row.
-    AltButtonGroup(
+    AltChoices(
       key: const Key('speech-providers'),
-      height: 32,
-      stretch: true,
-      items: [
+      labels: [for (final option in speechOptions) engineLabel(option)],
+      keys: [
         for (final option in speechOptions)
-          AltGroupItem(
-            engineLabel(option),
-            key: Key('speech-provider-${option?.name ?? 'remote'}'),
-          ),
+          Key('speech-provider-${option?.name ?? 'remote'}'),
       ],
-      selected: {speechOptions.indexOf(remotePreview ? null : provider)},
-      onPressed: editable
+      selected: speechOptions.indexOf(remotePreview ? null : provider),
+      onSelected: editable
           ? (i) {
               final option = speechOptions[i];
               if (option == null
@@ -591,16 +580,12 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
     ),
     gap(),
     if (remotePreview) ...[
-      ListTile(
+      AltRow(
         key: const Key('remote-connection-summary'),
-        contentPadding: EdgeInsets.zero,
-        title: Text(
-          controller.remoteConnection.name.isEmpty
-              ? t('noRemote')
-              : controller.remoteConnection.name,
-        ),
-        subtitle: Text(controller.remoteConnection.address),
-        trailing: const Icon(AltIcons.chevronRight),
+        name: controller.remoteConnection.name.isEmpty
+            ? t('noRemote')
+            : controller.remoteConnection.name,
+        value: controller.remoteConnection.address,
         onTap: editable
             ? () async {
                 await showAltDialog<void>(
@@ -659,17 +644,15 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
             if (value != null && editable) setState(() => keepLocal = value);
           },
           child: choices([
-            RadioListTile<bool>(
+            AltRadioRow<bool>(
               key: const Key('live-llm-after-stop'),
               value: false,
-              controlAffinity: ListTileControlAffinity.leading,
               title: Text(t('llmTranslateAfterStop')),
               enabled: editable,
             ),
-            RadioListTile<bool>(
+            AltRadioRow<bool>(
               key: const Key('live-llm-local'),
               value: true,
-              controlAffinity: ListTileControlAffinity.leading,
               title: Text(t('liveRunLocal')),
               subtitle: Text(t('llmSharesGpu')),
               enabled: editable,
@@ -723,10 +706,8 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             for (final translate in [false, true]) ...[
-              RadioListTile<bool>(
+              AltRadioRow<bool>(
                 key: Key('cloud-live-$translate'),
-                contentPadding: EdgeInsets.zero,
-                controlAffinity: ListTileControlAffinity.leading,
                 value: translate,
                 title: Text(t(translate ? 'cloudDirect' : 'cloudAsr')),
                 subtitle: Text(
@@ -756,11 +737,10 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
       ),
       const SizedBox(height: 8),
       ...cloudModelPicker(CloudTask.file, indent: 0),
-      SwitchListTile(
+      AltSwitchRow(
         key: const Key('cloud-auto-language'),
-        contentPadding: EdgeInsets.zero,
-        title: Text(t('cloudAutoLanguage')),
-        value: autoLanguage,
+        name: t('cloudAutoLanguage'),
+        on: autoLanguage,
         onChanged: editable
             ? (value) => setState(() => autoLanguage = value)
             : null,

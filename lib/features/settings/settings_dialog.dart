@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:altranscribe/shared/ui/tones.dart';
 import 'package:altranscribe/shared/ui/notice.dart';
+import 'package:altranscribe/shared/ui/motion.dart';
 import 'package:altranscribe/shared/ui/page_layout.dart';
 
 import 'package:altranscribe/app/l10n/strings.dart';
@@ -76,12 +76,8 @@ abstract class SettingsDialogState<T extends SettingsDialog> extends State<T>
 
   Widget gap() => const SizedBox(height: AltGap.m);
 
-  Widget choices(List<Widget> children) => Material(
-    color: Theme.of(context).colorScheme.fieldTone,
-    borderRadius: BorderRadius.circular(altInnerRadius),
-    clipBehavior: Clip.antiAlias,
-    child: Column(children: children),
-  );
+  /// A list to choose from: rows on the dialog itself, hairlines between.
+  Widget choices(List<Widget> children) => AltRows(children: children);
 
   @override
   Widget build(BuildContext context) => AlertDialog(
@@ -94,27 +90,37 @@ abstract class SettingsDialogState<T extends SettingsDialog> extends State<T>
       maxHeight: MediaQuery.sizeOf(context).height * .85,
     ),
     titlePadding: const EdgeInsets.fromLTRB(24, 24, 24, 16),
-    contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+    // Rows reach 12 px past the text, as on the pages; the rest is inset.
+    contentPadding: const EdgeInsets.symmetric(horizontal: 12),
     actionsPadding: const EdgeInsets.fromLTRB(24, 24, 24, 24),
     title: Text(t(title)),
     content: SizedBox(
-      width: 512,
-      child: SingleChildScrollView(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (controller.active && !allowDuringSession) ...[
-              AltNotice(t('settingsLocked')),
-              gap(),
+      width: 512 + 2 * altRowBleed,
+      // What scrolls fades under the title and above the buttons.
+      child: EdgeFade(
+        top: 12,
+        bottom: 16,
+        color: DialogTheme.of(context).backgroundColor,
+        child: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final child in [
+                if (controller.active && !allowDuringSession) ...[
+                  AltNotice(t('settingsLocked')),
+                  gap(),
+                ],
+                ...contents(),
+                if (busy) ...[gap(), const LinearProgressIndicator()],
+                if (error != null) ...[
+                  gap(),
+                  AltNotice.error(error!, selectable: true),
+                ],
+              ])
+                altBleeds(child) ? child : pageInset(child),
             ],
-            ...contents(),
-            if (busy) ...[gap(), const LinearProgressIndicator()],
-            if (error != null) ...[
-              gap(),
-              AltNotice.error(error!, selectable: true),
-            ],
-          ],
+          ),
         ),
       ),
     ),

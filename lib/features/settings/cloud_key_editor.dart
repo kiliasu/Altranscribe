@@ -4,6 +4,7 @@ import 'package:altranscribe/shared/ui/notice.dart';
 import 'package:altranscribe/app/l10n/strings.dart';
 import 'package:altranscribe/data/services/cloud/cloud_provider.dart';
 import 'package:altranscribe/data/services/cloud/credential_store.dart';
+import 'package:altranscribe/shared/ui/controls.dart';
 
 /// Saves one API key: a fixed cloud provider's, or a named key such as the one
 /// for an OpenAI-compatible service.
@@ -111,17 +112,19 @@ class CloudKeyEditorState extends State<CloudKeyEditor> {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        TextField(
-          key: Key('api-key-${widget.credentialName}'),
-          controller: input,
-          onChanged: (_) => widget.onChanged?.call(),
-          obscureText: true,
-          enableSuggestions: false,
-          autocorrect: false,
-          enabled: widget.enabled && !busy,
-          decoration: InputDecoration(
-            labelText: widget.label ?? '${widget.provider!.label} API Key',
-            helperText: t(configured ? 'cloudKeySaved' : 'cloudKeyNotSaved'),
+        AltField(
+          label: widget.label ?? '${widget.provider!.label} API Key',
+          child: TextField(
+            key: Key('api-key-${widget.credentialName}'),
+            controller: input,
+            onChanged: (_) => widget.onChanged?.call(),
+            obscureText: true,
+            enableSuggestions: false,
+            autocorrect: false,
+            enabled: widget.enabled && !busy,
+            decoration: InputDecoration(
+              helperText: t(configured ? 'cloudKeySaved' : 'cloudKeyNotSaved'),
+            ),
           ),
         ),
         Wrap(

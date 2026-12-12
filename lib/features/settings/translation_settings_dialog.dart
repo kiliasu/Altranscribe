@@ -13,6 +13,8 @@ import 'package:altranscribe/data/services/translation/translation_terms.dart';
 import 'settings_dialog.dart';
 import 'cloud_key_editor.dart';
 
+import 'package:altranscribe/shared/ui/controls.dart';
+
 class TranslationSettingsDialog extends SettingsDialog {
   const TranslationSettingsDialog({
     super.key,
@@ -155,20 +157,16 @@ class _TranslationSettingsState
         run(load);
       },
       child: choices([
-        RadioListTile<bool>(
+        AltRadioRow<bool>(
           key: const Key('llm-source-host'),
           value: true,
-          contentPadding: const EdgeInsets.symmetric(horizontal: 8),
-          controlAffinity: ListTileControlAffinity.leading,
           title: Text(t('llmFromHost')),
           subtitle: Text(hostLlmText),
           enabled: editable,
         ),
-        RadioListTile<bool>(
+        AltRadioRow<bool>(
           key: const Key('llm-source-own'),
           value: false,
-          contentPadding: const EdgeInsets.symmetric(horizontal: 8),
-          controlAffinity: ListTileControlAffinity.leading,
           title: Text(t('llmOwnService')),
           enabled: editable,
         ),
@@ -201,16 +199,10 @@ class _TranslationSettingsState
         },
         child: choices([
           for (final name in controller.hostLlmModels)
-            RadioListTile<String>(
+            AltRadioRow<String>(
               key: ValueKey('host-model-$name'),
               value: name,
-              contentPadding: const EdgeInsets.symmetric(horizontal: 8),
-              minTileHeight: 56,
-              controlAffinity: ListTileControlAffinity.leading,
-              title: Text(
-                name,
-                style: const TextStyle(fontSize: 16, letterSpacing: .5),
-              ),
+              title: Text(name),
               subtitle: name == controller.hostLlmModel
                   ? Text(t('hostDefaultModel'))
                   : null,
@@ -222,15 +214,12 @@ class _TranslationSettingsState
   ];
 
   List<Widget> ownServiceSection() => [
-    AltButtonGroup(
-      height: 32,
-      stretch: true,
-      items: [
-        for (final option in providers)
-          AltGroupItem(option.label, key: Key('provider-${option.name}')),
-      ],
-      selected: {providers.indexOf(provider)},
-      onPressed: editable
+    AltChoices(
+      key: const Key('translation-providers'),
+      labels: [for (final option in providers) option.label],
+      keys: [for (final option in providers) Key('provider-${option.name}')],
+      selected: providers.indexOf(provider),
+      onSelected: editable
           ? (i) {
               final option = providers[i];
               if (provider == option) return;
@@ -258,18 +247,20 @@ class _TranslationSettingsState
         onSaved: () => run(load),
       ),
     ] else ...[
-      TextField(
-        key: const Key('llm-address'),
-        controller: address,
-        enabled: editable,
-        decoration: InputDecoration(labelText: t('llmAddress')),
-        onChanged: (_) => setState(() {
-          connected = false;
-          verified = false;
-          models = [];
-          selected = '';
-          error = null;
-        }),
+      AltField(
+        label: t('llmAddress'),
+        child: TextField(
+          key: const Key('llm-address'),
+          controller: address,
+          enabled: editable,
+          onChanged: (_) => setState(() {
+            connected = false;
+            verified = false;
+            models = [];
+            selected = '';
+            error = null;
+          }),
+        ),
       ),
       if (provider == LlmProvider.openAICompatible) ...[
         gap(),
@@ -284,12 +275,14 @@ class _TranslationSettingsState
             enabled: editable,
             onSaved: () => run(load),
           ),
-        TextField(
-          key: const Key('llm-model-input'),
-          controller: modelInput,
-          enabled: editable,
-          onChanged: (_) => setState(() => verified = false),
-          decoration: InputDecoration(labelText: t('translationModel')),
+        AltField(
+          label: t('translationModel'),
+          child: TextField(
+            key: const Key('llm-model-input'),
+            controller: modelInput,
+            enabled: editable,
+            onChanged: (_) => setState(() => verified = false),
+          ),
         ),
       ],
     ],
@@ -338,15 +331,9 @@ class _TranslationSettingsState
       },
       child: choices([
         for (final name in models)
-          RadioListTile<String>(
+          AltRadioRow<String>(
             key: ValueKey('llm-model-$name'),
-            contentPadding: const EdgeInsets.symmetric(horizontal: 8),
-            minTileHeight: 56,
-            controlAffinity: ListTileControlAffinity.leading,
-            title: Text(
-              name,
-              style: const TextStyle(fontSize: 16, letterSpacing: .5),
-            ),
+            title: Text(name),
             value: name,
             enabled: editable,
           ),
@@ -374,24 +361,23 @@ class _TranslationSettingsState
           !controller.translationContext.automatic,
       children: [
         // The user's own additions; the translation instructions stay fixed.
-        TextField(
-          key: const Key('translation-rules'),
-          controller: rules,
-          enabled: editable,
-          minLines: 2,
-          maxLines: 6,
-          decoration: InputDecoration(
-            labelText: t('translationRules'),
-            hintText: t('translationRulesExample'),
+        AltField(
+          label: t('translationRules'),
+          child: TextField(
+            key: const Key('translation-rules'),
+            controller: rules,
+            enabled: editable,
+            minLines: 2,
+            maxLines: 6,
+            decoration: InputDecoration(hintText: t('translationRulesExample')),
           ),
         ),
         gap(),
         pageFieldLabel(context, t('translationContext')),
-        SwitchListTile(
+        AltSwitchRow(
           key: const Key('context-auto'),
-          contentPadding: EdgeInsets.zero,
-          title: Text(t('contextAuto')),
-          value: automaticContext,
+          name: t('contextAuto'),
+          on: automaticContext,
           onChanged: editable
               ? (value) => setState(() => automaticContext = value)
               : null,
@@ -399,29 +385,23 @@ class _TranslationSettingsState
         AltReveal(
           child: automaticContext
               ? null
-              : Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    pageSliderLabel(
-                      context,
-                      t('contextCount'),
-                      '$contextCount',
+              : AltSliderRow(
+                  name: t('contextCount'),
+                  value: '$contextCount',
+                  stacked: MediaQuery.sizeOf(context).width < 600,
+                  slider: sliderWithLocalOverlay(
+                    Slider(
+                      key: const Key('context-count'),
+                      value: contextCount.toDouble(),
+                      min: 0,
+                      max: 20,
+                      divisions: 20,
+                      onChanged: editable
+                          ? (value) =>
+                                setState(() => contextCount = value.round())
+                          : null,
                     ),
-                    sliderWithLocalOverlay(
-                      Slider(
-                        key: const Key('context-count'),
-                        value: contextCount.toDouble(),
-                        min: 0,
-                        max: 20,
-                        divisions: 20,
-                        label: '$contextCount',
-                        onChanged: editable
-                            ? (value) =>
-                                  setState(() => contextCount = value.round())
-                            : null,
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
         ),
       ],

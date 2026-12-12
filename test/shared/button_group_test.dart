@@ -5,6 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../support/fakes.dart';
 
+import 'package:altranscribe/shared/ui/controls.dart';
+
 Widget group(double width) => MaterialApp(
   home: Scaffold(
     body: Align(
@@ -72,7 +74,7 @@ void main() {
     await tester.pumpAndSettle();
     final group = find.ancestor(
       of: find.byKey(const Key('provider-openAI')),
-      matching: find.byType(AltButtonGroup),
+      matching: find.byType(AltChoices),
     );
     expect(tester.getSize(group).height, greaterThan(32));
     for (final label in ['OpenAI compatible', 'Google Gemini']) {

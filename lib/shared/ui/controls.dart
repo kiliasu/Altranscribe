@@ -406,11 +406,15 @@ class AltChoice extends StatelessWidget {
                   Icon(icon, size: 18, color: ink),
                   const SizedBox(width: 6),
                 ],
-                Text(
-                  label,
-                  style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                    color: ink,
-                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                      color: ink,
+                      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                    ),
                   ),
                 ),
               ],
@@ -420,6 +424,94 @@ class AltChoice extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Something in a list that can be taken out: a small outlined tag with
+/// its icon, its name and a cross at its end.
+class AltTag extends StatelessWidget {
+  const AltTag({
+    super.key,
+    required this.label,
+    required this.onRemove,
+    this.icon,
+    this.removeKey,
+    this.removeTooltip,
+  });
+  final String label;
+  final VoidCallback? onRemove;
+  final IconData? icon;
+  final Key? removeKey;
+  final String? removeTooltip;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Container(
+      height: 32,
+      padding: EdgeInsetsDirectional.only(start: icon == null ? 12 : 8, end: 2),
+      decoration: BoxDecoration(
+        border: Border.all(color: colors.hairlineTone),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (icon != null) ...[
+            Icon(icon, size: 18, color: colors.onSurfaceVariant),
+            const SizedBox(width: 6),
+          ],
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.labelLarge,
+            ),
+          ),
+          IconButton(
+            tooltip: removeTooltip,
+            style: IconButton.styleFrom(
+              minimumSize: const Size(28, 28),
+              padding: EdgeInsets.zero,
+            ),
+            onPressed: onRemove,
+            icon: Icon(AltIcons.close, size: 16, key: removeKey),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// One of several chosen by its tag: tags that wrap onto as many lines as
+/// they need, the chosen one shaded.
+class AltChoices extends StatelessWidget {
+  const AltChoices({
+    super.key,
+    required this.labels,
+    required this.selected,
+    required this.onSelected,
+    this.keys,
+  });
+  final List<String> labels;
+  final int selected;
+  final ValueChanged<int>? onSelected;
+  final List<Key?>? keys;
+
+  @override
+  Widget build(BuildContext context) => Wrap(
+    spacing: 8,
+    runSpacing: 8,
+    children: [
+      for (final (i, label) in labels.indexed)
+        AltChoice(
+          key: keys?[i],
+          label: label,
+          selected: i == selected,
+          onSelected: onSelected == null ? null : (_) => onSelected!(i),
+        ),
+    ],
+  );
 }
 
 /// One choice among several in a list: its radio at the start, a name and

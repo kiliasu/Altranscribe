@@ -161,7 +161,7 @@ class _AltButtonGroupState extends State<AltButtonGroup> {
             child: DecoratedBox(
               decoration: BoxDecoration(
                 color: Theme.of(context).colorScheme.trackTone,
-                borderRadius: BorderRadius.circular(widget.height / 2),
+                borderRadius: BorderRadius.circular(10),
               ),
               child: Padding(
                 padding: const EdgeInsets.all(_GroupSizing.inset),
@@ -248,7 +248,11 @@ class _AltButtonGroupState extends State<AltButtonGroup> {
           shadowColor: const WidgetStatePropertyAll(Color(0x1F000000)),
           textStyle: WidgetStatePropertyAll(label),
           tapTargetSize: connected ? null : MaterialTapTargetSize.shrinkWrap,
-          shape: const WidgetStatePropertyAll(StadiumBorder()),
+          shape: WidgetStatePropertyAll(
+            RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(connected ? 8 : 10),
+            ),
+          ),
         ),
         child: Row(
           mainAxisSize: connected ? MainAxisSize.max : MainAxisSize.min,

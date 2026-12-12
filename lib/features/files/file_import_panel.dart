@@ -6,7 +6,6 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:altranscribe/app/l10n/strings.dart';
 import 'package:altranscribe/shared/ui/alt_icons.dart';
-import 'package:altranscribe/shared/ui/expressive.dart';
 import 'package:altranscribe/shared/ui/motion.dart';
 import 'package:altranscribe/shared/ui/notice.dart';
 import 'package:altranscribe/shared/ui/page_layout.dart';
@@ -15,6 +14,7 @@ import 'package:altranscribe/data/services/files/audio_file_decoder.dart';
 import 'package:altranscribe/data/services/files/media_paths.dart';
 import 'package:altranscribe/shared/platform/mobile_platform.dart';
 import 'package:altranscribe/shared/ui/press.dart';
+import 'package:altranscribe/shared/ui/controls.dart';
 
 /// Asks the panel to open the file picker, as its own button does.
 class FilePickRequest extends ChangeNotifier {
@@ -203,25 +203,12 @@ class _FileImportPanelState extends State<FileImportPanel> {
                               alignment: WrapAlignment.center,
                               children: [
                                 for (var i = 0; i < widget.paths.length; i++)
-                                  InputChip(
-                                    visualDensity: altChipDensity,
-                                    avatarBoxConstraints: altChipIconBounds,
-                                    avatar: const Icon(
-                                      AltIcons.audioFile,
-                                      size: 18,
-                                    ),
-                                    label: Text(
-                                      mediaFileName(widget.paths[i]),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                    deleteIcon: Icon(
-                                      AltIcons.close,
-                                      size: 18,
-                                      key: ValueKey('remove-file-$i'),
-                                    ),
-                                    deleteButtonTooltipMessage: t('removeFile'),
-                                    onDeleted: () => widget.onChanged(
+                                  AltTag(
+                                    icon: AltIcons.audioFile,
+                                    label: mediaFileName(widget.paths[i]),
+                                    removeKey: ValueKey('remove-file-$i'),
+                                    removeTooltip: t('removeFile'),
+                                    onRemove: () => widget.onChanged(
                                       [...widget.paths]..removeAt(i),
                                     ),
                                   ),

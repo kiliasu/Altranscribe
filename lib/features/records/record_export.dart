@@ -14,6 +14,8 @@ import 'package:altranscribe/data/services/files/transcript_export.dart';
 import 'package:altranscribe/data/services/logging/app_log.dart';
 import 'package:altranscribe/shared/platform/mobile_platform.dart';
 import 'package:altranscribe/shared/ui/expressive.dart';
+import 'package:altranscribe/shared/ui/controls.dart';
+import 'package:altranscribe/shared/ui/page_layout.dart';
 
 enum ExportMedia { none, link, embed }
 
@@ -185,10 +187,9 @@ Widget exportMediaChoice({
         if (link) (ExportMedia.link, 'exportAudioLink'),
         (ExportMedia.embed, 'exportAudioEmbed'),
       ])
-        RadioListTile<ExportMedia>(
+        AltRadioRow<ExportMedia>(
           key: ValueKey('export-media-${option.name}'),
           value: option,
-          contentPadding: EdgeInsets.zero,
           title: Text(strings[label]![english ? 1 : 0]),
         ),
     ],
@@ -239,45 +240,41 @@ Future<void> showExportDialog(
         final text = Theme.of(context).textTheme;
         return AlertDialog(
           title: Text(t('exportRecord')),
+          contentPadding: altDialogPadding,
           content: SizedBox(
-            width: 440,
+            width: 440 + 2 * altRowBleed,
             child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(t('exportFormat'), style: text.labelLarge),
-                  RadioGroup<ExportFormat>(
-                    groupValue: format,
-                    onChanged: (value) {
-                      if (!busy && value != null) update(() => format = value);
-                    },
-                    child: Column(
-                      children: [
-                        for (final (option, label) in exportFormats)
-                          RadioListTile<ExportFormat>(
-                            key: ValueKey('export-${option.name}'),
-                            value: option,
-                            contentPadding: EdgeInsets.zero,
-                            title: Text(t(label)),
-                          ),
-                      ],
-                    ),
+              child: altDialogBody([
+                Text(t('exportFormat'), style: text.labelLarge),
+                RadioGroup<ExportFormat>(
+                  groupValue: format,
+                  onChanged: (value) {
+                    if (!busy && value != null) update(() => format = value);
+                  },
+                  child: Column(
+                    children: [
+                      for (final (option, label) in exportFormats)
+                        AltRadioRow<ExportFormat>(
+                          key: ValueKey('export-${option.name}'),
+                          value: option,
+                          title: Text(t(label)),
+                        ),
+                    ],
                   ),
-                  if (format == ExportFormat.html && hasFile) ...[
-                    const SizedBox(height: 12),
-                    Text(t('exportAudio'), style: text.labelLarge),
-                    exportMediaChoice(
-                      media: media,
-                      link: canLink,
-                      english: english,
-                      onChanged: (value) {
-                        if (!busy) update(() => media = value);
-                      },
-                    ),
-                  ],
+                ),
+                if (format == ExportFormat.html && hasFile) ...[
+                  const SizedBox(height: 12),
+                  Text(t('exportAudio'), style: text.labelLarge),
+                  exportMediaChoice(
+                    media: media,
+                    link: canLink,
+                    english: english,
+                    onChanged: (value) {
+                      if (!busy) update(() => media = value);
+                    },
+                  ),
                 ],
-              ),
+              ]),
             ),
           ),
           actions: [

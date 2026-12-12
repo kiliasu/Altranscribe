@@ -351,7 +351,7 @@ void main() {
     expect(find.byKey(const Key('llm-address')), findsNothing);
     expect(
       tester
-          .widget<RadioListTile<String>>(find.byKey(const Key('whisper-tiny')))
+          .widget<AltRadioRow<String>>(find.byKey(const Key('whisper-tiny')))
           .enabled,
       isFalse,
     );

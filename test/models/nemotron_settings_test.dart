@@ -12,6 +12,8 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../support/fakes.dart';
 
+import 'package:altranscribe/shared/ui/controls.dart';
+
 /// Reports the Nemotron models in [present] as downloaded (by default only
 /// the English one), without touching the disk.
 class NemotronCatalog extends ModelCatalog {
@@ -134,7 +136,7 @@ void main() {
       // A model that is not on disk cannot be chosen.
       await tester.tap(entry);
       await tester.pumpAndSettle();
-      final multilingual = tester.widget<RadioListTile<String>>(
+      final multilingual = tester.widget<AltRadioRow<String>>(
         find.byKey(const Key('nemotron-nemotron-3.5-0.6b')),
       );
       expect(multilingual.enabled, isFalse);

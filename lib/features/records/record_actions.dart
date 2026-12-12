@@ -4,6 +4,7 @@ import 'package:altranscribe/app/l10n/strings.dart';
 import 'package:altranscribe/app/l10n/localized_issue.dart';
 import 'package:altranscribe/data/models/transcript_record.dart';
 import 'package:altranscribe/features/transcription/realtime_controller.dart';
+import 'package:altranscribe/shared/ui/controls.dart';
 
 Future<void> showRenameRecordDialog(
   BuildContext context,
@@ -44,18 +45,18 @@ Future<void> showRenameRecordDialog(
           title: Text(t('renameTitle')),
           content: SizedBox(
             width: 440,
-            child: TextFormField(
-              key: const Key('record-title-input'),
-              initialValue: title,
-              autofocus: true,
-              maxLength: 120,
-              enabled: !saving,
-              decoration: InputDecoration(
-                labelText: t('recordTitle'),
-                errorText: error,
+            child: AltField(
+              label: t('recordTitle'),
+              child: TextFormField(
+                key: const Key('record-title-input'),
+                initialValue: title,
+                autofocus: true,
+                maxLength: 120,
+                enabled: !saving,
+                decoration: InputDecoration(errorText: error, counterText: ''),
+                onChanged: (value) => title = value,
+                onFieldSubmitted: (_) => save(),
               ),
-              onChanged: (value) => title = value,
-              onFieldSubmitted: (_) => save(),
             ),
           ),
           actions: [

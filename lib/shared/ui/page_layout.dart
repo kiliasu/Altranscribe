@@ -326,10 +326,15 @@ class AltFold extends StatefulWidget {
     required this.title,
     required this.children,
     this.open = false,
+    this.bleed = true,
   });
   final String title;
   final List<Widget> children;
   final bool open;
+
+  /// Reaching past the text as rows do; off inside something already set
+  /// on the text, as a transcript line.
+  final bool bleed;
   @override
   State<AltFold> createState() => _AltFoldState();
 }
@@ -352,10 +357,12 @@ class _AltFoldState extends State<AltFold> {
         Semantics(
           expanded: open,
           child: AltTap(
-            borderRadius: const BorderRadius.all(Radius.circular(8)),
             onTap: () => setState(() => open = !open),
             child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 10),
+              padding: EdgeInsets.symmetric(
+                horizontal: widget.bleed ? altRowBleed : 0,
+                vertical: 10,
+              ),
               child: Row(
                 children: [
                   Expanded(child: pageGroupTitle(context, widget.title)),
@@ -382,7 +389,11 @@ class _AltFoldState extends State<AltFold> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     const SizedBox(height: AltGap.xs),
-                    ...widget.children,
+                    // Rows reach past the text as the title row does.
+                    for (final child in widget.children)
+                      !widget.bleed || altBleeds(child)
+                          ? child
+                          : pageInset(child),
                   ],
                 )
               : null,
@@ -477,6 +488,39 @@ TextStyle? pageSectionStyle(BuildContext context) =>
 /// A group of rows on the page's surface, without a card around it: a
 /// What a section draws hairlines between: its rows of any kind.
 abstract interface class AltRowLike {}
+
+/// Rows with a hairline between one and the next, and nothing around them:
+/// a section without a title, as in a dialog.
+class AltRows extends StatelessWidget {
+  const AltRows({super.key, required this.children});
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => AltSection(children: children);
+}
+
+/// A dialog's body, laid out as the pages are: rows reach the dialog's
+/// 12 px padding and the rest lines up with their text. The dialog's own
+/// content padding is 12 px at the sides for it.
+Widget altDialogBody(List<Widget> children) => Column(
+  mainAxisSize: MainAxisSize.min,
+  crossAxisAlignment: CrossAxisAlignment.stretch,
+  children: [
+    for (final child in children) altBleeds(child) ? child : pageInset(child),
+  ],
+);
+
+/// The content padding a dialog with [altDialogBody] has.
+const altDialogPadding = EdgeInsets.fromLTRB(12, 0, 12, 8);
+
+/// Whether [child] reaches past the text column as rows do, or sits on it.
+bool altBleeds(Widget child) =>
+    child is AltRowLike ||
+    child is AltSection ||
+    child is AltRows ||
+    // A group of radio rows.
+    child is RadioGroup ||
+    (child is AltFold && child.bleed);
 
 /// title with what can be done to the group at its end, then the rows,
 /// with a hairline between one row and the next.

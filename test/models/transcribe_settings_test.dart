@@ -86,7 +86,7 @@ void main() {
       await tester.tap(find.byKey(const Key('program-custom')));
       await tester.pumpAndSettle();
       await tester.enterText(
-        find.widgetWithText(TextField, 'nemo-speech.exe'),
+        find.byKey(const Key('program-path')),
         program.path,
       );
       await tester.tap(find.text('保存'));

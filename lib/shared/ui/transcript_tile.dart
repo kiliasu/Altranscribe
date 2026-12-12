@@ -204,10 +204,10 @@ class TranscriptTile extends StatelessWidget {
           if (line.textEdits.isNotEmpty ||
               line.translationEdits.isNotEmpty ||
               line.originalSegments.isNotEmpty)
-            ExpansionTile(
+            AltFold(
               key: PageStorageKey(line),
-              title: Text(t('viewOriginals')),
-              tilePadding: EdgeInsets.zero,
+              title: t('viewOriginals'),
+              bleed: false,
               children: [
                 // Its own storage key keeps the texts' scroll state apart from
                 // the tile's expanded state.
@@ -223,15 +223,23 @@ class TranscriptTile extends StatelessWidget {
                       ...line.textEdits,
                       ...line.translationEdits,
                     ])
-                      ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: Text('${edit.from} → ${edit.to}'),
-                        subtitle: Text(
-                          t(
-                            edit.evidence == 'glossary'
-                                ? 'glossaryEvidence'
-                                : 'repeatedEvidence',
-                          ),
+                      Padding(
+                        padding: const EdgeInsets.only(top: AltGap.s),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('${edit.from} → ${edit.to}'),
+                            Text(
+                              t(
+                                edit.evidence == 'glossary'
+                                    ? 'glossaryEvidence'
+                                    : 'repeatedEvidence',
+                              ),
+                              style: text.bodySmall?.copyWith(
+                                color: colors.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                   ],

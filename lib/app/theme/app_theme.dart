@@ -152,27 +152,6 @@ ThemeData altranscribeTheme(
     highlightColor: Colors.transparent,
     hoverColor: Colors.transparent,
     focusColor: Colors.transparent,
-    // What is selected is a shade of grey; the accent is for main actions.
-    navigationBarTheme: NavigationBarThemeData(
-      backgroundColor: colors.surface,
-      indicatorColor: colors.selectedTone,
-      height: 64,
-      labelTextStyle: WidgetStateProperty.resolveWith(
-        (states) => type.labelMedium!.copyWith(
-          color: states.contains(WidgetState.selected)
-              ? colors.onSurface
-              : colors.onSurfaceVariant,
-        ),
-      ),
-      iconTheme: WidgetStateProperty.resolveWith(
-        (states) => IconThemeData(
-          size: 24,
-          color: states.contains(WidgetState.selected)
-              ? colors.onSurface
-              : colors.onSurfaceVariant,
-        ),
-      ),
-    ),
     // Menus are paper with a hairline; their items shade as rows do.
     menuTheme: MenuThemeData(
       style: MenuStyle(
@@ -212,21 +191,6 @@ ThemeData altranscribeTheme(
             ),
           ),
     ),
-    popupMenuTheme: PopupMenuThemeData(
-      color: colors.floatTone,
-      surfaceTintColor: Colors.transparent,
-      elevation: 4,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: BorderSide(color: colors.hairlineTone),
-      ),
-    ),
-    cardTheme: CardThemeData(
-      elevation: 0,
-      color: colors.surfaceContainerLow,
-      margin: EdgeInsets.zero,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-    ),
     dialogTheme: DialogThemeData(
       elevation: 12,
       shadowColor: Colors.black.withValues(alpha: .45),
@@ -240,30 +204,6 @@ ThemeData altranscribeTheme(
       titleTextStyle: style(18, 26, 600, 0),
       contentTextStyle: type.bodyMedium?.copyWith(
         color: colors.onSurfaceVariant,
-      ),
-    ),
-    chipTheme: ChipThemeData(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-      labelStyle: type.labelLarge!.copyWith(
-        color: WidgetStateColor.resolveWith(
-          (states) => states.contains(WidgetState.selected)
-              ? colors.onSurface
-              : colors.onSurfaceVariant,
-        ),
-      ),
-      iconTheme: IconThemeData(color: colors.onSurfaceVariant, size: 18),
-      padding: const EdgeInsets.symmetric(horizontal: 8),
-      showCheckmark: true,
-      checkmarkColor: colors.onSurface,
-      backgroundColor: Colors.transparent,
-      selectedColor: colors.selectedTone,
-      side: WidgetStateBorderSide.resolveWith(
-        // The border stays, clear once chosen, so the chip keeps its size.
-        (states) => BorderSide(
-          color: states.contains(WidgetState.selected)
-              ? Colors.transparent
-              : colors.hairlineTone,
-        ),
       ),
     ),
     inputDecorationTheme: InputDecorationThemeData(
@@ -289,7 +229,10 @@ ThemeData altranscribeTheme(
         borderRadius: BorderRadius.circular(10),
         borderSide: BorderSide(color: colors.error, width: 1.5),
       ),
-      contentPadding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+      // Labels stand above fields (AltField); none floats inside one.
+      floatingLabelBehavior: FloatingLabelBehavior.never,
+      isDense: true,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
     ),
     // Buttons are rounded rectangles, not pills, and shade rather than
     // ripple; the accent's own shade is a touch of its ink.
@@ -359,22 +302,6 @@ ThemeData altranscribeTheme(
               borderRadius: BorderRadius.circular(8),
             ),
           ),
-    ),
-    // What is on or chosen reads in the page's ink, not its accent, which
-    // is left to the page's main action.
-    switchTheme: SwitchThemeData(
-      thumbColor: WidgetStateProperty.resolveWith(
-        (states) =>
-            states.contains(WidgetState.selected) ? colors.surface : null,
-      ),
-      trackColor: WidgetStateProperty.resolveWith(
-        (states) => !states.contains(WidgetState.selected)
-            ? null
-            : states.contains(WidgetState.disabled)
-            ? colors.onSurface.withValues(alpha: .12)
-            : colors.onSurface,
-      ),
-      overlayColor: _inkOverlay(colors),
     ),
     checkboxTheme: CheckboxThemeData(
       fillColor: WidgetStateProperty.resolveWith(
@@ -501,14 +428,3 @@ ThemeData altranscribeTheme(
     ),
   );
 }
-
-/// The wash under a toggle that is pointed at or pressed, in the page's ink.
-WidgetStateProperty<Color?> _inkOverlay(ColorScheme colors) =>
-    WidgetStateProperty.resolveWith(
-      (states) => states.contains(WidgetState.pressed)
-          ? colors.pressedTone
-          : states.contains(WidgetState.hovered) ||
-                states.contains(WidgetState.focused)
-          ? colors.hoverTone
-          : null,
-    );

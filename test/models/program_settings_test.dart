@@ -13,6 +13,8 @@ import 'package:material_ui/material_ui.dart';
 import '../remote/host_probe_test.dart' show SettingsStore;
 import '../support/fakes.dart';
 
+import 'package:altranscribe/shared/ui/controls.dart';
+
 /// Installs programs without the network: a download waits to be let
 /// through, then puts a file where the program would be unpacked. Whisper
 /// Large v3 Turbo and the Transcribe model count as downloaded.
@@ -151,7 +153,7 @@ void main() {
       .map((text) => text.data)
       .join(' ');
 
-  RadioListTile<String> tile(WidgetTester tester, String id) =>
+  AltRadioRow<String> tile(WidgetTester tester, String id) =>
       tester.widget(find.byKey(Key('program-$id')));
 
   String? chosen(WidgetTester tester) => tester

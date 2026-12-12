@@ -15,6 +15,9 @@ import 'package:altranscribe/shared/ui/notice.dart';
 
 import 'record_export.dart';
 
+import 'package:altranscribe/shared/ui/controls.dart';
+import 'package:altranscribe/shared/ui/page_layout.dart';
+
 /// What exporting several records came to.
 class BatchExport {
   int files = 0;
@@ -224,76 +227,66 @@ class _BatchExportDialogState extends State<_BatchExportDialog> {
     final editable = !busy && incomplete == null;
     return AlertDialog(
       title: Text(t('exportSelected')),
+      contentPadding: altDialogPadding,
       content: SizedBox(
-        width: 440,
+        width: 440 + 2 * altRowBleed,
         child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(t('exportFormat'), style: text.labelLarge),
-              for (final (format, label) in exportFormats)
-                CheckboxListTile(
-                  key: ValueKey('batch-${format.name}'),
-                  contentPadding: EdgeInsets.zero,
-                  controlAffinity: ListTileControlAffinity.leading,
-                  title: Text(t(label)),
-                  value: formats.contains(format),
-                  onChanged: editable
-                      ? (chosen) => setState(() {
-                          chosen!
-                              ? formats.add(format)
-                              : formats.remove(format);
-                        })
-                      : null,
-                ),
-              if (formats.contains(ExportFormat.html) && withFiles) ...[
-                const SizedBox(height: 12),
-                Text(t('exportAudio'), style: text.labelLarge),
-                exportMediaChoice(
-                  media: media,
-                  link: widget.records.any(canLinkMedia),
-                  english: widget.english,
-                  onChanged: (value) {
-                    if (editable) setState(() => media = value);
-                  },
-                ),
-              ],
-              if (busy && total > 0) ...[
-                const SizedBox(height: 16),
-                LinearProgressIndicator(value: done / total),
-                const SizedBox(height: 8),
-                Text(
-                  t('exportProgress')
-                      .replaceFirst('{done}', '$done')
-                      .replaceFirst('{total}', '$total'),
-                  key: const Key('batch-progress'),
-                ),
-              ],
-              if (incomplete case BatchExport(
-                :final files,
-                :final failures,
-              )) ...[
-                const SizedBox(height: 16),
-                AltNotice.error(
-                  [
-                    t('exportSomeFailed')
-                        .replaceFirst('{count}', '${failures.length}'),
-                    for (final (name, reason) in failures.take(5))
-                      '$name · $reason',
-                    if (failures.length > 5) '…',
-                    t('exportedCount').replaceFirst('{count}', '$files'),
-                  ].join('\n'),
-                  key: const Key('batch-failures'),
-                  selectable: true,
-                ),
-              ],
-              if (error != null) ...[
-                const SizedBox(height: 16),
-                AltNotice.error(error!, selectable: true),
-              ],
+          child: altDialogBody([
+            Text(t('exportFormat'), style: text.labelLarge),
+            for (final (format, label) in exportFormats)
+              AltCheckRow(
+                key: ValueKey('batch-${format.name}'),
+                title: Text(t(label)),
+                value: formats.contains(format),
+                onChanged: editable
+                    ? (chosen) => setState(() {
+                        chosen ? formats.add(format) : formats.remove(format);
+                      })
+                    : null,
+              ),
+            if (formats.contains(ExportFormat.html) && withFiles) ...[
+              const SizedBox(height: 12),
+              Text(t('exportAudio'), style: text.labelLarge),
+              exportMediaChoice(
+                media: media,
+                link: widget.records.any(canLinkMedia),
+                english: widget.english,
+                onChanged: (value) {
+                  if (editable) setState(() => media = value);
+                },
+              ),
             ],
-          ),
+            if (busy && total > 0) ...[
+              const SizedBox(height: 16),
+              LinearProgressIndicator(value: done / total),
+              const SizedBox(height: 8),
+              Text(
+                t('exportProgress')
+                    .replaceFirst('{done}', '$done')
+                    .replaceFirst('{total}', '$total'),
+                key: const Key('batch-progress'),
+              ),
+            ],
+            if (incomplete case BatchExport(:final files, :final failures)) ...[
+              const SizedBox(height: 16),
+              AltNotice.error(
+                [
+                  t('exportSomeFailed')
+                      .replaceFirst('{count}', '${failures.length}'),
+                  for (final (name, reason) in failures.take(5))
+                    '$name · $reason',
+                  if (failures.length > 5) '…',
+                  t('exportedCount').replaceFirst('{count}', '$files'),
+                ].join('\n'),
+                key: const Key('batch-failures'),
+                selectable: true,
+              ),
+            ],
+            if (error != null) ...[
+              const SizedBox(height: 16),
+              AltNotice.error(error!, selectable: true),
+            ],
+          ]),
         ),
       ),
       actions: [

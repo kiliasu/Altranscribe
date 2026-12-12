@@ -84,7 +84,6 @@ class SettingsScreen extends StatelessWidget {
     Future<void> privacyDialog() => showAltDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
-        icon: const Icon(AltIcons.shield),
         title: Text(t('privacy')),
         content: Text('${t('storedLocally')}\n\n${t('processingPrivacy')}'),
         actions: [
