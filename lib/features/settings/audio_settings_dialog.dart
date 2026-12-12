@@ -73,6 +73,11 @@ class _AudioSettingsState extends SettingsDialogState<AudioSettingsDialog> {
 
   @override
   List<Widget> contents() => [
+    // What a phone cannot capture fails silently, so it is said once.
+    if (!controller.localInferenceAllowed) ...[
+      Text(t('androidSystemAudioHint')),
+      gap(),
+    ],
     AltSection(
       title: t('microphone'),
       children: [

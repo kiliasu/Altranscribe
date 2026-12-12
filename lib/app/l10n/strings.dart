@@ -318,6 +318,10 @@ const strings = <String, List<String>>{
   "sources": ["音频来源", "Audio sources"],
   "microphone": ["麦克风", "Microphone"],
   "systemAudio": ["系统音频", "System audio"],
+  "androidSystemAudioHint": [
+    "通话和受保护内容无法采集。",
+    "Calls and protected content cannot be captured.",
+  ],
   "audioSettings": ["音频设备", "Audio devices"],
   "languages": ["语言", "Languages"],
   "sourceLanguage": ["源语言", "Source language"],
@@ -471,8 +475,8 @@ const strings = <String, List<String>>{
     "Choose a model under Text model.",
   ],
   "localTranslationOnly": [
-    "请填写本机地址或 https:// 在线地址；其他电脑上的模型请在「设备」页连接。",
-    "Enter a local address or an https:// online address; connect models on other computers on the Devices page.",
+    "请填写 http://127.0.0.1:端口；https:// 在线地址仅限 OpenAI 兼容服务，其他电脑上的模型请在「设备」页连接。",
+    "Enter http://127.0.0.1:port; https:// online addresses are for OpenAI-compatible services only, and models on other computers connect on the Devices page.",
   ],
   "settingsLocked": [
     "转录期间设置只读，停止后可修改。",
@@ -619,7 +623,7 @@ const strings = <String, List<String>>{
   "exportVtt": ["字幕 (WebVTT)", "Subtitles (WebVTT)"],
   "exportAudio": ["网页中的播放器", "Player in the page"],
   "exportAudioNone": ["不包含音频", "No audio"],
-  "exportAudioLink": ["引用原文件", "Link the original file"],
+  "exportAudioLink": ["引用本机原文件", "Link the file on this device"],
   "exportAudioEmbed": ["嵌入音频", "Embed the audio"],
   "exportSaved": ["已导出到", "Exported to"],
   "exportFailed": ["导出失败", "Export failed"],
