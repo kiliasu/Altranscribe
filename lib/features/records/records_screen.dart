@@ -338,15 +338,19 @@ class _RecordsScreenState extends State<RecordsScreen> {
     return SliverMainAxisGroup(
       slivers: [
         if (live.records.isNotEmpty) ...[
+          // The button beside the search stands as tall as the field.
           SliverToBoxAdapter(
-            child: Row(
-              children: [
-                Expanded(child: searchField()),
-                if (widget.onSelect != null) ...[
-                  const SizedBox(width: 8),
-                  selectButton(records),
+            child: IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(child: searchField()),
+                  if (widget.onSelect != null) ...[
+                    const SizedBox(width: 8),
+                    selectButton(records),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
           gap,
@@ -403,7 +407,14 @@ class _RecordsScreenState extends State<RecordsScreen> {
     };
     final all = selected != null && ids.isNotEmpty && selected.containsAll(ids);
     return TextButton(
+      clipBehavior: Clip.none,
       key: const Key('select-records'),
+      // Rounded as the field beside it.
+      style: TextButton.styleFrom(
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AltRadius.control),
+        ),
+      ),
       onPressed: selected == null
           ? () => widget.onSelect!({})
           : ids.isEmpty

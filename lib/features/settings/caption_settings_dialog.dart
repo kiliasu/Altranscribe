@@ -45,7 +45,7 @@ class _CaptionSettingsState extends SettingsDialogState<CaptionSettingsDialog> {
         padding: const EdgeInsets.all(AltGap.l),
         decoration: BoxDecoration(
           color: colors.surfaceContainer.withValues(alpha: value.opacity),
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(AltRadius.large),
           border: Border.all(color: colors.hairlineTone),
         ),
         child: Text(

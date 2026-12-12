@@ -279,6 +279,7 @@ Future<void> showExportDialog(
           ),
           actions: [
             TextButton(
+              clipBehavior: Clip.none,
               onPressed: busy ? null : () => Navigator.pop(context),
               child: Text(t('cancel')),
             ),

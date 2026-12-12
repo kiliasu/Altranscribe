@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:qr/qr.dart';
 
+import 'radius.dart';
+
 /// A QR code drawn black on white whatever the theme, since inverted codes
 /// scan poorly. [size] includes the quiet zone.
 class AltQrCode extends StatelessWidget {
@@ -12,7 +14,7 @@ class AltQrCode extends StatelessWidget {
   Widget build(BuildContext context) => Semantics(
     label: 'QR code',
     child: ClipRRect(
-      borderRadius: BorderRadius.circular(12),
+      borderRadius: BorderRadius.circular(AltRadius.large),
       child: CustomPaint(
         size: Size.square(size),
         painter: _QrPainter(

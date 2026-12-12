@@ -121,7 +121,7 @@ class RecordDetailDialog extends StatelessWidget {
                                 ),
                               ),
                             ], gap: 6),
-                            radius: altInnerRadius,
+                            radius: AltRadius.inner,
                             padding: const EdgeInsets.all(16),
                             color: colors.fieldTone,
                           ),
@@ -184,6 +184,7 @@ class RecordDetailDialog extends StatelessWidget {
               label: Text(t('renameTitle')),
             ),
             TextButton(
+              clipBehavior: Clip.none,
               onPressed: () => Navigator.pop(context),
               child: Text(t('done')),
             ),

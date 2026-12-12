@@ -152,7 +152,7 @@ class _FileImportPanelState extends State<FileImportPanel> {
           pageInset(
             Material(
               color: dragging ? colors.selectedTone : colors.fieldTone,
-              borderRadius: BorderRadius.circular(altInnerRadius),
+              borderRadius: BorderRadius.circular(AltRadius.inner),
               clipBehavior: Clip.antiAlias,
               child: CustomPaint(
                 foregroundPainter: _DropOutline(
@@ -160,7 +160,7 @@ class _FileImportPanelState extends State<FileImportPanel> {
                 ),
                 child: AltTap(
                   onTap: choose,
-                  borderRadius: BorderRadius.circular(altInnerRadius),
+                  borderRadius: BorderRadius.circular(AltRadius.inner),
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(minHeight: 140),
                     child: Padding(
@@ -246,7 +246,7 @@ class _DropOutline extends CustomPainter {
       ..addRRect(
         RRect.fromRectAndRadius(
           (Offset.zero & size).deflate(.5),
-          const Radius.circular(altInnerRadius),
+          const Radius.circular(AltRadius.inner),
         ),
       );
     final paint = Paint()

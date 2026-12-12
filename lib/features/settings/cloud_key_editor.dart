@@ -131,11 +131,13 @@ class CloudKeyEditorState extends State<CloudKeyEditor> {
           spacing: 8,
           children: [
             TextButton(
+              clipBehavior: Clip.none,
               onPressed: widget.enabled && !busy ? save : null,
               child: Text(t('cloudSaveKey')),
             ),
             if (configured)
               TextButton(
+                clipBehavior: Clip.none,
                 onPressed: widget.enabled && !busy
                     ? () => save(remove: true)
                     : null,

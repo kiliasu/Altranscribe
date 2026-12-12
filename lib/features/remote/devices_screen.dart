@@ -379,6 +379,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
             Padding(
               padding: const EdgeInsets.only(bottom: AltGap.s),
               child: OutlinedButton.icon(
+                clipBehavior: Clip.none,
                 key: const Key('scan-to-pair'),
                 style: OutlinedButton.styleFrom(
                   minimumSize: const Size.fromHeight(48),
@@ -417,6 +418,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
             value:
                 '${host.address} · ${t(host.busy ? 'hostBusy' : 'hostOnline')}',
             control: OutlinedButton(
+              clipBehavior: Clip.none,
               onPressed: pairing ? null : () => manual(host.address),
               child: Text(t('pairAction')),
             ),

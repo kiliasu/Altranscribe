@@ -299,6 +299,7 @@ class _TranslationSettingsState
         ),
         if (provider == LlmProvider.openAICompatible)
           TextButton(
+            clipBehavior: Clip.none,
             key: const Key('llm-check-connection'),
             onPressed: canSave ? () => run(checkConnection) : null,
             child: Text(t('llmCheckConnection')),

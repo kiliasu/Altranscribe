@@ -11,6 +11,7 @@ import 'package:altranscribe/app/theme/app_theme.dart';
 import 'package:altranscribe/data/services/transcription/whisper_service.dart';
 import 'package:altranscribe/data/services/translation/translation_service.dart';
 
+import '../support/bars.dart';
 import '../support/fakes.dart';
 
 import 'package:altranscribe/shared/ui/controls.dart';
@@ -88,6 +89,43 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     },
   );
+
+  testWidgets('Stop is rounded as Start, and what floats holds its buttons '
+      'with even room, its corner theirs and that room', (tester) async {
+    useWindow(tester, const Size(1200, 820));
+    final controller = fakeController();
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(AltranscribeApp(realtime: controller));
+    await tester.pumpAndSettle();
+    Finder key(String name) => find.byKey(Key(name));
+    Future<void> tap(String name) async {
+      await tester.tap(key(name));
+      await tester.pumpAndSettle();
+    }
+
+    final start = buttonCorner(tester, key('start'));
+    await tap('start');
+    expect(buttonCorner(tester, key('stop')), start);
+    expectRoundedAround(tester, [
+      key('pause'),
+      key('caption-smaller'),
+      key('caption-larger'),
+      key('stop'),
+    ], room: 12);
+    expectRoundedAround(tester, [key('discard-session')], room: 12);
+
+    // Behind another page the session sits in the corner panel.
+    await tap('nav-1');
+    expectRoundedAround(tester, [
+      key('mini-captions'),
+      key('mini-pause'),
+      key('mini-open'),
+    ], room: 16);
+
+    await tap('mini-open');
+    await tap('stop');
+    expectRoundedAround(tester, [key('open-saved')], room: 8);
+  });
 
   testWidgets('sources, locale, session and sharing remain independent', (
     tester,

@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'motion.dart';
 import 'tones.dart';
+import 'radius.dart';
 
 /// How a press is shown everywhere in place of ink: a faint shade comes
 /// quickly as the pointer arrives, a deeper one at once as it presses, and
@@ -89,7 +90,9 @@ class AltTap extends StatefulWidget {
     required this.child,
     this.onTap,
     this.onLongPress,
-    this.borderRadius = const BorderRadius.all(Radius.circular(10)),
+    this.borderRadius = const BorderRadius.all(
+      Radius.circular(AltRadius.control),
+    ),
     this.selected = false,
     this.fill,
     this.focusNode,
@@ -185,12 +188,27 @@ class _AltTapState extends State<AltTap> {
 /// while pointed at, [pressed] while held, and the focus ring.
 /// A menu's item, which the keyboard moves through, takes the hover shade
 /// for focus instead of a ring ([focusShade]).
+///
+/// The shade and the ring take the corners of the button's own outline
+/// where it has one, and [borderRadius], its theme's, where it has not.
+/// A button that clips to its outline cuts the ring off. Text and outlined
+/// buttons clip once their theme draws this layer, so each one is made with
+/// [Clip.none].
 ButtonLayerBuilder altStateLayer({
   required Color hover,
   required Color pressed,
   required BorderRadius borderRadius,
   bool focusShade = false,
 }) => (context, states, child) {
+  final own = switch (context.widget) {
+    ButtonStyleButton(style: ButtonStyle(shape: final shape?)) => shape.resolve(
+      states,
+    ),
+    _ => null,
+  };
+  final corners = own is RoundedRectangleBorder
+      ? own.borderRadius.resolve(Directionality.maybeOf(context))
+      : borderRadius;
   final disabled = states.contains(WidgetState.disabled);
   final focused = !disabled && states.contains(WidgetState.focused);
   final down = !disabled && states.contains(WidgetState.pressed);
@@ -199,7 +217,7 @@ ButtonLayerBuilder altStateLayer({
       (states.contains(WidgetState.hovered) || (focusShade && focused));
   return AltFocusRing(
     visible: focused && !focusShade,
-    borderRadius: borderRadius,
+    borderRadius: corners,
     child: AnimatedContainer(
       duration: AltPress.of(context, pressed: down, hovered: over),
       curve: AltPress.curve,
@@ -209,7 +227,7 @@ ButtonLayerBuilder altStateLayer({
             : over
             ? hover
             : hover.withValues(alpha: 0),
-        borderRadius: borderRadius,
+        borderRadius: corners,
       ),
       child: child,
     ),
@@ -222,7 +240,9 @@ class AltFocusWithin extends StatefulWidget {
   const AltFocusWithin({
     super.key,
     required this.child,
-    this.borderRadius = const BorderRadius.all(Radius.circular(8)),
+    this.borderRadius = const BorderRadius.all(
+      Radius.circular(AltRadius.small),
+    ),
   });
   final Widget child;
   final BorderRadius borderRadius;

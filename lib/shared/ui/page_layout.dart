@@ -1,3 +1,5 @@
+export 'radius.dart';
+
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:material_ui/material_ui.dart';
 
@@ -6,6 +8,7 @@ import 'expressive.dart';
 import 'motion.dart';
 import 'tones.dart';
 import 'press.dart';
+import 'radius.dart';
 
 /// The spacing scale. Every gap and inset on the pages is one of these
 /// steps, so what belongs together stands closer than what does not.
@@ -46,16 +49,10 @@ Widget pageStack(List<Widget> children, {double gap = AltGap.l}) => Column(
   ],
 );
 
-/// Corner radii, from a page's leading panel and whatever floats over the
-/// page, through the other panels, down to what sits inside one.
-const altHeroRadius = 28.0;
-const altPanelRadius = 20.0;
-const altInnerRadius = 16.0;
-
 Widget pagePanel(
   BuildContext context,
   Widget child, {
-  double radius = altPanelRadius,
+  double radius = AltRadius.panel,
   EdgeInsets padding = EdgeInsets.zero,
   Color? color,
 }) => Material(

@@ -314,6 +314,7 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
                       children: [
                         if (available[model.id] != ModelAvailability.available)
                           TextButton(
+                            clipBehavior: Clip.none,
                             key: Key('download-${model.id}'),
                             onPressed:
                                 editable && catalog.downloadingModel == null

@@ -12,6 +12,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../support/bars.dart';
 import '../support/fakes.dart';
 
 TranscriptRecord record(
@@ -287,9 +288,25 @@ void main() {
         tester.getSemantics(
           find.ancestor(of: title, matching: find.byType(Semantics)).first,
         ),
-        containsSemantics(hasCheckedState: true, isChecked: true),
+        isSemantics(hasCheckedState: true, isChecked: true),
       );
       semantics.dispose();
+    });
+
+    testWidgets('the picking bar holds its buttons with even room, and the '
+        'button beside the search stands as the field does', (tester) async {
+      await open(tester);
+      final field = find.byKey(const Key('record-search'));
+      expect(tester.getSize(select).height, tester.getSize(field).height);
+      final border =
+          Theme.of(tester.element(field)).inputDecorationTheme.border!
+              as OutlineInputBorder;
+      expect(buttonCorner(tester, select), border.borderRadius.topLeft.x);
+      await tap(tester, select);
+      expectRoundedAround(tester, [
+        find.byKey(const Key('export-selected')),
+        find.byKey(const Key('end-selection')),
+      ], room: 12);
     });
 
     testWidgets('rows are picked by hand, all at once or by a search', (

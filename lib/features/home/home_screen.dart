@@ -277,12 +277,17 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
     return DecoratedBox(
       key: ValueKey(saved.id),
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(999),
+        borderRadius: BorderRadius.circular(AltRadius.inner),
         boxShadow: altFloatingShadow,
       ),
       child: Material(
         color: colors.floatTone,
-        shape: StadiumBorder(side: BorderSide(color: colors.hairlineTone)),
+        // A message, rounded as one: its button's corner and the 8 px
+        // around it.
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AltRadius.inner),
+          side: BorderSide(color: colors.hairlineTone),
+        ),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
           child: Row(
@@ -306,6 +311,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
               const SizedBox(width: 8),
               TextButton(
                 key: const Key('open-saved'),
+                clipBehavior: Clip.none,
                 onPressed: () {
                   acknowledgeTimer?.cancel();
                   setState(() => acknowledged = null);
@@ -460,9 +466,14 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
       ? Duration.zero
       : AltMotion.quick;
 
-  Widget captionToggle(String key, {bool compact = false}) => compact
+  Widget captionToggle(
+    String key, {
+    bool compact = false,
+    ButtonStyle? style,
+  }) => compact
       ? IconButton(
           key: Key(key),
+          style: style,
           tooltip: keyed(t('floatingCaptions'), 'Ctrl+Shift+C'),
           isSelected: live.captionsVisible,
           selectedIcon: const Icon(AltIcons.subtitles, fill: 1),
@@ -998,6 +1009,39 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
     ),
   );
 
+  /// A floating bar: paper edged with a hairline and lifted by a shadow,
+  /// its corner its buttons' corner and the 12 px around them.
+  Widget floatingBar({
+    Key? key,
+    Clip clipBehavior = Clip.none,
+    required Widget child,
+  }) => DecoratedBox(
+    key: key,
+    decoration: BoxDecoration(
+      borderRadius: BorderRadius.circular(AltRadius.bar),
+      boxShadow: altFloatingShadow,
+    ),
+    child: Material(
+      color: colors.floatTone,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AltRadius.bar),
+        side: BorderSide(color: colors.hairlineTone),
+      ),
+      clipBehavior: clipBehavior,
+      child: child,
+    ),
+  );
+
+  /// What sits on a floating bar or the corner panel: 40 px high, rounded
+  /// as Start is.
+  static final barButtonShape = RoundedRectangleBorder(
+    borderRadius: BorderRadius.circular(AltRadius.large),
+  );
+  static final barIconStyle = IconButton.styleFrom(
+    fixedSize: const Size(40, 40),
+    shape: barButtonShape,
+  );
+
   /// What floats at the bottom of the session's page: its bar while the
   /// session runs. It rises in and lifts away as Start takes its place.
   Widget sessionDock() =>
@@ -1010,54 +1054,51 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
       for (final record in live.records)
         if (picked?.contains(record.id) ?? false) record,
     ];
-    return DecoratedBox(
+    return floatingBar(
       key: const Key('selection-bar'),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(999),
-        boxShadow: altFloatingShadow,
-      ),
-      child: Material(
-        color: colors.floatTone,
-        shape: StadiumBorder(side: BorderSide(color: colors.hairlineTone)),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 8, 8, 8),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Flexible(
-                child: Text(
-                  t('recordsSelected')
-                      .replaceFirst('{count}', '${records.length}'),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: text.labelLarge,
-                ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 12, 12, 12),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(
+              child: Text(
+                t('recordsSelected')
+                    .replaceFirst('{count}', '${records.length}'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: text.labelLarge,
               ),
-              const SizedBox(width: 16),
-              FilledButton.icon(
-                key: const Key('export-selected'),
-                onPressed: records.isEmpty
-                    ? null
-                    : () async {
-                        final done = await showBatchExportDialog(
-                          context,
-                          records,
-                          widget.english,
-                        );
-                        if (done && mounted) setState(() => picked = null);
-                      },
-                icon: const Icon(AltIcons.download, size: 20),
-                label: Text(t('exportRecord')),
+            ),
+            const SizedBox(width: 16),
+            FilledButton.icon(
+              key: const Key('export-selected'),
+              style: FilledButton.styleFrom(
+                minimumSize: const Size(0, 40),
+                shape: barButtonShape,
               ),
-              const SizedBox(width: 4),
-              IconButton(
-                key: const Key('end-selection'),
-                tooltip: t('endSelection'),
-                onPressed: () => setState(() => picked = null),
-                icon: const Icon(AltIcons.close),
-              ),
-            ],
-          ),
+              onPressed: records.isEmpty
+                  ? null
+                  : () async {
+                      final done = await showBatchExportDialog(
+                        context,
+                        records,
+                        widget.english,
+                      );
+                      if (done && mounted) setState(() => picked = null);
+                    },
+              icon: const Icon(AltIcons.download, size: 20),
+              label: Text(t('exportRecord')),
+            ),
+            const SizedBox(width: 4),
+            IconButton(
+              key: const Key('end-selection'),
+              style: barIconStyle,
+              tooltip: t('endSelection'),
+              onPressed: () => setState(() => picked = null),
+              icon: const Icon(AltIcons.close),
+            ),
+          ],
         ),
       ),
     );
@@ -1444,6 +1485,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
             : AltSection(
                 title: t('recent'),
                 action: TextButton(
+                  clipBehavior: Clip.none,
                   onPressed: () => selectPage(1),
                   child: Text(t('all')),
                 ),
@@ -1526,7 +1568,11 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
     crossAxisAlignment: WrapCrossAlignment.center,
     children: [
       if (automaticLanguage)
-        OutlinedButton(onPressed: null, child: Text(t('cloudAutoLanguage')))
+        OutlinedButton(
+          clipBehavior: Clip.none,
+          onPressed: null,
+          child: Text(t('cloudAutoLanguage')),
+        )
       else
         languagePicker(
           t('sourceLanguage'),
@@ -1696,6 +1742,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                           !noSource &&
                           !live.backgroundFinishing
                       ? TextButton(
+                          clipBehavior: Clip.none,
                           key: Key(unset ? 'choose-model' : 'choose-program'),
                           style: TextButton.styleFrom(
                             visualDensity: altChipDensity,
@@ -1771,6 +1818,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
           AltIcons.schedule,
           t('llmTranslateAfterStop'),
           action: TextButton(
+            clipBehavior: Clip.none,
             key: const Key('set-live-cloud'),
             style: TextButton.styleFrom(visualDensity: altChipDensity),
             onPressed: session ? null : translationSettings,
@@ -1808,6 +1856,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
       action: state == LlmCheckState.checking
           ? null
           : TextButton(
+              clipBehavior: Clip.none,
               key: const Key('llm-prepare'),
               style: TextButton.styleFrom(visualDensity: altChipDensity),
               onPressed: session || !live.initialized ? null : live.checkLlm,
@@ -1833,7 +1882,9 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
       padding: const EdgeInsets.symmetric(horizontal: AltGap.xl),
       iconSize: AltIconSize.control,
       textStyle: text.titleSmall,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AltRadius.large),
+      ),
     ),
     onPressed: canStart ? startSession : null,
     icon: Icon(fileMode ? AltIcons.folderOpen : AltIcons.playArrow),
@@ -1943,25 +1994,33 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
     ],
   );
 
-  Widget discardButton() => IconButton.filledTonal(
-    key: const Key('discard-session'),
-    tooltip: t('discardSession'),
-    style: IconButton.styleFrom(
-      backgroundColor: narrow
-          ? Colors.transparent
-          : colors.surfaceContainerHigh,
-      disabledBackgroundColor: narrow ? Colors.transparent : null,
-      foregroundColor: colors.error,
-      fixedSize: const Size(40, 40),
-    ),
-    onPressed:
-        (paused || live.phase == SessionPhase.listening) &&
-            !live.pausePending &&
-            !confirmingDiscard
-        ? discardSession
-        : null,
-    icon: const Icon(AltIcons.delete),
-  );
+  Widget discardButton() {
+    final button = IconButton(
+      key: const Key('discard-session'),
+      tooltip: t('discardSession'),
+      style: (narrow ? null : barIconStyle)?.copyWith(
+        foregroundColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.disabled)
+              ? colors.onSurface.withValues(alpha: .38)
+              : colors.error,
+        ),
+      ),
+      onPressed:
+          (paused || live.phase == SessionPhase.listening) &&
+              !live.pausePending &&
+              !confirmingDiscard
+          ? discardSession
+          : null,
+      icon: const Icon(AltIcons.delete),
+    );
+    // Beside the session's bar it is a bar of its own; in a phone's header,
+    // one of the header's buttons.
+    return narrow
+        ? button
+        : floatingBar(
+            child: Padding(padding: const EdgeInsets.all(12), child: button),
+          );
+  }
 
   /// The input levels of all sources at once, loudest first.
   List<double> get levelSamples {
@@ -2084,114 +2143,111 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
         live.phase == SessionPhase.paused;
     final button = IconButton.styleFrom(
       fixedSize: Size(tightBar ? 40 : 48, 40),
+      shape: barButtonShape,
     );
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(999),
-        boxShadow: altFloatingShadow,
-      ),
-      child: Material(
-        color: colors.floatTone,
-        shape: StadiumBorder(side: BorderSide(color: colors.hairlineTone)),
-        // While its width changes, what it holds stays inside its ends.
-        clipBehavior: Clip.antiAlias,
-        // A size animation that took no time would change its own layout
-        // while laying out; with reduced motion it is only short.
-        child: AnimatedSize(
-          duration: AltMotion.reduced(context)
-              ? AltMotion.fade
-              : AltMotion.content,
-          curve: AltMotion.contentCurve,
-          child: SizedBox(
-            height: 64,
-            child: Padding(
-              padding: EdgeInsets.only(
-                left: live.processingFiles ? 8 : (tightBar ? 16 : 20),
-                right: 8,
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  // Short of room, the status shortens before a button
-                  // is cut.
-                  Flexible(
-                    child: AnimatedSwitcher(
-                      duration: AltMotion.content,
-                      transitionBuilder: AltMotion.rise,
-                      layoutBuilder: (current, previous) => Stack(
-                        alignment: Alignment.centerLeft,
-                        children: [...previous, ?current],
+    return floatingBar(
+      // While its width changes, what it holds stays inside its ends.
+      clipBehavior: Clip.antiAlias,
+      // A size animation that took no time would change its own layout
+      // while laying out; with reduced motion it is only short.
+      child: AnimatedSize(
+        duration: AltMotion.reduced(context)
+            ? AltMotion.fade
+            : AltMotion.content,
+        curve: AltMotion.contentCurve,
+        child: SizedBox(
+          height: 64,
+          child: Padding(
+            // 12 px around what it holds, as its corner has.
+            padding: EdgeInsets.only(
+              left: live.processingFiles ? 12 : (tightBar ? 16 : 20),
+              right: 12,
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                // Short of room, the status shortens before a button
+                // is cut.
+                Flexible(
+                  child: AnimatedSwitcher(
+                    duration: AltMotion.content,
+                    transitionBuilder: AltMotion.rise,
+                    layoutBuilder: (current, previous) => Stack(
+                      alignment: Alignment.centerLeft,
+                      children: [...previous, ?current],
+                    ),
+                    child: sessionStatus(),
+                  ),
+                ),
+                if (!live.processingFiles) SizedBox(width: tightBar ? 12 : 16),
+                if (capturing) ...[
+                  IconButton(
+                    style: button,
+                    key: const Key('pause'),
+                    tooltip: keyed(
+                      t(paused ? 'resume' : 'pause'),
+                      'Ctrl+Shift+P',
+                    ),
+                    onPressed: !live.pausePending && !confirmingDiscard
+                        ? live.togglePause
+                        : null,
+                    icon: AnimatedSwitcher(
+                      duration: AltMotion.quick,
+                      child: Icon(
+                        paused ? AltIcons.playArrow : AltIcons.pause,
+                        key: ValueKey(paused),
+                        color: colors.onSurface,
                       ),
-                      child: sessionStatus(),
                     ),
                   ),
-                  if (!live.processingFiles)
-                    SizedBox(width: tightBar ? 12 : 16),
-                  if (capturing) ...[
-                    IconButton(
-                      style: button,
-                      key: const Key('pause'),
-                      tooltip: keyed(
-                        t(paused ? 'resume' : 'pause'),
-                        'Ctrl+Shift+P',
-                      ),
-                      onPressed: !live.pausePending && !confirmingDiscard
-                          ? live.togglePause
-                          : null,
-                      icon: AnimatedSwitcher(
-                        duration: AltMotion.quick,
-                        child: Icon(
-                          paused ? AltIcons.playArrow : AltIcons.pause,
-                          key: ValueKey(paused),
-                          color: colors.onSurface,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 4),
-                  ],
-                  // Where the bar is short of room, the text size buttons
-                  // give way to the status before the stop button does.
-                  if (!tightBar || live.processingFiles) ...[
-                    IconButton(
-                      style: button,
-                      key: const Key('caption-smaller'),
-                      tooltip: keyed(t('smallerCaptions'), 'Ctrl+-'),
-                      onPressed: captionSize > 16
-                          ? () => setState(() => captionSize -= 2)
-                          : null,
-                      icon: const Icon(AltIcons.textDecrease),
-                    ),
-                    const SizedBox(width: 4),
-                    IconButton(
-                      style: button,
-                      key: const Key('caption-larger'),
-                      tooltip: keyed(t('largerCaptions'), 'Ctrl++'),
-                      onPressed: captionSize < 36
-                          ? () => setState(() => captionSize += 2)
-                          : null,
-                      icon: const Icon(AltIcons.textIncrease),
-                    ),
-                  ],
-                  const SizedBox(width: 8),
-                  FilledButton.icon(
-                    key: const Key('stop'),
-                    onPressed:
-                        live.phase == SessionPhase.stopping || confirmingDiscard
-                        ? null
-                        : stopSession,
-                    icon: const Icon(AltIcons.stop, size: 20),
-                    label: Text(
-                      t(
-                        live.processingFiles
-                            ? 'cancelFile'
-                            : live.phase == SessionPhase.loading
-                            ? 'cancel'
-                            : 'stop',
-                      ),
-                    ),
+                  const SizedBox(width: 4),
+                ],
+                // Where the bar is short of room, the text size buttons
+                // give way to the status before the stop button does.
+                if (!tightBar || live.processingFiles) ...[
+                  IconButton(
+                    style: button,
+                    key: const Key('caption-smaller'),
+                    tooltip: keyed(t('smallerCaptions'), 'Ctrl+-'),
+                    onPressed: captionSize > 16
+                        ? () => setState(() => captionSize -= 2)
+                        : null,
+                    icon: const Icon(AltIcons.textDecrease),
+                  ),
+                  const SizedBox(width: 4),
+                  IconButton(
+                    style: button,
+                    key: const Key('caption-larger'),
+                    tooltip: keyed(t('largerCaptions'), 'Ctrl++'),
+                    onPressed: captionSize < 36
+                        ? () => setState(() => captionSize += 2)
+                        : null,
+                    icon: const Icon(AltIcons.textIncrease),
                   ),
                 ],
-              ),
+                const SizedBox(width: 8),
+                FilledButton.icon(
+                  key: const Key('stop'),
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size(0, 40),
+                    shape: barButtonShape,
+                  ),
+                  onPressed:
+                      live.phase == SessionPhase.stopping || confirmingDiscard
+                      ? null
+                      : stopSession,
+                  icon: const Icon(AltIcons.stop, size: 20),
+                  label: Text(
+                    t(
+                      live.processingFiles
+                          ? 'cancelFile'
+                          : live.phase == SessionPhase.loading
+                          ? 'cancel'
+                          : 'stop',
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
         ),
@@ -2212,6 +2268,13 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
               side: BorderSide(color: colors.hairlineTone),
               elevation: 3,
               shadowColor: colors.shadow,
+              minimumSize: const Size(0, 40),
+              shape: barButtonShape,
+              backgroundBuilder: altStateLayer(
+                hover: colors.hoverTone,
+                pressed: colors.pressedTone,
+                borderRadius: BorderRadius.circular(AltRadius.large),
+              ),
             ),
             onPressed: jumpToLatest,
             icon: const Icon(AltIcons.arrowDownward, size: 18),
@@ -2231,19 +2294,19 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
     width: math.min(480, MediaQuery.sizeOf(context).width - 48),
     child: DecoratedBox(
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(altHeroRadius),
+        borderRadius: BorderRadius.circular(AltRadius.hero),
         boxShadow: altFloatingShadow,
       ),
       child: Material(
         color: colors.floatTone,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(altHeroRadius),
+          borderRadius: BorderRadius.circular(AltRadius.hero),
           side: BorderSide(color: colors.hairlineTone),
         ),
         clipBehavior: Clip.antiAlias,
         child: AltTap(
           key: const Key('restore-session'),
-          borderRadius: BorderRadius.circular(altHeroRadius),
+          borderRadius: BorderRadius.circular(AltRadius.hero),
           onTap: restoreSession,
           child: Padding(
             padding: const EdgeInsets.all(16),
@@ -2258,9 +2321,15 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                     Expanded(child: Text(sessionTitle, style: text.titleSmall)),
                     const SizedBox(width: 8),
                     if (!live.processingFiles)
-                      captionToggle('mini-captions', compact: true),
+                      captionToggle(
+                        'mini-captions',
+                        compact: true,
+                        style: barIconStyle,
+                      ),
                     if (!live.processingFiles)
                       IconButton(
+                        key: const Key('mini-pause'),
+                        style: barIconStyle,
                         tooltip: t(paused ? 'resume' : 'pause'),
                         onPressed:
                             (paused || live.phase == SessionPhase.listening) &&
@@ -2274,6 +2343,8 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                       ),
                     if (!live.processingFiles) const SizedBox(width: 8),
                     IconButton(
+                      key: const Key('mini-open'),
+                      style: barIconStyle,
                       tooltip: t('liveSession'),
                       onPressed: restoreSession,
                       icon: const Icon(AltIcons.openInFull),

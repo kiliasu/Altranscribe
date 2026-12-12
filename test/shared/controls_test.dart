@@ -207,7 +207,7 @@ void main() {
     );
     expect(
       tester.getSemantics(find.byType(AltSwitchRow)),
-      containsSemantics(
+      isSemantics(
         label: 'Translate',
         hasToggledState: true,
         isToggled: true,

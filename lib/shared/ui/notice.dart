@@ -3,6 +3,8 @@ import 'package:altranscribe/shared/ui/tones.dart';
 
 import 'alt_icons.dart';
 
+import 'package:altranscribe/shared/ui/radius.dart';
+
 enum NoticeTone { info, warning, error }
 
 /// Something to know about where the user is looking: a failure, a warning
@@ -66,7 +68,7 @@ class AltNotice extends StatelessWidget {
       child: DecoratedBox(
         decoration: BoxDecoration(
           color: fill,
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(AltRadius.inner),
         ),
         child: Padding(
           padding: EdgeInsets.fromLTRB(14, 10, action == null ? 16 : 6, 10),

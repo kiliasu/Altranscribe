@@ -139,6 +139,7 @@ class _RemoteConnectionState extends State<RemoteConnectionDialog> {
     ),
     actions: [
       TextButton(
+        clipBehavior: Clip.none,
         onPressed: () => Navigator.pop(context),
         child: Text(t('cancel')),
       ),
@@ -318,6 +319,7 @@ class _SharedHostState extends State<SharedHostDialog> {
       if (code == null)
         Center(
           child: OutlinedButton.icon(
+            clipBehavior: Clip.none,
             onPressed: offerCode,
             icon: const Icon(AltIcons.refresh, size: 20),
             label: Text(t('refreshCode')),
@@ -501,6 +503,7 @@ class _SharedHostState extends State<SharedHostDialog> {
       ),
       actions: [
         TextButton(
+          clipBehavior: Clip.none,
           onPressed: () => Navigator.pop(context),
           child: Text(t('done')),
         ),

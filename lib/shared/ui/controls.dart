@@ -466,7 +466,9 @@ class AltChoice extends StatelessWidget {
         opacity: enabled ? 1 : .5,
         child: AltTap(
           selected: selected,
-          borderRadius: const BorderRadius.all(Radius.circular(8)),
+          borderRadius: const BorderRadius.all(
+            Radius.circular(AltRadius.small),
+          ),
           onTap: enabled ? () => onSelected!(!selected) : null,
           child: Container(
             height: 32,
@@ -479,7 +481,7 @@ class AltChoice extends StatelessWidget {
               border: Border.all(
                 color: selected ? Colors.transparent : colors.hairlineTone,
               ),
-              borderRadius: BorderRadius.circular(8),
+              borderRadius: BorderRadius.circular(AltRadius.small),
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
@@ -533,7 +535,7 @@ class AltTag extends StatelessWidget {
       padding: EdgeInsetsDirectional.only(start: icon == null ? 12 : 8, end: 2),
       decoration: BoxDecoration(
         border: Border.all(color: colors.hairlineTone),
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(AltRadius.small),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,

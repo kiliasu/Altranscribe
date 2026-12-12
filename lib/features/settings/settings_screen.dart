@@ -88,6 +88,7 @@ class SettingsScreen extends StatelessWidget {
         content: Text('${t('storedLocally')}\n\n${t('processingPrivacy')}'),
         actions: [
           TextButton(
+            clipBehavior: Clip.none,
             onPressed: () => Navigator.pop(context),
             child: Text(t('done')),
           ),
@@ -270,6 +271,7 @@ class SettingsScreen extends StatelessWidget {
               style: text.bodySmall?.copyWith(color: colors.onSurfaceVariant),
             ),
             TextButton(
+              clipBehavior: Clip.none,
               key: const ValueKey('settings-privacy'),
               style: link,
               onPressed: privacyDialog,
@@ -277,6 +279,7 @@ class SettingsScreen extends StatelessWidget {
             ),
             if (AppLog.instance.directory != null)
               TextButton(
+                clipBehavior: Clip.none,
                 key: const ValueKey('settings-logs'),
                 style: link,
                 onPressed: openLogs,

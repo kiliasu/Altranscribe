@@ -61,6 +61,7 @@ Future<void> showRenameRecordDialog(
           ),
           actions: [
             TextButton(
+              clipBehavior: Clip.none,
               onPressed: saving ? null : () => Navigator.pop(context),
               child: Text(t('cancel')),
             ),

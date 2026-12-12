@@ -293,11 +293,13 @@ class _BatchExportDialogState extends State<_BatchExportDialog> {
         if (incomplete case BatchExport(:final files)
             when files > 0 && Platform.isWindows && folder != null)
           TextButton(
+            clipBehavior: Clip.none,
             key: const Key('batch-open-folder'),
             onPressed: () => openFolder(folder!),
             child: Text(t('openFolder')),
           ),
         TextButton(
+          clipBehavior: Clip.none,
           key: const Key('batch-cancel'),
           // While files are written, this stops after the one in hand.
           onPressed: !busy

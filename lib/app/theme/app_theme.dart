@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:altranscribe/shared/ui/expressive.dart';
 import 'package:altranscribe/shared/ui/press.dart';
 import 'package:altranscribe/shared/ui/tones.dart';
+import 'package:altranscribe/shared/ui/radius.dart';
 
 enum AppPalette { amber, baseline }
 
@@ -164,7 +165,7 @@ ThemeData altranscribeTheme(
         padding: const WidgetStatePropertyAll(EdgeInsets.all(4)),
         shape: WidgetStatePropertyAll(
           RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(AltRadius.large),
             side: BorderSide(color: colors.hairlineTone),
           ),
         ),
@@ -180,13 +181,13 @@ ThemeData altranscribeTheme(
             iconColor: colors.onSurfaceVariant,
             overlayColor: Colors.transparent,
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(8),
+              borderRadius: BorderRadius.circular(AltRadius.small),
             ),
           ).copyWith(
             backgroundBuilder: altStateLayer(
               hover: colors.hoverTone,
               pressed: colors.pressedTone,
-              borderRadius: BorderRadius.circular(8),
+              borderRadius: BorderRadius.circular(AltRadius.small),
               focusShade: true,
             ),
           ),
@@ -198,7 +199,7 @@ ThemeData altranscribeTheme(
       backgroundColor: colors.floatTone,
       surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(AltRadius.inner),
         side: BorderSide(color: colors.hairlineTone),
       ),
       titleTextStyle: style(18, 26, 600, 0),
@@ -210,23 +211,23 @@ ThemeData altranscribeTheme(
       filled: true,
       fillColor: colors.fieldTone,
       border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(AltRadius.control),
         borderSide: BorderSide.none,
       ),
       enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(AltRadius.control),
         borderSide: BorderSide.none,
       ),
       disabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(AltRadius.control),
         borderSide: BorderSide.none,
       ),
       focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(AltRadius.control),
         borderSide: BorderSide(color: colors.onSurface, width: 1.5),
       ),
       errorBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(AltRadius.control),
         borderSide: BorderSide(color: colors.error, width: 1.5),
       ),
       // Labels stand above fields (AltField); none floats inside one.
@@ -247,12 +248,14 @@ ThemeData altranscribeTheme(
         foregroundColor: colors.surface,
         disabledBackgroundColor: colors.onSurface.withValues(alpha: .12),
         disabledForegroundColor: colors.onSurface.withValues(alpha: .38),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AltRadius.control),
+        ),
         overlayColor: Colors.transparent,
         backgroundBuilder: altStateLayer(
           hover: colors.surface.withValues(alpha: .12),
           pressed: colors.surface.withValues(alpha: .22),
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: BorderRadius.circular(AltRadius.control),
         ),
       ),
     ),
@@ -263,12 +266,14 @@ ThemeData altranscribeTheme(
         textStyle: type.labelLarge,
         foregroundColor: colors.onSurface,
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AltRadius.small),
+        ),
         overlayColor: Colors.transparent,
         backgroundBuilder: altStateLayer(
           hover: colors.hoverTone,
           pressed: colors.pressedTone,
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(AltRadius.small),
         ),
       ),
     ),
@@ -280,12 +285,14 @@ ThemeData altranscribeTheme(
         foregroundColor: colors.onSurface,
         side: BorderSide(color: colors.hairlineTone),
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AltRadius.control),
+        ),
         overlayColor: Colors.transparent,
         backgroundBuilder: altStateLayer(
           hover: colors.hoverTone,
           pressed: colors.pressedTone,
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: BorderRadius.circular(AltRadius.control),
         ),
       ),
     ),
@@ -297,14 +304,14 @@ ThemeData altranscribeTheme(
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             foregroundColor: colors.onSurfaceVariant,
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(8),
+              borderRadius: BorderRadius.circular(AltRadius.small),
             ),
             overlayColor: Colors.transparent,
           ).copyWith(
             backgroundBuilder: altStateLayer(
               hover: colors.hoverTone,
               pressed: colors.pressedTone,
-              borderRadius: BorderRadius.circular(8),
+              borderRadius: BorderRadius.circular(AltRadius.small),
             ),
           ),
     ),
@@ -401,7 +408,7 @@ ThemeData altranscribeTheme(
       elevation: 4,
       width: 360,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(AltRadius.large),
         side: BorderSide(color: colors.hairlineTone),
       ),
     ),

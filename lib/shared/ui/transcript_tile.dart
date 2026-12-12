@@ -117,7 +117,7 @@ class TranscriptTile extends StatelessWidget {
         color: highlight
             ? colors.surfaceContainerLow
             : colors.surfaceContainerLow.withValues(alpha: 0),
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(AltRadius.panel),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

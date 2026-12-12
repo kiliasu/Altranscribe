@@ -126,6 +126,7 @@ abstract class SettingsDialogState<T extends SettingsDialog> extends State<T>
     ),
     actions: [
       TextButton(
+        clipBehavior: Clip.none,
         onPressed: () => Navigator.pop(context),
         child: Text(t('cancel')),
       ),

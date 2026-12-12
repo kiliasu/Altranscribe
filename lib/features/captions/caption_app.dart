@@ -158,6 +158,7 @@ class _CaptionPanelState extends State<CaptionPanel> {
               ),
               actions: [
                 TextButton(
+                  clipBehavior: Clip.none,
                   onPressed: () => Navigator.pop(context, false),
                   child: Text(t('cancel')),
                 ),

@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'motion.dart';
 import 'tones.dart';
+import 'radius.dart';
 
 // Account for the native chip's two-pixel border to keep a 32px height.
 const altChipDensity = VisualDensity(vertical: -1);
@@ -161,7 +162,7 @@ class _AltButtonGroupState extends State<AltButtonGroup> {
             child: DecoratedBox(
               decoration: BoxDecoration(
                 color: Theme.of(context).colorScheme.trackTone,
-                borderRadius: BorderRadius.circular(10),
+                borderRadius: BorderRadius.circular(AltRadius.control),
               ),
               child: Padding(
                 padding: const EdgeInsets.all(_GroupSizing.inset),
@@ -250,7 +251,9 @@ class _AltButtonGroupState extends State<AltButtonGroup> {
           tapTargetSize: connected ? null : MaterialTapTargetSize.shrinkWrap,
           shape: WidgetStatePropertyAll(
             RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(connected ? 8 : 10),
+              borderRadius: BorderRadius.circular(
+                connected ? AltRadius.small : AltRadius.control,
+              ),
             ),
           ),
         ),
