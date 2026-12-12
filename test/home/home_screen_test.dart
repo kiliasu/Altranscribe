@@ -82,8 +82,9 @@ void main() {
           isTrue,
         );
         expect(button.hitTestable(), findsOneWidget);
-        if (scale == 1)
+        if (scale == 1) {
           expect(find.byKey(const Key('caption-larger')), findsOneWidget);
+        }
         expect(tester.takeException(), isNull);
       }
       await tester.pumpWidget(const SizedBox());

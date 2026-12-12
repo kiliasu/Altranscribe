@@ -587,6 +587,15 @@ class RealtimeController extends ChangeNotifier {
   CloudFileEngine? _cloudFile;
   bool _directForSession = false;
   FileTranscriber? fileTask;
+  FileBatchResult? fileResult;
+  // The Windows wall clock can return the same instant repeatedly.
+  // A queued record must have its own key before either pass writes it.
+  int _lastRecordTime = 0;
+  String _newRecordId(DateTime now) {
+    _lastRecordTime = math.max(now.microsecondsSinceEpoch, _lastRecordTime + 1);
+    return 'session-$_lastRecordTime';
+  }
+
   // Transcribe does a speech pass over the batch before its text pass.
   // These transcripts still have a writer, even while a later file runs.
   final _awaitingText = <String, (FileTranscriber, TranscriptRecord)>{};
@@ -1495,7 +1504,8 @@ class RealtimeController extends ChangeNotifier {
     _cancelled = false;
     error = warning = null;
     record = null;
-    fileTask = FileTranscriber(fileDecoder);
+    fileResult = FileBatchResult(paths.length);
+    fileTask = FileTranscriber(fileDecoder, batch: fileResult);
     fileNumber = 0;
     fileCount = paths.length;
     phase = SessionPhase.loading;
@@ -1558,10 +1568,10 @@ class RealtimeController extends ChangeNotifier {
       for (final path in paths) {
         if (_cancelled) break;
         fileNumber++;
-        fileTask = FileTranscriber(fileDecoder);
+        fileTask = FileTranscriber(fileDecoder, batch: fileResult);
         final now = DateTime.now();
         final current = TranscriptRecord(
-          id: 'session-${now.microsecondsSinceEpoch}',
+          id: _newRecordId(now),
           createdAt: now,
           language: language,
           speechProvider: remoteProcessing
@@ -1612,10 +1622,7 @@ class RealtimeController extends ChangeNotifier {
             onChanged: changed,
           );
         }
-        if (_cloudFile?.cleanupWarning != null) {
-          warning = _cloudFile!.cleanupWarning;
-        }
-        if (current.status == 'error') warning = 'fileSomeFailed';
+        fileResult!.cloudCleanupWarning = _cloudFile?.cleanupWarning;
         await _reloadRecords();
       }
       if (_awaitingText.isNotEmpty) {
@@ -1649,7 +1656,6 @@ class RealtimeController extends ChangeNotifier {
             options: options,
             onChanged: changed,
           );
-          if (current.status == 'error') warning = 'fileSomeFailed';
           await _reloadRecords();
         }
         if (llmError != null) throw llmError;
@@ -1662,6 +1668,11 @@ class RealtimeController extends ChangeNotifier {
             : e.toString();
       }
     } finally {
+      // A cancelled or failed inference can also fail to delete its upload.
+      // Keep that information even when processing or saving threw.
+      fileResult!
+        ..cloudCleanupWarning = _cloudFile?.cleanupWarning
+        ..cancelled = _cancelled;
       // Transcripts that a failure kept from their text steps still end.
       for (final (task, current) in _awaitingText.values) {
         task.cancelled = true;
@@ -1722,6 +1733,7 @@ class RealtimeController extends ChangeNotifier {
     _tasksStarted++;
     _cancelled = false;
     _receivedAudio = false;
+    fileResult = null;
     _directForSession =
         cloudSpeech && cloudDirectTranslation && targetLanguage != null;
     final plan =
@@ -1826,7 +1838,7 @@ class RealtimeController extends ChangeNotifier {
       if (_cancelled) return;
       final now = DateTime.now();
       record = TranscriptRecord(
-        id: 'session-${now.microsecondsSinceEpoch}',
+        id: _newRecordId(now),
         createdAt: now,
         language: language,
         speechProvider: remoteProcessing

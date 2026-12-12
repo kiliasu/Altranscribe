@@ -14,6 +14,7 @@ import 'package:altranscribe/data/services/files/transcript_export.dart';
 import 'package:altranscribe/data/services/logging/app_log.dart';
 import 'package:altranscribe/shared/platform/mobile_platform.dart';
 import 'package:altranscribe/shared/ui/expressive.dart';
+import 'package:altranscribe/shared/ui/notice.dart';
 import 'package:altranscribe/shared/ui/controls.dart';
 import 'package:altranscribe/shared/ui/page_layout.dart';
 
@@ -230,6 +231,7 @@ Future<void> showExportDialog(
   var busy = false;
   final hasFile = record.inputFile != null;
   final canLink = canLinkMedia(record);
+  final missing = record.hasMissingTranslations;
   return showAltDialog<void>(
     context: context,
     barrierDismissible: false,
@@ -268,6 +270,10 @@ Future<void> showExportDialog(
             width: 440 + 2 * altRowBleed,
             child: SingleChildScrollView(
               child: altDialogBody([
+                if (missing) ...[
+                  AltNotice.warning(t('exportMissingTranslations')),
+                  const SizedBox(height: 12),
+                ],
                 Text(t('exportFormat'), style: text.labelLarge),
                 RadioGroup<ExportFormat>(
                   groupValue: format,

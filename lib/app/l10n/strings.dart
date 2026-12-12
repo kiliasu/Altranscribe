@@ -274,8 +274,8 @@ const strings = <String, List<String>>{
     'The provider could not finish preparing the uploaded audio.',
   ],
   'cloudFileCleanupFailed': [
-    "无法删除 Google 上的临时音频，它会在 48 小时后过期。",
-    "The temporary audio at Google could not be deleted; it expires in 48 hours.",
+    "未能确认 Google 已删除临时音频。临时文件会在 48 小时后过期。",
+    "Could not confirm deletion of temporary audio at Google. Temporary files expire after 48 hours.",
   ],
   'cloudTooSlow': [
     "云端处理积压，采集已停止。",
@@ -389,8 +389,24 @@ const strings = <String, List<String>>{
   "fileNoAudio": ["文件中没有可读取的音频。", "No readable audio in this file."],
   "fileDecodeFailed": ["无法读取文件中的音频。", "Unable to decode audio from this file."],
   "fileSomeFailed": [
-    "部分文件处理失败，请查看记录中的原因。",
-    "Some files failed. See their records for details.",
+    "有 {count} 份文件处理失败，请在记录中查看原因。",
+    "{count} files failed. See the records for details.",
+  ],
+  "fileOneFailed": [
+    "有 1 份文件处理失败，请在记录中查看原因。",
+    "One file failed. See the record for details.",
+  ],
+  "fileTermsFailed": [
+    "未能准备译名和术语，译文可能不一致。",
+    "Could not prepare names and terms. Translations may be inconsistent.",
+  ],
+  "fileTranslationFailures": [
+    "有 {count} 句翻译失败，已保留原文。",
+    "Translation failed for {count} lines. The original text was saved.",
+  ],
+  "fileOneTranslationFailed": [
+    "有 1 句翻译失败，已保留原文。",
+    "Translation failed for one line. The original text was saved.",
   ],
   "emptyLibrary": ["还没有记录", "No recordings yet"],
   "recordsUnreadable": [
@@ -440,6 +456,7 @@ const strings = <String, List<String>>{
   "segments": ["段", "segments"],
   "moreActions": ["更多操作", "More actions"],
   "recordStatus_completed": ["已保存", "Saved"],
+  "recordIncompleteText": ["文字处理未完成", "Text processing incomplete"],
   "recordStatus_recording": ["转录中", "Recording"],
   "recordStatus_finishing": ["已保存，后台收尾中", "Saved, finishing in background"],
   "recordStatus_error": ["因错误结束", "Ended with an error"],
@@ -595,6 +612,10 @@ const strings = <String, List<String>>{
     "已翻译 {done} / {total} 句",
     "{done} of {total} lines translated",
   ],
+  "translationAttempts": [
+    "已处理 {processed}/{total} 句，成功 {done} 句，失败 {failed} 句",
+    "{processed}/{total} processed · {done} translated · {failed} failed",
+  ],
   "timeLeft": ["约剩 {time}", "About {time} left"],
   "translateTo": ["翻译为{language}", "Translate to {language}"],
   "pendingCount": ["待翻译 {count} 句", "{count} lines waiting for translation"],
@@ -630,6 +651,10 @@ const strings = <String, List<String>>{
   ],
   "exportRecord": ["导出", "Export"],
   "exportFormat": ["格式", "Format"],
+  "exportMissingTranslations": [
+    "有些句子缺少译文。继续导出时，这些句子只保留原文。",
+    "Some translations are missing. Those lines will include only the original text.",
+  ],
   "exportText": ["纯文本 (TXT)", "Plain text (TXT)"],
   "exportMarkdown": ["Markdown", "Markdown"],
   "exportHtml": ["网页 (HTML)", "Web page (HTML)"],

@@ -55,6 +55,9 @@ String recordLine(TranscriptRecord record, bool english, {DateTime? now}) {
       durationLabel(Duration(milliseconds: record.lines.last.endMs))
     else if (record.status != 'recording')
       t('noSpeechShort'),
-    if (record.status != 'completed') t('recordStatus_${record.status}'),
+    if (record.status != 'completed')
+      t('recordStatus_${record.status}')
+    else if (record.hasIncompleteText)
+      t('recordIncompleteText'),
   ].join(' · ');
 }

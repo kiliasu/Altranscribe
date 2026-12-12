@@ -136,6 +136,9 @@ class _BatchExportDialog extends StatefulWidget {
 
 class _BatchExportDialogState extends State<_BatchExportDialog> {
   final formats = {ExportFormat.text};
+  late final missing = widget.records.any(
+    (record) => record.hasMissingTranslations,
+  );
   var media = ExportMedia.none;
   bool busy = false, stopped = false;
   int done = 0, total = 0;
@@ -224,6 +227,10 @@ class _BatchExportDialogState extends State<_BatchExportDialog> {
         width: 440 + 2 * altRowBleed,
         child: SingleChildScrollView(
           child: altDialogBody([
+            if (missing) ...[
+              AltNotice.warning(t('exportMissingTranslations')),
+              const SizedBox(height: 12),
+            ],
             Text(t('exportFormat'), style: text.labelLarge),
             for (final (format, label) in exportFormats)
               AltCheckRow(

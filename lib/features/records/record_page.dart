@@ -87,6 +87,11 @@ class _RecordPageState extends State<RecordPage> {
           key: const Key('record-meta'),
           style: failed ? secondary?.copyWith(color: colors.error) : secondary,
         ),
+        if (record.translationTermsError case final error?) ...[
+          const SizedBox(height: AltGap.s),
+          Text(t('fileTermsFailed'), style: secondary),
+          Text(issue(error), style: secondary),
+        ],
         if (record.cleanupStatus != 'none') ...[
           const SizedBox(height: AltGap.s),
           Text(t('cleanup_${record.cleanupStatus}'), style: secondary),

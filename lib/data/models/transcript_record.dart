@@ -127,6 +127,7 @@ class TranscriptRecord {
     this.directTranslation = false,
     this.translationRules = defaultTranslationRules,
     this.translationTerms = const [],
+    this.translationTermsError,
   });
   final String id;
   final DateTime createdAt;
@@ -137,6 +138,9 @@ class TranscriptRecord {
   final String? translationModel;
   final String translationRules;
   List<TranslationTerm> translationTerms;
+
+  /// Automatic name preparation is independent of user-selected refinement.
+  String? translationTermsError;
   String? summaryLanguage;
   String? summaryProvider;
   String? summaryModel;
@@ -161,6 +165,21 @@ class TranscriptRecord {
   String status;
   String? error;
   bool get needsSummary => summary?.trim().isNotEmpty != true;
+
+  /// Export uses display text, including for records from older versions.
+  bool get hasMissingTranslations =>
+      targetLanguage != null &&
+      lines.any(
+        (line) =>
+            line.displayText.trim().isNotEmpty &&
+            (line.displayTranslation?.trim().isEmpty ?? true),
+      );
+
+  bool get hasIncompleteText =>
+      summaryStatus == 'failed' ||
+      cleanupStatus == 'failed' ||
+      translationTermsError != null ||
+      hasMissingTranslations;
 
   /// Interrupted and failed recordings can still contain useful text.
   /// A recording that is still changing would export a partial snapshot.
@@ -226,6 +245,7 @@ class TranscriptRecord {
     translationModel: translationModel,
     translationRules: translationRules,
     translationTerms: [...translationTerms],
+    translationTermsError: translationTermsError,
     title: title,
     summary: summary,
     summaryStatus: summaryStatus,
@@ -252,6 +272,8 @@ class TranscriptRecord {
     'translationModel': translationModel,
     'translationRules': translationRules,
     'translationTerms': translationTerms.map((term) => term.toJson()).toList(),
+    if (translationTermsError != null)
+      'translationTermsError': translationTermsError,
     'title': title,
     'summary': summary,
     'summaryStatus': summaryStatus,
@@ -283,6 +305,7 @@ class TranscriptRecord {
         translationRules: normalizeTranslationRules(
           value['translationRules'] as String?,
         ),
+        translationTermsError: value['translationTermsError'] as String?,
         translationTerms: (value['translationTerms'] as List? ?? [])
             .map((term) => TranslationTerm.fromJson(term as Map))
             .toList(),

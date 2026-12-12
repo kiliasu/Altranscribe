@@ -253,6 +253,8 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
       anchorRecord = live.record?.id;
     }
     if (session && !wasSession) {
+      acknowledgeTimer?.cancel();
+      acknowledged = null;
       sessionShape = math.Random().nextInt(AltLoading.shapeCount);
       followLatest = true;
       minimized = false;
@@ -292,7 +294,10 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
     final saved = live.records
         .where((item) => item.id == record?.id)
         .firstOrNull;
-    if (saved == null || saved.status != 'completed' || live.error != null) {
+    if (saved == null ||
+        saved.status != 'completed' ||
+        live.error != null ||
+        live.fileResult?.successful == false) {
       return;
     }
     acknowledgeTimer?.cancel();
@@ -1497,7 +1502,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
   Widget transcribePage() => pageStack(gap: AltGap.xxl, [
     // While a live session runs, the foot gives way to its corner panel
     // and what went wrong shows at the top instead.
-    if (!startFoot && (live.error != null || live.warning != null))
+    if (!startFoot && (live.error != null || warningMessage != null))
       Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: notices(),
@@ -1743,13 +1748,13 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
         mainAxisSize: MainAxisSize.min,
         children: [
           // A diagnostic cannot take the whole panel away from the user.
-          if (live.error != null || live.warning != null)
+          if (live.error != null || warningMessage != null)
             ConstrainedBox(
               constraints: BoxConstraints(
                 maxHeight: MediaQuery.sizeOf(context).height * .22,
               ),
               child: SingleChildScrollView(
-                key: ValueKey((live.error, live.warning)),
+                key: ValueKey((live.error, warningMessage)),
                 primary: false,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1776,6 +1781,29 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
     ),
   );
 
+  String? get warningMessage {
+    final batch = live.fileResult;
+    final messages = [
+      if (batch?.cloudCleanupWarning case final warning?) issue(warning),
+      if (batch != null) ...[
+        if (batch.failedFiles > 0)
+          t(batch.failedFiles == 1 ? 'fileOneFailed' : 'fileSomeFailed')
+              .replaceFirst('{count}', '${batch.failedFiles}'),
+        if (batch.failedTranslations > 0)
+          t(
+            batch.failedTranslations == 1
+                ? 'fileOneTranslationFailed'
+                : 'fileTranslationFailures',
+          ).replaceFirst('{count}', '${batch.failedTranslations}'),
+        if (batch.summaryFailed) t('summaryFailed'),
+        if (batch.refinementFailed) t('cleanup_failed'),
+        if (batch.termsFailed) t('fileTermsFailed'),
+      ],
+      if (live.warning case final warning?) issue(warning),
+    ];
+    return messages.isEmpty ? null : messages.join('\n');
+  }
+
   /// What went wrong and what to look out for, where the start page shows
   /// them: above Start, or at the top while a live session runs.
   List<Widget> notices() => [
@@ -1791,12 +1819,12 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
             ),
     ),
     AltReveal(
-      child: live.warning == null
+      child: warningMessage == null
           ? null
           : Padding(
               padding: const EdgeInsets.only(bottom: AltGap.s),
               child: AltNotice.warning(
-                issue(live.warning!),
+                warningMessage!,
                 key: const Key('home-warning'),
               ),
             ),
@@ -2729,6 +2757,8 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
     final record = live.record;
     final stage = task?.stage ?? 'fileTranscribing';
     final fraction = fileProgress;
+    final failures =
+        stage == 'fileTranslating' && (task?.failedTranslations ?? 0) > 0;
     final muted = text.bodySmall?.copyWith(color: colors.onSurfaceVariant);
     final icon = switch (stage) {
       'fileTranslating' || 'fileCleaningTranslation' => AltIcons.translate,
@@ -2790,7 +2820,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                   ),
                 ),
               ),
-              if (fraction != null)
+              if (fraction != null && !failures)
                 RollingText(
                   '${(fraction * 100).floor()}%',
                   style: text.labelLarge?.copyWith(
@@ -2808,6 +2838,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
             builder: (context, value, _) => LinearProgressIndicator(
               key: const Key('file-progress'),
               value: fraction == null ? null : value,
+              semanticsLabel: failures ? fileProgressParts.$1 : null,
             ),
           ),
           if (task != null)
@@ -2955,7 +2986,15 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
               children: [
                 Padding(
                   padding: EdgeInsets.fromLTRB(side, 8, side, 0),
-                  child: fileProgressPanel(),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxHeight: constraints.maxHeight * .65,
+                    ),
+                    child: SingleChildScrollView(
+                      primary: false,
+                      child: fileProgressPanel(),
+                    ),
+                  ),
                 ),
                 Expanded(child: list),
               ],
@@ -2965,7 +3004,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
   );
 
   /// How far the file has come in its current stage: the audio transcribed,
-  /// then the lines translated. Null while a stage has no measure.
+  /// then the translation attempts. Null while a stage has no measure.
   double? get fileProgress {
     final task = live.fileTask;
     final record = live.record;
@@ -2979,24 +3018,12 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
         return (task.processedMs / total).clamp(0, 1).toDouble();
       case 'fileTranslating':
         if (record.lines.isEmpty) return null;
-        return translatedLines(record) / record.lines.length;
+        return task.processedTranslations / record.lines.length;
       default:
         return null;
     }
   }
 
-  static int translatedLines(TranscriptRecord record) => record.lines
-      .where(
-        (line) => const {
-          'done',
-          'failed',
-          'interrupted',
-        }.contains(line.translationStatus),
-      )
-      .length;
-
-  /// The stage's measure, the time it has taken, and once there is enough
-  /// to go on, its speed and the time left.
   /// How far the file has come in its stage, and once there is enough to go
   /// on, about how long is left.
   (String, String?) get fileProgressParts {
@@ -3008,16 +3035,18 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
     final parts = <String>[];
     Duration? left;
     if (task.stage == 'fileTranslating' && record != null) {
-      final done = translatedLines(record);
+      final processed = task.processedTranslations;
       final total = record.lines.length;
       parts.add(
-        t('translatedOf')
-            .replaceFirst('{done}', '$done')
+        t(task.failedTranslations == 0 ? 'translatedOf' : 'translationAttempts')
+            .replaceFirst('{processed}', '$processed')
+            .replaceFirst('{done}', '${task.translatedLines}')
+            .replaceFirst('{failed}', '${task.failedTranslations}')
             .replaceFirst('{total}', '$total'),
       );
-      if (done >= 3 && measured != null && measured.inMilliseconds > 0) {
+      if (processed >= 3 && measured != null && measured.inMilliseconds > 0) {
         left =
-            measured * ((total - done) / done) -
+            measured * ((total - processed) / processed) -
             now.difference(task.progressAt!);
       }
     } else if (task.stage == 'fileTranscribing') {
