@@ -245,6 +245,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(controller.translationRules, 'Keep a neutral tone. No emoji.');
 
+      await tester.ensureVisible(find.text('深色'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('深色'));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('interface-en')));

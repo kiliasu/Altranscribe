@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'alt_icons.dart';
 import 'motion.dart';
+import 'page_layout.dart';
 import 'press.dart';
 import 'tones.dart';
 
@@ -116,7 +117,7 @@ class _AltSwitchState extends State<AltSwitch> {
 
 /// A row with a switch at its end: the whole row turns it, as a setting's
 /// row should.
-class AltSwitchRow extends StatelessWidget {
+class AltSwitchRow extends StatelessWidget implements AltRowLike {
   const AltSwitchRow({
     super.key,
     required this.name,
@@ -424,7 +425,7 @@ class AltChoice extends StatelessWidget {
 /// One choice among several in a list: its radio at the start, a name and
 /// what it is beneath, an action at the end, and the whole row choosing.
 /// It belongs inside a [RadioGroup].
-class AltRadioRow<T> extends StatelessWidget {
+class AltRadioRow<T> extends StatelessWidget implements AltRowLike {
   const AltRadioRow({
     super.key,
     required this.value,
@@ -485,7 +486,7 @@ class AltRadioRow<T> extends StatelessWidget {
 }
 
 /// A row with a box at its start, the whole row ticking it.
-class AltCheckRow extends StatelessWidget {
+class AltCheckRow extends StatelessWidget implements AltRowLike {
   const AltCheckRow({
     super.key,
     required this.title,
@@ -525,7 +526,7 @@ class AltCheckRow extends StatelessWidget {
 
 /// A setting set by sliding: its name at the start, then the slider with
 /// a step either side where it has them, and the value it is at.
-class AltSliderRow extends StatelessWidget {
+class AltSliderRow extends StatelessWidget implements AltRowLike {
   const AltSliderRow({
     super.key,
     required this.name,

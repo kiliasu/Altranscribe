@@ -19,6 +19,8 @@ import 'package:altranscribe/features/settings/caption_settings_dialog.dart';
 
 import 'package:altranscribe/shared/ui/page_layout.dart';
 import 'package:altranscribe/shared/ui/controls.dart';
+import 'package:altranscribe/data/models/transcript_record.dart';
+import 'package:altranscribe/shared/ui/transcript_tile.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({
@@ -126,11 +128,6 @@ class SettingsScreen extends StatelessWidget {
       visualDensity: VisualDensity.compact,
       padding: const EdgeInsets.symmetric(horizontal: 8),
     );
-    final caption = text.bodyLarge?.copyWith(
-      fontSize: captionSize,
-      height: 1.45,
-      letterSpacing: .2,
-    );
     return pageStack(gap: AltGap.xxl, [
       AltSection(
         title: t('modelSettings'),
@@ -158,76 +155,30 @@ class SettingsScreen extends StatelessWidget {
       AltSection(
         title: t('captions'),
         children: [
-          // The one filled block of the page: what captions look like.
-          pageInset(
-            pagePanel(
-              context,
-              pageStack([
-                Text(t('captionPreview'), style: caption),
-                Text(
-                  'Make the conversation clear.',
-                  style: caption?.copyWith(
-                    fontWeight: FontWeight.w500,
-                    color: colors.primary,
-                  ),
-                ),
-              ], gap: 6),
-              radius: altInnerRadius,
-              padding: const EdgeInsets.all(altPanelInset),
-              color: colors.surfaceContainerHigh,
-            ),
-          ),
-          const SizedBox(height: AltGap.s),
-          AltRow(
+          // A line of the session as it will read, at the size chosen.
+          _TranscriptPreview(size: captionSize, english: english),
+          AltSliderRow(
             name: t('subtitleSize'),
+            value: '${captionSize.round()}',
             stacked: narrow,
-            control: SizedBox(
-              width: narrow ? null : 300,
-              child: Row(
-                children: [
-                  SizedBox(
-                    width: AltIconSize.lead,
-                    child: Icon(
-                      AltIcons.textDecrease,
-                      size: AltIconSize.control,
-                      color: colors.onSurfaceVariant,
-                    ),
-                  ),
-                  const SizedBox(width: AltGap.s),
-                  Expanded(
-                    child: sliderWithLocalOverlay(
-                      Slider(
-                        key: const Key('caption-size'),
-                        value: captionSize,
-                        min: 16,
-                        max: 36,
-                        divisions: 10,
-                        label: '${captionSize.round()}',
-                        onChanged: onCaptionSize,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: AltGap.s),
-                  SizedBox(
-                    width: AltIconSize.lead,
-                    child: Icon(
-                      AltIcons.textIncrease,
-                      size: AltIconSize.lead,
-                      color: colors.onSurfaceVariant,
-                    ),
-                  ),
-                  const SizedBox(width: AltGap.s),
-                  SizedBox(
-                    width: 28,
-                    child: Text(
-                      '${captionSize.round()}',
-                      textAlign: TextAlign.right,
-                      style: text.labelLarge?.copyWith(
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ),
-                ],
+            lessIcon: AltIcons.textDecrease,
+            moreIcon: AltIcons.textIncrease,
+            lessTooltip: t('smallerCaptions'),
+            moreTooltip: t('largerCaptions'),
+            less: captionSize > 16
+                ? () => onCaptionSize(captionSize - 2)
+                : null,
+            more: captionSize < 36
+                ? () => onCaptionSize(captionSize + 2)
+                : null,
+            slider: sliderWithLocalOverlay(
+              Slider(
+                key: const Key('caption-size'),
+                value: captionSize,
+                min: 16,
+                max: 36,
+                divisions: 10,
+                onChanged: onCaptionSize,
               ),
             ),
           ),
@@ -336,5 +287,45 @@ class SettingsScreen extends StatelessWidget {
         ),
       ),
     ]);
+  }
+}
+
+/// A line of a live session, set as the session sets it: the spoken text a
+/// step back and its translation in ink. It keeps the room the largest size
+/// takes at this width, so the slider under it never moves while dragged.
+class _TranscriptPreview extends StatelessWidget implements AltRowLike {
+  const _TranscriptPreview({required this.size, required this.english});
+  final double size;
+  final bool english;
+
+  @override
+  Widget build(BuildContext context) {
+    final line = TranscriptLine(
+      source: 'microphone',
+      startMs: 0,
+      endMs: 2400,
+      text: english ? '让对话清晰可见。' : 'Make the conversation clear.',
+      translation: english ? 'Make the conversation clear.' : '让对话清晰可见。',
+      translationStatus: 'done',
+    );
+    TranscriptTile tile(double size) =>
+        TranscriptTile(english: english, captionSize: size, line: line);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: AltGap.xs),
+      child: Stack(
+        children: [
+          Visibility(
+            visible: false,
+            maintainSize: true,
+            maintainAnimation: true,
+            maintainState: true,
+            child: ExcludeSemantics(child: tile(36)),
+          ),
+          Positioned.fill(
+            child: Align(alignment: Alignment.topLeft, child: tile(size)),
+          ),
+        ],
+      ),
+    );
   }
 }

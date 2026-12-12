@@ -475,6 +475,9 @@ TextStyle? pageSectionStyle(BuildContext context) =>
     );
 
 /// A group of rows on the page's surface, without a card around it: a
+/// What a section draws hairlines between: its rows of any kind.
+abstract interface class AltRowLike {}
+
 /// title with what can be done to the group at its end, then the rows,
 /// with a hairline between one row and the next.
 class AltSection extends StatelessWidget {
@@ -529,7 +532,9 @@ class AltSection extends StatelessWidget {
             ),
           ),
         for (var i = 0; i < children.length; i++) ...[
-          if (i > 0 && children[i - 1] is AltRow && children[i] is AltRow)
+          if (i > 0 &&
+              children[i - 1] is AltRowLike &&
+              children[i] is AltRowLike)
             hairline,
           children[i],
         ],
@@ -542,7 +547,7 @@ class AltSection extends StatelessWidget {
 /// the name, and its control at the end, or a chevron where the row opens
 /// something. Where the control needs the width, as a segmented control
 /// on a phone, the name stands above it instead.
-class AltRow extends StatelessWidget {
+class AltRow extends StatelessWidget implements AltRowLike {
   const AltRow({
     super.key,
     required this.name,
