@@ -112,6 +112,10 @@ class CloudLive {
   int _rows = 0, _rowStartMs = -1, _rowClosedMs = -1, _lastTextMs = -1;
   int _rowVoiceBytes = 0;
 
+  /// A brief noise after a closed row (under 300 ms) is not enough to
+  /// claim a late translation or to wait for another turn at stop.
+  bool get _rowHasSpeech => _rowVoiceBytes >= sampleRate * 2 * 3 ~/ 10;
+
   /// The row closed last, which a translation that is still coming in joins
   /// until the next row has speech of its own.
   String _closedId = '', _closedInput = '', _closedOutput = '';
@@ -609,10 +613,13 @@ class CloudLive {
             (content['outputTranscription'] as Map?)?['text'] as String?;
         if (directTranslation) {
           if (input != null) _input += input;
-          // Translation lags the speech: until the new row has speech of its
-          // own, what arrives finishes the translation of the row before.
+          // After speech resumes, the new translation can arrive before
+          // its source. Until then a late fragment finishes the previous row.
           final lagging =
-              output != null && _rows > 0 && _input.isEmpty && _closedId != '';
+              output != null &&
+              _closedId.isNotEmpty &&
+              _input.isEmpty &&
+              !_rowHasSpeech;
           if (lagging) {
             _closedOutput += output;
             _emitClosed();
@@ -772,11 +779,7 @@ class CloudLive {
                     _lastTranscriptAt!.isBefore(drainStarted)
                 ? drainStarted
                 : _lastTranscriptAt!;
-            // After a closed row a brief noise (under 300 ms) need not
-            // yield text. Sustained new voice still deserves the full wait.
-            final quietRow = _rows == 0
-                ? _lastVoiceMs < 0
-                : _rowVoiceBytes < sampleRate * 2 * 3 ~/ 10;
+            final quietRow = _rows == 0 ? _lastVoiceMs < 0 : !_rowHasSpeech;
             if (now.difference(quietFrom) >= const Duration(seconds: 2) &&
                 (input || quietRow)) {
               break;

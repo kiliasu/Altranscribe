@@ -181,9 +181,58 @@ void main() {
     expect(live.warning, 'audioGap');
   });
 
-  for (final earlySource in [true, false]) {
+  test('Gemini late translation stays with the closed row across silence and a brief noise', () async {
+    final fixture = await SocketFixture.start((socket, event) {
+      if (event.containsKey('setup')) send(socket, {'setupComplete': {}});
+    });
+    final texts = <CloudLiveText>[];
+    final live = CloudLive(
+      provider: SpeechProvider.gemini,
+      credentials: MemoryCredentials(),
+      connect: fixture.connect,
+      directTranslation: true,
+      source: 'microphone',
+      language: 'auto',
+      targetLanguage: 'zh',
+      onText: texts.add,
+      onError: fail,
+    );
+    addTearDown(live.cancel);
+    await live.start();
+    for (var ms = 0; ms < 31000; ms += 1000) {
+      live.add(voice(16000), ms, ms + 1000);
+    }
+    live.handle({
+      'serverContent': {
+        'inputTranscription': {'text': 'First sentence.'},
+        'outputTranscription': {'text': '第一句。'},
+      },
+    });
+    live.add(Uint8List(48000), 31000, 32500);
+    expect(texts.last.finalized, isTrue);
+    final first = texts.last;
+    void late(String text) => live.handle({
+      'serverContent': {
+        'outputTranscription': {'text': text},
+      },
+    });
+    late('（补充）');
+    expect(texts.last.id, first.id);
+    live.add(voice(3200), 32500, 32700);
+    late('（完）');
+    expect(texts.last.id, first.id);
+    expect(texts.last.endMs, first.endMs);
+    expect(texts.last.translation, '第一句。（补充）（完）');
+    expect(texts.last.finalized, isTrue);
+  });
+
+  for (final (earlySource, earlyTranslation, waitingFor) in [
+    (true, false, 'the translation'),
+    (false, false, 'both texts'),
+    (false, true, 'the source'),
+  ]) {
     test(
-      'Gemini waits after a closed row for ${earlySource ? "the translation" : "both texts"}',
+      'Gemini waits after a closed row for $waitingFor and keeps both translations separate',
       () async {
         final fixture = await SocketFixture.start((socket, event) {
           if (event.containsKey('setup')) send(socket, {'setupComplete': {}});
@@ -197,7 +246,8 @@ void main() {
                       'inputTranscription': {
                         'text': 'Send the report tomorrow.',
                       },
-                    'outputTranscription': {'text': '明天发报告。'},
+                    if (!earlyTranslation)
+                      'outputTranscription': {'text': '明天发报告。'},
                   },
                 });
               }
@@ -231,17 +281,24 @@ void main() {
         );
         audio.events.add(frame(32500, 35000, voice(40000)));
         await until(() => audio.events.isEmpty);
-        if (earlySource) {
+        if (earlySource || earlyTranslation) {
+          final before = live.transcriptRevision;
           send(socket, {
             'serverContent': {
-              'inputTranscription': {'text': 'Send the report tomorrow.'},
+              if (earlySource)
+                'inputTranscription': {'text': 'Send the report tomorrow.'},
+              if (earlyTranslation) 'outputTranscription': {'text': '明天发报告。'},
             },
           });
-          await until(() => live.record!.lines.length == 2);
+          await until(() => live.transcriptRevision != before);
+          expect(live.record!.lines.first.translation, '第一句。');
+          expect(live.record!.lines, hasLength(2));
         }
         await live.stop();
         final saved = (await live.store.loadRecords()).single;
-        expect(saved.status, 'completed');
+        expect(saved.status, 'completed', reason: live.error);
+        expect(saved.lines.first.endMs, 31000);
+        expect(saved.lines.last.startMs, 32500);
         expect(saved.lines.last.text, 'Send the report tomorrow.');
         expect(saved.lines.map((line) => line.translation), ['第一句。', '明天发报告。']);
         expect(saved.lines.last.translationStatus, 'streamed');
