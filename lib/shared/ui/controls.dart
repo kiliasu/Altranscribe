@@ -173,7 +173,9 @@ class AltSwitchRow extends StatelessWidget implements AltRowLike {
               ),
             ),
             const SizedBox(width: 16),
-            AltSwitch(key: switchKey, value: on, onChanged: onChanged),
+            ExcludeFocus(
+              child: AltSwitch(key: switchKey, value: on, onChanged: onChanged),
+            ),
           ],
         ),
       ),
@@ -243,12 +245,23 @@ class _AltSelectState<T> extends State<AltSelect<T>> {
   final menu = MenuController();
   final field = GlobalKey();
   final focus = FocusNode(debugLabel: 'AltSelect');
+  final items = <FocusNode>[];
   double width = 0;
 
   @override
   void dispose() {
     focus.dispose();
+    for (final node in items) {
+      node.dispose();
+    }
     super.dispose();
+  }
+
+  FocusNode item(int index) {
+    while (items.length <= index) {
+      items.add(FocusNode(debugLabel: 'AltSelect item'));
+    }
+    return items[index];
   }
 
   void toggle() {
@@ -261,6 +274,16 @@ class _AltSelectState<T> extends State<AltSelect<T>> {
     setState(() => width = field.currentContext?.size?.width ?? 0);
     focus.requestFocus();
     menu.open();
+    // The keyboard goes into the menu, onto the current choice, so the
+    // arrows move through it; Escape gives it back to the field.
+    final current = widget.items.indexWhere(
+      (entry) => entry.value == widget.value,
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && menu.isOpen && widget.items.isNotEmpty) {
+        item(current < 0 ? 0 : current).requestFocus();
+      }
+    });
   }
 
   @override
@@ -323,15 +346,16 @@ class _AltSelectState<T> extends State<AltSelect<T>> {
         maximumSize: WidgetStatePropertyAll(Size(math.max(width, 480), 320)),
       ),
       menuChildren: [
-        for (final item in widget.items)
+        for (final (index, entry) in widget.items.indexed)
           MenuItemButton(
-            onPressed: () => widget.onChanged?.call(item.value),
-            trailingIcon: item.value == widget.value
+            focusNode: item(index),
+            onPressed: () => widget.onChanged?.call(entry.value),
+            trailingIcon: entry.value == widget.value
                 ? const Icon(AltIcons.check, size: 18)
                 : null,
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 400),
-              child: Text(item.label, overflow: TextOverflow.ellipsis),
+              child: Text(entry.label, overflow: TextOverflow.ellipsis),
             ),
           ),
       ],
@@ -361,10 +385,12 @@ class AltMenuButton extends StatefulWidget {
 
 class _AltMenuButtonState extends State<AltMenuButton> {
   final focus = FocusNode(debugLabel: 'AltMenuButton');
+  final first = FocusNode(debugLabel: 'AltMenuButton item');
 
   @override
   void dispose() {
     focus.dispose();
+    first.dispose();
     super.dispose();
   }
 
@@ -374,8 +400,12 @@ class _AltMenuButtonState extends State<AltMenuButton> {
     consumeOutsideTap: true,
     alignmentOffset: const Offset(0, 4),
     menuChildren: [
-      for (final (label, onTap) in widget.items)
-        MenuItemButton(onPressed: onTap, child: Text(label)),
+      for (final (index, (label, onTap)) in widget.items.indexed)
+        MenuItemButton(
+          focusNode: index == 0 ? first : null,
+          onPressed: onTap,
+          child: Text(label),
+        ),
     ],
     builder: (context, menu, _) => IconButton(
       focusNode: focus,
@@ -388,6 +418,9 @@ class _AltMenuButtonState extends State<AltMenuButton> {
               }
               focus.requestFocus();
               menu.open();
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (mounted && menu.isOpen) first.requestFocus();
+              });
             }
           : null,
       icon: Icon(widget.icon, size: 20),
@@ -584,7 +617,9 @@ class AltRadioRow<T> extends StatelessWidget implements AltRowLike {
         padding: const EdgeInsetsDirectional.fromSTEB(2, 6, 12, 6),
         child: Row(
           children: [
-            Radio<T>(value: value, enabled: enabled),
+            ExcludeFocus(
+              child: Radio<T>(value: value, enabled: enabled),
+            ),
             const SizedBox(width: 8),
             Expanded(
               child: Column(
@@ -636,10 +671,14 @@ class AltCheckRow extends StatelessWidget implements AltRowLike {
       padding: const EdgeInsetsDirectional.fromSTEB(2, 4, 12, 4),
       child: Row(
         children: [
-          Checkbox(
-            key: boxKey,
-            value: value,
-            onChanged: onChanged == null ? null : (v) => onChanged!(v ?? false),
+          ExcludeFocus(
+            child: Checkbox(
+              key: boxKey,
+              value: value,
+              onChanged: onChanged == null
+                  ? null
+                  : (v) => onChanged!(v ?? false),
+            ),
           ),
           const SizedBox(width: 8),
           Expanded(
@@ -711,7 +750,7 @@ class AltSliderRow extends StatelessWidget implements AltRowLike {
     final track = Row(
       children: [
         step(lessIcon, less, lessTooltip),
-        Expanded(child: slider),
+        Expanded(child: AltFocusWithin(child: slider)),
         step(moreIcon, more, moreTooltip),
         if (!stacked) reading,
       ],

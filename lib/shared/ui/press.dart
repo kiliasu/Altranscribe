@@ -215,3 +215,53 @@ ButtonLayerBuilder altStateLayer({
     ),
   );
 };
+
+/// A ring around something whose own control takes the keyboard, such as a
+/// slider: shown while focus within it came by keyboard.
+class AltFocusWithin extends StatefulWidget {
+  const AltFocusWithin({
+    super.key,
+    required this.child,
+    this.borderRadius = const BorderRadius.all(Radius.circular(8)),
+  });
+  final Widget child;
+  final BorderRadius borderRadius;
+
+  @override
+  State<AltFocusWithin> createState() => _AltFocusWithinState();
+}
+
+class _AltFocusWithinState extends State<AltFocusWithin> {
+  bool focused = false;
+  bool keyboard =
+      FocusManager.instance.highlightMode == FocusHighlightMode.traditional;
+
+  void _mode(FocusHighlightMode mode) {
+    final traditional = mode == FocusHighlightMode.traditional;
+    if (traditional != keyboard) setState(() => keyboard = traditional);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    FocusManager.instance.addHighlightModeListener(_mode);
+  }
+
+  @override
+  void dispose() {
+    FocusManager.instance.removeHighlightModeListener(_mode);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Focus(
+    canRequestFocus: false,
+    skipTraversal: true,
+    onFocusChange: (value) => setState(() => focused = value),
+    child: AltFocusRing(
+      visible: focused && keyboard,
+      borderRadius: widget.borderRadius,
+      child: widget.child,
+    ),
+  );
+}

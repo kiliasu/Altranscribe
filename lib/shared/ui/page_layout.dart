@@ -340,7 +340,15 @@ class AltFold extends StatefulWidget {
 }
 
 class _AltFoldState extends State<AltFold> {
-  late bool open = widget.open;
+  late bool open =
+      (PageStorage.maybeOf(context)?.readState(context) as bool?) ??
+      widget.open;
+
+  void toggle() {
+    setState(() => open = !open);
+    PageStorage.maybeOf(context)?.writeState(context, open);
+  }
+
   @override
   void didUpdateWidget(AltFold old) {
     super.didUpdateWidget(old);
@@ -357,7 +365,7 @@ class _AltFoldState extends State<AltFold> {
         Semantics(
           expanded: open,
           child: AltTap(
-            onTap: () => setState(() => open = !open),
+            onTap: toggle,
             child: Padding(
               padding: EdgeInsets.symmetric(
                 horizontal: widget.bleed ? altRowBleed : 0,

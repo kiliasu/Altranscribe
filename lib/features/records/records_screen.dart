@@ -269,13 +269,15 @@ class _RecordsScreenState extends State<RecordsScreen> {
                             padding: const EdgeInsetsDirectional.only(
                               end: AltGap.s,
                             ),
-                            child: Checkbox(
-                              key: ValueKey('select-${record.id}'),
-                              semanticLabel: record.displayTitle,
-                              value: picked,
-                              onChanged: exportable
-                                  ? (_) => toggle(record)
-                                  : null,
+                            child: ExcludeFocus(
+                              child: Checkbox(
+                                key: ValueKey('select-${record.id}'),
+                                semanticLabel: record.displayTitle,
+                                value: picked,
+                                onChanged: exportable
+                                    ? (_) => toggle(record)
+                                    : null,
+                              ),
                             ),
                           )
                         : null,
