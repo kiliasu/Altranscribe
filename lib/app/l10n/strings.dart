@@ -198,6 +198,10 @@ const strings = <String, List<String>>{
   'cloudNotListed': ['未在列表中找到', 'Not in the model list'],
   'cloudKeySaved': ["已保存", "Saved"],
   'cloudKeyNotSaved': ['尚未保存', 'Not saved yet'],
+  'cloudKeyDraft': [
+    '新密钥尚未保存，仍使用原密钥。',
+    'New key unsaved. Still using the saved key.',
+  ],
   'cloudSaveKey': ['保存 Key', 'Save key'],
   'cloudKeySavePending': [
     'Key 正在保存，请稍后重试。',

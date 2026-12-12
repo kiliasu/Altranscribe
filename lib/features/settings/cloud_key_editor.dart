@@ -36,6 +36,12 @@ class CloudKeyEditorState extends State<CloudKeyEditor> {
   final input = TextEditingController();
   int _readRequest = 0;
   bool configured = false, busy = false;
+  bool get hasDraft => input.text.trim().isNotEmpty;
+  String get keyHint {
+    if (!configured) return t('cloudKeyNotSaved');
+    return t(hasDraft ? 'cloudKeyDraft' : 'cloudKeySaved');
+  }
+
   String? error;
   String t(String key) => strings[key]![widget.english ? 1 : 0];
   @override
@@ -70,7 +76,7 @@ class CloudKeyEditorState extends State<CloudKeyEditor> {
 
   /// Used by the containing dialog before saving or checking its configuration.
   Future<void> savePending() async {
-    if (input.text.trim().isEmpty) return;
+    if (!hasDraft) return;
     if (busy) throw StateError('cloudKeySavePending');
     await persist(input.text);
   }
@@ -85,7 +91,7 @@ class CloudKeyEditorState extends State<CloudKeyEditor> {
   }
 
   Future<void> save({bool remove = false}) async {
-    if (!widget.enabled || busy || (!remove && input.text.trim().isEmpty)) {
+    if (!widget.enabled || busy || (!remove && !hasDraft)) {
       return;
     }
     setState(() {
@@ -124,14 +130,15 @@ class CloudKeyEditorState extends State<CloudKeyEditor> {
           child: TextField(
             key: Key('api-key-${widget.credentialName}'),
             controller: input,
-            onChanged: (_) => widget.onChanged?.call(),
+            onChanged: (_) {
+              setState(() {});
+              widget.onChanged?.call();
+            },
             obscureText: true,
             enableSuggestions: false,
             autocorrect: false,
             enabled: widget.enabled && !busy,
-            decoration: InputDecoration(
-              helperText: t(configured ? 'cloudKeySaved' : 'cloudKeyNotSaved'),
-            ),
+            decoration: InputDecoration(helperText: keyHint, helperMaxLines: 3),
           ),
         ),
         Wrap(

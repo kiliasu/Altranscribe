@@ -82,8 +82,13 @@ void main() {
       final store = NamedCredentials()..values[_id] = 'saved';
       final service = await _open(tester, store);
       final keyField = find.byKey(Key('api-key-$_id'));
+      String? hint() =>
+          tester.widget<TextField>(keyField).decoration!.helperText;
+      expect(hint(), 'Saved');
       await tester.enterText(keyField, 'draft');
       await tester.pumpAndSettle();
+      expect(hint(), 'New key unsaved. Still using the saved key.');
+      expect(find.text(strings['llmConnected']![1]), findsNothing);
       if (resume) {
         tester.binding.handleAppLifecycleStateChanged(
           AppLifecycleState.inactive,
@@ -102,6 +107,14 @@ void main() {
       if (resume) {
         expect(service.listed, ['saved', 'saved']);
         expect(tester.widget<TextField>(keyField).controller!.text, 'draft');
+        expect(hint(), 'New key unsaved. Still using the saved key.');
+        expect(find.text(strings['llmConnected']![1]), findsNothing);
+        await tester.enterText(keyField, '');
+        await tester.pumpAndSettle();
+        expect(hint(), 'Saved');
+        expect(find.text(strings['llmConnected']![1]), findsOneWidget);
+        await tester.enterText(keyField, 'draft');
+        await tester.pumpAndSettle();
       }
       await tester.tap(find.text('Cancel').last);
       await tester.pumpAndSettle();
@@ -146,6 +159,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(service.listed, ['saved', 'updated']);
     expect(store.values, {_id: 'updated'});
+    expect(find.text(strings['llmConnected']![1]), findsOneWidget);
+    expect(find.text('Saved'), findsOneWidget);
   });
 
   testWidgets('Check connection and Save still use the current draft', (

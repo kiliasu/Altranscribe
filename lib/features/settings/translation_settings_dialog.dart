@@ -349,7 +349,10 @@ class _TranslationSettingsState
             onPressed: canSave ? () => run(checkConnection) : null,
             child: Text(t('llmCheckConnection')),
           ),
-        if (verified || connected)
+        // Automatic refresh uses the stored key. Its result says nothing
+        // about the replacement still being edited.
+        if (verified ||
+            (connected && compatibleEditor.currentState?.hasDraft != true))
           Text(
             t(
               verified
