@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:ui' show ImageFilter, PathMetric;
 
 import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
 import 'package:material_ui/material_ui.dart';
 
 /// The app's motion vocabulary. Each kind of change moves the same way
@@ -1136,7 +1137,10 @@ class _MeterPainter extends CustomPainter {
 /// Content fades out where it passes under a bar that floats over it,
 /// instead of showing through the bar's labels. The fade is drawn in the
 /// page's own color, so it needs no layer of its own.
-class EdgeFade extends StatelessWidget {
+///
+/// With [scrollAware], an edge fades only while content runs past it, so
+/// what rests at the start or the end of a box that scrolls is drawn whole.
+class EdgeFade extends StatefulWidget {
   const EdgeFade({
     super.key,
     required this.child,
@@ -1144,6 +1148,7 @@ class EdgeFade extends StatelessWidget {
     this.bottom = 0,
     this.bottomClear = 0,
     this.color,
+    this.scrollAware = false,
   });
   final Widget child;
 
@@ -1155,51 +1160,111 @@ class EdgeFade extends StatelessWidget {
   final double bottom;
   final double bottomClear;
   final Color? color;
+  final bool scrollAware;
+
+  @override
+  State<EdgeFade> createState() => _EdgeFadeState();
+}
+
+class _EdgeFadeState extends State<EdgeFade> {
+  /// Whether content runs past the top and the bottom edge.
+  bool above = false;
+  bool below = false;
+
+  bool measure(ScrollMetrics metrics, int depth) {
+    if (depth != 0 || metrics.axis != Axis.vertical) return false;
+    final runsAbove = metrics.extentBefore > .5;
+    final runsBelow = metrics.extentAfter > .5;
+    if (runsAbove == above && runsBelow == below) return false;
+    void apply() {
+      if (mounted) {
+        setState(() {
+          above = runsAbove;
+          below = runsBelow;
+        });
+      }
+    }
+
+    // A scroll can report while the frame is being laid out.
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => apply());
+    } else {
+      apply();
+    }
+    return false;
+  }
+
   @override
   Widget build(BuildContext context) {
-    final color = this.color ?? Theme.of(context).colorScheme.surface;
+    final color = widget.color ?? Theme.of(context).colorScheme.surface;
     final clear = color.withValues(alpha: 0);
-    return Stack(
+    final duration = AltMotion.reduced(context)
+        ? AltMotion.fade
+        : AltMotion.quick;
+    Widget edge(bool shown, Widget fade) => widget.scrollAware
+        ? AnimatedOpacity(
+            opacity: shown ? 1 : 0,
+            duration: duration,
+            curve: AltMotion.quickCurve,
+            child: fade,
+          )
+        : fade;
+    final stack = Stack(
       children: [
-        child,
-        if (top > 0)
+        widget.child,
+        if (widget.top > 0)
           Positioned(
             top: 0,
             left: 0,
             right: 0,
-            height: top,
+            height: widget.top,
             child: IgnorePointer(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [color, clear],
+              child: edge(
+                above,
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [color, clear],
+                    ),
                   ),
                 ),
               ),
             ),
           ),
-        if (bottom > 0)
+        if (widget.bottom > 0)
           Positioned(
             bottom: 0,
             left: 0,
             right: 0,
-            height: bottom,
+            height: widget.bottom,
             child: IgnorePointer(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.bottomCenter,
-                    end: Alignment.topCenter,
-                    stops: [0, bottomClear / bottom, 1],
-                    colors: [color, color, clear],
+              child: edge(
+                below,
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.bottomCenter,
+                      end: Alignment.topCenter,
+                      stops: [0, widget.bottomClear / widget.bottom, 1],
+                      colors: [color, color, clear],
+                    ),
                   ),
                 ),
               ),
             ),
           ),
       ],
+    );
+    if (!widget.scrollAware) return stack;
+    return NotificationListener<ScrollMetricsNotification>(
+      onNotification: (note) => measure(note.metrics, note.depth),
+      child: NotificationListener<ScrollNotification>(
+        onNotification: (note) => measure(note.metrics, note.depth),
+        child: stack,
+      ),
     );
   }
 }

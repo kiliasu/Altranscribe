@@ -317,6 +317,7 @@ class _CaptionPanelState extends State<CaptionPanel> {
               child: EdgeFade(
                 top: 28,
                 color: colors.surfaceContainer,
+                scrollAware: true,
                 child: SingleChildScrollView(
                   controller: scroll,
                   padding: const EdgeInsets.fromLTRB(8, 12, 8, 0),

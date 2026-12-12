@@ -101,6 +101,8 @@ abstract class SettingsDialogState<T extends SettingsDialog> extends State<T>
         top: 12,
         bottom: 16,
         color: DialogTheme.of(context).backgroundColor,
+        // At rest the first and last controls are drawn whole.
+        scrollAware: true,
         child: SingleChildScrollView(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,

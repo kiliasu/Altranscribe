@@ -394,4 +394,58 @@ void main() {
     pace.dispose();
     expect(AltPace.running, others);
   });
+
+  testWidgets('a box that scrolls fades an edge only while content runs past '
+      'it, so what rests at its start and end is drawn whole', (tester) async {
+    final scroll = ScrollController();
+    addTearDown(scroll.dispose);
+    Future<void> show(int rows) => tester.pumpWidget(
+      MaterialApp(
+        home: Center(
+          child: SizedBox(
+            height: 200,
+            child: EdgeFade(
+              top: 12,
+              bottom: 16,
+              scrollAware: true,
+              child: SingleChildScrollView(
+                controller: scroll,
+                child: Column(
+                  children: [
+                    for (var i = 0; i < rows; i++)
+                      SizedBox(height: 40, child: Text('Row $i')),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    List<double> fades() => [
+      for (final element
+          in find
+              .descendant(
+                of: find.byType(EdgeFade),
+                matching: find.byType(AnimatedOpacity),
+              )
+              .evaluate())
+        (element.widget as AnimatedOpacity).opacity,
+    ];
+
+    await show(20);
+    await tester.pumpAndSettle();
+    expect(fades(), [0, 1]);
+    scroll.jumpTo(200);
+    await tester.pumpAndSettle();
+    expect(fades(), [1, 1]);
+    scroll.jumpTo(scroll.position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    expect(fades(), [1, 0]);
+
+    // All of it in view: neither edge fades.
+    await show(3);
+    await tester.pumpAndSettle();
+    expect(fades(), [0, 0]);
+  });
 }
