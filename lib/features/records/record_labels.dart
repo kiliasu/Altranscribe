@@ -42,6 +42,10 @@ String recordDate(DateTime created, bool english, {DateTime? now}) {
       : '${at.year}年${at.month}月${at.day}日';
 }
 
+/// An unfamiliar state in a saved transcript does not hide its text.
+String recordStateLabel(String key, bool english) =>
+    (strings[key] ?? strings['recordStatusUnknown']!)[english ? 1 : 0];
+
 /// A transcript in one line under its title: when it was made and how long
 /// it runs. Its state is named only when it is not simply saved, and the
 /// date only when the title is not the date itself.
@@ -56,7 +60,7 @@ String recordLine(TranscriptRecord record, bool english, {DateTime? now}) {
     else if (record.status != 'recording')
       t('noSpeechShort'),
     if (record.status != 'completed')
-      t('recordStatus_${record.status}')
+      recordStateLabel('recordStatus_${record.status}', english)
     else if (record.hasIncompleteText)
       t('recordIncompleteText'),
   ].join(' · ');

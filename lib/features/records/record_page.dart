@@ -94,14 +94,20 @@ class _RecordPageState extends State<RecordPage> {
         ],
         if (record.cleanupStatus != 'none') ...[
           const SizedBox(height: AltGap.s),
-          Text(t('cleanup_${record.cleanupStatus}'), style: secondary),
+          Text(
+            recordStateLabel('cleanup_${record.cleanupStatus}', widget.english),
+            style: secondary,
+          ),
           if (record.cleanupError != null)
             Text(issue(record.cleanupError!), style: secondary),
         ],
         if (record.summaryStatus != 'none' &&
             record.summaryStatus != 'done') ...[
           const SizedBox(height: AltGap.s),
-          Text(t('summary_${record.summaryStatus}'), style: secondary),
+          Text(
+            recordStateLabel('summary_${record.summaryStatus}', widget.english),
+            style: secondary,
+          ),
           if (record.summaryError != null)
             Text(issue(record.summaryError!), style: secondary),
         ],

@@ -456,6 +456,7 @@ const strings = <String, List<String>>{
   "segments": ["段", "segments"],
   "moreActions": ["更多操作", "More actions"],
   "recordStatus_completed": ["已保存", "Saved"],
+  "recordStatusUnknown": ["状态未知", "Unknown status"],
   "recordIncompleteText": ["文字处理未完成", "Text processing incomplete"],
   "recordStatus_recording": ["转录中", "Recording"],
   "recordStatus_finishing": ["已保存，后台收尾中", "Saved, finishing in background"],

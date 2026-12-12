@@ -120,6 +120,23 @@ void main() {
     },
   );
 
+  test(
+    'an incorrectly renamed backup cannot alias the editable original',
+    () async {
+      final original = record('session-10', 1)..status = 'completed';
+      await store.save(original);
+      final backup = await File('${directory.path}/session-10.json')
+          .copy('${directory.path}/session-12.json');
+      final before = await backup.readAsString();
+      final library = await store.loadLibrary();
+      expect(library.unreadable, 1);
+      expect(library.records.single.id, original.id);
+      await store.delete(original.id);
+      expect(await store.loadRecords(), isEmpty);
+      expect(await backup.readAsString(), before);
+    },
+  );
+
   test('failure to read the directory is not an empty library', () async {
     final missing = RecordStore(Directory('${directory.path}/missing'));
     await expectLater(

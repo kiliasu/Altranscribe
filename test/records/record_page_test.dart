@@ -78,6 +78,22 @@ void main() {
       .position;
   final list = find.byKey(const PageStorageKey('page-1'));
 
+  testWidgets('newer status names keep saved transcripts readable', (
+    tester,
+  ) async {
+    live.records.first
+      ..status = 'unrecognized'
+      ..summaryStatus = 'other'
+      ..cleanupStatus = 'other';
+    await open(tester);
+    expect(tester.takeException(), isNull);
+    await tap(tester, row('Talk 29'));
+    expect(find.byType(RecordPage), findsOneWidget);
+    expect(find.textContaining('状态未知'), findsWidgets);
+    expect(find.text('Line 0 of talk 29.'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('a transcript opens as a page of the library, and the way back '
       'returns to its row, where the list was; left by the keyboard, the row '
       'has the keyboard again, left by a pointer it shows no ring', (

@@ -113,11 +113,16 @@ Future<RecordLibrary> _loadLibrary(String path) => Isolate.run(() async {
       // Keep a bad or inaccessible file for recovery. Failures to list
       // the directory itself must still reach the caller.
       try {
-        records.add(
-          TranscriptRecord.fromJson(
-            jsonDecode(await file.readAsString()) as Map<String, dynamic>,
-          ),
+        final item = TranscriptRecord.fromJson(
+          jsonDecode(await file.readAsString()) as Map<String, dynamic>,
         );
+        // Editing and deletion resolve the path from the record ID. A
+        // renamed backup must never point those operations at another file.
+        if (file.uri.pathSegments.last != '${item.id}.json') {
+          unreadable++;
+          continue;
+        }
+        records.add(item);
       } catch (e) {
         if (e is! FormatException &&
             e is! TypeError &&
