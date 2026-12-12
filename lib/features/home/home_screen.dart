@@ -535,7 +535,8 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
         audioSummary: audioSummary,
       ),
     };
-    final bottom = narrow ? 96.0 : 20.0;
+    final bottom = narrow ? 80.0 : 20.0;
+    final side = narrow ? 16.0 : railWidth + 16;
     final scaffold = Scaffold(
       body: SafeArea(
         child: Stack(
@@ -582,19 +583,19 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
               ],
             ),
             Positioned(
-              left: 16,
+              left: side,
               right: 16,
               bottom: bottom,
               child: Center(child: sessionDock()),
             ),
             Positioned(
-              left: 16,
+              left: side,
               right: 16,
               bottom: bottom + 76,
               child: Center(child: jumpToLatestButton()),
             ),
             Positioned(
-              left: 16,
+              left: side,
               right: 16,
               // Above the corner a running session is kept in.
               bottom: bottom + (session ? 76 : 0),
@@ -726,8 +727,10 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
     };
   }
 
+  static const railWidth = 240.0;
+
   Widget navigationRail() => SizedBox(
-    width: 220,
+    width: railWidth,
     child: ColoredBox(
       color: colors.surfaceContainerLow,
       child: Column(
@@ -736,61 +739,97 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
           SizedBox(
             height: 56,
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 28),
+              padding: const EdgeInsets.symmetric(horizontal: 20),
               child: Align(
                 alignment: Alignment.centerLeft,
                 child: Text('Altranscribe', style: text.titleMedium),
               ),
             ),
           ),
-          for (var i = 0; i < pageKeys.length; i++)
+          for (var i = 0; i < pageKeys.length - 1; i++) railItem(i),
+          if (live.records.isNotEmpty) ...[
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
-              child: Semantics(
-                selected: i == page,
-                // The page in view is a shade of grey, as in current desktop
-                // apps; the accent is kept for what the page asks one to do.
-                child: AnimatedContainer(
-                  duration: navigationDuration,
-                  curve: AltMotion.quickCurve,
-                  decoration: BoxDecoration(
-                    color: i == page ? colors.selectedTone : Colors.transparent,
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: TextButton(
-                    key: ValueKey('nav-$i'),
-                    onPressed: () => selectPage(i),
-                    style: TextButton.styleFrom(
-                      minimumSize: const Size(0, 40),
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                      backgroundColor: Colors.transparent,
-                      foregroundColor: i == page
-                          ? colors.onSurface
-                          : colors.onSurfaceVariant,
-                      overlayColor: colors.onSurface,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                    ),
-                    child: Row(
-                      children: [
-                        Icon(
-                          pageIcons[i],
-                          size: 20,
-                          fill: i == page ? 1 : 0,
-                          color: i == page
-                              ? colors.onSurface
-                              : colors.onSurfaceVariant,
-                        ),
-                        const SizedBox(width: 12),
-                        Text(t(pageKeys[i]), style: text.labelLarge),
-                      ],
-                    ),
-                  ),
-                ),
+              padding: const EdgeInsets.fromLTRB(20, 20, 20, AltGap.xs),
+              child: Text(t('recent'), style: pageSectionStyle(context)),
+            ),
+            Expanded(
+              child: ListView.builder(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                itemCount: math.min(live.records.length, 50),
+                itemBuilder: (context, i) => railRecord(live.records[i]),
               ),
             ),
+          ] else
+            const Spacer(),
+          railItem(pageKeys.length - 1),
+          const SizedBox(height: AltGap.s),
         ],
+      ),
+    ),
+  );
+
+  /// A transcript in the sidebar: its title, opening it.
+  Widget railRecord(TranscriptRecord record) => Material(
+    type: MaterialType.transparency,
+    child: InkWell(
+      key: ValueKey('rail-${record.id}'),
+      borderRadius: BorderRadius.circular(10),
+      hoverColor: colors.hoverTone,
+      highlightColor: colors.pressedTone,
+      onTap: () => showRecord(record),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        child: Text(
+          record.displayTitle,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: text.bodyMedium?.copyWith(color: colors.onSurfaceVariant),
+        ),
+      ),
+    ),
+  );
+
+  Widget railItem(int i) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
+    child: Semantics(
+      selected: i == page,
+      // The page in view is a shade of grey, as in current desktop
+      // apps; the accent is kept for what the page asks one to do.
+      child: AnimatedContainer(
+        duration: navigationDuration,
+        curve: AltMotion.quickCurve,
+        decoration: BoxDecoration(
+          color: i == page ? colors.selectedTone : Colors.transparent,
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: TextButton(
+          key: ValueKey('nav-$i'),
+          onPressed: () => selectPage(i),
+          style: TextButton.styleFrom(
+            minimumSize: const Size(0, 40),
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            backgroundColor: Colors.transparent,
+            foregroundColor: i == page
+                ? colors.onSurface
+                : colors.onSurfaceVariant,
+            overlayColor: colors.onSurface,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10),
+            ),
+          ),
+          child: Row(
+            children: [
+              Icon(
+                pageIcons[i],
+                size: 20,
+                fill: i == page ? 1 : 0,
+                color: i == page ? colors.onSurface : colors.onSurfaceVariant,
+              ),
+              const SizedBox(width: 12),
+              Text(t(pageKeys[i]), style: text.labelLarge),
+            ],
+          ),
+        ),
       ),
     ),
   );
@@ -843,6 +882,18 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                   distance: 0,
                   child: showSession && !live.processingFiles
                       ? captionToggle('session-captions')
+                      : page == 0 && !showSession
+                      ? AltButtonGroup(
+                          key: const Key('mode'),
+                          items: [
+                            AltGroupItem(t('live'), icon: AltIcons.mic),
+                            AltGroupItem(t('file'), icon: AltIcons.folderOpen),
+                          ],
+                          selected: {fileMode ? 1 : 0},
+                          onPressed: session
+                              ? null
+                              : (i) => setState(() => fileMode = i == 1),
+                        )
                       : null,
                 ),
               ],
@@ -875,6 +926,35 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
         child: showSession
             ? sessionBody(narrow)
             // The library builds only the rows in view.
+            : page == 0
+            ? Column(
+                key: const ValueKey('start-page'),
+                children: [
+                  Expanded(
+                    // What scrolls on under Start fades out rather than
+                    // being cut off at its edge.
+                    child: ShaderMask(
+                      blendMode: BlendMode.dstIn,
+                      shaderCallback: (bounds) => LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: const [Colors.white, Color(0x00FFFFFF)],
+                        stops: [
+                          session ? 1 : 1 - 24 / math.max(bounds.height, 24),
+                          1,
+                        ],
+                      ).createShader(bounds),
+                      child: SingleChildScrollView(
+                        key: const PageStorageKey('page-0'),
+                        padding: pagePadding,
+                        child: pageColumn(content),
+                      ),
+                    ),
+                  ),
+                  // While a session runs, its bar stands for it instead.
+                  if (!session) startArea(),
+                ],
+              )
             : page == 1
             ? CustomScrollView(
                 key: const PageStorageKey('page-1'),
@@ -915,14 +995,18 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
     children: [
       AltPresence(child: showSession ? sessionToolbar() : null),
       // The mark belongs to the page the session ran on; the library
-      // lists the saved transcript itself.
+      // lists the saved transcript itself. It stands just above Start,
+      // which is back where the bar was and within reach at once.
       AltPresence(
         child:
             acknowledged != null &&
                 page == 0 &&
                 !showSession &&
                 (!session || live.backgroundFinishing)
-            ? acknowledgement(acknowledged!)
+            ? Padding(
+                padding: EdgeInsets.only(bottom: session ? 0 : 56 + AltGap.m),
+                child: acknowledgement(acknowledged!),
+              )
             : null,
       ),
     ],
@@ -1154,374 +1238,279 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
     ),
   );
 
-  Widget transcribePage() => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      Align(
-        alignment: Alignment.centerLeft,
-        child: AltButtonGroup(
-          items: [
-            AltGroupItem(t('live'), icon: AltIcons.mic),
-            AltGroupItem(t('file'), icon: AltIcons.folderOpen),
-          ],
-          selected: {fileMode ? 1 : 0},
-          onPressed: session ? null : (i) => setState(() => fileMode = i == 1),
-        ),
-      ),
-      const SizedBox(height: 16),
-      pagePanel(
-        context,
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            // A live session's sources and a file run's queue take each
-            // other's place.
-            AltSwap(
-              child: fileMode
-                  ? IgnorePointer(
-                      key: const ValueKey('files'),
-                      ignoring: session,
-                      child: FileImportPanel(
-                        paths: filePaths,
-                        english: widget.english,
-                        openRequest: openFiles,
-                        onChanged: (paths) => setState(() => filePaths = paths),
-                      ),
-                    )
-                  : Column(
-                      key: const ValueKey('sources'),
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        pagePanelHeader(
-                          context,
-                          t('sources'),
-                          action: TextButton.icon(
-                            key: const Key('home-audio-devices'),
-                            onPressed: audioSettings,
-                            icon: const Icon(
-                              AltIcons.headsetMic,
-                              size: AltIconSize.inline,
-                            ),
-                            label: Text(t('audioSettings')),
-                          ),
-                        ),
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(
-                            altPanelInset,
-                            AltGap.s,
-                            altPanelInset,
-                            AltGap.m,
-                          ),
-                          child: AltButtonGroup(
-                            height: 56,
-                            stretch: true,
-                            items: [
-                              AltGroupItem(
-                                t('microphone'),
-                                icon: microphone
-                                    ? AltIcons.check
-                                    : AltIcons.mic,
-                                key: const Key('microphone'),
-                              ),
-                              AltGroupItem(
-                                t('systemAudio'),
-                                icon: systemAudio
-                                    ? AltIcons.check
-                                    : AltIcons.volumeUp,
-                                key: const Key('system-audio'),
-                              ),
-                            ],
-                            selected: {if (microphone) 0, if (systemAudio) 1},
-                            onPressed: session
-                                ? null
-                                : (i) => setState(() {
-                                    if (i == 0) {
-                                      microphone = !microphone;
-                                    } else {
-                                      systemAudio = !systemAudio;
-                                    }
-                                  }),
-                          ),
-                        ),
-                      ],
-                    ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
-              child: Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  FilterChip(
-                    visualDensity: altChipDensity,
-                    avatarBoxConstraints: altChipIconBounds,
-                    key: const Key('generate-summary'),
-                    showCheckmark: false,
-                    avatar: Icon(
-                      live.generateSummary
-                          ? AltIcons.check
-                          : AltIcons.autoAwesome,
-                      size: 18,
-                    ),
-                    label: Text(t('summaryShort')),
-                    selected: live.generateSummary,
-                    onSelected: live.initialized && !session
-                        ? live.setGenerateSummary
-                        : null,
-                  ),
-                  // Like the summary: on or off, with what it does once on.
-                  FilterChip(
-                    visualDensity: altChipDensity,
-                    avatarBoxConstraints: altChipIconBounds,
-                    key: const Key('translate-chip'),
-                    showCheckmark: false,
-                    avatar: Icon(
-                      translate ? AltIcons.check : AltIcons.translate,
-                      size: 18,
-                    ),
-                    label: Text(
-                      translate
-                          ? '${automaticLanguage ? t('cloudAutoLanguage') : sourceLanguage} → $targetLanguage'
-                          : t('translationToggle'),
-                    ),
-                    selected: translate,
-                    onSelected: session
-                        ? null
-                        : (value) => setState(() => translate = value),
-                  ),
-                  // Files only. It is the last chip, so the others keep
-                  // their places as it comes and goes.
-                  AltPresence(
-                    distance: 0,
-                    child: !fileMode
-                        ? null
-                        : FilterChip(
-                            visualDensity: altChipDensity,
-                            avatarBoxConstraints: altChipIconBounds,
-                            key: const Key('refine'),
-                            showCheckmark: false,
-                            avatar: Icon(
-                              fileOptions.any((v) => v)
-                                  ? AltIcons.check
-                                  : AltIcons.spellcheck,
-                              size: 18,
-                            ),
-                            label: Text(t('refine')),
-                            selected: fileOptions.any((v) => v),
-                            onSelected: session
-                                ? null
-                                : (value) => setState(() {
-                                    for (
-                                      var i = 0;
-                                      i < fileOptions.length;
-                                      i++
-                                    ) {
-                                      // Joining sentences requires its own explicit opt-in.
-                                      fileOptions[i] = value && i < 3;
-                                    }
-                                  }),
-                          ),
-                  ),
-                ],
+  /// The page that starts a run: where the audio comes from, the
+  /// languages, what is done with the text, and the models. Start stands
+  /// at the foot of the page, where a session's bar later takes its place.
+  Widget transcribePage() => pageStack(gap: AltGap.xxl, [
+    // A live session's sources and a file run's queue take each other's
+    // place.
+    AltSwap(
+      child: fileMode
+          ? IgnorePointer(
+              key: const ValueKey('files'),
+              ignoring: session,
+              child: FileImportPanel(
+                paths: filePaths,
+                english: widget.english,
+                openRequest: openFiles,
+                onChanged: (paths) => setState(() => filePaths = paths),
               ),
+            )
+          : AltSection(
+              key: const ValueKey('sources'),
+              title: t('sources'),
+              action: IconButton(
+                key: const Key('home-audio-devices'),
+                tooltip: t('audioSettings'),
+                onPressed: audioSettings,
+                icon: const Icon(
+                  AltIcons.headsetMic,
+                  size: AltIconSize.control,
+                ),
+              ),
+              children: [
+                // Two sources that are each on or off, not one choice.
+                pageBlock(
+                  Wrap(
+                    spacing: AltGap.s,
+                    runSpacing: AltGap.s,
+                    children: [
+                      for (final (key, label, icon, on) in [
+                        (
+                          'microphone',
+                          t('microphone'),
+                          AltIcons.mic,
+                          microphone,
+                        ),
+                        (
+                          'system-audio',
+                          t('systemAudio'),
+                          AltIcons.volumeUp,
+                          systemAudio,
+                        ),
+                      ])
+                        FilterChip(
+                          key: Key(key),
+                          showCheckmark: false,
+                          avatar: Icon(icon, size: AltIconSize.inline),
+                          label: Text(label),
+                          selected: on,
+                          onSelected: session
+                              ? null
+                              : (value) => setState(() {
+                                  if (key == 'microphone') {
+                                    microphone = value;
+                                  } else {
+                                    systemAudio = value;
+                                  }
+                                }),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
             ),
-            AltReveal(
-              child: fileMode && fileOptions.any((v) => v)
-                  ? Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
+    ),
+    AltSection(
+      title: t('languages'),
+      children: [
+        pageBlock(languageChoices()),
+        AltRow(
+          name: t('translationToggle'),
+          control: Switch(
+            key: const Key('translate-chip'),
+            value: translate,
+            onChanged: session
+                ? null
+                : (value) => setState(() => translate = value),
+          ),
+        ),
+        AltRow(
+          name: t('summaryShort'),
+          control: Switch(
+            key: const Key('generate-summary'),
+            value: live.generateSummary,
+            onChanged: live.initialized && !session
+                ? live.setGenerateSummary
+                : null,
+          ),
+        ),
+        if (fileMode)
+          AltRow(
+            name: t('refine'),
+            control: Switch(
+              key: const Key('refine'),
+              value: fileOptions.any((v) => v),
+              onChanged: session
+                  ? null
+                  : (value) => setState(() {
+                      for (var i = 0; i < fileOptions.length; i++) {
+                        // Joining sentences requires its own explicit opt-in.
+                        fileOptions[i] = value && i < 3;
+                      }
+                    }),
+            ),
+          ),
+        AltReveal(
+          child: fileMode && fileOptions.any((v) => v)
+              ? pageInset(
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      // Each keeps its width as it turns on or off, so the
+                      // others stay where they are.
+                      Wrap(
+                        spacing: AltGap.s,
+                        runSpacing: AltGap.s,
                         children: [
-                          // Each keeps its width as it turns on or off, so
-                          // the others stay where they are.
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 8,
-                            children: [
-                              for (var i = 0; i < fileOptions.length; i++)
-                                FilterChip(
-                                  key: ValueKey('file-option-$i'),
-                                  visualDensity: altChipDensity,
-                                  avatarBoxConstraints: altChipIconBounds,
-                                  showCheckmark: false,
-                                  avatar: Icon(
-                                    fileOptions[i]
-                                        ? AltIcons.check
-                                        : AltIcons.add,
-                                    size: 18,
-                                  ),
-                                  label: Text(
-                                    t(
-                                      const [
-                                        'unifyNames',
-                                        'unifyTerms',
-                                        'correctWords',
-                                        'mergeSentences',
-                                      ][i],
-                                    ),
-                                  ),
-                                  selected: fileOptions[i],
-                                  onSelected: session
-                                      ? null
-                                      : (value) => setState(
-                                          () => fileOptions[i] = value,
-                                        ),
+                          for (var i = 0; i < fileOptions.length; i++)
+                            FilterChip(
+                              key: ValueKey('file-option-$i'),
+                              visualDensity: altChipDensity,
+                              avatarBoxConstraints: altChipIconBounds,
+                              showCheckmark: false,
+                              avatar: Icon(
+                                fileOptions[i] ? AltIcons.check : AltIcons.add,
+                                size: AltIconSize.inline,
+                              ),
+                              label: Text(
+                                t(
+                                  const [
+                                    'unifyNames',
+                                    'unifyTerms',
+                                    'correctWords',
+                                    'mergeSentences',
+                                  ][i],
                                 ),
-                            ],
-                          ),
-                          const SizedBox(height: 12),
-                          TextFormField(
-                            key: const Key('preferred-spellings'),
-                            enabled: !session,
-                            initialValue: preferredSpellings,
-                            minLines: 2,
-                            maxLines: 4,
-                            maxLength: 1000,
-                            decoration: InputDecoration(
-                              labelText: t('preferredSpellings'),
-                              helperText: t('spellingsHint'),
-                              helperMaxLines: 3,
+                              ),
+                              selected: fileOptions[i],
+                              onSelected: session
+                                  ? null
+                                  : (value) =>
+                                        setState(() => fileOptions[i] = value),
                             ),
-                            onChanged: (value) => preferredSpellings = value,
-                          ),
                         ],
                       ),
-                    )
-                  : null,
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  startButton(),
-                  const SizedBox(height: 12),
-                  speechStatus(),
-                  AltReveal(
-                    child: llmNeeded && !live.backgroundFinishing
-                        ? Padding(
-                            padding: const EdgeInsets.only(top: 4),
-                            child: llmStatus(),
-                          )
-                        : null,
+                      const SizedBox(height: AltGap.m),
+                      TextFormField(
+                        key: const Key('preferred-spellings'),
+                        enabled: !session,
+                        initialValue: preferredSpellings,
+                        minLines: 2,
+                        maxLines: 4,
+                        maxLength: 1000,
+                        decoration: InputDecoration(
+                          labelText: t('preferredSpellings'),
+                          helperText: t('spellingsHint'),
+                          helperMaxLines: 3,
+                        ),
+                        onChanged: (value) => preferredSpellings = value,
+                      ),
+                    ],
                   ),
-                  // A problem shows where the eye is after pressing Start.
-                  AltReveal(
-                    child: live.error == null
-                        ? null
-                        : Padding(
-                            padding: const EdgeInsets.only(top: 12),
-                            child: AltNotice.error(
-                              issue(live.error!),
-                              key: const Key('home-error'),
-                            ),
-                          ),
-                  ),
-                  AltReveal(
-                    child: live.warning == null
-                        ? null
-                        : Padding(
-                            padding: const EdgeInsets.only(top: 8),
-                            child: AltNotice.warning(
-                              issue(live.warning!),
-                              key: const Key('home-warning'),
-                            ),
-                          ),
-                  ),
-                ],
-              ),
-            ),
-          ],
+                )
+              : null,
         ),
-        radius: altHeroRadius,
-      ),
-      const SizedBox(height: 16),
-      pageColumns(
-        context,
-        languageSection(),
-        pagePanel(
-          context,
-          pageStack([
-            pagePanelHeader(context, t('engine')),
-            ListenableBuilder(
-              listenable: live.catalog,
-              builder: (context, _) => AltEntryRow(
-                key: const Key('home-speech-model'),
-                icon: AltIcons.graphicEq,
-                title: t('modelsEntry'),
-                value: localModelMissing
-                    ? '$modelSummary · ${t('model_missing')}'
-                    : modelSummary,
-                onTap: modelSettings,
-                footer: AltReveal(child: downloadProgress()),
-              ),
-            ),
-            AltEntryRow(
-              key: const Key('home-text-model'),
-              icon: AltIcons.translate,
-              title: t('translationSettings'),
-              value: llmSummary,
-              onTap: translationSettings,
-            ),
-            const SizedBox(height: 8),
-          ], gap: 0),
+      ],
+    ),
+    AltSection(
+      title: t('engine'),
+      children: [
+        ListenableBuilder(
+          listenable: live.catalog,
+          builder: (context, _) => AltRow(
+            key: const Key('home-speech-model'),
+            name: t('modelsEntry'),
+            value: localModelMissing
+                ? '$modelSummary · ${t('model_missing')}'
+                : modelSummary,
+            onTap: modelSettings,
+            footer: AltReveal(child: downloadProgress()),
+          ),
         ),
-      ),
-      // The recent transcripts, once there are any.
+        AltRow(
+          key: const Key('home-text-model'),
+          name: t('translationSettings'),
+          value: llmSummary,
+          onTap: translationSettings,
+          // Whether the text model is ready, where the text model is named.
+          footer: AltReveal(
+            child: llmNeeded && !live.backgroundFinishing
+                ? Padding(
+                    padding: const EdgeInsets.only(top: AltGap.xs),
+                    child: llmStatus(),
+                  )
+                : null,
+          ),
+        ),
+      ],
+    ),
+    // A wide window keeps the recent transcripts in its sidebar.
+    if (narrow)
       AltReveal(
         child: live.records.isEmpty
             ? null
-            : Padding(
-                padding: const EdgeInsets.only(top: 16),
-                child: pagePanel(
-                  context,
-                  pageStack([
-                    pagePanelHeader(
-                      context,
-                      t('recent'),
-                      action: TextButton(
-                        onPressed: () => selectPage(1),
-                        child: Text(t('all')),
-                      ),
-                    ),
-                    // A transcript just saved takes its place at the top.
-                    AltFlow(
-                      children: [
-                        for (final record in live.records.take(2))
-                          KeyedSubtree(
-                            key: ValueKey(record.id),
-                            child: infoRow(
-                              record.summary == null
-                                  ? AltIcons.description
-                                  : AltIcons.autoAwesome,
-                              record.displayTitle,
-                              recordLine(record, widget.english),
-                              () => showRecord(record),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ], gap: 0),
+            : AltSection(
+                title: t('recent'),
+                action: TextButton(
+                  onPressed: () => selectPage(1),
+                  child: Text(t('all')),
                 ),
+                children: [
+                  for (final record in live.records.take(3))
+                    AltRow(
+                      key: ValueKey(record.id),
+                      name: record.displayTitle,
+                      value: recordLine(record, widget.english),
+                      onTap: () => showRecord(record),
+                    ),
+                ],
               ),
       ),
-    ],
-  );
+  ]);
 
-  Widget languageSection() => pagePanel(
-    context,
-    pageStack([
-      pagePanelHeader(context, t('languages')),
-      Padding(
-        padding: const EdgeInsets.fromLTRB(
-          altPanelInset,
-          AltGap.s,
-          altPanelInset,
-          altPanelInset,
-        ),
-        child: languageChoices(),
+  /// Start, with what stands in the way of it and what went wrong just
+  /// above it, where the eye is after pressing it.
+  Widget startArea() => Padding(
+    padding: EdgeInsets.fromLTRB(
+      narrow ? 16 : 24,
+      AltGap.s,
+      narrow ? 16 : 24,
+      narrow ? 16 : 24,
+    ),
+    child: pageColumn(
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          AltReveal(
+            child: live.error == null
+                ? null
+                : Padding(
+                    padding: const EdgeInsets.only(bottom: AltGap.s),
+                    child: AltNotice.error(
+                      issue(live.error!),
+                      key: const Key('home-error'),
+                    ),
+                  ),
+          ),
+          AltReveal(
+            child: live.warning == null
+                ? null
+                : Padding(
+                    padding: const EdgeInsets.only(bottom: AltGap.s),
+                    child: AltNotice.warning(
+                      issue(live.warning!),
+                      key: const Key('home-warning'),
+                    ),
+                  ),
+          ),
+          speechStatus(),
+          const SizedBox(height: AltGap.s),
+          Center(child: startButton()),
+        ],
       ),
-    ], gap: 0),
+    ),
   );
 
   Widget languageChoices() => Wrap(
@@ -1686,24 +1675,39 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                   ? '${filePaths.length} ${t('filesInQueue')}'
                   : modelSummary,
             );
-      return AnimatedSwitcher(
-        key: const Key('speech-status'),
-        duration: AltMotion.reduced(context) ? AltMotion.fade : AltMotion.quick,
-        child: AltStatusLine(
-          key: ValueKey('$message ${icon.codePoint}'),
-          icon: icon,
-          tint: tint,
-          problem: tint == colors.error,
-          message: message,
-          action: (unset || noProgram) && !noSource && !live.backgroundFinishing
-              ? TextButton(
-                  key: Key(unset ? 'choose-model' : 'choose-program'),
-                  style: TextButton.styleFrom(visualDensity: altChipDensity),
-                  onPressed: session ? null : modelSettings,
-                  child: Text(t(unset ? 'chooseModel' : 'chooseProgram')),
-                )
-              : null,
-        ),
+      // Ready says nothing here: the models' rows name what will run.
+      final ready = icon == AltIcons.checkCircle;
+      return AltReveal(
+        child: ready
+            ? null
+            : AnimatedSwitcher(
+                key: const Key('speech-status'),
+                duration: AltMotion.reduced(context)
+                    ? AltMotion.fade
+                    : AltMotion.quick,
+                child: AltStatusLine(
+                  key: ValueKey('$message ${icon.codePoint}'),
+                  icon: icon,
+                  tint: tint,
+                  problem: tint == colors.error,
+                  message: message,
+                  action:
+                      (unset || noProgram) &&
+                          !noSource &&
+                          !live.backgroundFinishing
+                      ? TextButton(
+                          key: Key(unset ? 'choose-model' : 'choose-program'),
+                          style: TextButton.styleFrom(
+                            visualDensity: altChipDensity,
+                          ),
+                          onPressed: session ? null : modelSettings,
+                          child: Text(
+                            t(unset ? 'chooseModel' : 'chooseProgram'),
+                          ),
+                        )
+                      : null,
+                ),
+              ),
       );
     },
   );
@@ -1722,6 +1726,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
     Widget? action,
   }) => AltStatusLine(
     key: ValueKey('note $message'),
+    centred: false,
     icon: icon,
     tint: tint,
     message: message,
@@ -1736,6 +1741,11 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
   Widget llmStatus() => AnimatedSwitcher(
     key: const Key('llm-status'),
     duration: AltMotion.reduced(context) ? AltMotion.fade : AltMotion.quick,
+    // It starts where the row's text does.
+    layoutBuilder: (current, previous) => Stack(
+      alignment: AlignmentDirectional.centerStart,
+      children: [...previous, ?current],
+    ),
     child: llmStatusRow(),
   );
 
@@ -1784,6 +1794,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
     };
     return AltStatusLine(
       key: ValueKey('check ${state?.name}'),
+      centred: false,
       leading: state == LlmCheckState.checking
           ? AltLoading(size: AltIconSize.inline, shape: sessionShape)
           : null,
@@ -1792,7 +1803,6 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
           : ready
           ? AltIcons.checkCircle
           : AltIcons.memory,
-      tint: ready ? colors.primary : null,
       problem: failed,
       message: message,
       action: state == LlmCheckState.checking
@@ -1814,17 +1824,16 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
     );
   }
 
+  /// The page's one accented action, as wide as a phone allows and of a
+  /// set width on a desktop, at the place the session's bar takes after it.
   Widget startButton() => FilledButton.icon(
     key: const Key('start'),
     style:
         FilledButton.styleFrom(
-          minimumSize: const Size(double.infinity, 96),
-          padding: const EdgeInsets.symmetric(horizontal: 24),
-          iconSize: 32,
-          textStyle: text.headlineSmall?.copyWith(
-            fontWeight: FontWeight.w400,
-            fontVariations: const [],
-          ),
+          minimumSize: Size(narrow ? double.infinity : 320, 56),
+          padding: const EdgeInsets.symmetric(horizontal: AltGap.xl),
+          iconSize: AltIconSize.lead,
+          textStyle: text.titleMedium,
         ).copyWith(
           shape: WidgetStateProperty.resolveWith(
             (states) => RoundedRectangleBorder(

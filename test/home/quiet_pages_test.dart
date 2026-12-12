@@ -2,6 +2,7 @@ import 'package:altranscribe/app/app.dart';
 import 'package:altranscribe/app/l10n/strings.dart';
 import 'package:altranscribe/data/models/transcript_record.dart';
 import 'package:altranscribe/features/records/record_detail_dialog.dart';
+import 'package:altranscribe/features/records/records_screen.dart';
 import 'package:altranscribe/shared/ui/page_layout.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -68,7 +69,12 @@ void main() {
     expect(find.byKey(const Key('record-search')), findsOneWidget);
     // Neither the library nor a transcript says where it is stored.
     expect(find.text(stored), findsNothing);
-    await tester.tap(find.text('Interview'));
+    await tester.tap(
+      find.descendant(
+        of: find.byType(RecordsScreen),
+        matching: find.text('Interview'),
+      ),
+    );
     await tester.pumpAndSettle();
     expect(find.byType(RecordDetailDialog), findsOneWidget);
     expect(find.text(stored), findsNothing);

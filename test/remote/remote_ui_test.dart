@@ -1,7 +1,6 @@
 import 'package:altranscribe/app/app.dart';
 import 'package:altranscribe/features/settings/translation_settings_dialog.dart';
 import 'package:altranscribe/features/remote/remote_dialogs.dart';
-import 'package:altranscribe/shared/ui/alt_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -40,17 +39,11 @@ void main() {
     await tester.tap(find.text('文件').first);
     await tester.pumpAndSettle();
     final refine = find.byKey(const Key('refine'));
-    expect(tester.widget<FilterChip>(refine).showCheckmark, false);
-    expect(
-      (tester.widget<FilterChip>(refine).avatar! as Icon).icon,
-      AltIcons.spellcheck,
-    );
+    expect(tester.widget<Switch>(refine).value, isFalse);
     await tester.tap(refine);
     await tester.pumpAndSettle();
-    expect(
-      (tester.widget<FilterChip>(refine).avatar! as Icon).icon,
-      AltIcons.check,
-    );
+    expect(tester.widget<Switch>(refine).value, isTrue);
+    expect(find.byKey(const ValueKey('file-option-0')), findsOneWidget);
     await tester.tap(find.byKey(const Key('nav-3')));
     await tester.pumpAndSettle();
     final textModel = find.byKey(

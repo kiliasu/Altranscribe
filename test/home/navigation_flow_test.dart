@@ -3,12 +3,12 @@ import 'package:altranscribe/data/models/transcript_record.dart';
 import 'dart:async';
 
 import 'package:altranscribe/app/app.dart';
+import 'package:altranscribe/features/records/records_screen.dart';
 import 'package:altranscribe/features/transcription/realtime_controller.dart';
 import 'package:altranscribe/data/services/files/audio_file_decoder.dart';
 import 'package:altranscribe/data/services/files/pause_cutter.dart';
 import 'package:altranscribe/data/services/files/text_cleanup.dart';
 import 'package:altranscribe/shared/ui/expressive.dart';
-import 'package:altranscribe/shared/ui/alt_icons.dart';
 import 'package:altranscribe/shared/ui/audio_visualizer.dart';
 import 'package:altranscribe/app/theme/app_theme.dart';
 import 'package:flutter/services.dart';
@@ -180,12 +180,10 @@ void main() {
         ThemeMode.system,
       );
       expect(find.byKey(const Key('quick-language')), findsNothing);
-      final summary = tester.widget<FilterChip>(
-        find.byKey(const Key('generate-summary')),
+      expect(
+        tester.widget<Switch>(find.byKey(const Key('generate-summary'))).value,
+        isTrue,
       );
-      expect(summary.selected, true);
-      expect(summary.showCheckmark, false);
-      expect((summary.avatar as Icon).icon, AltIcons.check);
       // Each state along the way renders without an error.
       void rendered(String name) =>
           expect(tester.takeException(), isNull, reason: name);
@@ -198,37 +196,14 @@ void main() {
       }
 
       rendered('13-flow-home');
-      double panelHeight(String label) => tester
-          .getSize(
-            find.ancestor(
-              of: find.text(label),
-              matching: find.byWidgetPredicate(
-                (widget) =>
-                    widget is Material &&
-                    widget.borderRadius == BorderRadius.circular(20),
-              ),
-            ),
-          )
-          .height;
-      expect(panelHeight('模型'), panelHeight('语言'));
-      expect(tester.getSize(find.byKey(const Key('start'))).height, 96);
+      // Start stands at the foot of the page, below everything it starts.
+      expect(tester.getSize(find.byKey(const Key('start'))).height, 56);
       expect(
-        tester.getSize(find.byKey(const Key('generate-summary'))).height,
-        32,
+        tester.getTopLeft(find.byKey(const Key('start'))).dy,
+        greaterThan(
+          tester.getBottomLeft(find.byKey(const Key('microphone'))).dy,
+        ),
       );
-      final summaryLabel = find.descendant(
-        of: find.byKey(const Key('generate-summary')),
-        matching: find.text('标题与摘要'),
-      );
-      expect(
-        DefaultTextStyle.of(tester.element(summaryLabel)).style.fontFamily,
-        'RobotoFlex',
-      );
-      final sourceGroup = find.ancestor(
-        of: find.byKey(const Key('microphone')),
-        matching: find.byType(AltButtonGroup),
-      );
-      expect(tester.getSize(sourceGroup).height, 56);
       await tap(const Key('swap-languages'));
       await tap(const Key('system-audio'));
       await tap(const Key('start'));
@@ -291,10 +266,8 @@ void main() {
         tester.getSize(find.byKey(const Key('restore-session'))).width,
         480,
       );
-      expect(
-        tester.widget<FilledButton>(find.byKey(const Key('start'))).onPressed,
-        isNull,
-      );
+      // While a session runs, its corner panel stands for it, not Start.
+      expect(find.byKey(const Key('start')), findsNothing);
       rendered('15-flow-mini');
       await tap(const ValueKey('nav-1'));
       expect(controller.record!.id, activeRecord);
@@ -306,9 +279,19 @@ void main() {
       rendered('16-flow-library');
       await tester.enterText(find.byKey(const Key('record-search')), 'GPU');
       await tester.pumpAndSettle();
-      expect(find.text('GPU 联调与翻译队列讨论'), findsOneWidget);
-      expect(find.text('2026-09-10 16:05:44'), findsNothing);
-      await tester.tap(find.text('GPU 联调与翻译队列讨论'));
+      final found = find.descendant(
+        of: find.byType(RecordsScreen),
+        matching: find.text('GPU 联调与翻译队列讨论'),
+      );
+      expect(found, findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(RecordsScreen),
+          matching: find.text('2026-09-10 16:05:44'),
+        ),
+        findsNothing,
+      );
+      await tester.tap(found);
       await tester.pumpAndSettle();
       rendered('17-flow-record');
       await tester.tap(find.text('完成'));

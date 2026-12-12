@@ -10,6 +10,7 @@ import 'package:altranscribe/shared/ui/expressive.dart';
 import 'package:altranscribe/shared/ui/motion.dart';
 import 'package:altranscribe/shared/ui/notice.dart';
 import 'package:altranscribe/shared/ui/page_layout.dart';
+import 'package:altranscribe/shared/ui/tones.dart';
 import 'package:altranscribe/data/services/files/audio_file_decoder.dart';
 import 'package:altranscribe/data/services/files/media_paths.dart';
 import 'package:altranscribe/shared/platform/mobile_platform.dart';
@@ -124,35 +125,43 @@ class _FileImportPanelState extends State<FileImportPanel> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          pagePanelHeader(
-            context,
-            t('file'),
-            action: TextButton.icon(
-              key: const Key('choose-files'),
-              onPressed: choose,
-              icon: const Icon(AltIcons.add, size: AltIconSize.inline),
-              label: Text(t('addFiles')),
+          // A section of the page: its title and the way to add files.
+          Padding(
+            padding: const EdgeInsetsDirectional.only(
+              start: altRowBleed,
+              bottom: AltGap.xs,
+            ),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 32),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(t('file'), style: pageSectionStyle(context)),
+                  ),
+                  TextButton.icon(
+                    key: const Key('choose-files'),
+                    onPressed: choose,
+                    icon: const Icon(AltIcons.add, size: AltIconSize.inline),
+                    label: Text(t('addFiles')),
+                  ),
+                ],
+              ),
             ),
           ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              altPanelInset,
-              AltGap.s,
-              altPanelInset,
-              AltGap.l,
-            ),
-            child: Material(
-              color: dragging ? colors.secondaryContainer : colors.surface,
-              borderRadius: BorderRadius.circular(20),
+          pageInset(
+            Material(
+              color: dragging ? colors.selectedTone : colors.fieldTone,
+              borderRadius: BorderRadius.circular(altInnerRadius),
               clipBehavior: Clip.antiAlias,
               child: CustomPaint(
                 foregroundPainter: _DropOutline(
-                  dragging ? colors.primary : colors.outline,
+                  dragging ? colors.onSurfaceVariant : colors.hairlineTone,
                 ),
                 child: InkWell(
                   onTap: choose,
+                  hoverColor: colors.hoverTone,
                   child: ConstrainedBox(
-                    constraints: const BoxConstraints(minHeight: 200),
+                    constraints: const BoxConstraints(minHeight: 140),
                     child: Padding(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 20,
@@ -161,12 +170,12 @@ class _FileImportPanelState extends State<FileImportPanel> {
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const AltBlob(
-                            icon: AltIcons.uploadFile,
-                            size: 56,
-                            iconSize: 28,
+                          Icon(
+                            AltIcons.uploadFile,
+                            size: AltIconSize.hero,
+                            color: colors.onSurfaceVariant,
                           ),
-                          const SizedBox(height: 16),
+                          const SizedBox(height: AltGap.m),
                           Text(
                             // A phone has nothing to drag from.
                             t(
@@ -249,7 +258,7 @@ class _DropOutline extends CustomPainter {
       ..addRRect(
         RRect.fromRectAndRadius(
           (Offset.zero & size).deflate(.5),
-          const Radius.circular(20),
+          const Radius.circular(altInnerRadius),
         ),
       );
     final paint = Paint()

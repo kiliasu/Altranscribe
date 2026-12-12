@@ -6,8 +6,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:altranscribe/app/app.dart';
+import 'package:altranscribe/features/records/records_screen.dart';
 import 'package:altranscribe/app/theme/app_theme.dart';
-import 'package:altranscribe/shared/ui/expressive.dart';
 import 'package:altranscribe/data/services/transcription/whisper_service.dart';
 import 'package:altranscribe/data/services/translation/translation_service.dart';
 
@@ -96,15 +96,8 @@ void main() {
     await tester.pumpWidget(AltranscribeApp(realtime: controller));
     await tester.pumpAndSettle();
 
-    bool source(String key) => tester
-        .widget<AltButtonGroup>(
-          find.ancestor(
-            of: find.byKey(Key(key)),
-            matching: find.byType(AltButtonGroup),
-          ),
-        )
-        .selected
-        .contains(key == 'microphone' ? 0 : 1);
+    bool source(String key) =>
+        tester.widget<FilterChip>(find.byKey(Key(key))).selected;
     Future<void> tap(String key) async {
       await tester.tap(find.byKey(Key(key)));
       await tester.pumpAndSettle();
@@ -134,9 +127,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(source('microphone') && source('system-audio'), isTrue);
     expect(
-      tester
-          .widget<FilterChip>(find.byKey(const Key('translate-chip')))
-          .selected,
+      tester.widget<Switch>(find.byKey(const Key('translate-chip'))).value,
       isTrue,
     );
     await tester.ensureVisible(find.byKey(const Key('generate-summary')));
@@ -171,8 +162,13 @@ void main() {
       find.textContaining(RegExp(r'^Today \d\d:\d\d · .*1 segments$')),
       findsOneWidget,
     );
-    expect(find.text('测试标题'), findsOneWidget);
-    await tester.tap(find.text('测试标题'));
+    // The sidebar names it too; the library's row opens it here.
+    final row = find.descendant(
+      of: find.byType(RecordsScreen),
+      matching: find.text('测试标题'),
+    );
+    expect(row, findsOneWidget);
+    await tester.tap(row);
     await tester.pumpAndSettle();
     expect(find.text('测试摘要'), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -412,9 +408,7 @@ void main() {
       await tester.pumpWidget(AltranscribeApp(realtime: controller));
       await tester.pumpAndSettle();
       expect(
-        tester
-            .widget<FilterChip>(find.byKey(const Key('translate-chip')))
-            .selected,
+        tester.widget<Switch>(find.byKey(const Key('translate-chip'))).value,
         isTrue,
       );
       await tester.tap(find.byKey(const Key('start')));

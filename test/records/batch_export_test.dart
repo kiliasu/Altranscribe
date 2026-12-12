@@ -5,6 +5,7 @@ import 'package:altranscribe/data/models/transcript_record.dart';
 import 'package:altranscribe/data/services/files/transcript_export.dart';
 import 'package:altranscribe/features/records/batch_export.dart';
 import 'package:altranscribe/features/records/record_export.dart';
+import 'package:altranscribe/features/records/records_screen.dart';
 import 'package:altranscribe/features/transcription/realtime_controller.dart';
 import 'package:file_selector_platform_interface/file_selector_platform_interface.dart';
 import 'package:flutter/services.dart';
@@ -48,6 +49,10 @@ class FolderPicker extends FileSelectorPlatform {
   Future<String?> getDirectoryPathWithOptions(FileDialogOptions options) =>
       getDirectoryPath();
 }
+
+/// A record's row in the library, not its line in the sidebar.
+Finder row(String title) =>
+    find.descendant(of: find.byType(RecordsScreen), matching: find.text(title));
 
 void main() {
   testWidgets('a long library builds only the rows in view, and picking all '
@@ -275,18 +280,18 @@ void main() {
         isNull,
       );
       // The row picks now instead of opening the transcript.
-      await tap(tester, find.text('Alpha plan'));
+      await tap(tester, row('Alpha plan'));
       expect(find.byType(AlertDialog), findsNothing);
       expect(checked(tester, 'a'), isTrue);
       expect(find.text('已选 1 条'), findsOneWidget);
       expect(find.byKey(const ValueKey('delete-a')), findsNothing);
       // One without text cannot be picked.
-      await tap(tester, find.text('Silent'));
+      await tap(tester, row('Silent'));
       expect(checked(tester, 'd'), isFalse);
 
       // All that a search shows join what was picked before it.
-      await tap(tester, find.text('Alpha plan'));
-      await tap(tester, find.text('Gamma'));
+      await tap(tester, row('Alpha plan'));
+      await tap(tester, row('Gamma'));
       await tester.enterText(find.byKey(const Key('record-search')), 'plan');
       await tester.pumpAndSettle();
       await tap(tester, find.text('全选'));
@@ -301,7 +306,7 @@ void main() {
       await tap(tester, find.byKey(const Key('end-selection')));
       expect(bar, findsNothing);
       expect(box('a'), findsNothing);
-      await tap(tester, find.text('Alpha plan'));
+      await tap(tester, row('Alpha plan'));
       expect(find.byType(AlertDialog), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     });
@@ -310,7 +315,7 @@ void main() {
       tester,
     ) async {
       await open(tester, size: const Size(390, 844));
-      await tester.longPress(find.text('Gamma'));
+      await tester.longPress(row('Gamma'));
       await tester.pumpAndSettle();
       expect(find.text('已选 1 条'), findsOneWidget);
       expect(checked(tester, 'c'), isTrue);
@@ -391,7 +396,7 @@ void main() {
       picker.folder = folder.path;
       await open(tester);
       await tap(tester, select);
-      await tap(tester, find.text('Beta plan'));
+      await tap(tester, row('Beta plan'));
       await tap(tester, find.byKey(const Key('export-selected')));
       await tap(tester, find.byKey(const ValueKey('batch-html')));
       await tap(tester, find.byKey(const ValueKey('export-media-embed')));

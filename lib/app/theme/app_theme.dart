@@ -252,6 +252,43 @@ ThemeData altranscribeTheme(
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
       ),
     ),
+    // What is on or chosen reads in the page's ink, not its accent, which
+    // is left to the page's main action.
+    switchTheme: SwitchThemeData(
+      thumbColor: WidgetStateProperty.resolveWith(
+        (states) =>
+            states.contains(WidgetState.selected) ? colors.surface : null,
+      ),
+      trackColor: WidgetStateProperty.resolveWith(
+        (states) => !states.contains(WidgetState.selected)
+            ? null
+            : states.contains(WidgetState.disabled)
+            ? colors.onSurface.withValues(alpha: .12)
+            : colors.onSurface,
+      ),
+      overlayColor: _inkOverlay(colors),
+    ),
+    checkboxTheme: CheckboxThemeData(
+      fillColor: WidgetStateProperty.resolveWith(
+        (states) => !states.contains(WidgetState.selected)
+            ? null
+            : states.contains(WidgetState.disabled)
+            ? colors.onSurface.withValues(alpha: .38)
+            : colors.onSurface,
+      ),
+      checkColor: WidgetStatePropertyAll(colors.surface),
+      overlayColor: _inkOverlay(colors),
+    ),
+    radioTheme: RadioThemeData(
+      fillColor: WidgetStateProperty.resolveWith(
+        (states) =>
+            states.contains(WidgetState.selected) &&
+                !states.contains(WidgetState.disabled)
+            ? colors.onSurface
+            : null,
+      ),
+      overlayColor: _inkOverlay(colors),
+    ),
     progressIndicatorTheme: ProgressIndicatorThemeData(
       color: colors.primary,
       linearTrackColor: colors.trackTone,
@@ -268,9 +305,21 @@ ThemeData altranscribeTheme(
         (states) => Size(states.contains(WidgetState.pressed) ? 2 : 4, 36),
       ),
       tickMarkShape: SliderTickMarkShape.noTickMark,
-      activeTrackColor: colors.primary,
+      activeTrackColor: colors.onSurface,
+      thumbColor: colors.onSurface,
       inactiveTrackColor: colors.trackTone,
       inactiveTickMarkColor: colors.onSurfaceVariant,
     ),
   );
 }
+
+/// The wash under a toggle that is pointed at or pressed, in the page's ink.
+WidgetStateProperty<Color?> _inkOverlay(ColorScheme colors) =>
+    WidgetStateProperty.resolveWith(
+      (states) => states.contains(WidgetState.pressed)
+          ? colors.pressedTone
+          : states.contains(WidgetState.hovered) ||
+                states.contains(WidgetState.focused)
+          ? colors.hoverTone
+          : null,
+    );

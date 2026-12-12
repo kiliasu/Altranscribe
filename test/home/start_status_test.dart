@@ -57,13 +57,13 @@ void main() {
     await tester.tapAt(const Offset(4, 4));
     await tester.pumpAndSettle();
 
-    // With a model, the line is a plain confirmation of what will run.
+    // With a model the line goes: the models' rows say what will run.
     live
       ..model = r'C:\models\ggml-large-v3-turbo.bin'
       ..notifyListeners();
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('choose-model')), findsNothing);
-    expect(statusIcon(tester), AltIcons.checkCircle);
+    expect(find.byKey(const Key('speech-status')), findsNothing);
     expect(startable(), isTrue);
 
     // No source: a problem again.
@@ -83,8 +83,7 @@ void main() {
     expect(startable(), isFalse);
     MobilePlatform.importedFiles.value = ['talk.wav', 'notes.mp3'];
     await tester.pumpAndSettle();
-    expect(find.text('2 个文件待处理'), findsOneWidget);
-    expect(statusIcon(tester), AltIcons.checkCircle);
+    expect(find.byKey(const Key('speech-status')), findsNothing);
     expect(startable(), isTrue);
 
     // A model that is no longer on disk stops Start as well.
@@ -146,38 +145,32 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('translation and summary are chips of one kind', (tester) async {
+  testWidgets('translation is one switch, and the languages follow it', (
+    tester,
+  ) async {
     useWindow(tester, const Size(1200, 900));
     final live = fakeController();
     addTearDown(live.dispose);
     await tester.pumpWidget(AltranscribeApp(realtime: live));
     await tester.pumpAndSettle();
-    FilterChip chip() =>
-        tester.widget<FilterChip>(find.byKey(const Key('translate-chip')));
-    expect(chip().selected, isTrue);
-    expect(find.text('English → 简体中文'), findsOneWidget);
-    // Off, it names what it would do, and the languages panel keeps only
-    // the language spoken.
+    bool translating() =>
+        tester.widget<Switch>(find.byKey(const Key('translate-chip'))).value;
+    expect(translating(), isTrue);
+    expect(find.byKey(const Key('target-language')), findsOneWidget);
+    // Off, the languages keep only the language spoken.
     await tester.tap(find.byKey(const Key('translate-chip')));
     await tester.pumpAndSettle();
-    expect(chip().selected, isFalse);
-    expect(
-      find.descendant(
-        of: find.byKey(const Key('translate-chip')),
-        matching: find.text('翻译'),
-      ),
-      findsOneWidget,
-    );
+    expect(translating(), isFalse);
     expect(find.byKey(const Key('target-language')), findsNothing);
-    expect(find.byKey(const Key('translate-chip')), findsOneWidget);
-    // The file-only chip comes last, so the others keep their places.
-    final before = tester.getTopLeft(find.byKey(const Key('translate-chip')));
+    // Refinement is offered for files only, below the others.
+    expect(find.byKey(const Key('refine')), findsNothing);
+    final before = tester.getTopLeft(find.byKey(const Key('generate-summary')));
     await tester.tap(find.text('文件').first);
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('refine')), findsOneWidget);
     expect(
-      tester.getTopLeft(find.byKey(const Key('refine'))).dx,
-      greaterThan(before.dx),
+      tester.getTopLeft(find.byKey(const Key('refine'))).dy,
+      greaterThan(before.dy),
     );
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());

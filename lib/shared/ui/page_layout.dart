@@ -155,8 +155,13 @@ class AltStatusLine extends StatelessWidget {
     this.tint,
     this.problem = false,
     this.action,
+    this.centred = true,
   });
   final String message;
+
+  /// Under a button the line is centred; inside a row it starts where the
+  /// row's text does.
+  final bool centred;
   final IconData? icon;
 
   /// Stands in place of the icon, as a spinner does while it waits.
@@ -170,7 +175,10 @@ class AltStatusLine extends StatelessWidget {
     return ConstrainedBox(
       constraints: const BoxConstraints(minHeight: 28),
       child: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
+        mainAxisAlignment: centred
+            ? MainAxisAlignment.center
+            : MainAxisAlignment.start,
+        mainAxisSize: centred ? MainAxisSize.max : MainAxisSize.min,
         children: [
           // A little higher than the middle, where the eye puts the middle
           // of a line of text.
@@ -190,7 +198,7 @@ class AltStatusLine extends StatelessWidget {
           Flexible(
             child: Text(
               message,
-              textAlign: TextAlign.center,
+              textAlign: centred ? TextAlign.center : TextAlign.start,
               style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                 color: problem ? colors.error : colors.onSurfaceVariant,
               ),
@@ -390,6 +398,10 @@ const altContentWidth = 720.0;
 /// so the fill is wider than what it holds.
 const altRowBleed = 12.0;
 
+/// The room above and below a row's text, which a block standing among
+/// rows keeps as well.
+const altRowPadding = 10.0;
+
 /// A page's content in the column, with room for rows to reach past it.
 Widget pageColumn(Widget child) => Align(
   alignment: Alignment.topCenter,
@@ -404,6 +416,16 @@ Widget pageColumn(Widget child) => Align(
 /// Content that is not a row, set on the column's text edge.
 Widget pageInset(Widget child) => Padding(
   padding: const EdgeInsets.symmetric(horizontal: altRowBleed),
+  child: child,
+);
+
+/// Something that stands in a section as a row does: on the rows' edges,
+/// with the rows' room above and below, so the gaps read the same.
+Widget pageBlock(Widget child) => Padding(
+  padding: const EdgeInsets.symmetric(
+    horizontal: altRowBleed,
+    vertical: altRowPadding,
+  ),
   child: child,
 );
 
@@ -508,10 +530,9 @@ class AltRow extends StatelessWidget {
             value!,
             style: text.bodyMedium?.copyWith(color: colors.onSurfaceVariant),
           ),
-        ?footer,
       ],
     );
-    final content = stacked && control != null
+    final line = stacked && control != null
         ? Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             mainAxisSize: MainAxisSize.min,
@@ -537,10 +558,19 @@ class AltRow extends StatelessWidget {
               ],
             ],
           );
+    // What belongs under the row runs beneath it, so the control or
+    // chevron stays level with the name.
+    final content = footer == null
+        ? line
+        : Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [line, footer!],
+          );
     final body = Padding(
       padding: const EdgeInsets.symmetric(
         horizontal: altRowBleed,
-        vertical: 10,
+        vertical: altRowPadding,
       ),
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: 32),

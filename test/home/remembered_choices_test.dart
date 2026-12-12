@@ -90,9 +90,7 @@ void main() {
       Brightness.dark,
     );
     expect(
-      tester
-          .widget<FilterChip>(find.byKey(const Key('translate-chip')))
-          .selected,
+      tester.widget<Switch>(find.byKey(const Key('translate-chip'))).value,
       isFalse,
     );
     expect(find.text('日本語'), findsOneWidget);
@@ -139,9 +137,7 @@ void main() {
       Brightness.light,
     );
     expect(
-      tester
-          .widget<FilterChip>(find.byKey(const Key('translate-chip')))
-          .selected,
+      tester.widget<Switch>(find.byKey(const Key('translate-chip'))).value,
       isTrue,
     );
     await tester.pumpWidget(const SizedBox());

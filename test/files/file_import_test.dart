@@ -40,9 +40,8 @@ void main() {
       addTearDown(controller.dispose);
       await tester.pumpWidget(AltranscribeApp(realtime: controller));
       await tester.pumpAndSettle();
-      bool translating() => tester
-          .widget<FilterChip>(find.byKey(const Key('translate-chip')))
-          .selected;
+      bool translating() =>
+          tester.widget<Switch>(find.byKey(const Key('translate-chip'))).value;
       expect(translating(), true);
       await tester.tap(find.text('文件').first);
       await tester.pumpAndSettle();

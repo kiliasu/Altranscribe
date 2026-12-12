@@ -79,8 +79,8 @@ void main() {
     expect(restore, findsNothing);
     expect(presence(tester, stop), 1);
 
-    // Stopping: the bar gives way to the saved mark in the same place, and
-    // the idle page fades back in.
+    // Stopping: the bar gives way to Start in the same place, with the
+    // saved mark just above it, and the idle page fades back in.
     await tester.tap(stop);
     await tester.pump();
     for (var i = 0; i < 40 && live.active; i++) {
@@ -93,13 +93,13 @@ void main() {
     expect(saved, findsOneWidget);
     expect(stop, findsOneWidget);
     expect(presence(tester, stop), lessThan(1));
-    expect(
-      (tester.getCenter(stop).dy - tester.getCenter(saved).dy).abs(),
-      lessThan(40),
-    );
     await after(tester, 600);
     expect(stop, findsNothing);
     expect(find.byKey(const Key('start')).hitTestable(), findsOneWidget);
+    expect(
+      tester.getCenter(saved).dy,
+      lessThan(tester.getTopLeft(find.byKey(const Key('start'))).dy),
+    );
     // The mark stays a few seconds and leaves by itself.
     await after(tester, 4500);
     expect(saved, findsNothing);
