@@ -117,6 +117,10 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
   bool translate = true;
   bool get directTranslation =>
       live.cloudSpeech && live.cloudDirectTranslation && translate && !fileMode;
+
+  /// Whether the running session translates by speech directly: as its
+  /// record says, or until the record exists, as it was started.
+  bool get sessionDirect => live.record?.directTranslation ?? directTranslation;
   bool get automaticLanguage =>
       live.cloudSpeech && (live.cloudAutoLanguage || directTranslation);
   RealtimeController get live => widget.realtime;
@@ -1273,7 +1277,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
   /// What a hosted model is used for on the start page, or in the session.
   CloudTask get cloudTask => (session ? live.processingFiles : fileMode)
       ? CloudTask.file
-      : (session ? live.record?.directTranslation == true : directTranslation)
+      : (session ? sessionDirect : directTranslation)
       ? CloudTask.translate
       : CloudTask.live;
 
@@ -2308,7 +2312,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
           // one in flight comes and goes with every sentence. The count
           // keeps its place, so the bar and its buttons never shift. A
           // phone's bar has no room for it; the lines say it themselves.
-          if (!tightBar && translate && live.record?.directTranslation != true)
+          if (!tightBar && translate && !sessionDirect)
             Padding(
               padding: const EdgeInsets.only(left: 14),
               child: SizedBox(
@@ -3076,8 +3080,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                     speechChip.$1,
                     quiet: speechChip.$2,
                   ),
-                  if ((translate && live.record?.directTranslation != true) ||
-                      live.generateSummary)
+                  if ((translate && !sessionDirect) || live.generateSummary)
                     metaItem(AltIcons.translate, llmChip.$1, quiet: llmChip.$2),
                 ],
               ),
