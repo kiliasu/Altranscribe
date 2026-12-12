@@ -134,6 +134,41 @@ private struct StreamingFixtureView: View {
     }
 
 
+    /// Inspect the caption hosting view alone, without the desktop or the contents behind the glass.
+    func testTranslationOnlyPanelKeepsItsRenderedLineWhileTheNextOneIsPending() throws {
+        _ = NSApplication.shared
+        let model = AppModel(paths: AppPaths(root: temporaryRoot()))
+        model.phase = .paused // A steady status dot for the bitmap comparison.
+        model.settings.captionSentenceCount = 1
+        model.settings.captionTranslationOnly = true
+        var record = TranscriptRecord(title: "Delayed translation", source: .system, language: "en", speechModel: "fixture")
+        record.targetLanguage = "zh"
+        record.segments = [TranscriptSegment(start: 0, end: 2, text: "First sentence.")]
+        model.records = [record]
+        model.activeRecordID = record.id
+        let captions = CaptionWindow(model: model)
+        model.captions = captions
+        captions.show()
+        let panel = try XCTUnwrap(NSApp.windows.first { $0.delegate === captions })
+        defer { panel.close(); model.captions = nil }
+        panel.setContentSize(NSSize(width: 420, height: 200))
+        let host = try XCTUnwrap(panel.contentView?.subviews.first)
+        settle(0.7)
+        let waiting = try pixels(snapshot(host))
+
+        model.records[0].segments[0].translation = "第一句译文。"
+        settle(0.8)
+        let first = try pixels(snapshot(host))
+        XCTAssertNotEqual(waiting, first)
+        model.records[0].segments.append(TranscriptSegment(start: 2, end: 4, text: "Next sentence."))
+        settle(0.8)
+        XCTAssertEqual(try pixels(snapshot(host)), first)
+        model.records[0].segments[1].translation = "接下来讨论本周的预算。"
+        settle(0.8)
+        XCTAssertNotEqual(try pixels(snapshot(host)), first)
+        XCTAssertEqual(model.currentCaption?.translation, "接下来讨论本周的预算。")
+    }
+
     private func snapshot(_ view: NSView) throws -> NSBitmapImageRep {
         let image = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
         view.cacheDisplay(in: view.bounds, to: image)

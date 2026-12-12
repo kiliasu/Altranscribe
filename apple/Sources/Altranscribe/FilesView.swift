@@ -71,7 +71,7 @@ private struct QueueList: View {
                     if index > 0 { Divider() }
                     QueueRow(model: model, item: item)
                 }
-                if !model.queueRunning, model.queue.contains(where: { $0.status == .completed }) {
+                if !model.queueRunning, model.queue.contains(where: \.isClearable) {
                     Button(L("Clear Completed")) { model.clearCompletedQueue() }
                         .buttonStyle(.borderless)
                         .font(.callout)
@@ -150,6 +150,8 @@ private struct QueueRow: View {
                         .transition(.opacity)
                 } else if let error = item.error {
                     Text(error.text).font(.caption).foregroundStyle(.secondary).lineLimit(2).transition(.opacity)
+                } else if let message = item.gaps.message {
+                    Text(message).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
                 } else if item.status == .cancelled {
                     Text(L("Stopped")).font(.caption).foregroundStyle(.secondary).transition(.opacity)
                 } else if item.status == .waiting, let duration = item.duration {
@@ -171,7 +173,10 @@ private struct QueueRow: View {
             Button(L("Show in Finder"), systemImage: "folder") {
                 NSWorkspace.shared.activateFileViewerSelecting([item.url])
             }
-            if item.status == .failed || item.status == .cancelled {
+            if let recordID = item.recordID, !item.gaps.isEmpty {
+                Button(L("Retry Text Tasks"), systemImage: "arrow.clockwise") { model.retryTextTasks(recordID) }
+                    .disabled(model.busy)
+            } else if item.status == .failed || item.status == .cancelled {
                 Button(L("Retry"), systemImage: "arrow.clockwise") { model.retryQueued(item.id) }
                     .disabled(model.queueRunning)
             }
@@ -186,13 +191,18 @@ private struct QueueRow: View {
         if let id = item.recordID, item.status != .processing {
             Button(L("Open")) { model.destination = .transcript(id) }.transition(.pop)
         }
-        if item.status == .failed || item.status == .cancelled {
+        if let recordID = item.recordID, !item.gaps.isEmpty {
+            Button(L("Retry")) { model.retryTextTasks(recordID) }
+                .help(L("Retry Text Tasks")).disabled(model.busy).transition(.pop)
+        } else if item.status == .failed || item.status == .cancelled {
             Button(L("Retry")) { model.retryQueued(item.id) }.disabled(model.queueRunning).transition(.pop)
         }
         let removing = hovering && !model.queueRunning
         ZStack {
             Group {
                 switch item.status {
+                case .completed where !item.gaps.isEmpty:
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                 case .completed: DrawnCheckmark(animated: initialStatus != .completed).foregroundStyle(.green)
                 case .failed: FailureMark(animated: initialStatus != .failed).transition(.pop)
                 default: EmptyView()

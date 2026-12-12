@@ -15,6 +15,25 @@ enum LiveState: Equatable {
     }
 }
 
+/// Rename and search can arrive together when a sidebar command opens another transcript.
+/// Leaving the editor or finishing a session must not replay a search the reader already made.
+struct TranscriptNavigation: Equatable {
+    enum Target: Equatable { case title, line(UUID) }
+
+    let recordID: UUID
+    let highlight: String
+    let editingTitle: Bool
+    let growing: Bool
+
+    func target(after previous: Self?, in record: TranscriptRecord) -> Target? {
+        guard !growing else { return nil }
+        if editingTitle { return .title }
+        guard previous?.recordID != recordID || previous?.highlight != highlight,
+              let line = SearchHighlight.firstLine(with: highlight, in: record) else { return nil }
+        return .line(line)
+    }
+}
+
 /// A transcript laid out for reading: one measure-limited column of timestamped lines, each followed by its translation.
 ///
 /// A growing transcript stays on its latest line by anchoring the scroll view's bottom edge. The position
@@ -40,6 +59,7 @@ struct TranscriptScroll<Header: View>: View {
     @State private var position = ScrollPosition()
     @State private var scrollPhase = ScrollPhase.idle
     @State private var surroundings = Surroundings()
+    @State private var lastNavigation: TranscriptNavigation?
 
     init(record: TranscriptRecord, live: LiveState? = nil, highlight: String = "", editingTitle: Bool = false,
          summarizeAgain: (() -> Void)? = nil, @ViewBuilder header: @escaping (TranscriptRecord) -> Header) {
@@ -56,13 +76,26 @@ struct TranscriptScroll<Header: View>: View {
     }
 
     var body: some View {
-        ScrollViewReader { reader in
+        let navigation = TranscriptNavigation(recordID: record.id, highlight: highlight, editingTitle: editingTitle,
+                                              growing: live != nil)
+        return ScrollViewReader { reader in
             transcript
-                // Opened from a search, or searched while open: the first line that has the words comes
-                // into view. A transcript that is still growing stays with its latest line.
-                .onChange(of: highlight, initial: true) { _, words in
-                    guard live == nil, let line = SearchHighlight.firstLine(with: words, in: record) else { return }
-                    Task { @MainActor in reader.scrollTo(line, anchor: .center) }
+                // Changing the query, opening Rename or leaving the page cancels a pending scroll.
+                .task(id: navigation) { @MainActor in
+                    guard !Task.isCancelled else { return }
+                    let target = navigation.target(after: lastNavigation, in: record)
+                    lastNavigation = navigation
+                    switch target {
+                    case .title:
+                        follow = false
+                        position.scrollTo(edge: .top)
+                    case .line(let line):
+                        // Let the lazy stack register its rows before scrolling to one.
+                        await Task.yield()
+                        guard !Task.isCancelled else { return }
+                        reader.scrollTo(line, anchor: .center)
+                    case nil: break
+                    }
                 }
         }
     }
@@ -158,9 +191,6 @@ struct TranscriptScroll<Header: View>: View {
         .onChange(of: live != nil) { _, growing in
             if growing, !follow { follow = true; position.scrollTo(edge: .bottom) }
         }
-        .onChange(of: editingTitle) { _, editing in
-            if editing { follow = false; position.scrollTo(edge: .top) }
-        }
         .fadesUnderBars()
         .overlay(alignment: .bottom) {
             ZStack {
@@ -206,6 +236,7 @@ struct SegmentRow: View, Equatable {
     static func stampSize(_ textSize: Double) -> Double { max(10, textSize - 4) }
 
     var body: some View {
+        let translation = segment.displayedTranslation
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             Text((segment.estimated ? "≈ " : "") + timestamp(segment.start))
                 .font(.system(size: Self.stampSize(textSize)).monospacedDigit())
@@ -217,12 +248,16 @@ struct SegmentRow: View, Equatable {
                 words(segment.text)
                     .font(.system(size: textSize))
                     .lineSpacing(textSize * 0.3)
-                if let translation = segment.translation {
-                    // A translation that may still change is drawn fainter until it is final.
-                    words(translation)
+                if let translation {
+                    if translation.recovered {
+                        Label(L("Unconfirmed translation (not exported)"), systemImage: "exclamationmark.circle")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    words(translation.text)
                         .font(.system(size: textSize))
                         .lineSpacing(textSize * 0.3)
-                        .foregroundStyle(segment.translationIsProvisional == true ? .tertiary : .secondary)
+                        .foregroundStyle(translation.recovered || segment.translationIsProvisional == true ? .tertiary : .secondary)
                 }
                 if let error = segment.translationError {
                     Label(error.text, systemImage: "exclamationmark.triangle.fill")
@@ -236,7 +271,7 @@ struct SegmentRow: View, Equatable {
             .modifier(SentenceEmphasis(current: current))
         }
         .padding(.vertical, textSize * 0.55)
-        .animation(Motion.content, value: segment.translation != nil || segment.translationError != nil)
+        .animation(Motion.content, value: translation != nil || segment.translationError != nil)
     }
 }
 
@@ -304,9 +339,7 @@ enum SearchHighlight {
     }
     static func firstLine(with words: String, in record: TranscriptRecord) -> UUID? {
         guard !words.isEmpty else { return nil }
-        return record.segments.first {
-            $0.text.localizedStandardContains(words) || $0.translation?.localizedStandardContains(words) == true
-        }?.id
+        return record.segments.first { $0.matches(words) }?.id
     }
 }
 
@@ -355,7 +388,14 @@ struct RecordHeader: View {
     let record: TranscriptRecord
     var compact = false
     @State private var draft = ""
+    @State private var originalFolder: URL?
     @FocusState private var editing: Bool
+
+    private struct RecoveryCheck: Equatable {
+        let id: UUID
+        let busy: Bool
+        let duration: Double?
+    }
 
     private var renaming: Bool { model.renamingRecordID == record.id }
 
@@ -368,7 +408,13 @@ struct RecordHeader: View {
                         .focused($editing)
                         .onSubmit(commit)
                         .onExitCommand { model.renamingRecordID = nil }
-                        .onAppear { draft = record.title; editing = true }
+                        .task {
+                            draft = record.title
+                            // Request focus once the editor is mounted, including on a newly opened page.
+                            await Task.yield()
+                            guard !Task.isCancelled, renaming else { return }
+                            editing = true
+                        }
                         .onChange(of: editing) { _, focused in if !focused { commit() } }
                 } else {
                     Text(record.title)
@@ -390,6 +436,22 @@ struct RecordHeader: View {
                     }
                 }
             }
+            if let originalFolder {
+                HStack {
+                    Label(L("A recovery copy of the original was kept."), systemImage: "doc.on.doc")
+                        .foregroundStyle(.secondary)
+                    Button(L("Show in Finder")) { model.showInFinder([originalFolder]) }
+                }
+                .font(.callout)
+            }
+            if record.status == .completed, let message = record.textGaps.message {
+                HStack {
+                    Label(message, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
+                    Spacer(minLength: 8)
+                    Button(L("Retry Text Tasks")) { model.retryTextTasks(record.id) }.disabled(model.busy)
+                }
+                .font(.callout)
+            }
             if let error = record.error {
                 Label(error.text, systemImage: "exclamationmark.bubble")
                     .font(.callout)
@@ -403,6 +465,10 @@ struct RecordHeader: View {
             }
         }
         .padding(.bottom, 24)
+        .task(id: RecoveryCheck(id: record.id, busy: model.busy || renaming, duration: record.recordingDuration)) {
+            guard !model.busy, !renaming else { return }
+            originalFolder = model.store.recoveryFolder(for: record.id)
+        }
         // A generated title, a new status or an error settle in like other content; renaming itself stays immediate.
         .animation(Motion.content, value: record.title)
         .animation(Motion.content, value: record.status)
@@ -444,22 +510,7 @@ struct TranscriptPage: View {
         TranscriptScroll(record: record, live: live, highlight: model.search, editingTitle: model.renamingRecordID == record.id,
                          summarizeAgain: model.busy || live != nil ? nil : { model.postProcess(record, summary: true) }) { record in
             RecordHeader(model: model, record: record)
-            if model.postProcessingID == record.id {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text(model.status.text).foregroundStyle(.secondary).rollingNumbers(model.status.text)
-                    Spacer()
-                    Button(L("Cancel")) { model.cancel() }
-                }
-                .font(.callout)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
-                .background(.fill.quaternary, in: .rect(cornerRadius: Radius.group))
-                .padding(.bottom, 24)
-                .transition(.rise)
-            }
         }
-        .animation(Motion.content, value: model.postProcessingID)
         // A title left in editing must not still be when the person comes back to this transcript.
         .onDisappear { if model.renamingRecordID == record.id { model.renamingRecordID = nil } }
         .navigationTitle(record.title)
@@ -519,7 +570,7 @@ private struct RecordInfo: View {
                 LabeledContent(L("Language"), value: spokenLanguage + (record.targetLanguage.map { " → " + languageName($0) } ?? ""))
                 LabeledContent(L("Model"), value: AppSettings.speechModelDisplayName(record.speechModel))
                 if record.status != .completed { LabeledContent(L("Status"), value: record.status.title) }
-                if record.hasRecording == true {
+                if record.hasManagedRecording {
                     FileRow(title: L("Recording"), url: model.paths.recording(record)).disabled(model.busy)
                 }
                 if let path = record.sourcePath {

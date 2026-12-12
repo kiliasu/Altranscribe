@@ -9,17 +9,28 @@ struct BatchExportRequest: Identifiable {
         let title: String
         let date: String
         let duration: String?
+        let notes: ExportNotes
     }
     let id = UUID()
     let items: [Item]
     let selection: Set<UUID>
 
     init(records: [TranscriptRecord], selection: Set<UUID>) {
-        items = records.map { record in
+        // Keep a stable order as boxes are toggled, putting the initial search hits in view first.
+        let first = records.filter { selection.contains($0.id) }
+        let rest = records.filter { !selection.contains($0.id) }
+        items = (first + rest).map { record in
             Item(id: record.id, title: record.title, date: Localization.date(record.createdAt),
-                 duration: record.duration > 0 ? durationText(record.duration) : nil)
+                 duration: record.duration > 0 ? durationText(record.duration) : nil,
+                 notes: ExportNotes(record))
         }
-        self.selection = selection
+        self.selection = selection.intersection(items.map(\.id))
+    }
+
+    func notes(for ids: Set<UUID>, format: ExportFormat) -> String? {
+        items.reduce(into: ExportNotes()) { warnings, item in
+            if ids.contains(item.id) { warnings.formUnion(item.notes) }
+        }.message(for: format)
     }
 }
 
@@ -31,6 +42,7 @@ struct BatchExportView: View {
     @AppStorage("batchExportFormat") private var format = ExportFormat.markdown
     @State private var selection: Set<UUID>
     @State private var stage = Stage.choosing
+    @State private var exportedNotes: String?
     @State private var work: Task<Void, Never>?
     @Environment(\.dismiss) private var dismiss
 
@@ -53,7 +65,9 @@ struct BatchExportView: View {
                 Text(L("Export Transcripts")).font(.headline)
                 Spacer()
                 if stage == .choosing {
-                    Button(allSelected ? L("Deselect All") : L("Select All")) {
+                    Text(L("%@ of %@ selected", String(selection.count), String(request.items.count)))
+                        .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+                    Button(allSelected ? L("Deselect All") : L("Select Entire Library")) {
                         selection = allSelected ? [] : Set(request.items.map(\.id))
                     }
                     .buttonStyle(.borderless)
@@ -82,6 +96,9 @@ struct BatchExportView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(item.title).lineLimit(1).truncationMode(.middle)
                         Text(item.date).font(.caption).foregroundStyle(.secondary)
+                        if let note = item.notes.message(for: format) {
+                            Text(note).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                     Spacer(minLength: 8)
                     if let duration = item.duration {
@@ -95,7 +112,7 @@ struct BatchExportView: View {
             .padding(.vertical, 2)
             .listRowSeparator(.hidden)
             .accessibilityLabel(item.title)
-            .accessibilityHint([item.date, item.duration].compactMap { $0 }.joined(separator: ", "))
+            .accessibilityHint([item.date, item.duration, item.notes.message(for: format)].compactMap { $0 }.joined(separator: ", "))
         }
         .listStyle(.inset)
         .scrollContentBackground(.hidden)
@@ -107,6 +124,10 @@ struct BatchExportView: View {
             if request.items.isEmpty { Text(L("No Transcripts")).foregroundStyle(.secondary) }
         }
         .accessibilityLabel(L("Transcripts"))
+        if let notice = request.notes(for: selection, format: format) {
+            Label(notice, systemImage: "exclamationmark.triangle")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
         HStack {
             Picker(L("Format"), selection: $format) {
                 ForEach(ExportFormat.allCases) { Text($0.title).tag($0) }
@@ -147,6 +168,9 @@ struct BatchExportView: View {
                 Text(complete ? L("%@ Exported", String(total)) : L("%@ of %@ Exported", String(result.files.count), String(total)))
                     .font(.title2.weight(.semibold))
                     .monospacedDigit()
+                if let exportedNotes {
+                    Text(exportedNotes).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                }
                 if !result.failed.isEmpty {
                     Text(L("Couldn't export %@: %@",
                            result.failed.prefix(5).formatted(.list(type: .and).locale(InterfaceLanguage.current.locale)) + (result.failed.count > 5 ? "…" : ""),
@@ -171,11 +195,17 @@ struct BatchExportView: View {
     }
 
     private func export() {
-        guard let folder = model.chooseExportFolder() else { return }
         let ids = request.items.map(\.id).filter(selection.contains)
+        // A live record may have changed while the sheet was open. The final panel and the writer
+        // use exactly the same snapshot and format, even if new text arrives while choosing a folder.
+        let chosen = model.exportRecords(ids)
+        let format = format
+        let notes = chosen.reduce(into: ExportNotes()) { $0.formUnion(ExportNotes($1)) }.message(for: format)
+        guard let folder = model.chooseExportFolder(message: notes) else { return }
+        exportedNotes = notes
         stage = .exporting(done: 0, total: ids.count)
         work = Task {
-            let result = await model.export(ids, format: format, into: folder) { done in
+            let result = await model.writeExport(chosen, format: format, into: folder) { done in
                 if case .exporting(let shown, let total) = stage, done > shown { stage = .exporting(done: done, total: total) }
             }
             stage = .finished(result, total: ids.count)

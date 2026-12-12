@@ -172,8 +172,23 @@ private struct SpeechSettings: View {
             }
         }
         .formStyle(.grouped)
-        .frame(height: 560)
         .disabled(model.busy)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            // A download belongs to the app, independent of the session locking these settings.
+            if let title = model.downloadingModelTitle {
+                HStack(spacing: 10) {
+                    if let progress = model.downloadProgress {
+                        ProgressView(value: progress).progressViewStyle(.circular).controlSize(.small)
+                    } else { ProgressView().controlSize(.small) }
+                    Text(title).lineLimit(1).truncationMode(.middle)
+                    Spacer()
+                    Button(L("Stop Download"), action: model.cancelDownload)
+                }
+                .padding(.horizontal, 20).padding(.vertical, 12)
+                .background(.bar)
+            }
+        }
+        .frame(height: 560)
         .animation(Motion.quick, value: model.downloadID)
         .animation(Motion.quick, value: model.modelRevision)
         .onAppear { open(model.settingsFocus ?? model.settings.speechProvider) }
@@ -236,7 +251,7 @@ private struct SpeechSettings: View {
         var found: [String: Bool] = [:]
         for engine in SpeechProvider.online {
             let endpoint = model.settings.speechEndpoint(for: engine)
-            found[endpoint] = (try? await KeychainStore.contains(endpoint: endpoint)) ?? false
+            found[endpoint] = (try? await model.serviceKeys.contains(endpoint)) ?? false
         }
         keys = found
     }
@@ -337,9 +352,11 @@ private struct ModelRow: View {
                             .accessibilityLabel(L("Download"))
                             .disabled(model.downloadID != nil)
                     case .downloading:
-                        Button { model.downloadTask?.cancel() } label: { Image(systemName: "stop.circle") }
-                            .help(L("Stop"))
-                            .accessibilityLabel(L("Stop"))
+                        if !model.busy {
+                            Button(action: model.cancelDownload) { Image(systemName: "stop.circle") }
+                                .help(L("Stop"))
+                                .accessibilityLabel(L("Stop"))
+                        }
                     case .installed:
                         DrawnCheckmark(animated: !initiallyInstalled)
                             .foregroundStyle(.tint)
@@ -395,7 +412,12 @@ private struct TextSettings: View {
                 }
                 if service != .appleIntelligence {
                     if service == .custom {
-                        SettingsTextField(L("Server"), text: $model.settings.textBaseURL, prompt: "https://example.com/v1")
+                        SettingsTextField(L("Server"), text: Binding(
+                            get: { model.settings.textBaseURL },
+                            set: { address in
+                                model.settings.switchTextService(baseURL: address)
+                                invalidateModels()
+                            }), prompt: "https://example.com/v1")
                     }
                     VStack(alignment: .leading, spacing: 4) {
                         LabeledContent(L("Model")) {
@@ -446,7 +468,7 @@ private struct TextSettings: View {
         // address being typed is asked about once the typing pauses.
         .task(id: model.settings.textEndpoint + service.rawValue) {
             // Another service or address: what was listed, or is still on its way, belongs to the one before.
-            request += 1; fetched = []; failure = nil; loading = false
+            invalidateModels()
             if service == .custom {
                 try? await Task.sleep(for: .milliseconds(700))
                 guard !Task.isCancelled else { return }
@@ -474,6 +496,10 @@ private struct TextSettings: View {
 
     private func choose(_ service: TextService) {
         model.settings.switchTextService(to: service)
+        invalidateModels()
+    }
+
+    private func invalidateModels() {
         request += 1; fetched = []; failure = nil; loading = false
     }
 
@@ -498,9 +524,10 @@ private struct TextSettings: View {
         Task {
             defer { if current == request { loading = false } }
             do {
-                let key = try await KeychainStore.read(endpoint: endpoint)
+                let key = try await model.serviceKeys.read(endpoint)
                 guard !key.isEmpty || address.isLoopback else { if current == request { failure = nil }; return }
-                let models = try await APIClient().models(endpoint: endpoint, provider: provider, key: key, workspace: workspace)
+                guard current == request else { return }
+                let models = try await model.api.models(endpoint: endpoint, provider: provider, key: key, workspace: workspace)
                 guard current == request else { return }
                 fetched = models; failure = nil
             } catch is CancellationError {

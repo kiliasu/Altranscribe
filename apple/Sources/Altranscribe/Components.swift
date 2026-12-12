@@ -438,7 +438,7 @@ struct RecordActions: View {
                 NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
             }
         }
-        if record.hasRecording == true {
+        if record.hasManagedRecording {
             Button(L("Show Recording in Finder"), systemImage: "waveform") {
                 NSWorkspace.shared.activateFileViewerSelecting([model.paths.recording(record)])
             }
@@ -528,7 +528,7 @@ struct BlockerNotice: View {
             model.settingsFocus = engine
             openSettings()
         case .downloadLanguage: model.installAppleSpeech()
-        case .cancelDownload: model.downloadTask?.cancel()
+        case .cancelDownload: model.cancelDownload()
         case nil: break
         }
     }

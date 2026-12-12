@@ -136,6 +136,11 @@ private struct CaptionView: View {
                         }
                     }
                 }
+            } else if let notice = model.captionPlaceholder {
+                Text(notice.text)
+                    .font(.system(size: model.settings.captionSize * 0.86))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 Image(systemName: "captions.bubble")
                     .font(.system(size: model.settings.captionSize, weight: .light))
@@ -159,15 +164,15 @@ private struct CaptionView: View {
 
     @ViewBuilder private func captions(_ segment: TranscriptSegment) -> some View {
         let size = model.settings.captionSize
-        let translationOnly = model.settings.captionTranslationOnly
+        let translationOnly = model.settings.captionTranslationOnly && model.captionRecord?.targetLanguage != nil
         let current = segment.id == model.currentCaption?.id
         VStack(alignment: .leading, spacing: size * 0.25) {
-            if !translationOnly || segment.translation == nil {
+            if !translationOnly {
                 StreamingText(segment.text, active: current)
                     .font(.system(size: size, weight: .semibold))
                     .textSelection(.enabled)
             }
-            if let translation = segment.translation {
+            if let translation = segment.translation, segment.hasTranslation {
                 // A translation that may still change is drawn fainter until it is final.
                 StreamingText(translation, active: current)
                     .font(.system(size: translationOnly ? size : size * 0.92, weight: translationOnly ? .semibold : .regular))

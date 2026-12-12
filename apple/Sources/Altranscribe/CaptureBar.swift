@@ -417,16 +417,9 @@ private struct StartButton: View {
     let live: Bool
 
     var body: some View {
-        Group {
-            if live {
-                Button(L("Start"), systemImage: "record.circle") { model.startLive() }
-                    .disabled(model.busy || !model.canStart(live: true))
-                    .help(L("Start Transcription") + " ⇧⌘R")
-            } else {
-                Button(L("Start"), systemImage: "play.fill") { model.startQueue() }
-                    .disabled(model.busy || !model.canStart(live: false) || !model.queue.contains { $0.status == .waiting })
-            }
-        }
+        Button(L("Start"), systemImage: live ? "record.circle" : "play.fill") { model.startTranscription() }
+        .disabled(model.startAction == nil)
+        .help(L("Start Transcription") + " ⇧⌘R")
         .buttonStyle(PrimaryCapsuleStyle())
         .fixedSize()
     }
@@ -450,6 +443,11 @@ struct SessionOptions: View {
                               prompt: Text(L("Names and terms, separated by commas")), axis: .vertical)
                         .lineLimit(2...5)
                         .labelsHidden()
+                    if model.canIncludeTranslationTerms(live: live) {
+                        Toggle(L("Use these terms for this translation"), isOn: $model.useVocabularyForNextTranslation)
+                        Text(L("Only for this session with %@.", settings.textServiceTitle))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 }
             }
             if live {

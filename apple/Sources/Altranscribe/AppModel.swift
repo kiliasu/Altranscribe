@@ -47,6 +47,7 @@ struct FileRun: Equatable {
     let configuration: AppSettings
     var processed = 0.0 { didSet { updated = .now } }
     var stage = Stage.transcribing
+    var textFailure: AppError?
     let started = Date()
     /// When `processed` last moved, so speed and time left stay steady between chunks.
     private(set) var updated = Date()
@@ -59,7 +60,7 @@ struct SpeechModelChoice: Identifiable, Hashable {
 }
 
 /// An entry of the speech model menu: an engine that takes no model choice, or one of an engine's models.
-struct SpeechChoice: Hashable {
+struct SpeechChoice: Hashable, Sendable {
     let engine: SpeechProvider
     var model: String?
 }
@@ -80,6 +81,15 @@ enum SourceChoice: Hashable {
 struct QueuedFile: Identifiable {
     let id = UUID()
     let url: URL
+    /// Resolve identity once, while keeping the user's chosen spelling for display and history.
+    let location: URL
+    init(url: URL) {
+        self.url = url
+        location = url.standardizedFileURL.resolvingSymlinksInPath()
+    }
+    var isPending: Bool { status == .waiting || status == .processing }
+    var gaps: TextGaps = []
+    var isClearable: Bool { status == .completed && gaps.isEmpty }
     var status: QueueStatus = .waiting
     var progress = 0.0
     var error: LocalizedText?
@@ -109,10 +119,37 @@ private actor RecordWriter {
     }
 }
 
+/// Session preparation and server discovery must consult the same endpoint-scoped key store.
+@MainActor struct ServiceKeys {
+    var read: (String) async throws -> String = { try await KeychainStore.read(endpoint: $0) }
+    var contains: (String) async throws -> Bool = { try await KeychainStore.contains(endpoint: $0) }
+}
+
 @MainActor @Observable final class AppModel {
-    var settings = AppSettings()
+    var settings = AppSettings() {
+        didSet {
+            // Permission is tied to the exact session configuration shown in Options.
+            if settings != oldValue { useVocabularyForNextTranslation = false }
+        }
+    }
+    var useVocabularyForNextTranslation = false
+    private var sessionTranslationTerms: [String] = []
+    func canIncludeTranslationTerms(live: Bool) -> Bool {
+        settings.translate && settings.supportsVocabulary(live: live) && !settings.vocabularyTerms.isEmpty
+    }
+    private func beginSession(live: Bool) -> AppSettings {
+        saveSettings()
+        sessionTranslationTerms = useVocabularyForNextTranslation && canIncludeTranslationTerms(live: live)
+            ? settings.vocabularyTerms : []
+        useVocabularyForNextTranslation = false
+        return settings
+    }
     var destination: Destination? = .live {
-        didSet { if destination != oldValue { showsOptions = false; showsInfo = false } }
+        didSet {
+            if destination != oldValue {
+                showsOptions = false; showsInfo = false; useVocabularyForNextTranslation = false
+            }
+        }
     }
     /// The session options' popover on the composer, and a transcript's Info popover; each closes with its page.
     var showsOptions = false
@@ -120,7 +157,10 @@ private actor RecordWriter {
     var settingsPage: SettingsPage = .general
     /// The engine whose group Settings ▸ Speech opens with, when it is opened to set that engine up.
     var settingsFocus: SpeechProvider?
-    var source: AudioSource = .microphone
+    var source: AudioSource {
+        get { settings.liveSource == .system ? .system : .microphone }
+        set { settings.liveSource = newValue == .system ? .system : .microphone }
+    }
     var records: [TranscriptRecord] = []
     var activeRecordID: UUID?
     var queue: [QueuedFile] = []
@@ -143,6 +183,7 @@ private actor RecordWriter {
     }
     var error: LocalizedText?
     var downloadID: String?
+    private var downloadGeneration = UUID()
     var downloadTask: Task<Void, Never>?
     /// How much of the model being downloaded has arrived, from 0 to 1; nil until the first report.
     private(set) var downloadProgress: Double?
@@ -176,7 +217,8 @@ private actor RecordWriter {
     private let fluidAudio = NativeFluidAudio()
     private let cohere = NativeCohere()
     private let appleSpeech = NativeAppleSpeech()
-    private let api: APIClient
+    let api: APIClient
+    let serviceKeys: ServiceKeys
     private let capture = AudioCapture()
     private var cloudSpeech: CloudSpeechSession?
     private var work: Task<Void, Never>?
@@ -191,6 +233,8 @@ private actor RecordWriter {
     var translationPatience = Duration.seconds(45)
     private var draftTranslation: Task<Void, Never>?
     private var partialID: UUID?
+    /// A retiring connection can send its last updates after its successor has begun.
+    private var directDrafts: [UUID: UUID] = [:]
     private var lastDraftTranslation = Date.distantPast
     private var lastDraftRequest: (id: UUID, text: String)?
     private var liveSentences = LiveSentenceAssembler()
@@ -201,8 +245,9 @@ private actor RecordWriter {
     var captions: CaptionWindow?
     private var preparedRecordingLocation = false
 
-    init(paths: AppPaths = AppPaths(), api: APIClient = APIClient()) {
+    init(paths: AppPaths = AppPaths(), api: APIClient = APIClient(), serviceKeys: ServiceKeys = ServiceKeys()) {
         self.api = api
+        self.serviceKeys = serviceKeys
         self.paths = paths; store = RecordStore(paths: paths)
         writer = RecordWriter(store: store)
         do { settings = try store.loadSettings() }
@@ -236,7 +281,7 @@ private actor RecordWriter {
     func prepareRecordingLocation() async {
         guard !preparedRecordingLocation else { return }
         preparedRecordingLocation = true
-        guard records.contains(where: { $0.hasRecording == true && $0.recordingDirectory == nil }) else { return }
+        guard records.contains(where: { $0.hasManagedRecording && $0.recordingDirectory == nil }) else { return }
         do {
             let folder = paths.recordings
             // Documents access may wait for a macOS permission prompt. Keep the window responsive.
@@ -244,11 +289,17 @@ private actor RecordWriter {
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
                                                         attributes: [.posixPermissions: 0o700])
             }.value
-            for index in records.indices where records[index].hasRecording == true {
-                try store.relocateRecording(&records[index])
-            }
         } catch {
             self.error = LocalizedText("Recordings could not be moved. Existing audio is still available at its original location.")
+            return
+        }
+        var failures = 0
+        for index in records.indices where records[index].hasManagedRecording {
+            do { try store.relocateRecording(&records[index]) }
+            catch { failures += 1 }
+        }
+        if failures > 0, error == nil {
+            error = LocalizedText("Could not move %@ recordings. Their original files were kept.", String(failures))
         }
     }
     func restoreFileDurations() async {
@@ -262,7 +313,7 @@ private actor RecordWriter {
                   records[index].status != .inProgress else { continue }
             var updated = records[index]
             updated.recordingDuration = duration
-            do { try store.save(updated); records[index] = updated }
+            do { try store.restoreDuration(updated); records[index] = updated }
             catch { self.error = LocalizedText(error: error) }
         }
     }
@@ -304,9 +355,22 @@ private actor RecordWriter {
               let record = activeRecord, record.source != .file else { return nil }
         return record
     }
-    var captionSegments: [TranscriptSegment] { Array((captionRecord?.segments ?? []).suffix(settings.visibleCaptionCount)) }
-    var currentCaption: TranscriptSegment? { captionRecord?.segments.last }
-    var currentCaptionTranslation: TranscriptSegment? { captionRecord?.segments.last { $0.translation != nil } }
+    var captionSegments: [TranscriptSegment] {
+        guard let record = captionRecord else { return [] }
+        let count = settings.visibleCaptionCount
+        guard settings.captionTranslationOnly, record.targetLanguage != nil else {
+            return Array(record.segments.suffix(count))
+        }
+        // A newer source sentence must not push the last available translation off the panel.
+        return record.segments.reversed().lazy.filter(\.hasTranslation).prefix(count).reversed()
+    }
+    var currentCaption: TranscriptSegment? { captionSegments.last }
+    var currentCaptionTranslation: TranscriptSegment? { captionRecord?.segments.last(where: \.hasTranslation) }
+    var captionPlaceholder: LocalizedText? {
+        guard settings.captionTranslationOnly, let record = captionRecord, record.targetLanguage != nil,
+              !record.segments.isEmpty, captionSegments.isEmpty else { return nil }
+        return record.segments.last?.translationError ?? LocalizedText("Waiting for translation…")
+    }
     var modelReady: Bool {
         _ = modelRevision
         switch settings.speechProvider {
@@ -326,6 +390,23 @@ private actor RecordWriter {
     func canStart(live: Bool) -> Bool {
         modelReady && (!live || settings.speechProvider.supportsLive) && textIssue(live: live) == nil && keyIssue(live: live) == nil
     }
+    /// Menu commands and the visible composer share a single destination-aware start action.
+    enum StartAction { case live, files }
+    var startAction: StartAction? {
+        guard !busy, batchExport == nil, pendingDeletion == nil else { return nil }
+        switch destination {
+        case .live where canStart(live: true): return .live
+        case .files where queue.contains(where: { $0.status == .waiting }) && canStart(live: false): return .files
+        default: return nil
+        }
+    }
+    func startTranscription() {
+        switch startAction {
+        case .files: startQueue()
+        case .live: startLive()
+        case nil: break
+        }
+    }
     /// Whether Keychain holds a key for each address a session could need. A check that fails, such as one
     /// macOS would have to ask about, leaves the address out: nothing is claimed about it.
     private(set) var savedKeys: [String: Bool] = [:]
@@ -335,7 +416,7 @@ private actor RecordWriter {
         if settings.textProvider != .apple { endpoints.append(settings.textEndpoint) }
         var found: [String: Bool] = [:]
         for endpoint in endpoints where (try? APIEndpoint(endpoint).isLoopback) == false {
-            found[endpoint] = try? await KeychainStore.contains(endpoint: endpoint)
+            found[endpoint] = try? await serviceKeys.contains(endpoint)
         }
         if found != savedKeys { savedKeys = found }
     }
@@ -522,7 +603,7 @@ private actor RecordWriter {
                 try NativeAppleText.checkAvailability()
             } else {
                 let endpoint = try APIEndpoint(configuration.textEndpoint)
-                textKey = try await KeychainStore.read(endpoint: configuration.textEndpoint)
+                textKey = try await serviceKeys.read(configuration.textEndpoint)
                 if textKey.isEmpty && !endpoint.isLoopback { throw AppError("Save an API key for the text service.") }
             }
         }
@@ -539,7 +620,7 @@ private actor RecordWriter {
             try await appleSpeech.load(locale: configuration.appleSpeechLocale)
         } else {
             let endpoint = try APIEndpoint(configuration.speechEndpoint)
-            speechKey = try await KeychainStore.read(endpoint: configuration.speechEndpoint)
+            speechKey = try await serviceKeys.read(configuration.speechEndpoint)
             if speechKey.isEmpty && !endpoint.isLoopback { throw AppError("Save an API key for the speech service.") }
         }
         try Task.checkCancellation()
@@ -577,6 +658,7 @@ private actor RecordWriter {
             record.recordingFilename = AppPaths.recordingFilename(for: record, title: source.title)
         }
         record.targetLanguage = configuration.translate ? configuration.targetLanguage : nil
+        record.summaryRequested = configuration.summarize ? true : nil
         try store.save(record)
         records.insert(record, at: 0)
         activeRecordID = record.id
@@ -585,13 +667,12 @@ private actor RecordWriter {
 
     func startLive() {
         guard !busy else { return }
-        saveSettings()
-        let configuration = settings
+        let configuration = beginSession(live: true)
         let summaryLanguage = InterfaceLanguage.current.speechCode
         let source = source
         phase = .preparing; status = LocalizedText("Preparing…")
         elapsed = 0; meter = 0; discard = false
-        lastDraftTranslation = .distantPast; lastDraftRequest = nil; partialID = nil
+        lastDraftTranslation = .distantPast; lastDraftRequest = nil; partialID = nil; directDrafts.removeAll()
         beginActivity(live: true)
         work = Task(priority: .userInitiated) { [self] in
             var recordID: UUID?
@@ -608,7 +689,8 @@ private actor RecordWriter {
                 if configuration.usesCloudLive {
                     let speech = CloudSpeechSession(settings: configuration, key: keys.speechKey, onUpdate: { [weak self] update in
                         try await self?.saveSegments(update.finalized ? [update.segment] : [], partial: update.finalized ? nil : update.segment,
-                                                     recordID: id, configuration: configuration, textKey: keys.textKey)
+                                                     recordID: id, configuration: configuration, textKey: keys.textKey,
+                                                     directLine: update.directLine)
                     }, onFailure: { [weak self] _ in
                         Task { @MainActor in
                             guard let self, self.activeRecordID == id else { return }
@@ -642,19 +724,8 @@ private actor RecordWriter {
                 try Task.checkCancellation()
                 capturing = true
                 phase = .recording; status = LocalizedText("Listening")
-                for try await chunk in chunks {
-                    try Task.checkCancellation()
-                    if let cloudSpeech { try await cloudSpeech.accept(chunk) }
-                    else if configuration.speechProvider == .appleSpeech { try await appleSpeech.acceptLive(chunk) }
-                    else { try await process(chunk, recordID: id, configuration: configuration, keys: keys) }
-                }
-                phase = .finishing
-                if configuration.speechProvider == .appleSpeech { try await appleSpeech.finishLive() }
-                if let cloudSpeech, try await !cloudSpeech.finish(), let index = records.firstIndex(where: { $0.id == id }) {
-                    records[index].error = await cloudSpeech.warning?.message
-                        ?? LocalizedText("The translation service did not confirm the final output. Review the last sentence.")
-                }
-                try await finishRecord(id, configuration: configuration, textKey: keys.textKey, summaryLanguage: summaryLanguage)
+                try await processLiveStream(chunks, recordID: id, configuration: configuration, keys: keys,
+                                            summaryLanguage: summaryLanguage)
                 saved = true
             } catch is CancellationError {
                 if let recordID, capturing { await finishInterrupted(recordID) }
@@ -679,23 +750,53 @@ private actor RecordWriter {
             }
             await cloudSpeech?.cancel(); cloudSpeech = nil
             await drainTranslations(cancel: true)
-            liveSentences = LiveSentenceAssembler(); sentenceRecordID = nil
+            liveSentences = LiveSentenceAssembler(); sentenceRecordID = nil; directDrafts.removeAll()
             if let recordID, let index = records.firstIndex(where: { $0.id == recordID }) {
-                for line in records[index].segments.indices where records[index].segments[line].translationIsProvisional == true {
-                    records[index].segments[line].translation = nil
-                    records[index].segments[line].translationIsProvisional = nil
-                    records[index].segments[line].translationSource = nil
-                }
+                records[index] = records[index].committedSnapshot
             }
             await whisper.unload()
             await nemotron.unload()
             await fluidAudio.unload()
             await cohere.unload()
             await appleSpeech.unload()
+            sessionTranslationTerms = []
             if discard, let recordID { deleteRecord(recordID) }
             if saved { sessionSavedAt = .now }
             phase = .idle; meter = 0; status = LocalizedText("Ready"); work = nil
             endActivity()
+        }
+    }
+
+    /// A device disconnect that delivered its tail still permits the recognizer to drain. Cancellation,
+    /// encoding failure and backpressure do not. Keep the source error even if the final handshake fails.
+    func processLiveStream(_ chunks: AsyncThrowingStream<AudioChunk, Error>, recordID id: UUID,
+                           configuration: AppSettings, keys: (speechKey: String, textKey: String),
+                           summaryLanguage: String) async throws {
+        var interruption: AppError?
+        do {
+            for try await chunk in chunks {
+                try Task.checkCancellation()
+                if let cloudSpeech { try await cloudSpeech.accept(chunk) }
+                else if configuration.speechProvider == .appleSpeech { try await appleSpeech.acceptLive(chunk) }
+                else { try await process(chunk, recordID: id, configuration: configuration, keys: keys) }
+            }
+        } catch let stopped as CaptureSourceInterruption {
+            interruption = stopped.cause
+        }
+        try Task.checkCancellation()
+        phase = .finishing
+        do {
+            if configuration.speechProvider == .appleSpeech { try await appleSpeech.finishLive() }
+            if let cloudSpeech, try await !cloudSpeech.finish(), let index = records.firstIndex(where: { $0.id == id }) {
+                records[index].error = await cloudSpeech.warning?.message
+                    ?? LocalizedText("The translation service did not confirm the final output. Review the last sentence.")
+            }
+            try await finishRecord(id, configuration: configuration, textKey: keys.textKey,
+                                   summaryLanguage: summaryLanguage, interruption: interruption)
+        } catch {
+            try Task.checkCancellation()
+            if let interruption { throw interruption }
+            throw error
         }
     }
 
@@ -719,12 +820,13 @@ private actor RecordWriter {
         Task { await cloudSpeech?.cancel(); await capture.stop() }
     }
 
-    private func process(_ chunk: AudioChunk, recordID: UUID, configuration: AppSettings, keys: (speechKey: String, textKey: String)) async throws {
+    private func process(_ chunk: AudioChunk, recordID: UUID, configuration: AppSettings,
+                         keys: (speechKey: String, textKey: String), endOfFile: Bool = false) async throws {
         if configuration.usesBatchLiveAudio && !configuration.speechProvider.isLocal && !chunk.containsSpeech { return }
         let segments: [TranscriptSegment]
         var partial: TranscriptSegment?
         if configuration.speechProvider == .whisper {
-            segments = try await whisper.transcribe(chunk, language: configuration.sourceLanguage, vocabulary: configuration.vocabulary)
+            segments = try await whisper.transcribe(chunk, language: configuration.recognitionLanguage, vocabulary: configuration.vocabulary)
         } else if configuration.speechProvider == .nemotron {
             let update = try await nemotron.accept(chunk)
             segments = update.finalized; partial = update.partial
@@ -739,38 +841,63 @@ private actor RecordWriter {
                 Task { @MainActor in self?.error = warning.message }
             }
         }
-        try await saveSegments(segments, partial: partial, recordID: recordID, configuration: configuration, textKey: keys.textKey)
+        let hasTail = configuration.speechProvider == .nemotron || configuration.speechProvider == .cohere
+        try await saveSegments(segments, partial: partial, recordID: recordID, configuration: configuration, textKey: keys.textKey,
+                               completesSpeech: endOfFile && !hasTail)
     }
 
     func saveSegments(_ segments: [TranscriptSegment], partial: TranscriptSegment? = nil,
-                              recordID: UUID, configuration: AppSettings, textKey: String) async throws {
+                      recordID: UUID, configuration: AppSettings, textKey: String, completesSpeech: Bool = false,
+                      directLine: CloudSpeechUpdate.DirectLine? = nil) async throws {
         try Task.checkCancellation()
         guard let index = records.firstIndex(where: { $0.id == recordID }) else { return }
         var segments = segments, partial = partial
-        if records[index].source != .file && configuration.speechProvider != .nemotron {
+        // Direct speech protocols supply bilingual boundaries themselves. A monolingual merge
+        // across two connections would commit both tails as soon as either connection closes.
+        if directLine == nil, records[index].source != .file && configuration.speechProvider != .nemotron {
             if sentenceRecordID != recordID { liveSentences = LiveSentenceAssembler(); sentenceRecordID = recordID }
             (segments, partial) = liveSentences.update(segments, partial: partial)
         }
-        if segments.contains(where: { $0.id == partialID }) {
-            partialID = nil; draftTranslation?.cancel()
+        let previousDraft: UUID?
+        switch directLine {
+        case .continuous(let stream):
+            if segments.contains(where: { $0.id == directDrafts[stream] }) { directDrafts[stream] = nil }
+            previousDraft = directDrafts[stream]
+            if let partial { directDrafts[stream] = partial.id }
+        case .timedWindow:
+            // A later input window may arrive before even the first translation has finished.
+            previousDraft = nil
+        case nil:
+            if segments.contains(where: { $0.id == partialID }) {
+                partialID = nil; draftTranslation?.cancel()
+            }
+            previousDraft = partialID
+            if let partial { partialID = partial.id }
         }
         var changed = false, needsSort = false
-        if configuration.usesDirectSpeechTranslation, let partial, let previous = partialID, previous != partial.id,
+        let direct = configuration.usesDirectSpeechTranslation && records[index].source != .file
+        if direct, let partial, let previous = previousDraft, previous != partial.id,
            let line = records[index].segments.lastIndex(where: { $0.id == previous }),
-           records[index].segments[line].translationIsProvisional == true {
+           records[index].segments[line].translationIsProvisional == true,
+           records[index].segments[line].hasTranslation,
+           records[index].segments[line].text.contains(where: { !$0.isWhitespace }),
+           records[index].segments[line].start <= partial.start {
             // Direct translation moves on to its next line without saying the last one is final; that
             // comes only when the session closes. A line the stream has left is as final as it gets,
             // so it is saved with its translation now and is not lost with a session that ends badly.
             records[index].segments[line].translationIsProvisional = nil
             records[index].segments[line].translationSource = nil
+            records[index].segments[line].recoveredTranslation = nil
             changed = true
         }
-        if let partial { partialID = partial.id }
         for segment in segments + (partial.map { [$0] } ?? []) {
             var segment = segment
-            if configuration.usesDirectSpeechTranslation, records[index].source != .file, segment.translation != nil {
-                segment.translationIsProvisional = partial?.id == segment.id ? true : nil
-                segment.translationSource = partial?.id == segment.id ? segment.text : nil
+            if direct {
+                if !segment.hasTranslation { segment.translation = nil }
+                let provisional = partial?.id == segment.id && segment.hasTranslation
+                segment.translationIsProvisional = provisional ? true : nil
+                segment.translationSource = provisional ? segment.text : nil
+                segment.recoveredTranslation = provisional ? segment.translation : nil
             }
             if segment.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
                 (segment.translation ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -780,6 +907,18 @@ private actor RecordWriter {
                 continue
             }
             if let line = records[index].segments.lastIndex(where: { $0.id == segment.id }) {
+                if direct {
+                    // The speech service supplies a complete revision. A repeated final acknowledgment
+                    // for an already settled line should not force a full transcript rewrite.
+                    let old = records[index].segments[line]
+                    if segment.translation == nil { segment.recoveredTranslation = old.recoveredTranslation }
+                    if segment != old {
+                        needsSort = needsSort || old.start != segment.start
+                        records[index].segments[line] = segment
+                        changed = true
+                    }
+                    continue
+                }
                 if records[index].segments[line].text != segment.text || records[index].segments[line].end != segment.end {
                     let old = records[index].segments[line]
                     if translationText(old.text) != translationText(segment.text) {
@@ -798,21 +937,20 @@ private actor RecordWriter {
                 if let translation = segment.translation, records[index].segments[line].translation != translation {
                     records[index].segments[line].translation = translation; changed = true
                 }
-                if configuration.usesDirectSpeechTranslation, records[index].source != .file, segment.translation != nil {
-                    records[index].segments[line].translationIsProvisional = partial?.id == segment.id ? true : nil
-                    records[index].segments[line].translationSource = partial?.id == segment.id ? segment.text : nil
-                    changed = true
-                }
             } else {
                 needsSort = needsSort || (records[index].segments.last.map { $0.start > segment.start } ?? false)
                 records[index].segments.append(segment); changed = true
             }
         }
-        if changed {
+        // Commit the speech result before a cancellable text request. Retrying after EOF must not
+        // retranscribe or re-upload the file. Streaming recognizers reach this point after their tail.
+        let complete = completesSpeech && records[index].source == .file
+        if changed || complete {
             if needsSort { records[index].segments.sort { $0.start < $1.start } }
-            if segments.isEmpty, partial != nil { scheduleSave(recordID) } else { try await persistNow(index) }
+            if !complete, segments.isEmpty, partial != nil { scheduleSave(recordID) }
+            else { try await persistNow(index, completingSpeech: complete) }
         }
-        if configuration.translate && !(records[index].source != .file && configuration.usesDirectSpeechTranslation) {
+        if configuration.translate && !direct {
             if records[index].source == .file {
                 let snapshot = records[index], incoming = Set(segments.map(\.id))
                 let pending = snapshot.segments.indices.filter {
@@ -820,20 +958,13 @@ private actor RecordWriter {
                     return incoming.contains(line.id) && (line.translation == nil || line.translationIsProvisional == true) && line.translationError == nil
                 }
                 if !pending.isEmpty, fileRun?.recordID == recordID { fileRun?.stage = .translating }
-                try await translateBatch(snapshot, indices: pending, configuration: configuration, key: textKey) { line, result in
-                    guard let index = self.records.firstIndex(where: { $0.id == recordID }),
-                          let current = self.records[index].segments.firstIndex(where: { $0.id == snapshot.segments[line].id }) else { return }
-                    switch result {
-                    case .success(let text):
-                        self.records[index].segments[current].translation = text
-                        self.records[index].segments[current].translationError = nil
-                    case .failure(let error):
-                        self.records[index].segments[current].translation = nil
-                        self.records[index].segments[current].translationError = LocalizedText(error: error)
-                    }
-                    self.records[index].segments[current].translationIsProvisional = nil
-                    self.records[index].segments[current].translationSource = nil
-                    try await self.persistNow(index)
+                if fileRun?.recordID == recordID, fileRun?.textFailure != nil { return }
+                do {
+                    _ = try await fillTranslations(snapshot, indices: pending, configuration: configuration, key: textKey,
+                                                   vocabulary: sessionTranslationTerms)
+                } catch let error as AppError where error.affectsService && fileRun?.recordID == recordID {
+                    // Do not spend the rest of a file repeating a quota, connection or access failure.
+                    fileRun?.textFailure = error
                 }
             } else {
                 for segment in segments {
@@ -876,7 +1007,8 @@ private actor RecordWriter {
         var translation: String?
         var failure: LocalizedText?
         do {
-            translation = try await api.translate(segment.text, sourceLanguage: language, context: context, settings: configuration, key: textKey)
+            translation = try await api.translate(segment.text, sourceLanguage: language, context: context, settings: configuration, key: textKey,
+                                                  vocabulary: sessionTranslationTerms)
         } catch is CancellationError { throw CancellationError() }
         catch { failure = LocalizedText(error: error) }
         try Task.checkCancellation()
@@ -943,17 +1075,50 @@ private actor RecordWriter {
         return value.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// Adding results in the recorded language is resumable. Save successes one line at a time,
+    /// leave line-specific errors visible and stop dispatching requests on service-wide failure.
+    private func fillTranslations(_ record: TranscriptRecord, indices: [Int], configuration: AppSettings,
+                                  key: String, vocabulary: [String] = [], reporting: Bool = false) async throws -> LocalizedText? {
+        var firstError: LocalizedText?
+        var completed = 0
+        try await translateBatch(record, indices: indices, configuration: configuration, key: key, vocabulary: vocabulary) { line, result in
+            guard let index = self.records.firstIndex(where: { $0.id == record.id }),
+                  let current = self.records[index].segments.firstIndex(where: { $0.id == record.segments[line].id }) else { return }
+            var edited = self.records[index].segments[current]
+            switch result {
+            case .success(let text):
+                edited.translation = text
+                edited.translationError = nil
+                edited.recoveredTranslation = nil
+            case .failure(let error):
+                edited.translation = nil
+                edited.translationError = LocalizedText(error: error)
+                firstError = firstError ?? edited.translationError
+            }
+            edited.translationIsProvisional = nil
+            edited.translationSource = nil
+            var updated = self.records[index]
+            updated.segments[current] = edited
+            try await self.writeSnapshot(updated)
+            self.records[index].segments[current] = edited
+            completed += 1
+            if reporting { self.status = LocalizedText("Translating %@/%@", String(completed), String(indices.count)) }
+            if case .failure(let error as AppError) = result, error.affectsService { throw error }
+        }
+        return firstError
+    }
+
     /// A bounded pool shared by file chunks and historical retranslations. Context and result
     /// indices come from the original transcript, so completion order never changes sentence order.
     private func translateBatch(_ record: TranscriptRecord, indices: [Int], configuration: AppSettings, key: String,
-                                receive: @MainActor (Int, Result<String, Error>) async throws -> Void) async throws {
+                                vocabulary: [String] = [], receive: @MainActor (Int, Result<String, Error>) async throws -> Void) async throws {
         let api = api
         let translate: @Sendable (Int) async throws -> (Int, Result<String, Error>) = { index in
             try Task.checkCancellation()
             let context = record.segments[..<index].suffix(3).map(\.text).joined(separator: "\n")
             do {
                 let text = try await api.translate(record.segments[index].text, sourceLanguage: record.language,
-                                                   context: context, settings: configuration, key: key)
+                                                   context: context, settings: configuration, key: key, vocabulary: vocabulary)
                 return (index, .success(text))
             } catch is CancellationError { throw CancellationError() }
             catch { return (index, .failure(error)) }
@@ -1014,47 +1179,53 @@ private actor RecordWriter {
         }
     }
 
-    func finishRecord(_ id: UUID, configuration: AppSettings, textKey: String, summaryLanguage: String = InterfaceLanguage.current.speechCode) async throws {
+    func finishRecord(_ id: UUID, configuration: AppSettings, textKey: String,
+                      summaryLanguage: String = InterfaceLanguage.current.speechCode, interruption: AppError? = nil) async throws {
         if fileRun?.recordID == id { fileRun?.stage = .transcribing }
         if configuration.speechProvider == .nemotron {
             let tail = try await nemotron.finish()
-            try await saveSegments(tail.finalized, recordID: id, configuration: configuration, textKey: textKey)
+            try await saveSegments(tail.finalized, recordID: id, configuration: configuration, textKey: textKey,
+                                   completesSpeech: fileRun?.recordID == id)
         } else if configuration.speechProvider == .cohere {
             let tail = try await cohere.finish()
-            try await saveSegments(tail, recordID: id, configuration: configuration, textKey: textKey)
+            try await saveSegments(tail, recordID: id, configuration: configuration, textKey: textKey,
+                                   completesSpeech: fileRun?.recordID == id)
         }
         if !translationTasks.isEmpty { status = LocalizedText("Translating…") }
         let unanswered = await drainTranslations(finishing: id)
         try Task.checkCancellation()
+        if let interruption { throw interruption }
         guard let index = records.firstIndex(where: { $0.id == id }) else { return }
+        // Even an empty file has reached EOF. A normal file has already committed its last
+        // speech snapshot before translation, so do not rewrite it on the way out.
+        let file = records[index].source == .file
+        if file, records[index].status != .completed { try await persistNow(index, completingSpeech: true) }
         if configuration.summarize, !records[index].segments.isEmpty {
             status = LocalizedText("Creating summary…")
             if fileRun?.recordID == id { fileRun?.stage = .summarizing }
             do {
                 // A text service that has just left translations unanswered is not asked for a summary as well.
+                if fileRun?.recordID == id, let failure = fileRun?.textFailure { throw failure }
                 if unanswered { throw AppError("The service timed out. The request was not retried; try again later or choose another model.") }
                 let result = try await api.summarize(records[index].fullText, language: summaryLanguage, settings: configuration, key: textKey)
                 try Task.checkCancellation()
-                records[index].summary = result.summary
-                records[index].summaryLanguage = summaryLanguage
-                useSummaryTitle(result.title, at: index)
+                try saveSummary(result, language: summaryLanguage, at: index)
             } catch is CancellationError {
                 // Stopped while only the summary was left: the transcript itself is complete, and is
                 // saved as such instead of as an interrupted one that would have to be transcribed again.
-                if let index = records.firstIndex(where: { $0.id == id }) {
-                    records[index].status = .completed
-                    await persist(index)
-                }
+                if !file { try await persistNow(index, completingSpeech: true) }
                 throw CancellationError()
             }
             catch {
                 // A transcript can already carry a notice about its last sentence; that one stays on it.
                 let failure = LocalizedText(error: error, context: "Summary failed: ")
-                if records[index].error == nil { records[index].error = failure } else { self.error = failure }
+                if records[index].error == nil {
+                    records[index].error = failure
+                    if file { try await persistNow(index) }
+                } else { self.error = failure }
             }
         }
-        records[index].status = .completed
-        try await persistNow(index)
+        if !file { try await persistNow(index, completingSpeech: true) }
     }
     /// The folder a session's audio goes to is made and tried before anything is recorded. Otherwise a
     /// folder that cannot be written, on a drive that is not connected or behind a permission macOS
@@ -1099,9 +1270,15 @@ private actor RecordWriter {
     private func persist(_ index: Int) async {
         do { try await persistNow(index) } catch { self.error = LocalizedText(error: error) }
     }
-    private func persistNow(_ index: Int) async throws {
+    private func persistNow(_ index: Int, completingSpeech: Bool = false) async throws {
         deferredSave?.cancel(); deferredSave = nil
-        try await writeSnapshot(records[index])
+        var snapshot = records[index]
+        if completingSpeech { snapshot.status = .completed }
+        try await writeSnapshot(snapshot)
+        // The queue may rely on .completed to skip retranscription only after a successful write.
+        if completingSpeech, let current = records.firstIndex(where: { $0.id == snapshot.id }) {
+            records[current].status = .completed
+        }
     }
     private func writeSnapshot(_ record: TranscriptRecord) async throws {
         saveRevision += 1
@@ -1129,12 +1306,8 @@ private actor RecordWriter {
         if panel.runModal() == .OK { addFiles(panel.urls) }
     }
     func addFiles(_ urls: [URL]) {
-        var added: [QueuedFile] = []
-        for url in urls.flatMap(Self.mediaFiles) where !added.contains(where: { $0.url == url }) {
-            if !queue.contains(where: { $0.url == url && ($0.status == .waiting || $0.status == .processing) }) {
-                added.append(QueuedFile(url: url))
-            }
-        }
+        var pending = Set(queue.lazy.filter(\.isPending).map(\.location))
+        let added = urls.flatMap(Self.mediaFiles).map(QueuedFile.init).filter { pending.insert($0.location).inserted }
         queue += added
         destination = .files
         guard !added.isEmpty else { return }
@@ -1164,7 +1337,15 @@ private actor RecordWriter {
     // The running queue addresses items by index, so it is only edited while idle.
     func retryQueued(_ id: UUID) {
         guard !queueRunning, let index = queue.firstIndex(where: { $0.id == id }) else { return }
+        guard !queue[index].isPending else { return }
+        if queue.contains(where: { $0.isPending && $0.location == queue[index].location }) {
+            // A second import already scheduled this retry. Its interrupted transcript stays in Library.
+            queue.remove(at: index)
+            return
+        }
         queue[index].status = .waiting; queue[index].error = nil; queue[index].progress = 0
+        queue[index].recordID = nil
+        queue[index].gaps = []
     }
     func removeQueued(_ id: UUID) {
         guard !queueRunning else { return }
@@ -1172,13 +1353,12 @@ private actor RecordWriter {
     }
     func clearCompletedQueue() {
         guard !queueRunning else { return }
-        queue.removeAll { $0.status == .completed }
+        queue.removeAll { $0.isClearable }
     }
     func startQueue() {
         guard !busy, queue.contains(where: { $0.status == .waiting }) else { return }
         queueRunning = true
-        saveSettings()
-        let configuration = settings
+        let configuration = beginSession(live: false)
         let summaryLanguage = InterfaceLanguage.current.speechCode
         phase = .preparing; status = LocalizedText("Preparing…"); discard = false
         beginActivity()
@@ -1202,7 +1382,8 @@ private actor RecordWriter {
                         fileRun = FileRun(recordID: id, fileName: queue[index].url.lastPathComponent, duration: duration, configuration: configuration)
                         while let chunk = try await decoder.next() {
                             fileRun?.stage = .transcribing
-                            try await process(chunk, recordID: id, configuration: configuration, keys: keys)
+                            try await process(chunk, recordID: id, configuration: configuration, keys: keys,
+                                              endOfFile: await decoder.reachedEnd)
                             queue[index].progress = duration > 0 ? min(0.99, (chunk.start + chunk.duration) / duration) : 0
                             fileRun?.processed = duration > 0 ? min(duration, chunk.start + chunk.duration) : chunk.start + chunk.duration
                         }
@@ -1210,6 +1391,7 @@ private actor RecordWriter {
                         if duration == 0, let end = fileRun?.processed, end > 0,
                            let index = records.firstIndex(where: { $0.id == id }) {
                             records[index].recordingDuration = end
+                            if records[index].status == .completed { try await persistNow(index) }
                         }
                         try await finishRecord(id, configuration: configuration, textKey: keys.textKey, summaryLanguage: summaryLanguage)
                         queue[index].status = .completed; queue[index].progress = 1
@@ -1219,9 +1401,17 @@ private actor RecordWriter {
                         queue[index].status = complete ? .completed : .cancelled
                         if complete { queue[index].progress = 1 }
                     } catch {
-                        queue[index].status = .failed; queue[index].error = LocalizedText(error: error)
-                        if let recordID { await failRecord(recordID, error: error) }
+                        if let recordID, records.contains(where: { $0.id == recordID && $0.status == .completed }) {
+                            // A text write failed after a durable EOF. Keep the transcript, derive
+                            // missing text below, and never turn this into another audio upload.
+                            queue[index].status = .completed; queue[index].progress = 1
+                            self.error = LocalizedText(error: error, context: "The transcript was saved. Later changes could not be saved. ")
+                        } else {
+                            queue[index].status = .failed; queue[index].error = LocalizedText(error: error)
+                            if let recordID { await failRecord(recordID, error: error) }
+                        }
                     }
+                    if let recordID, queue[index].status == .completed { refreshQueueResult(for: recordID) }
                     await decoder.cancel()
                 }
             } catch is CancellationError { /* Nothing was captured. */ }
@@ -1231,6 +1421,7 @@ private actor RecordWriter {
             await fluidAudio.unload()
             await cohere.unload()
             await appleSpeech.unload()
+            sessionTranslationTerms = []
             fileRun = nil
             phase = .idle; queueRunning = false; work = nil; status = LocalizedText("Ready")
             endActivity()
@@ -1239,19 +1430,31 @@ private actor RecordWriter {
 
     func renameRecord(_ id: UUID, title: String) {
         guard !busy, let index = records.firstIndex(where: { $0.id == id }) else { return }
-        do { records[index] = try store.rename(records[index], title: title) }
+        var updated = records[index]
+        if updated.error?.context == "Recording could not be renamed: " { updated.error = nil }
+        do { records[index] = try store.rename(updated, title: title) }
         catch { self.error = LocalizedText(error: error) }
     }
-    private func useSummaryTitle(_ title: String?, at index: Int) {
-        guard let title, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        let renameContext = "Recording could not be renamed: "
-        if records[index].error?.context == renameContext { records[index].error = nil }
-        do { records[index] = try store.rename(records[index], title: title) }
-        catch {
-            let warning = LocalizedText(error: error, context: renameContext)
-            if records[index].error == nil { records[index].error = warning }
-            else { self.error = warning }
+    /// Commit the summary and its optional generated title together. Preserve manual and legacy titles,
+    /// and keep a usable summary even when moving a recording fails.
+    private func saveSummary(_ result: (title: String?, summary: String), language: String, at index: Int) throws {
+        var updated = records[index]
+        updated.summary = result.summary
+        updated.summaryLanguage = language
+        if updated.error?.context == "Summary failed: " { updated.error = nil }
+        if updated.titleOrigin == .generated, let title = result.title, title.contains(where: { !$0.isWhitespace }) {
+            let renameContext = "Recording could not be renamed: "
+            if updated.error?.context == renameContext { updated.error = nil }
+            do {
+                records[index] = try store.rename(updated, title: title, origin: .generated)
+                return
+            } catch {
+                let warning = LocalizedText(error: error, context: renameContext)
+                if updated.error == nil { updated.error = warning } else { self.error = warning }
+            }
         }
+        try store.save(updated)
+        records[index] = updated
     }
     func deleteRecord(_ id: UUID) {
         do {
@@ -1267,13 +1470,16 @@ private actor RecordWriter {
             }
             records.removeAll { $0.id == id }
             searchMatches.removeValue(forKey: id)
-            for index in queue.indices where queue[index].recordID == id { queue[index].recordID = nil }
+            for index in queue.indices where queue[index].recordID == id {
+                queue[index].recordID = nil; queue[index].gaps = []
+            }
             if activeRecordID == id { activeRecordID = nil }
         } catch { self.error = LocalizedText(error: error) }
     }
     func export(_ record: TranscriptRecord, format: ExportFormat) {
         let panel = NSSavePanel()
         panel.title = L("Export")
+        panel.message = ExportNotes(record).message(for: format) ?? ""
         panel.prompt = L("Save")
         panel.nameFieldLabel = L("Save As:")
         panel.allowedContentTypes = [UTType(filenameExtension: format.rawValue) ?? .plainText]
@@ -1292,8 +1498,9 @@ private actor RecordWriter {
         else if case .transcript(let id) = destination { selection = [id] }
         batchExport = BatchExportRequest(records: records, selection: selection.intersection(records.map(\.id)))
     }
-    func chooseExportFolder() -> URL? {
+    func chooseExportFolder(message: String? = nil) -> URL? {
         let panel = NSOpenPanel()
+        panel.message = message ?? ""
         panel.title = L("Export Transcripts")
         panel.prompt = L("Export")
         panel.canChooseFiles = false; panel.canChooseDirectories = true
@@ -1304,7 +1511,16 @@ private actor RecordWriter {
     /// Cancelling the calling task stops between two transcripts and keeps the files already written.
     func export(_ ids: [UUID], format: ExportFormat, into folder: URL,
                 progress: @escaping @MainActor (Int) -> Void = { _ in }) async -> TranscriptExport.BatchResult {
-        let chosen = ids.compactMap { id in records.first { $0.id == id } }
+        await writeExport(exportRecords(ids), format: format, into: folder, progress: progress)
+    }
+
+    func exportRecords(_ ids: [UUID]) -> [TranscriptRecord] {
+        let indexed = Dictionary(records.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return ids.compactMap { indexed[$0] }
+    }
+
+    func writeExport(_ chosen: [TranscriptRecord], format: ExportFormat, into folder: URL,
+                     progress: @escaping @MainActor (Int) -> Void) async -> TranscriptExport.BatchResult {
         let language = InterfaceLanguage.current
         let writing = Task.detached {
             TranscriptExport.write(chosen, as: format, into: folder, language: language) { done in
@@ -1321,45 +1537,74 @@ private actor RecordWriter {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(TranscriptExport.render(record, as: .text), forType: .string)
     }
+    var downloadingModelTitle: String? {
+        guard let id = downloadID, downloadTask != nil else { return nil }
+        if id == "apple-speech" { return SpeechProvider.appleSpeech.title }
+        if id == CohereModel.id { return CohereModel.title }
+        if let item = WhisperModel.catalog.first(where: { $0.id == id }) { return item.title }
+        if let item = NemotronModel.catalog.first(where: { $0.id == id }) { return item.shortTitle }
+        if let item = FluidAudioModel.allCases.first(where: { $0.id == id }) { return item.shortTitle }
+        return id
+    }
+    func cancelDownload() { downloadTask?.cancel() }
+
     func download(_ model: WhisperModel) {
-        guard downloadTask == nil else { return }
-        downloadID = model.id; downloadProgress = nil
-        downloadTask = Task {
-            do {
-                let url = try await model.download(to: paths.models, progress: downloadReport(model.id))
-                settings.modelPath = url.path; saveSettings(); modelRevision += 1
-            } catch is CancellationError { }
-            catch { if !Task.isCancelled { self.error = LocalizedText(error: error) } }
-            downloadID = nil; downloadTask = nil; downloadProgress = nil
+        downloadModel(model.id) { directory, progress in
+            let url = try await model.download(to: directory, progress: progress)
+            return SpeechChoice(engine: .whisper, model: url.path)
         }
     }
     func download(_ model: NemotronModel) {
-        guard downloadTask == nil else { return }
-        downloadID = model.id; downloadProgress = nil
-        downloadTask = Task {
-            do {
-                _ = try await model.download(to: paths.models, progress: downloadReport(model.id))
-                settings.nemotronModelID = model.id; saveSettings(); modelRevision += 1
-            } catch is CancellationError { }
-            catch { if !Task.isCancelled { self.error = LocalizedText(error: error) } }
-            downloadID = nil; downloadTask = nil; downloadProgress = nil
+        downloadModel(model.id) { directory, progress in
+            _ = try await model.download(to: directory, progress: progress)
+            return SpeechChoice(engine: .nemotron, model: model.id)
         }
     }
     func download(_ model: FluidAudioModel) {
+        downloadModel(model.id) { directory, progress in
+            try await model.download(to: directory, progress: progress)
+            return SpeechChoice(engine: .fluidAudio, model: model.id)
+        }
+    }
+    func downloadCohere() {
+        downloadModel(CohereModel.id) { directory, progress in
+            _ = try await CohereModel.pinned.download(to: directory, progress: progress)
+            return SpeechChoice(engine: .cohere)
+        }
+    }
+
+    /// Installation outlives the settings window. A new session or a later choice wins over
+    /// automatic selection. A cancelled installer can still finish its last atomic file move.
+    func downloadModel(_ id: String, install: @escaping @Sendable (URL, @escaping @Sendable (Double) -> Void)
+                       async throws -> SpeechChoice) {
         guard downloadTask == nil, !busy else { return }
-        downloadID = model.id; downloadProgress = nil
+        let original = settings
+        downloadID = id; downloadProgress = nil; downloadGeneration = UUID()
         downloadTask = Task {
+            defer {
+                downloadID = nil; downloadTask = nil; downloadProgress = nil
+                modelRevision += 1
+            }
             do {
-                try await model.download(to: paths.models, progress: downloadReport(model.id))
-                settings.fluidAudioModelID = model.id; saveSettings(); modelRevision += 1
+                try Task.checkCancellation()
+                let choice = try await install(paths.models, downloadReport(id))
+                try Task.checkCancellation()
+                guard !busy, settings.speechProvider == original.speechProvider, let model = choice.model else { return }
+                switch choice.engine {
+                case .whisper where settings.modelPath == original.modelPath: settings.modelPath = model
+                case .nemotron where settings.nemotronModelID == original.nemotronModelID: settings.nemotronModelID = model
+                case .fluidAudio where settings.fluidAudioModelID == original.fluidAudioModelID: settings.fluidAudioModelID = model
+                default: return
+                }
+                saveSettings()
             } catch is CancellationError { }
             catch { if !Task.isCancelled { self.error = LocalizedText(error: error) } }
-            downloadID = nil; downloadTask = nil; downloadProgress = nil
         }
     }
     /// Deletes a downloaded model. When it was the one in use, another installed model of the same engine
     /// takes its place, so the engine keeps working if it can.
     func deleteModel(at url: URL, of engine: SpeechProvider) {
+        guard !busy else { return }
         do { try FileManager.default.removeItem(at: url) } catch { self.error = LocalizedText(error: error); return }
         let models = paths.models
         switch engine {
@@ -1375,23 +1620,13 @@ private actor RecordWriter {
         saveSettings()
         modelRevision += 1
     }
-    func downloadCohere() {
-        guard downloadTask == nil else { return }
-        downloadID = CohereModel.id; downloadProgress = nil
-        downloadTask = Task {
-            do {
-                _ = try await CohereModel.pinned.download(to: paths.models, progress: downloadReport(CohereModel.id))
-                modelRevision += 1
-            } catch is CancellationError { }
-            catch { if !Task.isCancelled { self.error = LocalizedText(error: error) } }
-            downloadID = nil; downloadTask = nil; downloadProgress = nil
-        }
-    }
     /// Reports arrive on the download's own thread, a percent at a time, and are shown from here.
     private func downloadReport(_ id: String) -> @Sendable (Double) -> Void {
-        { [weak self] fraction in
+        let generation = downloadGeneration
+        return { [weak self] fraction in
             Task { @MainActor in
-                guard let self, self.downloadID == id, fraction > self.downloadProgress ?? -1 else { return }
+                guard let self, self.downloadID == id, self.downloadGeneration == generation,
+                      fraction > self.downloadProgress ?? -1 else { return }
                 self.downloadProgress = fraction
             }
         }
@@ -1431,9 +1666,24 @@ private actor RecordWriter {
         if captions == nil { captions = CaptionWindow(model: self) }
         captions?.show()
     }
-    /// Summarizes a saved transcript, or translates it into `language`, the next session's target when not named.
+    private func refreshQueueResult(for id: UUID) {
+        guard let index = queue.firstIndex(where: { $0.recordID == id && $0.status == .completed }) else { return }
+        queue[index].gaps = records.first(where: { $0.id == id })?.textGaps ?? []
+    }
+
+    func retryTextTasks(_ recordID: UUID) {
+        guard let record = records.first(where: { $0.id == recordID }) else { return }
+        startTextTasks(record, tasks: record.textGaps, language: record.targetLanguage, retry: true)
+    }
+
+    /// A manual translation replaces every line atomically. Queue recovery fills only missing results
+    /// in the language the user originally chose, without reading or submitting the audio again.
     func postProcess(_ record: TranscriptRecord, summary: Bool, into language: String? = nil) {
-        guard !busy, !record.segments.isEmpty else { return }
+        startTextTasks(record, tasks: summary ? .summary : .translation, language: language, retry: false)
+    }
+
+    private func startTextTasks(_ record: TranscriptRecord, tasks: TextGaps, language: String?, retry: Bool) {
+        guard !busy, !record.segments.isEmpty, !tasks.isEmpty else { return }
         var configuration = settings
         if let language { configuration.targetLanguage = language }
         // Say what is missing here; asked without it, the service only answers with an error of its own.
@@ -1443,46 +1693,61 @@ private actor RecordWriter {
         if configuration.textProvider == .apple, let issue = NativeAppleText.availabilityIssue { error = issue; return }
         let summaryLanguage = InterfaceLanguage.current.speechCode
         isPostProcessing = true; postProcessingID = record.id
-        status = summary ? LocalizedText("Creating summary…") : LocalizedText("Translating…")
+        status = tasks.contains(.translation) ? LocalizedText("Translating…") : LocalizedText("Creating summary…")
         beginActivity()
         work = Task {
-            defer { isPostProcessing = false; postProcessingID = nil; work = nil; status = LocalizedText("Ready"); endActivity() }
+            defer {
+                refreshQueueResult(for: record.id)
+                isPostProcessing = false; postProcessingID = nil; work = nil; status = LocalizedText("Ready"); endActivity()
+            }
             do {
-                let key = configuration.textProvider == .apple ? "" : try await KeychainStore.read(endpoint: configuration.textEndpoint)
+                let key = configuration.textProvider == .apple ? "" : try await serviceKeys.read(configuration.textEndpoint)
                 if key.isEmpty, configuration.textProvider != .apple, try !APIEndpoint(configuration.textEndpoint).isLoopback {
                     throw AppError("Save an API key for the text service.")
                 }
-                if summary {
-                    let result = try await api.summarize(record.fullText, language: summaryLanguage, settings: configuration, key: key)
-                    try Task.checkCancellation()
-                    if let index = records.firstIndex(where: { $0.id == record.id }) {
-                        records[index].summary = result.summary
-                        records[index].summaryLanguage = summaryLanguage
-                        if records[index].error?.context == "Summary failed: " { records[index].error = nil }
-                        useSummaryTitle(result.title, at: index)
-                        try store.save(records[index])
+                var missed: LocalizedText?
+                if retry, tasks.contains(.translation) {
+                    let indices = record.segments.indices.filter { record.segments[$0].needsTranslation }
+                    missed = try await fillTranslations(record, indices: indices, configuration: configuration, key: key, reporting: true)
+                } else if tasks.contains(.translation) {
+                    // An output-only recovery row cannot be replaced from source text we never received.
+                    let indices = record.segments.indices.filter { record.segments[$0].text.contains { !$0.isWhitespace } }
+                    var lines = record.segments
+                    for i in lines.indices where !lines[i].text.contains(where: { !$0.isWhitespace }) && lines[i].hasTranslation {
+                        lines[i].recoveredTranslation = lines[i].translation
+                        lines[i].translation = nil
+                        lines[i].translationSource = nil
+                        lines[i].translationIsProvisional = nil
                     }
-                } else {
-                    // Replace a translation as one saved result, so failures never mix languages.
-                    var updated = record
                     var completed = 0
-                    try await translateBatch(record, indices: Array(record.segments.indices), configuration: configuration, key: key) { line, result in
-                        updated.segments[line].translation = try result.get()
-                        updated.segments[line].translationError = nil
-                        updated.segments[line].translationIsProvisional = nil
-                        updated.segments[line].translationSource = nil
+                    try await translateBatch(record, indices: indices, configuration: configuration, key: key) { line, result in
+                        lines[line].translation = try result.get()
+                        lines[line].translationError = nil
+                        lines[line].translationIsProvisional = nil
+                        lines[line].translationSource = nil
+                        lines[line].recoveredTranslation = nil
                         completed += 1
-                        self.status = LocalizedText("Translating %@/%@", String(completed), String(record.segments.count))
+                        self.status = LocalizedText("Translating %@/%@", String(completed), String(indices.count))
                     }
                     try Task.checkCancellation()
-                    updated.targetLanguage = configuration.targetLanguage
                     if let index = records.firstIndex(where: { $0.id == record.id }) {
-                        // The duration of an older import may have been restored while translating.
-                        updated.recordingDuration = records[index].recordingDuration
+                        var updated = records[index]
+                        updated.segments = lines
+                        updated.targetLanguage = configuration.targetLanguage
                         try store.save(updated)
                         records[index] = updated
                     }
                 }
+                if tasks.contains(.summary) {
+                    try Task.checkCancellation()
+                    status = LocalizedText("Creating summary…")
+                    let result = try await api.summarize(record.fullText, language: summaryLanguage, settings: configuration, key: key)
+                    try Task.checkCancellation()
+                    if let index = records.firstIndex(where: { $0.id == record.id }) {
+                        try saveSummary(result, language: summaryLanguage, at: index)
+                    }
+                }
+                if let missed { self.error = missed }
             } catch is CancellationError { }
             catch { self.error = LocalizedText(error: error) }
         }

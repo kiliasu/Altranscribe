@@ -20,6 +20,13 @@ struct ContentView: View {
                     .transition(.page)
             }
             .animation(Motion.content, value: model.destination)
+            // A saved transcript's work keeps running when the reader scrolls or changes pages.
+            // Reserve space below the toolbar and leave each page's bottom controls alone.
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if let id = model.postProcessingID {
+                    PostProcessingBar(model: model, id: id)
+                }
+            }
             .frame(minWidth: 0, maxWidth: .infinity)
         }
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
@@ -51,7 +58,11 @@ struct ContentView: View {
     /// What deleting removes, and where it goes, in one sentence: the Trash for the person's own library.
     private func deletionMessage(_ record: TranscriptRecord?) -> String {
         let trash = model.paths.trashesDeletedFiles
-        if let record, record.hasRecording == true {
+        if let record, record.hasRecording == true && !record.hasManagedRecording {
+            return L(trash ? "The transcript moves to the Trash. The audio is kept because its source could not be verified."
+                           : "This deletes the transcript. Audio with an unverified source is kept.")
+        }
+        if let record, record.hasManagedRecording {
             // Audio on a drive that is not connected cannot be moved or removed; say so instead of promising it.
             guard FileManager.default.fileExists(atPath: model.paths.recording(record).path) else {
                 return L(trash ? "The transcript moves to the Trash; its recording can't be reached and stays where it is."
@@ -71,6 +82,34 @@ struct ContentView: View {
         case .files: FilesView(model: model)
         case .transcript(let id): TranscriptDestination(model: model, id: id).id(id)
         }
+    }
+}
+
+/// The progress and controls belong to the task, even when another transcript is on screen.
+private struct PostProcessingBar: View {
+    let model: AppModel
+    let id: UUID
+
+    var body: some View {
+        HStack(spacing: 8) {
+            ProgressView().controlSize(.small)
+            Text(model.status.text)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .rollingNumbers(model.status.text)
+            Spacer(minLength: 0)
+            if model.destination != .transcript(id) {
+                Button(L("Open Transcript")) { model.destination = .transcript(id) }
+            }
+            Button(L("Cancel")) { model.cancel() }
+        }
+        .font(.callout)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .frame(maxWidth: Measure.column)
+        .background(.fill.quaternary, in: .rect(cornerRadius: Radius.group))
+        .padding(.horizontal, 32)
+        .padding(.vertical, 4)
     }
 }
 

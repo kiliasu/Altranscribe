@@ -2,12 +2,50 @@ import SwiftUI
 import AltranscribeCore
 
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
-    var model: AppModel?
+    private weak var model: AppModel?
+    private var pendingFiles: [URL] = []
+    private var showMainWindow: (() -> Void)?
+
+    /// Launch Services may deliver the whole selection before the first window has appeared.
+    func connect(_ model: AppModel, showMainWindow: @escaping () -> Void) {
+        self.showMainWindow = showMainWindow
+        guard self.model == nil else { return }
+        // Finish the first view update before publishing the launch selection. During
+        // onAppear the detail can update before the lazy sidebar subscribes to it.
+        // Keep collecting open events until both can observe the same transition.
+        DispatchQueue.main.async { [weak self, weak model] in
+            guard let self, let model, self.model == nil else { return }
+            self.model = model
+            guard !self.pendingFiles.isEmpty else { return }
+            let files = self.pendingFiles
+            self.pendingFiles.removeAll()
+            model.addFiles(files)
+        }
+    }
+    func application(_ application: NSApplication, open urls: [URL]) {
+        let files = urls.filter(\.isFileURL)
+        guard !files.isEmpty else { return }
+        guard let model else {
+            pendingFiles.append(contentsOf: files)
+            return
+        }
+        model.addFiles(files)
+        showMainWindow?()
+    }
     func applicationDidFinishLaunching(_ notification: Notification) {
         AppAppearance.apply(UserDefaults.standard.string(forKey: "appearance") ?? "system", animated: false)
     }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let model, model.busy else { return .terminateNow }
+        guard let model else { return .terminateNow }
+        if !model.busy {
+            guard let download = model.downloadTask else { return .terminateNow }
+            model.cancelDownload()
+            Task {
+                await download.value
+                sender.reply(toApplicationShouldTerminate: true)
+            }
+            return .terminateLater
+        }
         let alert = NSAlert()
         alert.messageText = L("Quit and stop the current task?")
         alert.informativeText = L("The text so far is kept.")
@@ -15,7 +53,10 @@ import AltranscribeCore
         alert.addButton(withTitle: L("Stop and Quit"))
         guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
         model.cancel()
+        let download = model.downloadTask
+        model.cancelDownload()
         Task {
+            await download?.value
             while model.busy { try? await Task.sleep(for: .milliseconds(100)) }
             sender.reply(toApplicationShouldTerminate: true)
         }
@@ -24,9 +65,22 @@ import AltranscribeCore
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 }
 
+/// Only the main window presents the source or the file list. Settings and a closed
+/// main window must not start capturing from the page that happened to be open last.
+private struct StartTranscriptionCommand: View {
+    @FocusedValue(AppModel.self) private var model
+
+    var body: some View {
+        Button(L("Start Transcription")) { model?.startTranscription() }
+            .keyboardShortcut("r", modifiers: [.command, .shift])
+            .disabled(model?.startAction == nil)
+    }
+}
+
 @main struct AltranscribeApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @State private var model = AppModel()
+    @Environment(\.openWindow) private var openWindow
     @AppStorage("interfaceLanguage") private var interfaceLanguage = "system"
     @AppStorage("appearance") private var appearance = "system"
     @AppStorage("transcriptTextSize") private var textSize = 15.0
@@ -54,8 +108,10 @@ import AltranscribeCore
             ContentView(model: model)
                 .id(interfaceLanguage)
                 .environment(\.locale, InterfaceLanguage.current.locale)
-                .onAppear { delegate.model = model }
-                .onOpenURL { model.addFiles([$0]) }
+                .focusedSceneValue(model)
+                .onAppear {
+                    delegate.connect(model) { [openWindow] in openWindow(id: "main") }
+                }
         }
         .defaultSize(width: 1240, height: 800)
         .windowResizability(.contentMinSize)
@@ -124,8 +180,7 @@ import AltranscribeCore
             }
             SidebarCommands()
             CommandMenu(L("Transcription")) {
-                Button(L("Start Transcription")) { model.startLive() }
-                    .keyboardShortcut("r", modifiers: [.command, .shift]).disabled(model.busy)
+                StartTranscriptionCommand()
                 Button(L("Pause / Resume")) { model.togglePause() }
                     .keyboardShortcut("p", modifiers: [.command, .shift])
                     .disabled(model.phase != .recording && model.phase != .paused)
