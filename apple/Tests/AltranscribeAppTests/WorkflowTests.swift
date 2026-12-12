@@ -544,7 +544,8 @@ private final class ResponseGate: @unchecked Sendable {
         app.settings.speechProvider = .nemotron
         XCTAssertTrue(app.speechModelChoices.isEmpty); XCTAssertNotNil(app.blocker(live: true))
         app.settings.speechProvider = .compatible; app.settings.speechModelOverride = "my-model"
-        XCTAssertEqual(app.speechModelChoices.count, OpenAITranscriptionModel.allCases.count)
+        XCTAssertEqual(app.speechModelChoices.count, OpenAITranscriptionModel.allCases.count + 1)
+        XCTAssertEqual(app.speechModelChoices.last?.id, "my-model", "A model named for another server is listed and stays in use")
         app.selectedSpeechModel = "whisper-1"
         XCTAssertEqual(app.settings.effectiveSpeechModel, "whisper-1")
         XCTAssertNil(app.settings.speechModelOverride, "Choosing a listed model clears a custom name")

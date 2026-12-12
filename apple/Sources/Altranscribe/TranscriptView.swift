@@ -426,6 +426,7 @@ struct RecordHeader: View {
 struct TranscriptPage: View {
     @Bindable var model: AppModel
     let record: TranscriptRecord
+    @State private var infoClosedAt = Date.distantPast
 
     private var live: LiveState? {
         if let run = model.fileRun, run.recordID == record.id { return LiveState(run.stage) }
@@ -490,9 +491,14 @@ struct TranscriptPage: View {
             }
             ToolbarSpacer(.fixed)
             ToolbarItem {
-                Button { model.showsInfo.toggle() } label: { Label(L("Info"), systemImage: "info.circle") }
+                Button {
+                    // A click on the button first closes the open popover as a click outside it; it must not open it again.
+                    if model.showsInfo { model.showsInfo = false }
+                    else if Date.now.timeIntervalSince(infoClosedAt) > 0.3 { model.showsInfo = true }
+                } label: { Label(L("Info"), systemImage: "info.circle") }
                     .help(L("Info") + " ⌘I")
                     .popover(isPresented: $model.showsInfo, arrowEdge: .bottom) { RecordInfo(model: model, record: record) }
+                    .onChange(of: model.showsInfo) { _, shown in if !shown { infoClosedAt = .now } }
             }
         }
     }

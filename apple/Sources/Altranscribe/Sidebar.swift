@@ -11,6 +11,9 @@ struct Sidebar: View {
 
     var body: some View {
         let groups = RecordGroup.make(model.filteredRecords, now: model.today)
+        let items = groups.flatMap { group in
+            [SidebarItem.header(group.kind, group.title)] + group.records.map { SidebarItem.record($0, group.kind) }
+        }
         let capturing = model.isCapturing || model.phase == .finishing
         ScrollViewReader { proxy in
             ScrollView {
@@ -18,15 +21,19 @@ struct Sidebar: View {
                     SidebarRow(destination: .live, selection: $model.destination, focus: focus) { selected, _ in
                         LiveRow(model: model, selected: selected)
                     }
+                    .id(SidebarItem.ID.row(.live))
                     SidebarRow(destination: .files, selection: $model.destination, focus: focus) { selected, _ in
                         FilesRow(model: model, selected: selected)
                     }
-                    ForEach(groups) { group in
-                        SidebarHeader(title: group.title)
-                        ForEach(group.records) { record in
+                    .id(SidebarItem.ID.row(.files))
+                    // One flat list: a lazy stack finds a row it has not built yet only by the list's own identity.
+                    ForEach(items) { item in
+                        switch item {
+                        case .header(_, let title):
+                            SidebarHeader(title: title)
+                        case .record(let record, let kind):
                             SidebarRow(destination: .transcript(record.id), selection: $model.destination, focus: focus) { _, hovering in
-                                RecordRow(record: record, kind: group.kind, isLive: capturing && record.id == model.activeRecordID,
-                                          hovering: hovering)
+                                RecordRow(record: record, kind: kind, isLive: capturing && record.id == model.activeRecordID, hovering: hovering)
                                     .equatable()
                             } actions: {
                                 RecordActions(model: model, record: record)
@@ -59,7 +66,7 @@ struct Sidebar: View {
             }
             // A selection made with the keyboard, or by a new recording, is brought into view; one already in view stays.
             .onChange(of: model.destination) { _, destination in
-                if let destination { proxy.scrollTo(destination) }
+                if let destination { proxy.scrollTo(SidebarItem.ID.row(destination)) }
             }
             .accessibilityElement(children: .contain)
             .accessibilityLabel(L("Transcripts"))
@@ -114,6 +121,19 @@ struct Sidebar: View {
             model.destination = .transcript(record.id)
         }
         return .handled
+    }
+}
+
+/// A row of the list under the two pages: the day a group was made, or one of its transcripts.
+private enum SidebarItem: Identifiable {
+    enum ID: Hashable { case header(RecordGroup.Kind), row(Destination) }
+    case header(RecordGroup.Kind, String)
+    case record(TranscriptRecord, RecordGroup.Kind)
+    var id: ID {
+        switch self {
+        case .header(let kind, _): .header(kind)
+        case .record(let record, _): .row(.transcript(record.id))
+        }
     }
 }
 
@@ -173,7 +193,6 @@ private struct SidebarRow<Label: View, Actions: View>: View {
             }
         }
         .onHover { hovering = $0 }
-        .id(destination)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }

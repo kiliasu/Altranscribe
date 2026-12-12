@@ -169,6 +169,9 @@ import AltranscribeCore
             XCTAssertEqual(model.error, LocalizedText("Translation or summary needs a text model."))
             XCTAssertFalse(model.busy, "Nothing starts, and no saved key is read")
         }
+        let target = model.settings.targetLanguage
+        model.postProcess(record, summary: false, into: "ja")
+        XCTAssertEqual(model.settings.targetLanguage, target, "Translating a saved transcript leaves the next session's language as it was")
         model.error = nil
         model.settings.textModel = "claude-haiku-5-5"
         model.postProcess(TranscriptRecord(title: "Empty", source: .microphone, language: "en", speechModel: "tiny"), summary: true)

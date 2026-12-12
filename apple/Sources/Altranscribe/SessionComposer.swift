@@ -19,15 +19,16 @@ struct SessionComposer: View {
                     ComposerChips(model: model, live: live, fit: .minimal)
                 }
                 .layoutPriority(1)
+                .disabled(model.busy)
                 if model.hasSessionOptions(live: live) {
                     OptionsChip(model: model, live: live)
+                        .disabled(model.busy)
                 }
                 Spacer(minLength: 8)
                 StartButton(model: model, live: live)
             }
         }
         .composerPanel()
-        .disabled(model.busy)
         .onChange(of: model.busy) { _, busy in if busy { model.showsOptions = false } }
     }
 }
@@ -58,6 +59,7 @@ private struct ComposerInput: View {
         HStack(spacing: 12) {
             if live {
                 SourceChip(model: model)
+                    .disabled(model.busy)
             } else {
                 Button { model.chooseFiles() } label: { ChipLabel(title: L("Add Files…"), symbol: "plus", iconOnly: true) }
                     .buttonStyle(.plain)
@@ -336,9 +338,14 @@ private struct SummaryChip: View {
 private struct OptionsChip: View {
     @Bindable var model: AppModel
     let live: Bool
+    @State private var closedAt = Date.distantPast
 
     var body: some View {
-        Button { model.showsOptions.toggle() } label: {
+        Button {
+            // A click on the chip first closes the open popover as a click outside it; it must not open it again.
+            if model.showsOptions { model.showsOptions = false }
+            else if Date.now.timeIntervalSince(closedAt) > 0.3 { model.showsOptions = true }
+        } label: {
             ChipLabel(title: L("Options"), symbol: "slider.horizontal.3", on: model.showsOptions, iconOnly: true)
         }
         .buttonStyle(.plain)
@@ -347,6 +354,8 @@ private struct OptionsChip: View {
         .popover(isPresented: $model.showsOptions, arrowEdge: .top) {
             SessionOptions(model: model, live: live)
         }
+        .onChange(of: model.showsOptions) { _, shown in if !shown { closedAt = .now } }
+        .onDisappear { model.showsOptions = false }
     }
 }
 
@@ -549,6 +558,11 @@ struct FilesTransport: View {
                     Text(model.status.text).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 8)
+                // Files added now join the queue after the ones before them.
+                Button { model.chooseFiles() } label: { ChipLabel(title: L("Add Files…"), symbol: "plus", iconOnly: true) }
+                    .buttonStyle(.plain)
+                    .help(L("Add Files…") + " ⌘O")
+                    .accessibilityLabel(L("Add Files…"))
                 Button { model.cancel() } label: { ChipLabel(title: L("Stop"), symbol: "stop.fill") }
                     .buttonStyle(.plain)
                     .help(L("Stop"))

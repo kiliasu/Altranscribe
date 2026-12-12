@@ -95,9 +95,7 @@ import AltranscribeCore
                 Menu(L("Translate To")) {
                     ForEach(AppSettings.languages.filter { $0.0 != "auto" }, id: \.0) { language in
                         Button(language.1) {
-                            guard let record = selectedRecord() else { return }
-                            model.settings.targetLanguage = language.0
-                            model.postProcess(record, summary: false)
+                            if let record = selectedRecord() { model.postProcess(record, summary: false, into: language.0) }
                         }
                     }
                 }
@@ -141,7 +139,7 @@ import AltranscribeCore
                     model.showsOptions = true
                 }
                 .keyboardShortcut("o", modifiers: [.command, .shift])
-                .disabled(model.busy)
+                .disabled(model.busy || (model.destination == .files && !model.hasSessionOptions(live: false)))
                 Toggle(L("Captions"), isOn: $model.captionsVisible)
                     .keyboardShortcut("c", modifiers: [.command, .shift])
             }

@@ -382,9 +382,13 @@ private actor RecordWriter {
                 SpeechModelChoice(id: $0, title: InterfaceLanguage.current.locale.localizedString(forIdentifier: $0) ?? $0)
             }
         case .compatible:
-            return OpenAITranscriptionModel.allCases.map {
+            var choices = OpenAITranscriptionModel.allCases.map {
                 SpeechModelChoice(id: $0.rawValue, title: $0.isDeprecated ? $0.rawValue + " · " + L("legacy") : $0.rawValue)
             }
+            // A model named in Settings for another server stays the one in use and is shown as such.
+            let current = settings.effectiveSpeechModel
+            if !current.isEmpty, !choices.contains(where: { $0.id == current }) { choices.append(SpeechModelChoice(id: current, title: current)) }
+            return choices
         case .gemini:
             let current = settings.effectiveGeminiSpeechModel
             let models = GeminiSpeechModels.file
@@ -1422,9 +1426,11 @@ private actor RecordWriter {
         if captions == nil { captions = CaptionWindow(model: self) }
         captions?.show()
     }
-    func postProcess(_ record: TranscriptRecord, summary: Bool) {
+    /// Summarizes a saved transcript, or translates it into `language`, the next session's target when not named.
+    func postProcess(_ record: TranscriptRecord, summary: Bool, into language: String? = nil) {
         guard !busy, !record.segments.isEmpty else { return }
-        let configuration = settings
+        var configuration = settings
+        if let language { configuration.targetLanguage = language }
         // Say what is missing here; asked without it, the service only answers with an error of its own.
         guard !configuration.effectiveTextModel.isEmpty else {
             error = LocalizedText("Translation or summary needs a text model."); return

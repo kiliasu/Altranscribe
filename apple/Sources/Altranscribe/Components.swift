@@ -427,9 +427,8 @@ struct RecordActions: View {
         Menu(L("Translate To"), systemImage: "translate") {
             ForEach(AppSettings.languages.filter { $0.0 != "auto" }, id: \.0) { language in
                 Button(language.1) {
-                    model.settings.targetLanguage = language.0
                     model.destination = .transcript(record.id)
-                    model.postProcess(record, summary: false)
+                    model.postProcess(record, summary: false, into: language.0)
                 }
             }
         }
