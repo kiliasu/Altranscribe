@@ -17,6 +17,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../support/fakes.dart';
 
+import 'package:altranscribe/shared/ui/controls.dart';
+
 class _FileDecoder extends AudioFileDecoder {
   final chunks = StreamController<FileAudioChunk>();
   @override
@@ -181,7 +183,9 @@ void main() {
       );
       expect(find.byKey(const Key('quick-language')), findsNothing);
       expect(
-        tester.widget<Switch>(find.byKey(const Key('generate-summary'))).value,
+        tester
+            .widget<AltSwitch>(find.byKey(const Key('generate-summary')))
+            .value,
         isTrue,
       );
       // Each state along the way renders without an error.

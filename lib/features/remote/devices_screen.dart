@@ -15,6 +15,7 @@ import 'package:altranscribe/features/remote/remote_dialogs.dart';
 import 'package:altranscribe/shared/ui/page_layout.dart';
 import 'package:altranscribe/shared/ui/motion.dart';
 import 'package:altranscribe/shared/ui/notice.dart';
+import 'package:altranscribe/shared/ui/controls.dart';
 
 class DevicesScreen extends StatefulWidget {
   const DevicesScreen({super.key, required this.live, required this.english});
@@ -208,7 +209,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
           value: sharing
               ? '${live.sharedHost.address} · ${live.sharedHost.info['model']}'
               : null,
-          control: Switch(
+          control: AltSwitch(
             key: const Key('sharing'),
             value: sharing,
             onChanged: live.sharedHost.busy

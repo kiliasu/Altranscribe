@@ -9,6 +9,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../support/fakes.dart';
 
+import 'package:altranscribe/shared/ui/controls.dart';
+
 void main() {
   setUp(() {
     TestWidgetsFlutterBinding
@@ -94,7 +96,7 @@ void main() {
       findsNWidgets(2),
     );
     expect(
-      find.descendant(of: section, matching: find.byType(Switch)),
+      find.descendant(of: section, matching: find.byType(AltSwitch)),
       findsOneWidget,
     );
 

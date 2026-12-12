@@ -9,6 +9,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../support/fakes.dart';
 
+import 'package:altranscribe/shared/ui/controls.dart';
+
 void main() {
   setUp(() {
     TestWidgetsFlutterBinding
@@ -154,7 +156,7 @@ void main() {
     await tester.pumpWidget(AltranscribeApp(realtime: live));
     await tester.pumpAndSettle();
     bool translating() =>
-        tester.widget<Switch>(find.byKey(const Key('translate-chip'))).value;
+        tester.widget<AltSwitch>(find.byKey(const Key('translate-chip'))).value;
     expect(translating(), isTrue);
     expect(find.byKey(const Key('target-language')), findsOneWidget);
     // Off, the languages keep only the language spoken.

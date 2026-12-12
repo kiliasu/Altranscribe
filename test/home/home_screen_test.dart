@@ -13,6 +13,8 @@ import 'package:altranscribe/data/services/translation/translation_service.dart'
 
 import '../support/fakes.dart';
 
+import 'package:altranscribe/shared/ui/controls.dart';
+
 void main() {
   setUp(() {
     TestWidgetsFlutterBinding
@@ -127,7 +129,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(source('microphone') && source('system-audio'), isTrue);
     expect(
-      tester.widget<Switch>(find.byKey(const Key('translate-chip'))).value,
+      tester.widget<AltSwitch>(find.byKey(const Key('translate-chip'))).value,
       isTrue,
     );
     await tester.ensureVisible(find.byKey(const Key('generate-summary')));
@@ -146,7 +148,7 @@ void main() {
     await tester.tap(find.text('Devices').last);
     await tester.pumpAndSettle();
     expect(
-      tester.widget<Switch>(find.byKey(const Key('sharing'))).value,
+      tester.widget<AltSwitch>(find.byKey(const Key('sharing'))).value,
       false,
     );
     expect(controller.sharedHost.running, false);
@@ -408,7 +410,7 @@ void main() {
       await tester.pumpWidget(AltranscribeApp(realtime: controller));
       await tester.pumpAndSettle();
       expect(
-        tester.widget<Switch>(find.byKey(const Key('translate-chip'))).value,
+        tester.widget<AltSwitch>(find.byKey(const Key('translate-chip'))).value,
         isTrue,
       );
       await tester.tap(find.byKey(const Key('start')));

@@ -41,6 +41,7 @@ import 'package:altranscribe/data/services/files/audio_file_decoder.dart';
 import 'package:altranscribe/shared/platform/mobile_platform.dart';
 import 'package:altranscribe/data/services/cloud/cloud_provider.dart';
 import 'package:altranscribe/shared/ui/press.dart';
+import 'package:altranscribe/shared/ui/controls.dart';
 
 class AltranscribeHome extends StatefulWidget {
   const AltranscribeHome({
@@ -1325,7 +1326,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
         pageBlock(languageChoices()),
         AltRow(
           name: t('translationToggle'),
-          control: Switch(
+          control: AltSwitch(
             key: const Key('translate-chip'),
             value: translate,
             onChanged: session
@@ -1335,7 +1336,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
         ),
         AltRow(
           name: t('summaryShort'),
-          control: Switch(
+          control: AltSwitch(
             key: const Key('generate-summary'),
             value: live.generateSummary,
             onChanged: live.initialized && !session
@@ -1346,7 +1347,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
         if (fileMode)
           AltRow(
             name: t('refine'),
-            control: Switch(
+            control: AltSwitch(
               key: const Key('refine'),
               value: fileOptions.any((v) => v),
               onChanged: session

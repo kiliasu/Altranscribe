@@ -8,6 +8,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../support/fakes.dart';
 
+import 'package:altranscribe/shared/ui/controls.dart';
+
 class SelectorFake extends FileSelectorPlatform {
   List<XFile> files = [];
   @override
@@ -40,8 +42,9 @@ void main() {
       addTearDown(controller.dispose);
       await tester.pumpWidget(AltranscribeApp(realtime: controller));
       await tester.pumpAndSettle();
-      bool translating() =>
-          tester.widget<Switch>(find.byKey(const Key('translate-chip'))).value;
+      bool translating() => tester
+          .widget<AltSwitch>(find.byKey(const Key('translate-chip')))
+          .value;
       expect(translating(), true);
       await tester.tap(find.text('文件').first);
       await tester.pumpAndSettle();

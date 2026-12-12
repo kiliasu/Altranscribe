@@ -10,6 +10,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../support/fakes.dart';
 
+import 'package:altranscribe/shared/ui/controls.dart';
+
 /// Keeps settings in memory, and gives them back at once as a file would.
 class RememberingStore extends MemoryStore {
   RememberingStore([Map<String, Object?> saved = const {}])
@@ -90,7 +92,7 @@ void main() {
       Brightness.dark,
     );
     expect(
-      tester.widget<Switch>(find.byKey(const Key('translate-chip'))).value,
+      tester.widget<AltSwitch>(find.byKey(const Key('translate-chip'))).value,
       isFalse,
     );
     expect(find.text('日本語'), findsOneWidget);
@@ -137,7 +139,7 @@ void main() {
       Brightness.light,
     );
     expect(
-      tester.widget<Switch>(find.byKey(const Key('translate-chip'))).value,
+      tester.widget<AltSwitch>(find.byKey(const Key('translate-chip'))).value,
       isTrue,
     );
     await tester.pumpWidget(const SizedBox());

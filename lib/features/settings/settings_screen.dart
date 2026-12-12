@@ -18,6 +18,7 @@ import 'package:altranscribe/features/settings/translation_settings_dialog.dart'
 import 'package:altranscribe/features/settings/caption_settings_dialog.dart';
 
 import 'package:altranscribe/shared/ui/page_layout.dart';
+import 'package:altranscribe/shared/ui/controls.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({
@@ -300,7 +301,7 @@ class SettingsScreen extends StatelessWidget {
           ),
           AltRow(
             name: t('reduceMotion'),
-            control: Switch(
+            control: AltSwitch(
               key: const Key('reduce-motion'),
               value: reduceMotion,
               onChanged: onMotion,

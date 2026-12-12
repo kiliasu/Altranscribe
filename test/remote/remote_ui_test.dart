@@ -6,6 +6,8 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../support/fakes.dart';
 
+import 'package:altranscribe/shared/ui/controls.dart';
+
 void main() {
   testWidgets(
     'remote connection fits a narrow window without enabling a host',
@@ -39,10 +41,10 @@ void main() {
     await tester.tap(find.text('文件').first);
     await tester.pumpAndSettle();
     final refine = find.byKey(const Key('refine'));
-    expect(tester.widget<Switch>(refine).value, isFalse);
+    expect(tester.widget<AltSwitch>(refine).value, isFalse);
     await tester.tap(refine);
     await tester.pumpAndSettle();
-    expect(tester.widget<Switch>(refine).value, isTrue);
+    expect(tester.widget<AltSwitch>(refine).value, isTrue);
     expect(find.byKey(const ValueKey('file-option-0')), findsOneWidget);
     await tester.tap(find.byKey(const Key('nav-3')));
     await tester.pumpAndSettle();
