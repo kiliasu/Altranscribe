@@ -193,4 +193,27 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Inside'), findsOneWidget);
   });
+
+  testWidgets('a switch row is one node that says its name and state', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: AltSwitchRow(name: 'Translate', on: true, onChanged: (_) {}),
+        ),
+      ),
+    );
+    expect(
+      tester.getSemantics(find.byType(AltSwitchRow)),
+      containsSemantics(
+        label: 'Translate',
+        hasToggledState: true,
+        isToggled: true,
+        hasTapAction: true,
+      ),
+    );
+    semantics.dispose();
+  });
 }

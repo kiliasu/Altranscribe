@@ -143,40 +143,47 @@ class AltSwitchRow extends StatelessWidget implements AltRowLike {
     final colors = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
     final enabled = onChanged != null;
-    return AltTap(
-      onTap: enabled ? () => onChanged!(!on) : null,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        child: Row(
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    name,
-                    style: text.bodyLarge?.copyWith(
-                      color: enabled
-                          ? null
-                          : colors.onSurface.withValues(alpha: .38),
-                    ),
-                  ),
-                  if (value != null)
+    // One node for a screen reader: the name, the state and the tap.
+    return MergeSemantics(
+      child: AltTap(
+        onTap: enabled ? () => onChanged!(!on) : null,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
                     Text(
-                      value!,
-                      style: text.bodyMedium?.copyWith(
-                        color: colors.onSurfaceVariant,
+                      name,
+                      style: text.bodyLarge?.copyWith(
+                        color: enabled
+                            ? null
+                            : colors.onSurface.withValues(alpha: .38),
                       ),
                     ),
-                ],
+                    if (value != null)
+                      Text(
+                        value!,
+                        style: text.bodyMedium?.copyWith(
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                  ],
+                ),
               ),
-            ),
-            const SizedBox(width: 16),
-            ExcludeFocus(
-              child: AltSwitch(key: switchKey, value: on, onChanged: onChanged),
-            ),
-          ],
+              const SizedBox(width: 16),
+              ExcludeFocus(
+                child: AltSwitch(
+                  key: switchKey,
+                  value: on,
+                  onChanged: onChanged,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -281,7 +288,11 @@ class _AltSelectState<T> extends State<AltSelect<T>> {
     );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && menu.isOpen && widget.items.isNotEmpty) {
-        item(current < 0 ? 0 : current).requestFocus();
+        final node = item(current < 0 ? 0 : current)..requestFocus();
+        final context = node.context;
+        if (context != null) {
+          Scrollable.ensureVisible(context, alignment: .5);
+        }
       }
     });
   }
@@ -608,17 +619,22 @@ class AltRadioRow<T> extends StatelessWidget implements AltRowLike {
     final colors = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
     final group = RadioGroup.maybeOf<T>(context);
+    final chosen = group?.groupValue == value;
     final ink = enabled
         ? colors.onSurface
         : colors.onSurface.withValues(alpha: .38);
-    return AltTap(
+    final row = AltTap(
       onTap: enabled && group != null ? () => group.onChanged(value) : null,
       child: Padding(
         padding: const EdgeInsetsDirectional.fromSTEB(2, 6, 12, 6),
         child: Row(
           children: [
             ExcludeFocus(
-              child: Radio<T>(value: value, enabled: enabled),
+              child: trailing == null
+                  ? Radio<T>(value: value, enabled: enabled)
+                  : ExcludeSemantics(
+                      child: Radio<T>(value: value, enabled: enabled),
+                    ),
             ),
             const SizedBox(width: 8),
             Expanded(
@@ -647,6 +663,17 @@ class AltRadioRow<T> extends StatelessWidget implements AltRowLike {
         ),
       ),
     );
+    // One node for a screen reader: the name, the state and the tap; a
+    // row with its own buttons keeps them as nodes of their own.
+    return trailing == null
+        ? MergeSemantics(child: row)
+        : Semantics(
+            container: true,
+            checked: chosen,
+            inMutuallyExclusiveGroup: true,
+            enabled: enabled,
+            child: row,
+          );
   }
 }
 
@@ -665,29 +692,31 @@ class AltCheckRow extends StatelessWidget implements AltRowLike {
   final Key? boxKey;
 
   @override
-  Widget build(BuildContext context) => AltTap(
-    onTap: onChanged == null ? null : () => onChanged!(!value),
-    child: Padding(
-      padding: const EdgeInsetsDirectional.fromSTEB(2, 4, 12, 4),
-      child: Row(
-        children: [
-          ExcludeFocus(
-            child: Checkbox(
-              key: boxKey,
-              value: value,
-              onChanged: onChanged == null
-                  ? null
-                  : (v) => onChanged!(v ?? false),
+  Widget build(BuildContext context) => MergeSemantics(
+    child: AltTap(
+      onTap: onChanged == null ? null : () => onChanged!(!value),
+      child: Padding(
+        padding: const EdgeInsetsDirectional.fromSTEB(2, 4, 12, 4),
+        child: Row(
+          children: [
+            ExcludeFocus(
+              child: Checkbox(
+                key: boxKey,
+                value: value,
+                onChanged: onChanged == null
+                    ? null
+                    : (v) => onChanged!(v ?? false),
+              ),
             ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: DefaultTextStyle.merge(
-              style: Theme.of(context).textTheme.bodyLarge,
-              child: title,
+            const SizedBox(width: 8),
+            Expanded(
+              child: DefaultTextStyle.merge(
+                style: Theme.of(context).textTheme.bodyLarge,
+                child: title,
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     ),
   );

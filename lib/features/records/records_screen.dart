@@ -243,74 +243,80 @@ class _RecordsScreenState extends State<RecordsScreen> {
             color: colors.hairlineTone,
           ),
         AltHover(
-          builder: (context, shown) => AltTap(
-            selected: picked,
-            onTap: !selecting
-                ? () => showRecord(record)
-                : exportable
-                ? () => toggle(record)
-                : null,
-            onLongPress: !selecting && exportable && widget.onSelect != null
-                ? () => toggle(record)
-                : null,
-            child: Padding(
-              padding: EdgeInsetsDirectional.fromSTEB(
-                altRowBleed,
-                altRowPadding,
-                compact ? AltGap.xs : AltGap.s,
-                altRowPadding,
-              ),
-              child: Row(
-                children: [
-                  AltReveal(
-                    axis: Axis.horizontal,
-                    child: selecting
-                        ? Padding(
-                            padding: const EdgeInsetsDirectional.only(
-                              end: AltGap.s,
-                            ),
-                            child: ExcludeFocus(
-                              child: Checkbox(
-                                key: ValueKey('select-${record.id}'),
-                                semanticLabel: record.displayTitle,
-                                value: picked,
-                                onChanged: exportable
-                                    ? (_) => toggle(record)
-                                    : null,
-                              ),
-                            ),
-                          )
-                        : null,
-                  ),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+          // While picking, the row and its box are one node for a screen
+          // reader, which hears whether the transcript is picked.
+          builder: (context, shown) =>
+              (selecting ? MergeSemantics.new : _plain)(
+                child: AltTap(
+                  selected: picked,
+                  onTap: !selecting
+                      ? () => showRecord(record)
+                      : exportable
+                      ? () => toggle(record)
+                      : null,
+                  onLongPress:
+                      !selecting && exportable && widget.onSelect != null
+                      ? () => toggle(record)
+                      : null,
+                  child: Padding(
+                    padding: EdgeInsetsDirectional.fromSTEB(
+                      altRowBleed,
+                      altRowPadding,
+                      compact ? AltGap.xs : AltGap.s,
+                      altRowPadding,
+                    ),
+                    child: Row(
                       children: [
-                        Text(
-                          record.displayTitle,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: text.bodyLarge,
+                        AltReveal(
+                          axis: Axis.horizontal,
+                          child: selecting
+                              ? Padding(
+                                  padding: const EdgeInsetsDirectional.only(
+                                    end: AltGap.s,
+                                  ),
+                                  child: ExcludeFocus(
+                                    child: Checkbox(
+                                      key: ValueKey('select-${record.id}'),
+                                      semanticLabel: record.displayTitle,
+                                      value: picked,
+                                      onChanged: exportable
+                                          ? (_) => toggle(record)
+                                          : null,
+                                    ),
+                                  ),
+                                )
+                              : null,
                         ),
-                        Text(
-                          recordLine(record, widget.english),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: text.bodyMedium?.copyWith(
-                            color: colors.onSurfaceVariant,
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                record.displayTitle,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: text.bodyLarge,
+                              ),
+                              Text(
+                                recordLine(record, widget.english),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: text.bodyMedium?.copyWith(
+                                  color: colors.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
+                        if (!selecting) ...[
+                          const SizedBox(width: AltGap.s),
+                          compact ? more : actions(shown),
+                        ],
                       ],
                     ),
                   ),
-                  if (!selecting) ...[
-                    const SizedBox(width: AltGap.s),
-                    compact ? more : actions(shown),
-                  ],
-                ],
+                ),
               ),
-            ),
-          ),
         ),
       ],
     );
@@ -433,3 +439,6 @@ class _RecordsScreenState extends State<RecordsScreen> {
     ),
   );
 }
+
+/// No wrapper: the widget itself, where a row needs no merged semantics.
+Widget _plain({required Widget child}) => child;
