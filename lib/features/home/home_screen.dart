@@ -603,21 +603,31 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
               bottom: bottom + 76,
               child: Center(child: jumpToLatestButton()),
             ),
+            // The picking bar stands above the corner a running session is
+            // kept in, however tall that is.
             Positioned(
               left: side,
               right: 16,
-              // Above the corner a running session is kept in.
-              bottom: bottom + (session ? 76 : 0),
-              child: Center(
-                child: AltPresence(
-                  child: page == 1 && picked != null ? selectionBar() : null,
-                ),
-              ),
-            ),
-            Positioned(
-              right: narrow ? 16 : 24,
               bottom: bottom,
-              child: miniDock(),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Center(
+                    child: AltPresence(
+                      child: page == 1 && picked != null
+                          ? selectionBar()
+                          : null,
+                    ),
+                  ),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: Padding(
+                      padding: EdgeInsets.only(right: narrow ? 0 : 8),
+                      child: miniDock(),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ],
         ),
@@ -1107,7 +1117,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
   /// A session that runs while another page is open, in the corner.
   Widget miniDock() => AltPresence(
     child: session && !live.backgroundFinishing && !showSession
-        ? miniSession()
+        ? Padding(padding: const EdgeInsets.only(top: 12), child: miniSession())
         : null,
   );
 
@@ -2352,36 +2362,40 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                   ],
                 ),
                 const SizedBox(height: 12),
-                Text(
-                  live.record?.lines.lastOrNull?.displayText ??
-                      t('waitingSpeech'),
-                  key: const Key('mini-transcript'),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: text.bodyMedium?.copyWith(
-                    color: live.record?.targetLanguage != null
-                        ? colors.onSurfaceVariant
-                        : colors.onSurface,
+                twoLines(
+                  Text(
+                    live.record?.lines.lastOrNull?.displayText ??
+                        t('waitingSpeech'),
+                    key: const Key('mini-transcript'),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: text.bodyMedium?.copyWith(
+                      color: live.record?.targetLanguage != null
+                          ? colors.onSurfaceVariant
+                          : colors.onSurface,
+                    ),
                   ),
                 ),
                 if (live.record?.targetLanguage != null) ...[
                   const SizedBox(height: 6),
-                  Text(
-                    live.record?.lines.lastOrNull?.displayTranslation ??
-                        t(switch (live
-                            .record
-                            ?.lines
-                            .lastOrNull
-                            ?.translationStatus) {
-                          'failed' => 'translationFailed',
-                          'interrupted' => 'translationInterrupted',
-                          _ => 'translationPending',
-                        }),
-                    key: const Key('mini-translation'),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: text.bodyMedium?.copyWith(
-                      fontWeight: FontWeight.w500,
+                  twoLines(
+                    Text(
+                      live.record?.lines.lastOrNull?.displayTranslation ??
+                          t(switch (live
+                              .record
+                              ?.lines
+                              .lastOrNull
+                              ?.translationStatus) {
+                            'failed' => 'translationFailed',
+                            'interrupted' => 'translationInterrupted',
+                            _ => 'translationPending',
+                          }),
+                      key: const Key('mini-translation'),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: text.bodyMedium?.copyWith(
+                        fontWeight: FontWeight.w500,
+                      ),
                     ),
                   ),
                 ],
@@ -2391,6 +2405,22 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
         ),
       ),
     ),
+  );
+
+  /// [line] with the room of two lines, so that the corner panel keeps its
+  /// height, and what stands above it its place, as lines of one or two
+  /// come and go.
+  Widget twoLines(Text line) => Stack(
+    children: [
+      Visibility(
+        visible: false,
+        maintainSize: true,
+        maintainAnimation: true,
+        maintainState: true,
+        child: Text('\n', maxLines: 2, style: line.style),
+      ),
+      line,
+    ],
   );
 
   /// What the session is doing, as a mark beside its name: a red dot that

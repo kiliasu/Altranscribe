@@ -149,6 +149,92 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  for (final size in const [Size(1200, 820), Size(440, 900)]) {
+    testWidgets('picking while a session runs behind the library keeps the '
+        'picking bar clear of the corner panel (${size.width.toInt()} wide)', (
+      tester,
+    ) async {
+      useWindow(tester, size);
+      final controller = fakeController();
+      addTearDown(controller.dispose);
+      controller.records.add(
+        TranscriptRecord(
+          id: 'kept',
+          createdAt: DateTime(2026, 12, 1, 9, 30),
+          language: 'en',
+          title: 'Kept',
+          sources: ['microphone'],
+          lines: [
+            TranscriptLine(
+              source: 'microphone',
+              startMs: 0,
+              endMs: 1000,
+              text: 'Hello',
+            ),
+          ],
+        )..status = 'completed',
+      );
+      await tester.pumpWidget(AltranscribeApp(realtime: controller));
+      await tester.pumpAndSettle();
+      Future<void> tap(String name) async {
+        await tester.tap(find.byKey(Key(name)));
+        await tester.pumpAndSettle();
+      }
+
+      await tap('start');
+      await tap('nav-1');
+      await tap('select-records');
+      final bar = tester.getRect(find.byKey(const Key('selection-bar')));
+      final panel = tester.getRect(
+        find
+            .ancestor(
+              of: find.byKey(const Key('mini-open')),
+              matching: find.byType(Material),
+            )
+            .first,
+      );
+      expect(bar.overlaps(panel), isFalse, reason: '$bar and $panel');
+      await tester.tap(find.byKey(const Key('end-selection')));
+      await tester.pumpAndSettle();
+      await tap('mini-open');
+      await tap('stop');
+    });
+  }
+
+  testWidgets('the corner panel keeps its height as lines of one or two '
+      'arrive', (tester) async {
+    useWindow(tester, const Size(440, 900));
+    final controller = fakeController();
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(AltranscribeApp(realtime: controller));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('start')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('nav-1')));
+    await tester.pumpAndSettle();
+    final panel = find
+        .ancestor(
+          of: find.byKey(const Key('mini-open')),
+          matching: find.byType(Material),
+        )
+        .first;
+    final waiting = tester.getRect(panel);
+    final line = find.byKey(const Key('mini-transcript'));
+    final oneLine = tester.getSize(line).height;
+    (controller.localEngine as FakeEngine).response = Completer()
+      ..complete('So the panel holds a line long enough to run onto a second.');
+    (controller.audio as FakeAudio).events.add(chunk('microphone', 0));
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pumpAndSettle();
+    // The result runs to two lines where the wait took one.
+    expect(tester.getSize(line).height, greaterThan(oneLine));
+    expect(tester.getRect(panel), waiting);
+    await tester.tap(find.byKey(const Key('mini-open')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('stop')));
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('sources, locale, session and sharing remain independent', (
     tester,
   ) async {
