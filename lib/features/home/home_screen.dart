@@ -1173,7 +1173,8 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
   Widget selectionBar() {
     final records = [
       for (final record in live.records)
-        if (picked?.contains(record.id) ?? false) record,
+        if (picked?.contains(record.id) == true && live.canExportRecord(record))
+          record,
     ];
     return floatingBar(
       key: const Key('selection-bar'),

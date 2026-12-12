@@ -107,6 +107,33 @@ void main() {
 
   group('exportRecords', () {
     test(
+      'a finishing record cannot be exported as a completed snapshot',
+      () async {
+        final item = record('a', title: 'Talk')..status = 'finishing';
+        final all = ExportFormat.values.toSet();
+        final first = await exportRecords(
+          [item],
+          all,
+          ExportMedia.none,
+          true,
+          folder.path,
+        );
+        expect(first.files, 0);
+        expect(first.failures, hasLength(all.length));
+        expect(names(), isEmpty);
+        item.status = 'interrupted';
+        final recovered = await exportRecords(
+          [item],
+          all,
+          ExportMedia.none,
+          true,
+          folder.path,
+        );
+        expect(recovered.files, all.length);
+      },
+    );
+
+    test(
       'writes every record in every chosen format, as single exports do',
       () async {
         final records = [
@@ -267,6 +294,29 @@ void main() {
     Finder box(String id) => find.byKey(ValueKey('select-$id'));
     bool? checked(WidgetTester tester, String id) =>
         tester.widget<Checkbox>(box(id)).value;
+
+    testWidgets(
+      'select all skips finishing transcripts but keeps interrupted text',
+      (tester) async {
+        live.records.first.status = 'finishing';
+        live.records[1].status = 'interrupted';
+        await open(tester);
+        await tap(tester, select);
+        await tap(tester, select);
+        expect(checked(tester, 'a'), isFalse);
+        expect(checked(tester, 'b'), isTrue);
+        expect(checked(tester, 'c'), isTrue);
+        expect(checked(tester, 'd'), isFalse);
+        await tap(tester, find.byKey(const Key('end-selection')));
+        await tap(tester, row('Alpha plan'));
+        expect(
+          tester
+              .widget<IconButton>(find.byKey(const Key('export-record')))
+              .onPressed,
+          isNull,
+        );
+      },
+    );
 
     testWidgets('picking slides the boxes in, and a picked row says so', (
       tester,

@@ -121,8 +121,10 @@ class MemoryStore extends RecordStore {
   }
 
   @override
-  Future<List<TranscriptRecord>> loadRecords() async =>
-      values.values.map(TranscriptRecord.fromJson).toList();
+  Future<RecordLibrary> loadLibrary() async => (
+    records: values.values.map(TranscriptRecord.fromJson).toList(),
+    unreadable: 0,
+  );
 }
 
 RealtimeController fakeController({ModelCatalog? catalog}) =>

@@ -6,6 +6,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:altranscribe/shared/ui/motion.dart';
+import 'package:altranscribe/shared/ui/notice.dart';
 
 import 'package:altranscribe/app/l10n/strings.dart';
 import 'package:altranscribe/shared/ui/alt_icons.dart';
@@ -161,8 +162,7 @@ class _RecordsScreenState extends State<RecordsScreen> {
     final summarizing = live.updatingRecordId == record.id;
     final selecting = widget.selected != null;
     final picked = selecting && widget.selected!.contains(record.id);
-    // A transcript without text has nothing to export.
-    final exportable = record.lines.isNotEmpty;
+    final exportable = live.canExportRecord(record);
     final pointer = const {
       TargetPlatform.windows,
       TargetPlatform.macOS,
@@ -330,6 +330,15 @@ class _RecordsScreenState extends State<RecordsScreen> {
     const gap = SliverToBoxAdapter(child: SizedBox(height: AltGap.l));
     return SliverMainAxisGroup(
       slivers: [
+        if (live.unreadableRecords > 0) ...[
+          SliverToBoxAdapter(
+            child: AltNotice.warning(
+              t('recordsUnreadable')
+                  .replaceFirst('{count}', '${live.unreadableRecords}'),
+            ),
+          ),
+          gap,
+        ],
         if (live.records.isNotEmpty) ...[
           // The button beside the search stands as tall as the field.
           SliverToBoxAdapter(
@@ -358,7 +367,7 @@ class _RecordsScreenState extends State<RecordsScreen> {
             ],
           ),
         ],
-        if (live.records.isEmpty)
+        if (live.records.isEmpty && live.unreadableRecords == 0)
           SliverToBoxAdapter(
             child: pageEmptyState(
               context,
@@ -396,7 +405,7 @@ class _RecordsScreenState extends State<RecordsScreen> {
     final selected = widget.selected;
     final ids = {
       for (final record in shown)
-        if (record.lines.isNotEmpty) record.id,
+        if (live.canExportRecord(record)) record.id,
     };
     final all = selected != null && ids.isNotEmpty && selected.containsAll(ids);
     return TextButton(

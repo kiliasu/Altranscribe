@@ -162,6 +162,11 @@ class TranscriptRecord {
   String? error;
   bool get needsSummary => summary?.trim().isNotEmpty != true;
 
+  /// Interrupted and failed recordings can still contain useful text.
+  /// A recording that is still changing would export a partial snapshot.
+  bool get canExport =>
+      lines.isNotEmpty && status != 'recording' && status != 'finishing';
+
   // Live and imported lines stay chronological. Equal timestamps keep their
   // arrival order, including independent sources and estimated sentence times.
   void insertLine(TranscriptLine line) {

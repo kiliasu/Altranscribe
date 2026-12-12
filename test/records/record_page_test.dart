@@ -57,6 +57,17 @@ void main() {
     matching: find.text(title),
   );
   final page = find.byType(RecordPage);
+  testWidgets('unreadable transcripts do not look like a new empty library', (
+    tester,
+  ) async {
+    live
+      ..records = []
+      ..unreadableRecords = 2;
+    await open(tester);
+    expect(find.textContaining('有 2 份记录无法读取'), findsOneWidget);
+    expect(find.text('还没有记录'), findsNothing);
+  });
+
   final back = find.byKey(const Key('close-record'));
   ScrollPosition position(WidgetTester tester, Finder scrollView) => tester
       .state<ScrollableState>(

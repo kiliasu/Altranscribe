@@ -584,6 +584,9 @@ class RealtimeController extends ChangeNotifier {
   CloudFileEngine? _cloudFile;
   bool _directForSession = false;
   FileTranscriber? fileTask;
+  // Transcribe does a speech pass over the batch before its text pass.
+  // These transcripts still have a writer, even while a later file runs.
+  final _awaitingText = <String, (FileTranscriber, TranscriptRecord)>{};
   Future<void>? _fileProcessing;
   int fileNumber = 0;
   int fileCount = 0;
@@ -633,6 +636,7 @@ class RealtimeController extends ChangeNotifier {
   final levelRevision = ValueNotifier<int>(0);
   final readySources = <String>{};
   List<TranscriptRecord> records = [];
+  int unreadableRecords = 0;
   TranscriptRecord? record;
   final _queue = Queue<Map<String, Object?>>();
   TranscriptAssembler _sentences = TranscriptAssembler();
@@ -1331,8 +1335,14 @@ class RealtimeController extends ChangeNotifier {
     _notify();
   }
 
+  bool _hasWriter(TranscriptRecord item) =>
+      (active && record?.id == item.id) || _awaitingText.containsKey(item.id);
+
   bool canEditRecord(TranscriptRecord item) =>
-      updatingRecordId == null && !(active && record?.id == item.id);
+      updatingRecordId == null && !_hasWriter(item);
+
+  bool canExportRecord(TranscriptRecord item) =>
+      item.canExport && !_hasWriter(item) && updatingRecordId != item.id;
 
   TranscriptRecord _editableRecord(String id) {
     final item = records.where((item) => item.id == id).firstOrNull;
@@ -1356,11 +1366,15 @@ class RealtimeController extends ChangeNotifier {
     // Do not replace its new title with an older disk snapshot.
     while (true) {
       final revision = _recordEditRevision;
-      final loaded = await store.loadRecords();
+      final loaded = await store.loadLibrary();
       if (revision == _recordEditRevision) {
+        unreadableRecords = loaded.unreadable;
         records = [
-          for (final item in loaded)
-            if (backgroundFinishing && item.id == record?.id) record! else item,
+          for (final item in loaded.records)
+            if (backgroundFinishing && item.id == record?.id)
+              record!
+            else
+              _awaitingText[item.id]?.$2 ?? item,
         ];
         return;
       }
@@ -1509,7 +1523,6 @@ class RealtimeController extends ChangeNotifier {
     // Transcribe needs most of the GPU, so every file is transcribed first
     // and the text model only loads once the speech model has left it.
     final speechFirst = transcribeSpeech;
-    final transcribed = <(FileTranscriber, TranscriptRecord)>[];
     void changed() {
       transcriptRevision++;
       _notify();
@@ -1572,7 +1585,8 @@ class RealtimeController extends ChangeNotifier {
             onChanged: changed,
             cutter: cutter,
           )) {
-            transcribed.add((task, current));
+            current.status = 'finishing';
+            _awaitingText[current.id] = (task, current);
           }
         } else {
           await task.run(
@@ -1594,7 +1608,7 @@ class RealtimeController extends ChangeNotifier {
         if (current.status == 'error') warning = 'fileSomeFailed';
         await _reloadRecords();
       }
-      if (transcribed.isNotEmpty) {
+      if (_awaitingText.isNotEmpty) {
         await fileEngine.stop();
         Object? llmError;
         if (needsLlm && !_cancelled) {
@@ -1607,8 +1621,10 @@ class RealtimeController extends ChangeNotifier {
           }
         }
         fileNumber = 0;
-        while (transcribed.isNotEmpty) {
-          final (task, current) = transcribed.removeAt(0);
+        while (_awaitingText.isNotEmpty) {
+          final (task, current) = _awaitingText.remove(
+            _awaitingText.keys.first,
+          )!;
           fileNumber++;
           fileTask = task;
           record = current;
@@ -1637,7 +1653,7 @@ class RealtimeController extends ChangeNotifier {
       }
     } finally {
       // Transcripts that a failure kept from their text steps still end.
-      for (final (task, current) in transcribed) {
+      for (final (task, current) in _awaitingText.values) {
         task.cancelled = true;
         try {
           await task.process(
@@ -1651,6 +1667,7 @@ class RealtimeController extends ChangeNotifier {
           error ??= e.toString();
         }
       }
+      _awaitingText.clear();
       await fileDecoder.cancel();
       await MobilePlatform.backgroundWork(false);
       await fileEngine.stop();

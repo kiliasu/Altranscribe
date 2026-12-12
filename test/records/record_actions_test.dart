@@ -40,8 +40,8 @@ class DelayedReadStore extends MemoryStore {
   Completer<void>? nextRead;
   final reading = Completer<void>();
   @override
-  Future<List<TranscriptRecord>> loadRecords() async {
-    final snapshot = await super.loadRecords();
+  Future<RecordLibrary> loadLibrary() async {
+    final snapshot = await super.loadLibrary();
     final delay = nextRead;
     nextRead = null;
     if (delay != null) {

@@ -228,7 +228,9 @@ class RecordActions extends StatelessWidget {
         'export-record',
         AltIcons.download,
         t('exportRecord'),
-        lines ? () => showExportDialog(context, record, english) : null,
+        live.canExportRecord(record)
+            ? () => showExportDialog(context, record, english)
+            : null,
       ),
       (
         'rename-record',

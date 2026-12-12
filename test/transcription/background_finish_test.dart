@@ -72,6 +72,7 @@ void main() {
     expect(controller.captionsVisible, isFalse);
     expect(controller.records.single.status, 'finishing');
     expect(controller.canEditRecord(controller.records.single), isFalse);
+    expect(controller.canExportRecord(controller.records.single), isFalse);
     expect((await store.loadRecords()).single.status, 'interrupted');
     await controller.start(microphone: true, system: false, language: 'en');
     expect(controller.record!.id, id);
@@ -91,6 +92,7 @@ void main() {
     expect(controller.phase, SessionPhase.idle);
     expect(controller.backgroundFinishing, isFalse);
     expect(completed.status, 'completed');
+    expect(controller.canExportRecord(completed), isTrue);
     expect(
       completed.lines.map((line) => line.text).join(' '),
       contains('Late tail.'),

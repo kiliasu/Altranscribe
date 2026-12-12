@@ -389,6 +389,10 @@ const strings = <String, List<String>>{
     "Some files failed. See their records for details.",
   ],
   "emptyLibrary": ["还没有记录", "No recordings yet"],
+  "recordsUnreadable": [
+    "有 {count} 份记录无法读取。原文件已保留，请检查记录目录中的文件和读取权限。",
+    "Could not read {count} of your transcripts. The files were kept. Check the files and permissions in the records folder.",
+  ],
   "searchRecords": ["搜索记录", "Search records"],
   "noRemote": ["尚未连接主机", "No host connected"],
   "deviceName": ["设备名称", "Device name"],

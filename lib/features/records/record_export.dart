@@ -92,6 +92,9 @@ Future<Uint8List> exportBytes(
   ExportMedia media,
   bool english,
 ) async {
+  if (!record.canExport) {
+    throw StateError(record.lines.isEmpty ? 'noSpeechRecorded' : 'recordBusy');
+  }
   final exporter = TranscriptExporter(exportLabels(english));
   final String content;
   switch (format) {

@@ -3,7 +3,12 @@ import 'dart:io';
 
 import 'package:altranscribe/data/models/transcript_record.dart';
 import 'package:altranscribe/data/repositories/record_store.dart';
+import 'package:altranscribe/data/services/files/text_cleanup.dart';
+import 'package:altranscribe/features/transcription/realtime_controller.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import '../files/file_transcription_test.dart' show FileDecoderFake;
+import '../support/fakes.dart';
 
 void main() {
   late Directory directory;
@@ -74,6 +79,54 @@ void main() {
       expect(await directory.list().toList(), isEmpty);
     },
   );
+
+  test(
+    'a broken record does not hide the library or abort a file queue',
+    () async {
+      final bad = File('${directory.path}/session-2.json');
+      final wrongShape = File('${directory.path}/session-3.json');
+      await store.save(record('session-1', 1)..status = 'completed');
+      await bad.writeAsString('{"id":');
+      await wrongShape.writeAsString('{"lines": 42}');
+      final library = await store.loadLibrary();
+      expect(library.records.single.id, 'session-1');
+      expect(library.unreadable, 2);
+      final decoder = FileDecoderFake();
+      final live =
+          RealtimeController(
+              audio: FakeAudio(),
+              engine: FakeEngine(),
+              store: store,
+              translator: FakeTranslator(),
+              fileDecoder: decoder,
+            )
+            ..initialized = true
+            ..generateSummary = false;
+      addTearDown(live.dispose);
+      await live.startFiles(
+        paths: ['one.wav', 'two.wav'],
+        language: 'en',
+        summaryLanguage: 'en',
+        options: const CleanupOptions(),
+      );
+      expect(live.error, isNull);
+      expect(decoder.paths, ['one.wav', 'two.wav']);
+      expect(live.records, hasLength(3));
+      expect(live.unreadableRecords, 2);
+      expect(await bad.readAsString(), '{"id":');
+      expect(await wrongShape.readAsString(), '{"lines": 42}');
+      await store.save(record('session-2', 1));
+      expect((await store.loadLibrary()).unreadable, 1);
+    },
+  );
+
+  test('failure to read the directory is not an empty library', () async {
+    final missing = RecordStore(Directory('${directory.path}/missing'));
+    await expectLater(
+      missing.loadLibrary(),
+      throwsA(isA<FileSystemException>()),
+    );
+  });
 
   test('a failed write does not poison later saves or settings', () async {
     final blocked = await Directory('${directory.path}/session-1.json.tmp')
