@@ -175,10 +175,9 @@ struct ShelfCard: View, Equatable {
         .buttonStyle(ShelfCardStyle(hovering: hovering, shape: shape, contrast: contrast))
         .contentShape(.focusEffect, shape)
         .onHover { hovering = $0 }
-        .accessibilityElement(children: .ignore)
+        // The button stays the one element VoiceOver presses; only what it reads is replaced.
         .accessibilityLabel(card.title)
         .accessibilityValue(accessibilityValue)
-        .accessibilityAddTraits(.isButton)
     }
 
     private var accessibilityValue: String {
@@ -249,7 +248,9 @@ private struct ShortcutList: View {
 /// The live page before a session: its title, then the newest live transcripts.
 struct LiveHome: View {
     let model: AppModel
-    @State private var rows = 3
+    /// The rows the page last had room for: it is built anew each time it is shown, and starts from them.
+    @MainActor private static var lastRows = 3
+    @State private var rows = LiveHome.lastRows
 
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
@@ -260,7 +261,9 @@ struct LiveHome: View {
         // The page's own height, which comes from the window and never from the cards.
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
             // Title, the gap, the label over the cards and the air above the bar.
-            rows = ShelfRows.count(height: height, fixed: 136)
+            let count = ShelfRows.count(height: height, fixed: 136)
+            LiveHome.lastRows = count
+            settle { rows = count }
         }
     }
 }
@@ -268,7 +271,8 @@ struct LiveHome: View {
 /// The files page with an empty queue: its title, a well that takes files or opens them, then the newest files.
 struct FilesHome: View {
     let model: AppModel
-    @State private var rows = 2
+    @MainActor private static var lastRows = 2
+    @State private var rows = FilesHome.lastRows
     @State private var hovering = false
 
     var body: some View {
@@ -293,17 +297,27 @@ struct FilesHome: View {
         .homeColumn()
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
             // As on the live page, and the well with the gaps around it.
-            rows = ShelfRows.count(height: height, fixed: 136 + 140)
+            let count = ShelfRows.count(height: height, fixed: 136 + 140)
+            FilesHome.lastRows = count
+            settle { rows = count }
         }
     }
 }
 
 private extension View {
-    /// The edges of a transcript, so a start page's title stands where the transcript's title will.
+    /// The edges of a transcript, so a start page's title stands where the transcript's title will. The page asks the
+    /// window for no height: how many rows it shows follows from the height it is given.
     func homeColumn() -> some View {
         frame(maxWidth: Measure.column, alignment: .leading)
             .padding(.horizontal, 32)
             .padding(.top, 28)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top)
     }
+}
+
+/// A change that follows the window's size, made at once rather than animated.
+@MainActor private func settle(_ change: () -> Void) {
+    var transaction = Transaction()
+    transaction.disablesAnimations = true
+    withTransaction(transaction, change)
 }
