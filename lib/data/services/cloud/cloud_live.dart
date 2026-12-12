@@ -99,6 +99,7 @@ class CloudLive {
   bool _cancelled = false, _finishing = false, _closedByServer = false;
   String? _failure;
   int _lastMs = 0, _firstMs = -1, _windowStart = 0, _windowBytes = 0;
+  bool _afterGap = false;
   int _quietBytes = 0, _sequence = 0, _pendingCommits = 0;
   bool _windowHasVoice = false, _awaitingOutput = false;
   String _input = '', _output = '';
@@ -109,6 +110,7 @@ class CloudLive {
   /// next begins, so rows, their times and subtitle cues stay short. After
   /// two minutes without such an end the row closes at the next pause.
   int _rows = 0, _rowStartMs = -1, _rowClosedMs = -1, _lastTextMs = -1;
+  int _rowVoiceBytes = 0;
 
   /// The row closed last, which a translation that is still coming in joins
   /// until the next row has speech of its own.
@@ -293,13 +295,27 @@ class CloudLive {
     _socket!.add(jsonEncode(message));
   }
 
+  /// OpenAI associates each transcription with the range committed here.
+  /// Finish speech before a break and start the next range at the first
+  /// frame we actually receive, however long capture was paused.
+  void gap() {
+    if (provider != SpeechProvider.openAI || directTranslation) return;
+    if (_cancelled || _finishing || _failure != null) return;
+    // Even quiet frames are already in the provider's buffer.
+    _commit();
+    _afterGap = true;
+  }
+
   void add(Uint8List pcm, int startMs, int endMs) {
     if (_cancelled || _finishing || _failure != null) return;
     _sinceAudio.reset();
     if (_firstMs < 0) {
       _firstMs = startMs;
       _windowStart = startMs;
+    } else if (_afterGap) {
+      _windowStart = startMs;
     }
+    _afterGap = false;
     _lastMs = endMs;
     var energy = 0.0;
     final data = ByteData.sublistView(pcm);
@@ -314,6 +330,7 @@ class CloudLive {
         _unansweredRuns++;
       }
       _lastVoiceMs = endMs;
+      _rowVoiceBytes += pcm.length;
       _windowHasVoice = true;
       _awaitingOutput = true;
       if (_rows > 0 && _rowStartMs < 0) _rowStartMs = startMs;
@@ -436,6 +453,7 @@ class CloudLive {
     _output = '';
     _rowClosedMs = _lastMs;
     _rowStartMs = -1;
+    _rowVoiceBytes = 0;
   }
 
   // Both came to rest in the pause; what follows belongs to the next row.
@@ -741,21 +759,30 @@ class CloudLive {
         // The preview interpreter may never emit a completion event. A bounded
         // text drain is useful, but must NOT be presented as server-confirmed.
         final drainStarted = DateTime.now();
-        while (!_cancelled && _failure == null && !_generationCompleted) {
+        while (!_cancelled && _failure == null) {
           final now = DateTime.now();
-          final quietFrom =
-              _lastTranscriptAt == null ||
-                  _lastTranscriptAt!.isBefore(drainStarted)
-              ? drainStarted
-              : _lastTranscriptAt!;
-          if (now.difference(quietFrom) >= const Duration(seconds: 2) &&
-              // Rows came and closed, nothing was said, or both texts have
-              // come to rest: quiet ends the wait. Only voice that never
-              // became text waits for the deadline.
-              (_rows > 0 ||
-                  (_lastVoiceMs < 0 && _input.isEmpty) ||
-                  (_input.isNotEmpty && _output.isNotEmpty))) {
-            break;
+          // A closed row says nothing about a translation still owed for
+          // the open one. Either side can arrive first.
+          final input = _input.trim().isNotEmpty;
+          final output = _output.trim().isNotEmpty;
+          if (input == output) {
+            if (_generationCompleted) break;
+            final quietFrom =
+                _lastTranscriptAt == null ||
+                    _lastTranscriptAt!.isBefore(drainStarted)
+                ? drainStarted
+                : _lastTranscriptAt!;
+            // After a closed row a brief noise (under 300 ms) need not
+            // yield text. Sustained new voice still deserves the full wait.
+            final quietRow = _rows == 0
+                ? _lastVoiceMs < 0
+                : _rowVoiceBytes < sampleRate * 2 * 3 ~/ 10;
+            if (now.difference(quietFrom) >= const Duration(seconds: 2) &&
+                (input || quietRow)) {
+              break;
+            }
+          } else if (_closedByServer) {
+            throw StateError('cloudIncomplete');
           }
           if (now.isAfter(deadline)) throw TimeoutException('drain');
           await Future<void>.delayed(const Duration(milliseconds: 100));

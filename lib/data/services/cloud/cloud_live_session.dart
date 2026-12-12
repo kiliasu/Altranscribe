@@ -274,6 +274,18 @@ class CloudLiveSession {
     _switchIfReady();
   }
 
+  /// Native sends this after its final frame. OpenAI transcription has
+  /// explicit commits. The other streams need silence to end the turn.
+  void pause(int endMs) {
+    if (provider == SpeechProvider.openAI && !directTranslation) {
+      gap();
+    } else {
+      add(Uint8List(sampleRate * 2), endMs, endMs);
+    }
+  }
+
+  void gap() => _active?.gap();
+
   void _switchIfReady() {
     if (_stopping || _cancelled || _failure != null || !_candidateReady) return;
     if (!_urgent && !_active!.atQuietBoundary) return;

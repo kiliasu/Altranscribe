@@ -1958,6 +1958,7 @@ class RealtimeController extends ChangeNotifier {
         case 'gap':
           changed = true;
           warning = 'audioGap';
+          _cloudLive[source]?.gap();
         case 'error':
           changed = true;
           AppLog.instance.warn('audio', '$source: ${event['message']}');
@@ -1996,11 +1997,7 @@ class RealtimeController extends ChangeNotifier {
         case 'paused':
           // Native emits this after its final frame, so silence cannot overtake
           // the last spoken audio when the user pauses capture.
-          final connection = _cloudLive[source];
-          if (connection != null) {
-            final end = event['endMs'] as int;
-            connection.add(Uint8List(connection.sampleRate * 2), end, end);
-          }
+          _cloudLive[source]?.pause(event['endMs'] as int);
           final live = _nemotronLive[source];
           if (live != null) {
             unawaited(

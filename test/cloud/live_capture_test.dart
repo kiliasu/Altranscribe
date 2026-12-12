@@ -1,0 +1,267 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:altranscribe/data/services/cloud/cloud_live.dart';
+import 'package:altranscribe/data/services/cloud/cloud_provider.dart';
+import 'package:altranscribe/data/services/files/transcript_export.dart';
+import 'package:altranscribe/features/transcription/realtime_controller.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import '../support/fakes.dart';
+import 'cloud_session_test.dart' show until;
+import 'cloud_test.dart' show MemoryCredentials, SocketFixture, send, voice;
+
+RealtimeController controller(
+  FakeAudio audio,
+  SocketFixture fixture,
+  SpeechProvider provider,
+) {
+  final live =
+      RealtimeController(
+          audio: audio,
+          engine: FakeEngine(),
+          store: MemoryStore(),
+          catalog: FakeModelCatalog(),
+          translator: FakeTranslator(),
+          credentials: MemoryCredentials(),
+          cloudSocketConnector: fixture.connect,
+        )
+        ..initialized = true
+        ..speechProvider = provider
+        ..generateSummary = false;
+  addTearDown(live.dispose);
+  return live;
+}
+
+Map<String, Object?> frame(
+  int start,
+  int end,
+  Uint8List pcm, {
+  String source = 'microphone',
+}) => {
+  'type': 'frame',
+  'source': source,
+  'startMs': start,
+  'endMs': end,
+  'pcm': pcm,
+};
+
+Future<SocketFixture> transcription() {
+  var commits = 0;
+  final heard = <WebSocket>{};
+  return SocketFixture.start((socket, event) {
+    if (event['type'] == 'session.update') {
+      send(socket, {'type': 'session.updated'});
+    } else if (event['type'] == 'input_audio_buffer.append') {
+      if (base64Decode(event['audio'] as String).any((byte) => byte != 0)) {
+        heard.add(socket);
+      }
+    } else if (event['type'] == 'input_audio_buffer.commit') {
+      final id = (++commits).toString();
+      send(socket, {'type': 'input_audio_buffer.committed', 'item_id': id});
+      send(socket, {
+        'type': 'conversation.item.input_audio_transcription.completed',
+        'item_id': id,
+        'transcript': heard.remove(socket) ? 'Part $id.' : '',
+      });
+    }
+  });
+}
+
+const exporter = TranscriptExporter(ExportLabels());
+
+void main() {
+  test('OpenAI subtitle ranges resume on the first captured frame', () async {
+    final audio = FakeAudio();
+    final live = controller(
+      audio,
+      await transcription(),
+      SpeechProvider.openAI,
+    );
+    await live.start(microphone: true, system: false, language: 'en');
+    Future<void> pause(int end) async {
+      await live.togglePause();
+      audio.events.add({
+        'type': 'paused',
+        'source': 'microphone',
+        'endMs': end,
+      });
+      await live.togglePause();
+    }
+
+    audio.events.add(frame(0, 1000, voice(24000)));
+    await pause(1000);
+    audio.events.add(frame(61000, 62000, voice(24000)));
+    audio.events.add(frame(62000, 62600, Uint8List(28800)));
+    await pause(62600);
+    audio.events.add(frame(62600, 63600, voice(24000)));
+    await live.stop();
+    final saved = (await live.store.loadRecords()).single;
+    expect(saved.lines.map((line) => (line.startMs, line.endMs)), [
+      (0, 1000),
+      (61000, 62600),
+      (62600, 63600),
+    ]);
+    expect(exporter.vtt(saved), contains('00:01:01.000 --> 00:01:02.600'));
+    expect(exporter.srt(saved), contains('00:01:01,000 --> 00:01:02,600'));
+  });
+
+  test('quiet audio before a gap cannot cut the first resumed word', () async {
+    final audio = FakeAudio();
+    final live = controller(
+      audio,
+      await transcription(),
+      SpeechProvider.openAI,
+    );
+    await live.start(microphone: true, system: false, language: 'en');
+    audio.events.addAll([
+      // The open buffer is only 100 ms short of the four-second commit.
+      frame(0, 3900, Uint8List(187200)),
+      {'type': 'gap', 'source': 'microphone'},
+      frame(65000, 65100, voice(2400)),
+      frame(65100, 66000, voice(21600)),
+    ]);
+    await live.stop();
+    final line = (await live.store.loadRecords()).single.lines.single;
+    expect((line.startMs, line.endMs), (65000, 66000));
+  });
+
+  test('an audio gap ends only the affected OpenAI source window', () async {
+    final audio = FakeAudio();
+    final live = controller(
+      audio,
+      await transcription(),
+      SpeechProvider.openAI,
+    );
+    await live.start(microphone: true, system: true, language: 'en');
+    audio.events.addAll([
+      frame(0, 1000, voice(24000)),
+      frame(0, 1000, voice(24000), source: 'system'),
+      {'type': 'gap', 'source': 'microphone'},
+      frame(1000, 2000, voice(24000), source: 'system'),
+      frame(1300, 2300, voice(24000)),
+    ]);
+    await live.stop();
+    final saved = (await live.store.loadRecords()).single;
+    expect(
+      saved.lines.map((l) => (l.source, l.startMs, l.endMs)),
+      unorderedEquals([
+        ('microphone', 0, 1000),
+        ('microphone', 1300, 2300),
+        ('system', 0, 2000),
+      ]),
+    );
+    expect(live.warning, 'audioGap');
+  });
+
+  for (final earlySource in [true, false]) {
+    test(
+      'Gemini waits after a closed row for ${earlySource ? "the translation" : "both texts"}',
+      () async {
+        final fixture = await SocketFixture.start((socket, event) {
+          if (event.containsKey('setup')) send(socket, {'setupComplete': {}});
+          if (event['realtimeInput']?['audioStreamEnd'] == true) {
+            // Later than the two seconds allowed for a complete bilingual row.
+            Timer(const Duration(milliseconds: 2500), () {
+              if (socket.readyState == WebSocket.open) {
+                send(socket, {
+                  'serverContent': {
+                    if (!earlySource)
+                      'inputTranscription': {
+                        'text': 'Send the report tomorrow.',
+                      },
+                    'outputTranscription': {'text': '明天发报告。'},
+                  },
+                });
+              }
+            });
+          }
+        });
+        final audio = FakeAudio();
+        final live = controller(audio, fixture, SpeechProvider.gemini)
+          ..cloudDirectTranslation = true;
+        await live.start(
+          microphone: true,
+          system: false,
+          language: 'en',
+          targetLanguage: 'zh',
+        );
+        final socket = fixture.sockets.single;
+        for (var ms = 0; ms < 31000; ms += 1000) {
+          audio.events.add(frame(ms, ms + 1000, voice(16000)));
+        }
+        await until(() => audio.events.isEmpty);
+        send(socket, {
+          'serverContent': {
+            'inputTranscription': {'text': 'First sentence.'},
+            'outputTranscription': {'text': '第一句。'},
+          },
+        });
+        await until(() => live.record!.lines.isNotEmpty);
+        audio.events.add(frame(31000, 32500, Uint8List(48000)));
+        await until(
+          () => live.record!.lines.first.transcriptionStatus == 'done',
+        );
+        audio.events.add(frame(32500, 35000, voice(40000)));
+        await until(() => audio.events.isEmpty);
+        if (earlySource) {
+          send(socket, {
+            'serverContent': {
+              'inputTranscription': {'text': 'Send the report tomorrow.'},
+            },
+          });
+          await until(() => live.record!.lines.length == 2);
+        }
+        await live.stop();
+        final saved = (await live.store.loadRecords()).single;
+        expect(saved.status, 'completed');
+        expect(saved.lines.last.text, 'Send the report tomorrow.');
+        expect(saved.lines.map((line) => line.translation), ['第一句。', '明天发报告。']);
+        expect(saved.lines.last.translationStatus, 'streamed');
+        expect(exporter.vtt(saved), contains('明天发报告。'));
+      },
+    );
+  }
+
+  test('Gemini cannot confirm a row still missing its translation', () async {
+    final fixture = await SocketFixture.start((socket, event) {
+      if (event.containsKey('setup')) send(socket, {'setupComplete': {}});
+      if (event['realtimeInput']?['audioStreamEnd'] == true) {
+        send(socket, {
+          'serverContent': {
+            'inputTranscription': {'text': 'Unanswered.'},
+            'generationComplete': true,
+          },
+        });
+      }
+    });
+    final texts = <CloudLiveText>[];
+    final live = CloudLive(
+      provider: SpeechProvider.gemini,
+      credentials: MemoryCredentials(),
+      connect: fixture.connect,
+      directTranslation: true,
+      source: 'microphone',
+      language: 'auto',
+      targetLanguage: 'zh',
+      onText: texts.add,
+      onError: fail,
+      drainTimeout: const Duration(milliseconds: 300),
+    );
+    await live.start();
+    await expectLater(
+      live.finish(),
+      throwsA(
+        isA<StateError>().having(
+          (error) => error.message,
+          'message',
+          'cloudIncomplete',
+        ),
+      ),
+    );
+    expect(texts.single.text, 'Unanswered.');
+    expect(texts.single.finalized, isFalse);
+  });
+}
