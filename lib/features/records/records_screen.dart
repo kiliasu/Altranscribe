@@ -413,34 +413,20 @@ class _RecordsScreenState extends State<RecordsScreen> {
     );
   }
 
-  Widget searchField() => SizedBox(
-    height: 56,
-    child: TextFormField(
-      key: const Key('record-search'),
-      focusNode: widget.searchFocus,
-      initialValue: widget.query,
-      onChanged: widget.onQueryChanged,
-      decoration: InputDecoration(
-        hintText: t('searchRecords'),
-        prefixIcon: const Icon(AltIcons.search),
-        fillColor: colors.surfaceContainerHigh,
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(999),
-          borderSide: BorderSide.none,
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(999),
-          borderSide: BorderSide.none,
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(999),
-          borderSide: BorderSide(color: colors.primary),
-        ),
-        contentPadding: const EdgeInsets.symmetric(
-          horizontal: 16,
-          vertical: 16,
-        ),
+  /// The same quiet field as the dialogs', with the search glyph inside.
+  Widget searchField() => TextFormField(
+    key: const Key('record-search'),
+    focusNode: widget.searchFocus,
+    initialValue: widget.query,
+    onChanged: widget.onQueryChanged,
+    decoration: InputDecoration(
+      hintText: t('searchRecords'),
+      prefixIcon: Icon(
+        AltIcons.search,
+        size: 18,
+        color: colors.onSurfaceVariant,
       ),
+      prefixIconConstraints: const BoxConstraints(minWidth: 40, minHeight: 40),
     ),
   );
 }

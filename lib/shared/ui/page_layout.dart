@@ -511,7 +511,7 @@ Widget altDialogBody(List<Widget> children) => Column(
 );
 
 /// The content padding a dialog with [altDialogBody] has.
-const altDialogPadding = EdgeInsets.fromLTRB(12, 0, 12, 8);
+const altDialogPadding = EdgeInsets.fromLTRB(12, 16, 12, 8);
 
 /// Whether [child] reaches past the text column as rows do, or sits on it.
 bool altBleeds(Widget child) =>
