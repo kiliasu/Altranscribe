@@ -443,6 +443,8 @@ private struct TextSettings: View {
         // The list is asked for whenever the service or its address changes, and again when a key is saved. An
         // address being typed is asked about once the typing pauses.
         .task(id: model.settings.textEndpoint + service.rawValue) {
+            // Another service or address: what was listed, or is still on its way, belongs to the one before.
+            request += 1; fetched = []; failure = nil; loading = false
             if service == .custom {
                 try? await Task.sleep(for: .milliseconds(700))
                 guard !Task.isCancelled else { return }
@@ -470,7 +472,7 @@ private struct TextSettings: View {
 
     private func choose(_ service: TextService) {
         model.settings.switchTextService(to: service)
-        fetched = []; failure = nil
+        request += 1; fetched = []; failure = nil; loading = false
     }
 
     /// Lists the service's models. A service without a saved key is not asked; a failure is said under the row.
