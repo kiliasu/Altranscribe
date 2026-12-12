@@ -2288,9 +2288,6 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
     final phase = live.phase;
     final foreground = colors.onSurface;
     final label = text.labelLarge?.copyWith(color: foreground);
-    if (live.processingFiles) {
-      return const SizedBox.shrink(key: ValueKey('files'));
-    }
     if (phase == SessionPhase.listening || phase == SessionPhase.paused) {
       final pending = live.pendingTranslations;
       return Row(
@@ -2382,9 +2379,79 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
     final capturing =
         live.phase == SessionPhase.listening ||
         live.phase == SessionPhase.paused;
+    final buttonWidth = tightBar ? 40.0 : 48.0;
     final button = IconButton.styleFrom(
-      fixedSize: Size(tightBar ? 40 : 48, 40),
+      fixedSize: Size(buttonWidth, 40),
       shape: barButtonShape,
+    );
+    Widget sizeControls() => Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        IconButton(
+          style: button,
+          key: const Key('caption-smaller'),
+          tooltip: keyed(t('smallerCaptions'), 'Ctrl+-'),
+          onPressed: captionSize > 16
+              ? () => setState(() => captionSize -= 2)
+              : null,
+          icon: const Icon(AltIcons.textDecrease),
+        ),
+        const SizedBox(width: 4),
+        IconButton(
+          style: button,
+          key: const Key('caption-larger'),
+          tooltip: keyed(t('largerCaptions'), 'Ctrl++'),
+          onPressed: captionSize < 36
+              ? () => setState(() => captionSize += 2)
+              : null,
+          icon: const Icon(AltIcons.textIncrease),
+        ),
+        const SizedBox(width: 8),
+      ],
+    );
+    final stop = FilledButton.icon(
+      key: const Key('stop'),
+      style: FilledButton.styleFrom(
+        minimumSize: const Size(0, 40),
+        shape: barButtonShape,
+      ),
+      onPressed: live.phase == SessionPhase.stopping || confirmingDiscard
+          ? null
+          : stopSession,
+      icon: const Icon(AltIcons.stop, size: 20),
+      label: Text(
+        t(
+          live.processingFiles
+              ? 'cancelFile'
+              : live.phase == SessionPhase.loading
+              ? 'cancel'
+              : 'stop',
+        ),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+    );
+    // Let the actual scaled Cancel button take its width first. Only show
+    // the pair of size buttons when both still fit beside it.
+    Widget fileControls(BuildContext context, BoxConstraints room) => Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Flexible(
+          child: LayoutBuilder(
+            builder: (_, left) => left.maxWidth >= 2 * buttonWidth + 4 + 8
+                ? sizeControls()
+                : const SizedBox.shrink(),
+          ),
+        ),
+        ConstrainedBox(
+          constraints: room.loosen(),
+          child: Tooltip(
+            message: t('cancelFile'),
+            excludeFromSemantics: true,
+            child: stop,
+          ),
+        ),
+      ],
     );
     return floatingBar(
       // While its width changes, what it holds stays inside its ends.
@@ -2404,92 +2471,54 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
               left: live.processingFiles ? 12 : (tightBar ? 16 : 20),
               right: 12,
             ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                // Short of room, the status shortens before a button
-                // is cut.
-                Flexible(
-                  child: AnimatedSwitcher(
-                    duration: AltMotion.content,
-                    transitionBuilder: AltMotion.rise,
-                    layoutBuilder: (current, previous) => Stack(
-                      alignment: Alignment.centerLeft,
-                      children: [...previous, ?current],
-                    ),
-                    child: sessionStatus(),
-                  ),
-                ),
-                if (!live.processingFiles) SizedBox(width: tightBar ? 12 : 16),
-                if (capturing) ...[
-                  IconButton(
-                    style: button,
-                    key: const Key('pause'),
-                    tooltip: keyed(
-                      t(paused ? 'resume' : 'pause'),
-                      'Ctrl+Shift+P',
-                    ),
-                    onPressed: !live.pausePending && !confirmingDiscard
-                        ? live.togglePause
-                        : null,
-                    icon: AnimatedSwitcher(
-                      duration: AltMotion.quick,
-                      child: Icon(
-                        paused ? AltIcons.playArrow : AltIcons.pause,
-                        key: ValueKey(paused),
-                        color: colors.onSurface,
+            child: live.processingFiles
+                ? LayoutBuilder(builder: fileControls)
+                : Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      // Short of room, the status shortens before a button
+                      // is cut.
+                      Flexible(
+                        child: AnimatedSwitcher(
+                          duration: AltMotion.content,
+                          transitionBuilder: AltMotion.rise,
+                          layoutBuilder: (current, previous) => Stack(
+                            alignment: Alignment.centerLeft,
+                            children: [...previous, ?current],
+                          ),
+                          child: sessionStatus(),
+                        ),
                       ),
-                    ),
+                      SizedBox(width: tightBar ? 12 : 16),
+                      if (capturing) ...[
+                        IconButton(
+                          style: button,
+                          key: const Key('pause'),
+                          tooltip: keyed(
+                            t(paused ? 'resume' : 'pause'),
+                            'Ctrl+Shift+P',
+                          ),
+                          onPressed: !live.pausePending && !confirmingDiscard
+                              ? live.togglePause
+                              : null,
+                          icon: AnimatedSwitcher(
+                            duration: AltMotion.quick,
+                            child: Icon(
+                              paused ? AltIcons.playArrow : AltIcons.pause,
+                              key: ValueKey(paused),
+                              color: colors.onSurface,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                      ],
+                      if (!tightBar)
+                        sizeControls()
+                      else
+                        const SizedBox(width: 8),
+                      stop,
+                    ],
                   ),
-                  const SizedBox(width: 4),
-                ],
-                // Where the bar is short of room, the text size buttons
-                // give way to the status before the stop button does.
-                if (!tightBar || live.processingFiles) ...[
-                  IconButton(
-                    style: button,
-                    key: const Key('caption-smaller'),
-                    tooltip: keyed(t('smallerCaptions'), 'Ctrl+-'),
-                    onPressed: captionSize > 16
-                        ? () => setState(() => captionSize -= 2)
-                        : null,
-                    icon: const Icon(AltIcons.textDecrease),
-                  ),
-                  const SizedBox(width: 4),
-                  IconButton(
-                    style: button,
-                    key: const Key('caption-larger'),
-                    tooltip: keyed(t('largerCaptions'), 'Ctrl++'),
-                    onPressed: captionSize < 36
-                        ? () => setState(() => captionSize += 2)
-                        : null,
-                    icon: const Icon(AltIcons.textIncrease),
-                  ),
-                ],
-                const SizedBox(width: 8),
-                FilledButton.icon(
-                  key: const Key('stop'),
-                  style: FilledButton.styleFrom(
-                    minimumSize: const Size(0, 40),
-                    shape: barButtonShape,
-                  ),
-                  onPressed:
-                      live.phase == SessionPhase.stopping || confirmingDiscard
-                      ? null
-                      : stopSession,
-                  icon: const Icon(AltIcons.stop, size: 20),
-                  label: Text(
-                    t(
-                      live.processingFiles
-                          ? 'cancelFile'
-                          : live.phase == SessionPhase.loading
-                          ? 'cancel'
-                          : 'stop',
-                    ),
-                  ),
-                ),
-              ],
-            ),
           ),
         ),
       ),

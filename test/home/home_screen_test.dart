@@ -6,6 +6,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:altranscribe/app/app.dart';
+import 'package:altranscribe/data/services/files/file_transcriber.dart';
+import 'package:altranscribe/features/transcription/realtime_controller.dart';
 import 'package:altranscribe/features/records/records_screen.dart';
 import 'package:altranscribe/app/theme/app_theme.dart';
 import 'package:altranscribe/data/services/transcription/whisper_service.dart';
@@ -47,6 +49,49 @@ void main() {
       )..addFont(rootBundle.load('assets/fonts/$family.ttf'))).load();
     }
   });
+
+  testWidgets(
+    'scaled file controls keep the whole Cancel label in the narrow window',
+    (tester) async {
+      useWindow(tester, const Size(386, 553));
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final live = fakeController();
+      live.interface.addAll({'fileMode': true, 'english': true});
+      addTearDown(live.dispose);
+      await tester.pumpWidget(AltranscribeApp(realtime: live));
+      await tester.pumpAndSettle();
+      live
+        ..phase = SessionPhase.fileProcessing
+        ..fileTask = FileTranscriber(live.fileDecoder)
+        ..fileCount = 1
+        ..fileNumber = 1
+        ..notifyListeners();
+      for (final scale in [1.0, 1.25, 1.5, 1.0]) {
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        for (var i = 0; i < 8; i++) {
+          await tester.pump(const Duration(milliseconds: 80));
+        }
+        final button = find.byKey(const Key('stop'));
+        final bounds = tester.getRect(button);
+        final label = tester.getRect(find.text('Cancel & keep progress').last);
+        expect(bounds.left, greaterThanOrEqualTo(16));
+        expect(bounds.right, lessThanOrEqualTo(386 - 16));
+        expect(
+          bounds.contains(label.topLeft) && bounds.contains(label.bottomRight),
+          isTrue,
+        );
+        expect(button.hitTestable(), findsOneWidget);
+        if (scale == 1)
+          expect(find.byKey(const Key('caption-larger')), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      }
+      await tester.pumpWidget(const SizedBox());
+      live
+        ..phase = SessionPhase.idle
+        ..fileTask = null;
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
+  );
 
   testWidgets('Android permission errors have a readable localized explanation', (
     tester,
