@@ -92,6 +92,15 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
       live.cloudSpeech && (live.cloudAutoLanguage || directTranslation);
   RealtimeController get live => widget.realtime;
   bool get session => live.active;
+
+  /// Start and what stands in its way stay at the start page's foot unless
+  /// a live session runs, whose corner panel then stands for it.
+  bool get startFoot => !session || live.backgroundFinishing;
+
+  /// The session's bar drops its level meter, backlog and text-size buttons
+  /// where the room beside the sidebar is short, as it does on a phone.
+  bool get tightBar =>
+      narrow || MediaQuery.sizeOf(context).width - railWidth - 32 < 660;
   bool get paused => live.phase == SessionPhase.paused;
   bool get sharing => live.sharedHost.running;
   String sourceLanguage = 'English';
@@ -943,7 +952,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                         end: Alignment.bottomCenter,
                         colors: const [Colors.white, Color(0x00FFFFFF)],
                         stops: [
-                          session ? 1 : 1 - 24 / math.max(bounds.height, 24),
+                          startFoot ? 1 - 24 / math.max(bounds.height, 24) : 1,
                           1,
                         ],
                       ).createShader(bounds),
@@ -954,8 +963,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                       ),
                     ),
                   ),
-                  // While a session runs, its bar stands for it instead.
-                  if (!session) startArea(),
+                  if (startFoot) startArea(),
                 ],
               )
             : page == 1
@@ -991,29 +999,9 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
   );
 
   /// What floats at the bottom of the session's page: its bar while the
-  /// session runs and, for a moment after it ends, the saved mark. Each
-  /// rises in and lifts away, so the one hands over to the other.
-  Widget sessionDock() => Stack(
-    alignment: Alignment.bottomCenter,
-    children: [
-      AltPresence(child: showSession ? sessionToolbar() : null),
-      // The mark belongs to the page the session ran on; the library
-      // lists the saved transcript itself. It stands just above Start,
-      // which is back where the bar was and within reach at once.
-      AltPresence(
-        child:
-            acknowledged != null &&
-                page == 0 &&
-                !showSession &&
-                (!session || live.backgroundFinishing)
-            ? Padding(
-                padding: EdgeInsets.only(bottom: session ? 0 : 56 + AltGap.m),
-                child: acknowledgement(acknowledged!),
-              )
-            : null,
-      ),
-    ],
-  );
+  /// session runs. It rises in and lifts away as Start takes its place.
+  Widget sessionDock() =>
+      AltPresence(child: showSession ? sessionToolbar() : null);
 
   /// What the records picked in the library are for, within reach however
   /// far down the list the picking has got.
@@ -1242,6 +1230,13 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
   /// languages, what is done with the text, and the models. Start stands
   /// at the foot of the page, where a session's bar later takes its place.
   Widget transcribePage() => pageStack(gap: AltGap.xxl, [
+    // While a live session runs, the foot gives way to its corner panel
+    // and what went wrong shows at the top instead.
+    if (!startFoot && (live.error != null || live.warning != null))
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: notices(),
+      ),
     // A live session's sources and a file run's queue take each other's
     // place.
     AltSwap(
@@ -1483,26 +1478,15 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
+          ...notices(),
+          // The saved mark belongs to the page the session ran on; the
+          // library lists the saved transcript itself.
           AltReveal(
-            child: live.error == null
+            child: acknowledged == null
                 ? null
                 : Padding(
-                    padding: const EdgeInsets.only(bottom: AltGap.s),
-                    child: AltNotice.error(
-                      issue(live.error!),
-                      key: const Key('home-error'),
-                    ),
-                  ),
-          ),
-          AltReveal(
-            child: live.warning == null
-                ? null
-                : Padding(
-                    padding: const EdgeInsets.only(bottom: AltGap.s),
-                    child: AltNotice.warning(
-                      issue(live.warning!),
-                      key: const Key('home-warning'),
-                    ),
+                    padding: const EdgeInsets.only(bottom: AltGap.m),
+                    child: Center(child: acknowledgement(acknowledged!)),
                   ),
           ),
           speechStatus(),
@@ -1512,6 +1496,33 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
       ),
     ),
   );
+
+  /// What went wrong and what to look out for, where the start page shows
+  /// them: above Start, or at the top while a live session runs.
+  List<Widget> notices() => [
+    AltReveal(
+      child: live.error == null
+          ? null
+          : Padding(
+              padding: const EdgeInsets.only(bottom: AltGap.s),
+              child: AltNotice.error(
+                issue(live.error!),
+                key: const Key('home-error'),
+              ),
+            ),
+    ),
+    AltReveal(
+      child: live.warning == null
+          ? null
+          : Padding(
+              padding: const EdgeInsets.only(bottom: AltGap.s),
+              child: AltNotice.warning(
+                issue(live.warning!),
+                key: const Key('home-warning'),
+              ),
+            ),
+    ),
+  ];
 
   Widget languageChoices() => Wrap(
     spacing: AltGap.s,
@@ -2013,7 +2024,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
               fontFeatures: const [FontFeature.tabularFigures()],
             ),
           ),
-          if (!narrow) ...[
+          if (!tightBar) ...[
             const SizedBox(width: 14),
             ListenableBuilder(
               listenable: live.levelRevision,
@@ -2027,7 +2038,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
           // one in flight comes and goes with every sentence. The count
           // keeps its place, so the bar and its buttons never shift. A
           // phone's bar has no room for it; the lines say it themselves.
-          if (!narrow && translate && live.record?.directTranslation != true)
+          if (!tightBar && translate && live.record?.directTranslation != true)
             Padding(
               padding: const EdgeInsets.only(left: 14),
               child: SizedBox(
@@ -2076,7 +2087,9 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
     final capturing =
         live.phase == SessionPhase.listening ||
         live.phase == SessionPhase.paused;
-    final button = IconButton.styleFrom(fixedSize: Size(narrow ? 40 : 48, 40));
+    final button = IconButton.styleFrom(
+      fixedSize: Size(tightBar ? 40 : 48, 40),
+    );
     return DecoratedBox(
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(999),
@@ -2097,7 +2110,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
             height: 64,
             child: Padding(
               padding: EdgeInsets.only(
-                left: live.processingFiles ? 8 : (narrow ? 16 : 20),
+                left: live.processingFiles ? 8 : (tightBar ? 16 : 20),
                 right: 8,
               ),
               child: Row(
@@ -2112,7 +2125,8 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                     ),
                     child: sessionStatus(),
                   ),
-                  if (!live.processingFiles) SizedBox(width: narrow ? 12 : 16),
+                  if (!live.processingFiles)
+                    SizedBox(width: tightBar ? 12 : 16),
                   if (capturing) ...[
                     IconButton(
                       style: button,
@@ -2137,7 +2151,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                   ],
                   // Where the bar is short of room, the text size buttons
                   // give way to the status before the stop button does.
-                  if (!narrow || !capturing) ...[
+                  if (!tightBar || !capturing) ...[
                     IconButton(
                       style: button,
                       key: const Key('caption-smaller'),

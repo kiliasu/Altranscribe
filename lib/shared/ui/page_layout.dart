@@ -509,14 +509,22 @@ class AltSection extends StatelessWidget {
             ),
             child: ConstrainedBox(
               constraints: const BoxConstraints(minHeight: 32),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(title!, style: pageSectionStyle(context)),
-                  ),
-                  ?action,
-                ],
-              ),
+              // The action keeps to the title's line while there is room
+              // for both, and moves under the title where there is not.
+              child: action == null
+                  ? Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: Text(title!, style: pageSectionStyle(context)),
+                    )
+                  : Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: AltGap.s,
+                      children: [
+                        Text(title!, style: pageSectionStyle(context)),
+                        action!,
+                      ],
+                    ),
             ),
           ),
         for (var i = 0; i < children.length; i++) ...[

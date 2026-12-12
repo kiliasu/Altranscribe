@@ -350,8 +350,8 @@ class _DevicesScreenState extends State<DevicesScreen> {
       title: t(
         live.remoteConnection.address.isEmpty ? 'connectHost' : 'otherHost',
       ),
-      action: Row(
-        mainAxisSize: MainAxisSize.min,
+      // On a narrow phone the two ways stack rather than run off the edge.
+      action: Wrap(
         children: [
           TextButton.icon(
             key: const Key('find-hosts'),

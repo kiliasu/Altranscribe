@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:altranscribe/app/app.dart';
+import 'package:altranscribe/data/services/translation/translation_service.dart';
 import 'package:altranscribe/shared/ui/motion.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -105,6 +106,92 @@ void main() {
     expect(saved, findsNothing);
     expect(find.byType(AltPresence), findsWidgets);
     expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('while a stopped session finishes, Start stays at the foot, '
+      'waiting, with the reason above it; then the saved mark takes its '
+      'place', (tester) async {
+    useWindow(tester, const Size(1000, 700));
+    final summary = Completer<RecordSummary>();
+    final live =
+        testController(
+            translator: FakeTranslator()..summaryResponse = summary,
+            recordSummarizer: FakeTranslator(),
+            catalog: FakeModelCatalog(),
+          )
+          ..initialized = true
+          ..model = r'C:\models\ggml-large-v3-turbo.bin';
+    addTearDown(live.dispose);
+    await tester.pumpWidget(AltranscribeApp(realtime: live));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('start')));
+    await tester.pump();
+    await after(tester, 600);
+    (live.engine as FakeEngine).response = Completer<String>()
+      ..complete('A sentence to keep.');
+    (live.audio as FakeAudio).events.add(chunk('microphone', 0));
+    await after(tester, 400);
+    await tester.tap(find.byKey(const Key('stop')));
+    await tester.pump();
+    for (var i = 0; i < 40 && !live.backgroundFinishing; i++) {
+      await after(tester, 50);
+    }
+    expect(live.backgroundFinishing, isTrue);
+    await after(tester, 600);
+    final start = find.byKey(const Key('start'));
+    final reason = find.byKey(const Key('speech-status'));
+    final saved = find.byKey(const Key('session-saved'));
+    expect(start.hitTestable(), findsOneWidget);
+    expect(tester.widget<FilledButton>(start).onPressed, isNull);
+    expect(
+      find.descendant(of: reason, matching: find.text('正在后台收尾')),
+      findsOneWidget,
+    );
+    expect(
+      tester.getBottomLeft(reason).dy,
+      lessThanOrEqualTo(tester.getTopLeft(start).dy),
+    );
+
+    summary.complete(const RecordSummary('标题', '摘要'));
+    for (var i = 0; i < 40 && live.active; i++) {
+      await after(tester, 50);
+    }
+    await after(tester, 600);
+    expect(tester.widget<FilledButton>(start).onPressed, isNotNull);
+    expect(reason, findsNothing);
+    expect(
+      tester.getBottomLeft(saved).dy,
+      lessThanOrEqualTo(tester.getTopLeft(start).dy),
+    );
+    await after(tester, 4500);
+    expect(saved, findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('the session bar fits beside the sidebar in a small window', (
+    tester,
+  ) async {
+    useWindow(tester, const Size(860, 640));
+    final live = fakeController()..generateSummary = false;
+    addTearDown(live.dispose);
+    await tester.pumpWidget(AltranscribeApp(realtime: live));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('start')));
+    await tester.pump();
+    await after(tester, 600);
+    // Laid out without overflowing, the bar keeps Stop whole and in view.
+    expect(tester.takeException(), isNull);
+    final stop = tester.getRect(find.byKey(const Key('stop')));
+    expect(stop.left, greaterThan(240));
+    expect(stop.right, lessThanOrEqualTo(860));
+    expect(stop.width, greaterThan(80));
+    await tester.tap(find.byKey(const Key('stop')));
+    for (var i = 0; i < 40 && live.active; i++) {
+      await after(tester, 50);
+    }
+    await after(tester, 600);
     await tester.pumpWidget(const SizedBox());
   });
 }

@@ -155,4 +155,29 @@ void main() {
     expect(find.byKey(const Key('connect-manually')), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+  testWidgets('on a phone in English, a section title keeps its line and '
+      'its actions move under it', (tester) async {
+    useWindow(tester, const Size(360, 780));
+    final live = ScriptedHosts(const [])..initialized = true;
+    addTearDown(live.dispose);
+    await tester.pumpWidget(AltranscribeApp(realtime: live));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('nav-3')));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('interface-en')));
+    await tester.tap(find.byKey(const Key('interface-en')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('nav-2')));
+    await tester.pumpAndSettle();
+    final title = find.text('Connect to host');
+    final line = tester.getSize(find.text('Paired devices')).height;
+    expect(tester.getSize(title).height, line);
+    expect(
+      tester.getTopLeft(find.byKey(const Key('connect-manually'))).dy,
+      greaterThanOrEqualTo(tester.getBottomLeft(title).dy),
+    );
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
 }
