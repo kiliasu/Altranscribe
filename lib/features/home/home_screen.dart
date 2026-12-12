@@ -1,6 +1,7 @@
 import 'package:altranscribe/features/records/record_detail_dialog.dart';
 import 'package:altranscribe/shared/ui/page_layout.dart';
 import 'package:altranscribe/shared/ui/tones.dart';
+import 'package:altranscribe/shared/ui/window_bar.dart';
 import 'package:altranscribe/app/l10n/localized_issue.dart';
 import 'package:altranscribe/shared/ui/confirmation_dialog.dart';
 import 'package:altranscribe/shared/ui/elapsed_text.dart';
@@ -546,6 +547,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
     final side = narrow ? 16.0 : railWidth + 16;
     final scaffold = Scaffold(
       body: SafeArea(
+        top: false,
         child: Stack(
           children: [
             Column(
@@ -558,6 +560,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                       Expanded(
                         child: Column(
                           children: [
+                            SizedBox(height: MediaQuery.paddingOf(context).top),
                             pageHeader(),
                             Expanded(child: pageBody(pageContent)),
                           ],
@@ -743,16 +746,21 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          SizedBox(
-            height: 56,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Text('Altranscribe', style: text.titleMedium),
+          SizedBox(height: MediaQuery.paddingOf(context).top),
+          // The window's own bar names the app; elsewhere the sidebar does.
+          if (altWindowFrame)
+            const SizedBox(height: AltGap.xs)
+          else
+            SizedBox(
+              height: 56,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text('Altranscribe', style: text.titleMedium),
+                ),
               ),
             ),
-          ),
           for (var i = 0; i < pageKeys.length - 1; i++) railItem(i),
           if (live.records.isNotEmpty) ...[
             Padding(
@@ -848,7 +856,12 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
   Widget pageHeader() {
     final quick = AltMotion.reduced(context) ? AltMotion.fade : AltMotion.quick;
     return Padding(
-      padding: EdgeInsets.fromLTRB(narrow ? 16 : 24, 18, narrow ? 16 : 24, 6),
+      padding: EdgeInsets.fromLTRB(
+        narrow ? 16 : 24,
+        altWindowFrame ? 4 : 18,
+        narrow ? 16 : 24,
+        6,
+      ),
       child: pageColumn(
         pageInset(
           SizedBox(

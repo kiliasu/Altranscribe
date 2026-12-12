@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:altranscribe/shared/ui/window_bar.dart';
 
 import 'package:altranscribe/features/home/home_screen.dart';
 import 'package:altranscribe/app/theme/app_theme.dart';
@@ -71,18 +72,44 @@ class _AltranscribeAppState extends State<AltranscribeApp> {
     themeAnimationDuration: reduceMotion
         ? Duration.zero
         : kThemeAnimationDuration,
-    builder: (context, child) => MediaQuery(
-      data: MediaQuery.of(context).copyWith(
-        disableAnimations:
-            reduceMotion || MediaQuery.disableAnimationsOf(context),
-      ),
-      child: CaptionHost(
+    builder: (context, child) {
+      final media = MediaQuery.of(context);
+      final app = CaptionHost(
         controller: realtime,
         english: english,
         palette: palette,
         child: child!,
-      ),
-    ),
+      );
+      if (!altWindowFrame) {
+        return MediaQuery(
+          data: media.copyWith(
+            disableAnimations: reduceMotion || media.disableAnimations,
+          ),
+          child: app,
+        );
+      }
+      // The window's own title bar lies over the top of the pages, which
+      // keep clear of it as of a system bar; dialogs open below it.
+      final top = media.padding.top + altWindowBarHeight;
+      return Stack(
+        children: [
+          MediaQuery(
+            data: media.copyWith(
+              disableAnimations: reduceMotion || media.disableAnimations,
+              padding: media.padding.copyWith(top: top),
+              viewPadding: media.viewPadding.copyWith(top: top),
+            ),
+            child: app,
+          ),
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: AltWindowBar(english: english),
+          ),
+        ],
+      );
+    },
     home: AltranscribeHome(
       realtime: realtime,
       english: english,

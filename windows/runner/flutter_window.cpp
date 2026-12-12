@@ -38,6 +38,8 @@ bool FlutterWindow::OnCreate() {
 
   // Before the view is created, so that it is made at the final size.
   RestorePlacement();
+  frame_ = std::make_unique<WindowFrame>(GetHandle());
+  frame_->Start();
 
   RECT frame = GetClientArea();
 
@@ -50,6 +52,7 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
   RegisterPlugins(flutter_controller_->engine());
+  frame_->Connect(flutter_controller_->engine()->messenger());
   audio_capture_ = std::make_unique<AudioCapture>(flutter_controller_->engine()->messenger());
   caption_channel_ = std::make_unique<CaptionWindow::Channel>(
       flutter_controller_->engine()->messenger(), "altranscribe/captions",
@@ -70,6 +73,7 @@ bool FlutterWindow::OnCreate() {
     }
   });
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
+  frame_->AttachContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     this->Show();
@@ -84,6 +88,7 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  frame_.reset();
   caption_window_.reset();
   caption_channel_.reset();
   audio_capture_.reset();
@@ -142,6 +147,13 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   // Before Flutter sees it: the window is still whole.
   if (message == WM_CLOSE) SavePlacement();
 
+  if (frame_) {
+    if (const auto handled =
+            frame_->HandleMessage(hwnd, message, wparam, lparam)) {
+      return *handled;
+    }
+  }
+
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
     std::optional<LRESULT> result =
@@ -166,5 +178,12 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     }
   }
 
-  return Win32Window::MessageHandler(hwnd, message, wparam, lparam);
+  const LRESULT result =
+      Win32Window::MessageHandler(hwnd, message, wparam, lparam);
+  // The system's theme changed: the app's own light or dark still holds.
+  if (frame_ && (message == WM_DWMCOLORIZATIONCOLORCHANGED ||
+                 message == WM_SETTINGCHANGE)) {
+    frame_->ApplyDark();
+  }
+  return result;
 }

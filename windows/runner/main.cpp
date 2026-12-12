@@ -17,6 +17,10 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   // plugins.
   ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
+  // The app draws its own title bar in this window (window_frame.h); the
+  // Flutter side reads this to know it should.
+  ::SetEnvironmentVariableW(L"ALTRANSCRIBE_WINDOW_FRAME", L"1");
+
   flutter::DartProject project(L"data");
 
   std::vector<std::string> command_line_arguments =
