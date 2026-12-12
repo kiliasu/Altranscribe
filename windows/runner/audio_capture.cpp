@@ -290,12 +290,16 @@ void AudioCapture::Capture(std::string source, std::string device_id, AudioProce
       }
     };
     auto drain = [&]() {
+      if (!has_audio) return;
+      has_audio = false;
       processor.Finish(on_frame);
       if (streaming_) flush_stream(); else chunker.Finish(send_chunk);
     };
+    auto check_device = [&](HRESULT result, const char* operation) {
+      CheckCaptureDevice([&]() { Check(result, operation); }, drain);
+    };
     auto reset = [&]() {
       processor.Reset();
-      has_audio = false;
       stream_samples = 0;
       pcm_bytes.clear();
       last_packet = last_silence = std::chrono::steady_clock::now();
@@ -305,7 +309,7 @@ void AudioCapture::Capture(std::string source, std::string device_id, AudioProce
       const bool paused = paused_;
       if (paused != was_paused) {
         if (paused) {
-          Check(client->Stop(), "Pause WASAPI");
+          check_device(client->Stop(), "Pause WASAPI");
           drain();
           Check(client->Reset(), "Clear paused audio");
           if (streaming_) Push(M{{V("type"), V("paused")}, {V("source"), V(source)},
@@ -325,12 +329,12 @@ void AudioCapture::Capture(std::string source, std::string device_id, AudioProce
         continue;
       }
       UINT32 available = 0;
-      Check(capture->GetNextPacketSize(&available), "Read audio packet size");
+      check_device(capture->GetNextPacketSize(&available), "Read audio packet size");
       while (available && !stopping_) {
         BYTE* data = nullptr;
         UINT32 frames = 0;
         DWORD flags = 0;
-        Check(capture->GetBuffer(&data, &frames, &flags, nullptr, nullptr), "Read audio buffer");
+        check_device(capture->GetBuffer(&data, &frames, &flags, nullptr, nullptr), "Read audio buffer");
         // No throwing operations before ReleaseBuffer except memory allocation.
         std::vector<float> mono_samples;
         const bool discontinuity = (flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY) && has_audio;
@@ -368,23 +372,29 @@ void AudioCapture::Capture(std::string source, std::string device_id, AudioProce
           }
           packet_level = frames ? std::sqrt(sum / frames) : 0;
         }
-        Check(capture->ReleaseBuffer(frames), "Release audio buffer");
-        if (discontinuity) {
-          drain();
-          reset();
-          Push(M{{V("type"), V("gap")}, {V("source"), V(source)}});
-        }
-        if (!mono_samples.empty()) {
-          if (!has_audio) {
-            origin_ms = std::max<int64_t>(0, milliseconds() - frames * 1000 / format->nSamplesPerSec);
-            chunker.Reset(origin_ms);
-            has_audio = true;
+        // The packet is already ours, even if returning the device buffer
+        // fails. Do not touch the WASAPI pointer after ReleaseBuffer.
+        auto accept_packet = [&]() {
+          if (discontinuity) {
+            drain();
+            reset();
+            Push(M{{V("type"), V("gap")}, {V("source"), V(source)}});
           }
-          processor.Process(mono_samples, on_frame);
-        }
+          if (!mono_samples.empty()) {
+            if (!has_audio) {
+              origin_ms = std::max<int64_t>(0, milliseconds() - frames * 1000 / format->nSamplesPerSec);
+              chunker.Reset(origin_ms);
+              has_audio = true;
+            }
+            processor.Process(mono_samples, on_frame);
+          }
+        };
+        CheckCaptureDevice(
+            [&]() { Check(capture->ReleaseBuffer(frames), "Release audio buffer"); },
+            drain, accept_packet);
         last_packet = now;
         last_silence = now;
-        Check(capture->GetNextPacketSize(&available), "Read next audio packet");
+        check_device(capture->GetNextPacketSize(&available), "Read next audio packet");
       }
       // Idle loopback devices can stop producing packets. Cloud VAD/translation
       // still needs continuous silence so it can finalize the last spoken phrase.
@@ -401,7 +411,7 @@ void AudioCapture::Capture(std::string source, std::string device_id, AudioProce
       }
       std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
-    Check(client->Stop(), "Stop WASAPI");
+    check_device(client->Stop(), "Stop WASAPI");
     drain();
   } catch (const std::exception& e) {
     Push(M{{V("type"), V("error")}, {V("source"), V(source)}, {V("message"), V(e.what())}});

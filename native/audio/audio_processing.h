@@ -13,6 +13,30 @@ struct AudioProcessingOptions {
   bool auto_gain = false;
 };
 
+// A device can disappear while returning its buffer. Accept the local copy
+// exactly once, and finish buffered audio before reporting a device error.
+template <typename DeviceCheck, typename Drain, typename Accept>
+void CheckCaptureDevice(DeviceCheck check, Drain drain, Accept accept) {
+  try {
+    check();
+  } catch (...) {
+    try {
+      accept();
+      drain();
+    } catch (...) {
+      // The device failure is the one to report to the user.
+    }
+    throw;
+  }
+  // A processor or callback failure here must not trigger a retry.
+  accept();
+}
+
+template <typename DeviceCheck, typename Drain>
+void CheckCaptureDevice(DeviceCheck check, Drain drain) {
+  CheckCaptureDevice(check, drain, []() {});
+}
+
 // One instance per source; filters and gain never share state between devices.
 class AudioProcessor {
  public:
