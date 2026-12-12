@@ -194,4 +194,46 @@ void main() {
     await after(tester, 600);
     await tester.pumpWidget(const SizedBox());
   });
+
+  testWidgets('on a phone the bar keeps Cancel and Stop whole, with '
+      'discarding at the top of the page', (tester) async {
+    useWindow(tester, const Size(360, 780));
+    final live = fakeController()..generateSummary = false;
+    final loading = (live.engine as FakeEngine).loading = Completer<void>();
+    addTearDown(live.dispose);
+    await tester.pumpWidget(AltranscribeApp(realtime: live));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('start')));
+    await tester.pump();
+    await after(tester, 600);
+    // Preparing: the stage, then Cancel, inside the screen.
+    expect(tester.takeException(), isNull);
+    Rect stop() => tester.getRect(find.byKey(const Key('stop')));
+    expect(stop().left, greaterThanOrEqualTo(0));
+    expect(stop().right, lessThanOrEqualTo(360));
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('stop')),
+        matching: find.text('取消'),
+      ),
+      findsOneWidget,
+    );
+    // Listening: the bar has the width to itself; discarding is at the top.
+    loading.complete();
+    await after(tester, 600);
+    expect(tester.takeException(), isNull);
+    expect(stop().right, lessThanOrEqualTo(360));
+    expect(
+      tester.getCenter(find.byKey(const Key('discard-session'))).dy,
+      lessThan(
+        tester.getCenter(find.byKey(const Key('minimize-session'))).dy + 1,
+      ),
+    );
+    await tester.tap(find.byKey(const Key('stop')));
+    for (var i = 0; i < 40 && live.active; i++) {
+      await after(tester, 50);
+    }
+    await after(tester, 600);
+    await tester.pumpWidget(const SizedBox());
+  });
 }

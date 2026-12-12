@@ -293,6 +293,15 @@ class _DevicesScreenState extends State<DevicesScreen> {
         colors.onSurfaceVariant,
       ),
     };
+    final narrow = MediaQuery.sizeOf(context).width < 600;
+    final status = Text(
+      label,
+      style: text.labelLarge?.copyWith(
+        color: live.hostStatus == HostStatus.offline
+            ? colors.error
+            : colors.onSurface,
+      ),
+    );
     return AltSection(
       title: connection.name.isEmpty ? address : connection.name,
       action: Row(
@@ -314,23 +323,19 @@ class _DevicesScreenState extends State<DevicesScreen> {
         ],
       ),
       children: [
+        // On a phone the state goes under the address, which keeps the
+        // row's width.
         AltRow(
           name: address,
           value: hostRole,
+          stacked: narrow,
           control: Row(
             key: const Key('host-status'),
             mainAxisSize: MainAxisSize.min,
             children: [
               Icon(icon, size: AltIconSize.inline, color: tint),
               const SizedBox(width: AltGap.xs + 2),
-              Text(
-                label,
-                style: text.labelLarge?.copyWith(
-                  color: live.hostStatus == HostStatus.offline
-                      ? colors.error
-                      : colors.onSurface,
-                ),
-              ),
+              if (narrow) Flexible(child: status) else status,
             ],
           ),
         ),

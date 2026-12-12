@@ -893,7 +893,18 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                 AltPresence(
                   distance: 0,
                   child: showSession && !live.processingFiles
-                      ? captionToggle('session-captions')
+                      ? narrow
+                            ? Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  captionToggle(
+                                    'session-captions',
+                                    compact: true,
+                                  ),
+                                  discardButton(),
+                                ],
+                              )
+                            : captionToggle('session-captions')
                       : page == 0 && !showSession
                       ? AltButtonGroup(
                           key: const Key('mode'),
@@ -1948,31 +1959,37 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
     }
   }
 
+  /// On a phone the bar has the width to itself, and discarding sits at
+  /// the top of the page instead.
   Widget sessionToolbar() => Row(
     mainAxisSize: MainAxisSize.min,
     children: [
       // While the bar narrows with the window, it fits the room it has.
       Flexible(child: sessionControls()),
-      if (!live.processingFiles) ...[
+      if (!live.processingFiles && !narrow) ...[
         const SizedBox(width: 12),
-        IconButton.filledTonal(
-          key: const Key('discard-session'),
-          tooltip: t('discardSession'),
-          style: IconButton.styleFrom(
-            backgroundColor: colors.surfaceContainerHigh,
-            foregroundColor: colors.error,
-            fixedSize: const Size(40, 40),
-          ),
-          onPressed:
-              (paused || live.phase == SessionPhase.listening) &&
-                  !live.pausePending &&
-                  !confirmingDiscard
-              ? discardSession
-              : null,
-          icon: const Icon(AltIcons.delete),
-        ),
+        discardButton(),
       ],
     ],
+  );
+
+  Widget discardButton() => IconButton.filledTonal(
+    key: const Key('discard-session'),
+    tooltip: t('discardSession'),
+    style: IconButton.styleFrom(
+      backgroundColor: narrow
+          ? Colors.transparent
+          : colors.surfaceContainerHigh,
+      foregroundColor: colors.error,
+      fixedSize: const Size(40, 40),
+    ),
+    onPressed:
+        (paused || live.phase == SessionPhase.listening) &&
+            !live.pausePending &&
+            !confirmingDiscard
+        ? discardSession
+        : null,
+    icon: const Icon(AltIcons.delete),
   );
 
   /// The input levels of all sources at once, loudest first.
@@ -2076,7 +2093,14 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
           child: CircularProgressIndicator(strokeWidth: 2, color: foreground),
         ),
         const SizedBox(width: 10),
-        Text(sessionTitle, style: label),
+        Flexible(
+          child: Text(
+            sessionTitle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: label,
+          ),
+        ),
       ],
     );
   }
@@ -2116,14 +2140,18 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  AnimatedSwitcher(
-                    duration: AltMotion.content,
-                    transitionBuilder: AltMotion.rise,
-                    layoutBuilder: (current, previous) => Stack(
-                      alignment: Alignment.centerLeft,
-                      children: [...previous, ?current],
+                  // Short of room, the status shortens before a button
+                  // is cut.
+                  Flexible(
+                    child: AnimatedSwitcher(
+                      duration: AltMotion.content,
+                      transitionBuilder: AltMotion.rise,
+                      layoutBuilder: (current, previous) => Stack(
+                        alignment: Alignment.centerLeft,
+                        children: [...previous, ?current],
+                      ),
+                      child: sessionStatus(),
                     ),
-                    child: sessionStatus(),
                   ),
                   if (!live.processingFiles)
                     SizedBox(width: tightBar ? 12 : 16),
@@ -2151,7 +2179,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                   ],
                   // Where the bar is short of room, the text size buttons
                   // give way to the status before the stop button does.
-                  if (!tightBar || !capturing) ...[
+                  if (!tightBar || live.processingFiles) ...[
                     IconButton(
                       style: button,
                       key: const Key('caption-smaller'),

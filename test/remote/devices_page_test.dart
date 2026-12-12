@@ -180,4 +180,37 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });
+
+  testWidgets('on a phone the saved host keeps the row, its state beneath', (
+    tester,
+  ) async {
+    useWindow(tester, const Size(360, 780));
+    final live = pairedWithStudy([study])..hostStatus = HostStatus.busy;
+    addTearDown(live.dispose);
+    await tester.pumpWidget(AltranscribeApp(realtime: live));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('nav-3')));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('interface-en')));
+    await tester.tap(find.byKey(const Key('interface-en')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('nav-2')));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('find-hosts')));
+    await tester.tap(find.byKey(const Key('find-hosts')));
+    await tester.pumpAndSettle();
+    final address = find.text('192.168.1.20:8178');
+    final state = find.byKey(const Key('host-status'));
+    expect(
+      find.descendant(of: state, matching: find.textContaining('Busy')),
+      findsOneWidget,
+    );
+    expect(
+      tester.getTopLeft(state).dy,
+      greaterThanOrEqualTo(tester.getBottomLeft(address).dy),
+    );
+    expect(tester.getSize(address).width, greaterThan(200));
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
 }
