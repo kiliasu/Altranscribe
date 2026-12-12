@@ -315,7 +315,7 @@ struct SummaryCard: View {
         VStack(alignment: .leading, spacing: 8) {
             Label(L("Summary"), systemImage: "sparkles")
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.tint)
+                .foregroundStyle(.secondary)
             Text(SearchHighlight.marked(summary, highlight))
                 .font(.system(size: textSize))
                 .lineSpacing(textSize * 0.3)

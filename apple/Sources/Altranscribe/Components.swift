@@ -71,8 +71,12 @@ struct FlowLayout: Layout {
 /// One corner radius per kind of surface in the content layer, so neighbouring shapes read as one family.
 /// Grouped content (a summary, a notice) matches the grouped Form sections beside it; a whole region is rounder.
 enum Radius {
+    /// A row of a list, as the system's own rows.
+    static let row: CGFloat = 10
     static let group: CGFloat = 12
     static let region: CGFloat = 18
+    /// A floating panel of controls, concentric with the capsules inside it.
+    static let panel: CGFloat = 26
 }
 
 /// Content dissolves where it passes under the window's toolbar and under a bar at the bottom of its page.
@@ -521,7 +525,7 @@ struct HeroSymbol: View {
         Image(systemName: name)
             .font(.system(size: 56, weight: .light))
             .symbolRenderingMode(.hierarchical)
-            .foregroundStyle(.tint)
+            .foregroundStyle(.secondary)
             .contentTransition(.symbolEffect(.replace))
             .symbolEffect(.breathe, isActive: active)
             // A speaker carries its weight on the left: move it so it looks centred.
@@ -546,7 +550,9 @@ struct BlockerNotice: View {
             }
             Text(blocker.text.text).foregroundStyle(.secondary)
             if let title = blocker.actionTitle {
-                Button(title, action: perform).buttonStyle(.link)
+                Button(title, action: perform)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
             }
         }
         .font(.callout)

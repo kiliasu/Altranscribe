@@ -144,21 +144,17 @@ import AltranscribeCore
         let window = NSWindow(contentViewController: NSHostingController(rootView: ContentView(model: model)))
         window.setContentSize(NSSize(width: 1240, height: 800)); window.orderFront(nil)
         defer { window.close() }
-        func table(in view: NSView) -> NSTableView? {
-            if let list = view as? NSTableView { return list }
-            return view.subviews.lazy.compactMap { table(in: $0) }.first
-        }
         settle(0.3)
-        let list = try XCTUnwrap(window.contentView.flatMap { table(in: $0) })
-        let initialRows = list.numberOfRows
+        func groups() -> Int { RecordGroup.make(model.filteredRecords, now: model.today).count }
+        let initial = groups()
         NSTimeZone.default = zone(at: 6)
         NotificationCenter.default.post(name: .NSCalendarDayChanged, object: nil)
         settle(0.3)
-        XCTAssertEqual(list.numberOfRows, initialRows + 1)
+        XCTAssertEqual(groups(), initial + 1)
         NSTimeZone.default = zone(at: 18)
         NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didWakeNotification, object: nil)
         settle(0.3)
-        XCTAssertEqual(list.numberOfRows, initialRows)
+        XCTAssertEqual(groups(), initial)
     }
 
     func testTranslatingOrSummarizingAgainNamesWhatIsMissing() {

@@ -25,8 +25,8 @@ struct FilesView: View {
         .overlay {
             if targeted {
                 RoundedRectangle(cornerRadius: Radius.region)
-                    .fill(.tint.opacity(0.08))
-                    .strokeBorder(.tint, lineWidth: 1.5)
+                    .fill(Color.rowHover)
+                    .strokeBorder(Color.primary.opacity(0.35), lineWidth: 1.5)
                     .padding(8)
                     .allowsHitTesting(false)
                     .transition(.opacity)
@@ -337,6 +337,7 @@ private struct QueueBar: View {
                     }
                     Button(L("Start"), systemImage: "play.fill") { model.startQueue() }
                         .buttonStyle(.glassProminent)
+                        .tint(.accentColor)
                         .disabled(model.busy || !model.canStart(live: false) || !waiting)
                 }
             }

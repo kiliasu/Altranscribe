@@ -19,6 +19,7 @@ struct SettingsView: View {
                 TextSettings(model: model)
             }
         }
+        .tint(Color.ink)
         .frame(width: 560)
         .modifier(ErrorAlert(model: model))
         .onChange(of: model.settings) { _, _ in model.saveSettings() }
@@ -137,7 +138,8 @@ private struct SpeechSettings: View {
                     Toggle(L("Use GPU"), isOn: $model.settings.useGPU)
                         .padding(.top, 8)
                     Button(L("Choose Model File…"), action: chooseWhisperFile)
-                        .buttonStyle(.link)
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 engine(.cohere) {
@@ -330,7 +332,7 @@ private struct ModelRow: View {
                     switch state {
                     case .available:
                         Button(action: download) { Image(systemName: "arrow.down.circle") }
-                            .foregroundStyle(.tint)
+                            .foregroundStyle(.primary)
                             .help(L("Download"))
                             .accessibilityLabel(L("Download"))
                             .disabled(model.downloadID != nil)

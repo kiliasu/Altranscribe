@@ -56,7 +56,8 @@ struct BatchExportView: View {
                     Button(allSelected ? L("Deselect All") : L("Select All")) {
                         selection = allSelected ? [] : Set(request.items.map(\.id))
                     }
-                    .buttonStyle(.link)
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.secondary)
                     .disabled(request.items.isEmpty)
                 }
             }

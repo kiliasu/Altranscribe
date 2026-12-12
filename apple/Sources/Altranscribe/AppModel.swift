@@ -128,6 +128,12 @@ private actor RecordWriter {
     var isPostProcessing = false
     private(set) var postProcessingID: UUID?
     var renamingRecordID: UUID?
+    /// The day the sidebar groups transcripts from; it moves on at midnight, with the time zone and after sleep.
+    private(set) var today = Calendar.current.startOfDay(for: .now)
+    func refreshDay() {
+        let day = Calendar.current.startOfDay(for: .now)
+        if day != today { today = day }
+    }
     var pendingDeletion: UUID?
     /// Set while the sheet that exports several transcripts is open.
     var batchExport: BatchExportRequest?

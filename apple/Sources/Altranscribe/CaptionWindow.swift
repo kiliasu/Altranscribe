@@ -32,7 +32,7 @@ import AltranscribeCore
         // The person sizes the panel and the captions fill whatever size it has. As the window's own content view,
         // the hosting view also sized the window from the captions, and while the panel was being placed the two
         // could resize each other until AppKit stopped the app. Inside a plain view it only follows the panel.
-        let host = NSHostingView(rootView: CaptionView(model: model) { [weak self] in self?.hide() })
+        let host = NSHostingView(rootView: CaptionView(model: model) { [weak self] in self?.hide() }.tint(Color.ink))
         host.sizingOptions = []
         host.autoresizingMask = [.width, .height]
         let content = NSView(frame: NSRect(x: 0, y: 0, width: 760, height: 340))
