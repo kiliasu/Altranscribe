@@ -8,6 +8,8 @@ Real-time transcription and translation for Windows, Android and macOS. Micropho
 
 ![Altranscribe on Windows transcribing an English astronomy lesson and translating it into Chinese](docs/images/windows/live-en.png)
 
+> The Windows screenshots preview the `devWinAstra` development build (1.4.2), while the current download (1.0.0) uses the earlier interface.
+
 ## Download
 
 Get the app from [Releases](https://github.com/kiliasu/Altranscribe/releases):
