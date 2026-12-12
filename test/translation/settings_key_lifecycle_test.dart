@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:altranscribe/app/l10n/strings.dart';
 import 'package:altranscribe/data/services/translation/translation_service.dart';
@@ -7,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../support/fakes.dart';
+import 'connection_check_test.dart' show checkCompatibleConnection;
 import 'online_llm_test.dart' show NamedCredentials;
 
 const _endpoint = 'https://first.example/v1';
@@ -153,17 +155,50 @@ void main() {
     final service = await _open(tester, store);
     final field = find.byKey(Key('api-key-$_id'));
     await tester.enterText(field, 'checked');
-    final check = find.byKey(const Key('llm-check-connection'));
-    await tester.ensureVisible(check);
-    await tester.tap(check);
-    await tester.pumpAndSettle();
-    expect(service.calls, hasLength(1));
+    await checkCompatibleConnection(
+      tester,
+      endpoint: _endpoint,
+      key: 'checked',
+      model: 'example-model',
+    );
+    expect(service.prepared, 0);
+    expect(service.calls, isEmpty);
     expect(store.values, {_id: 'checked'});
     await tester.enterText(field, 'final');
     await tester.tap(find.text('Save').last);
     await tester.pumpAndSettle();
     expect(find.byType(TranslationSettingsDialog), findsNothing);
     expect(store.values, {_id: 'final'});
+  });
+
+  testWidgets('closing during an explicit key save skips the pending check', (
+    tester,
+  ) async {
+    final store = _DelayedWrite()..values[_id] = 'saved';
+    final service = await _open(tester, store);
+    await tester.enterText(find.byKey(Key('api-key-$_id')), 'checked');
+    final check = find.byKey(const Key('llm-check-connection'));
+    await tester.ensureVisible(check);
+    var opened = false;
+    await HttpOverrides.runZoned(
+      () async {
+        await tester.tap(check);
+        await tester.pump();
+        await tester.tap(find.text('Cancel').last);
+        await tester.pumpAndSettle();
+        expect(find.byType(TranslationSettingsDialog), findsNothing);
+        store.release.complete();
+        await tester.pumpAndSettle();
+      },
+      createHttpClient: (_) {
+        opened = true;
+        throw StateError('Unexpected connection after cancellation');
+      },
+    );
+    expect(store.values, {_id: 'checked'});
+    expect(service.prepared, 0);
+    expect(opened, isFalse);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets(

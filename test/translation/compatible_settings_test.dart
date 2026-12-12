@@ -10,29 +10,16 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../support/fakes.dart';
+import 'connection_check_test.dart' show checkCompatibleConnection;
 import 'online_llm_test.dart' show NamedCredentials;
 
 class UnlistedTranslator extends FakeTranslator {
-  UnlistedTranslator(this.credentials);
-  final NamedCredentials credentials;
-  String? usedKey;
   @override
   Future<List<String>> models(
     String address, {
     LlmProvider provider = LlmProvider.ollama,
   }) async =>
       throw LlmHttpException(401, 'Listing requires separate permission');
-  @override
-  Future<void> prepare(
-    String address,
-    String model, {
-    LlmProvider provider = LlmProvider.ollama,
-  }) async {
-    usedKey = await credentials.readNamed(
-      LocalLlmService.compatibleCredentialName(address),
-    );
-    await super.prepare(address, model, provider: provider);
-  }
 }
 
 /// A local service that is not running.
@@ -134,7 +121,7 @@ void main() {
   ) async {
     useWindow(tester, const Size(900, 1200));
     final credentials = NamedCredentials();
-    final translator = UnlistedTranslator(credentials);
+    final translator = UnlistedTranslator();
     final live =
         testController(
             translator: translator,
@@ -178,13 +165,14 @@ void main() {
       findsNothing,
     );
     await tester.enterText(keyInput, 'replacement-test-key');
-    final check = find.byKey(const Key('llm-check-connection'));
-    await tester.ensureVisible(check);
-    await tester.tap(check);
-    await tester.pumpAndSettle();
-    expect(translator.usedKey, 'replacement-test-key');
-    expect(translator.calls.single, ('Hello.', 'en', 'zh'));
-    expect(find.text('Test passed'), findsOneWidget);
+    await checkCompatibleConnection(
+      tester,
+      endpoint: live.translationAddress,
+      key: 'replacement-test-key',
+      model: 'manual-model',
+    );
+    expect(translator.prepared, 0);
+    expect(translator.calls, isEmpty);
     await tester.ensureVisible(find.byKey(const Key('llm-address')));
     await tester.enterText(
       find.byKey(const Key('llm-address')),

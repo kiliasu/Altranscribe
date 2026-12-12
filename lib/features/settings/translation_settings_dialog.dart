@@ -6,6 +6,7 @@ import 'package:altranscribe/shared/ui/alt_icons.dart';
 import 'package:altranscribe/shared/ui/expressive.dart';
 import 'package:altranscribe/shared/ui/motion.dart';
 import 'package:altranscribe/shared/ui/page_layout.dart';
+import 'package:altranscribe/data/services/cloud/cloud_api.dart';
 import 'package:altranscribe/data/services/translation/translation_context.dart';
 import 'package:altranscribe/data/services/translation/translation_service.dart';
 import 'package:altranscribe/data/services/translation/translation_terms.dart';
@@ -68,6 +69,7 @@ class _TranslationSettingsState
 
   List<String> models = [];
   int _listRequest = 0;
+  LocalLlmService? _connectionCheck;
   bool connected = false;
   bool verified = false;
   @override
@@ -78,6 +80,7 @@ class _TranslationSettingsState
   bool get canSave => editable && controller.updatingRecordId == null;
   @override
   void dispose() {
+    _connectionCheck?.stop();
     address.dispose();
     modelInput.dispose();
     rules.dispose();
@@ -147,17 +150,34 @@ class _TranslationSettingsState
   }
 
   Future<void> checkConnection() async {
+    final route = ModalRoute.of(context);
+    final endpoint = address.text;
+    final model = selected;
+    bool current() =>
+        mounted &&
+        route?.isCurrent != false &&
+        !usingHost &&
+        provider == LlmProvider.openAICompatible &&
+        address.text == endpoint &&
+        selected == model;
     await _saveCompatibleKey();
-    if (selected.isEmpty) {
+    if (!current()) return;
+    if (model.isEmpty) {
       throw const FormatException('translationModelMissing');
     }
-    final service = controller.localTranslator;
+    // Closing the dialog can overlap a new session. Never prepare or stop
+    // the session's translator here. The test sentence itself warms the model.
+    final service = _connectionCheck = LocalLlmService(
+      cloudApi: CloudApi(controller.credentials),
+    );
     try {
-      await service.prepare(address.text, selected, provider: provider);
+      await service.prepare(endpoint, model, provider: provider);
+      if (!current()) return;
       await service.translate('Hello.', 'en', 'zh');
-      if (mounted) setState(() => verified = true);
+      if (current()) setState(() => verified = true);
     } finally {
       service.stop();
+      if (identical(_connectionCheck, service)) _connectionCheck = null;
     }
   }
 
