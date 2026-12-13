@@ -49,6 +49,9 @@ struct CloudSpeechTuning: Sendable {
     var trailingSilenceFrames = 30
     /// How long a direct translation drain waits after the last text before keeping the result.
     var directSettle: Duration = .seconds(2)
+    /// Additional opportunity for unacknowledged output after audioStreamEnd. The Live
+    /// Translate sample listens for five seconds. This is a grace period, never proof of completion.
+    var directFlush: Duration = .seconds(5)
     /// Quiet time after which a direct translation line is finished and the next sentence starts a new one.
     var directSegmentGap: Duration = .seconds(2)
     /// How often a connection is pinged, and how long its answer may take before it counts as lost.
@@ -440,7 +443,7 @@ public actor CloudSpeechSession {
             retiring[id] = Task {
                 defer { close(id) }
                 let state = connection.state
-                if state.direct { return try await finalizeConfirmedTranslation(of: connection) }
+                if state.direct { return state.directTailConfirmed }
                 if state.awaitingOutput || state.mayOweText { throw Self.connectionLost }
                 return true
             }
@@ -465,20 +468,6 @@ public actor CloudSpeechSession {
                 try await Task.sleep(for: .seconds(1))
             }
         }
-    }
-
-    /// A pause, transport close, or stretch of silence is not a final acknowledgement. Earlier
-    /// bilingual prefixes have already been delivered; leave the latest line recoverable as a draft.
-    private func finalizeConfirmedTranslation(of connection: Connection) async throws -> Bool {
-        let state = connection.state
-        guard state.directTailConfirmed else { return false }
-        for key in state.directKeysInOrder {
-            guard state.lastText == connection.state.lastText else { return false }
-            if let line = state.lines[key] {
-                try await onUpdate(CloudSpeechUpdate(segment: line, finalized: true, directLine: state.directLine(for: key)))
-            }
-        }
-        return state.lastText == connection.state.lastText
     }
 
     private func scheduleRenewal() {
@@ -571,7 +560,7 @@ public actor CloudSpeechSession {
     private func drain(_ id: UUID) async throws -> Bool {
         guard let connection = connections[id] else { throw CancellationError() }
         connection.state.finishing = true
-        // New voice or text clears a direct confirmation. A quiet pause leaves a genuine one valid.
+        // Direct output is committed per confirmed range while the reader is still running.
         if !connection.state.direct { connection.state.generationComplete = false }
         defer { close(id) }
         let sendDeadline = ContinuousClock.now.advanced(by: drainTimeout)
@@ -603,8 +592,26 @@ public actor CloudSpeechSession {
             } else if settings.speechProvider == .compatible {
                 if settings.usesDirectSpeechTranslation ? state.closed : connection.transcriptionAcknowledged { return true }
             } else if settings.usesDirectSpeechTranslation {
-                if (!state.hasVoice || state.directPairAvailable) && max(ended, state.lastText).duration(to: .now) >= tuning.directSettle {
-                    return try await finalizeConfirmedTranslation(of: connection)
+                let quiet = max(ended, state.lastText).duration(to: .now)
+                if quiet >= tuning.directSettle {
+                    if state.directTailConfirmed { return true }
+                    if state.canCommitDirectRange {
+                        // The server ended its output first. Allow the independent input
+                        // transcription to finish growing, even without a terminal mark.
+                        for update in connection.state.confirmDirectRange() { try await onUpdate(update) }
+                        continue
+                    }
+                }
+                if quiet >= tuning.directSettle, ended.duration(to: .now) >= tuning.directFlush {
+                    // One cloud capture frame can be just a click. More sound or a single
+                    // new transcription still deserves the full drain budget.
+                    if state.hasOnlyTrailingSound(upTo: settings.liveChunkSeconds) { return true }
+                    if state.directPairAvailable && !state.directTextConfirmed {
+                        // Independent deltas can settle an earlier mismatch without a turn
+                        // event. Publish the revised rows, keeping the last one recoverable.
+                        for update in connection.state.reconcileDirectDraft() { try await onUpdate(update) }
+                        if state.lastText == connection.state.lastText && connection.delivering == 0 { return false }
+                    }
                 }
             } else if !state.awaitingOutput && !state.mayOweText {
                 return true

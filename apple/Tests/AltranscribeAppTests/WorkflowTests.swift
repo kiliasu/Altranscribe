@@ -252,6 +252,59 @@ private final class ResponseGate: @unchecked Sendable {
         XCTAssertEqual(app.records[0].segments.map(\.translation), ["已有译文。", "已补第二句。", "第三句。"])
     }
 
+    func testConfirmedBilingualRangesSurviveAnUnansweredTailAndExportTogether() async throws {
+        let root = temporaryRoot()
+        let model = app(at: root)
+        var settings = AppSettings()
+        settings.speechProvider = .gemini
+        settings.translate = true
+        settings.summarize = false
+        var record = TranscriptRecord(title: "Direct", source: .system, language: "zh", speechModel: settings.liveSpeechModel)
+        record.targetLanguage = "en"
+        model.records = [record]
+        try model.store.save(record)
+        var state = CloudSpeechState(provider: .gemini, direct: true)
+        func receive(_ content: [String: Any]) async throws {
+            for update in state.receive(["serverContent": content]) {
+                try await model.saveSegments(update.finalized ? [update.segment] : [], partial: update.finalized ? nil : update.segment,
+                                             recordID: record.id, configuration: settings, textKey: "", directLine: update.directLine)
+            }
+        }
+        let source = ["开门。关灯。", "出发。", "停车。", "等我"]
+        let translations = ["Open the door and turn off the light!", "Go! Now!", "Stop!", "Wait"]
+        for i in source.indices {
+            state.accept(AudioChunk(samples: [Float](repeating: 0.1, count: 16_000), start: Double(i)))
+            try await receive(["inputTranscription": ["text": source[i]]])
+            try await receive(["outputTranscription": ["text": translations[i]]])
+            try await receive(["generationComplete": true])
+            try await receive(["turnComplete": true])
+            let snapshot = try XCTUnwrap(model.store.load().records.first)
+            XCTAssertEqual(snapshot.segments.map(\.text), Array(source[...i]))
+            XCTAssertEqual(snapshot.segments.compactMap(\.translation), Array(translations[...i]))
+        }
+
+        let stable = model.records[0].segments.map(\.id)
+        state.accept(AudioChunk(samples: [0.1], start: 4))
+        try await receive(["inputTranscription": ["text": "在这里。"]])
+        try await receive(["outputTranscription": ["text": "Here"]])
+        try await model.finishRecord(record.id, configuration: settings, textKey: "")
+        let reopened = app(at: root)
+        let saved = try XCTUnwrap(reopened.records.first)
+        XCTAssertEqual(saved.segments.map(\.text), source + ["在这里。"])
+        XCTAssertEqual(Array(saved.segments.dropLast().map(\.id)), stable)
+        XCTAssertEqual(saved.segments.compactMap(\.translation), translations)
+        XCTAssertEqual(saved.segments.compactMap(\.recoveredTranslation), ["Here"])
+        for format in ExportFormat.allCases {
+            let result = await reopened.export([record.id], format: format, into: root)
+            XCTAssertTrue(result.failed.isEmpty)
+            let exported = try String(contentsOf: XCTUnwrap(result.files.first), encoding: .utf8)
+            for translation in translations {
+                XCTAssertEqual(exported.components(separatedBy: translation).count, 2, "\(format)")
+            }
+            XCTAssertFalse(exported.contains("Here"), "\(format)")
+        }
+    }
+
     func testDirectSpeechHandoverCannotCommitAnUnconfirmedLineFromAnotherConnection() async throws {
         let app = app(at: temporaryRoot())
         var record = TranscriptRecord(title: "Handover", source: .system, language: "en", speechModel: "live")

@@ -245,19 +245,33 @@ struct SegmentRow: View, Equatable {
                 .frame(width: stampWidth, alignment: .leading)
                 .help(segment.estimated ? L("This timestamp is estimated") : L("Audio timestamp"))
             VStack(alignment: .leading, spacing: textSize * 0.4) {
-                words(segment.text)
+                let source = segment.liveParagraphs(segment.text)
+                let target = translation.map { segment.liveParagraphs($0.text) }
+                if segment.translationIsProvisional == true, segment.recoveredTranslation != nil,
+                   source.contains("\n"), let target, target.contains("\n") {
+                    // A disputed range still has one estimated timestamp. Keep both
+                    // advancing ends in view without assigning provisional text to a neighbour.
+                    HStack(alignment: .bottom, spacing: textSize * 1.2) {
+                        words(source).frame(maxWidth: .infinity, alignment: .leading)
+                        words(target).foregroundStyle(.tertiary).frame(maxWidth: .infinity, alignment: .leading)
+                    }
                     .font(.system(size: textSize))
                     .lineSpacing(textSize * 0.3)
-                if let translation {
-                    if translation.recovered {
-                        Label(L("Unconfirmed translation (not exported)"), systemImage: "exclamationmark.circle")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    words(translation.text)
+                } else {
+                    words(source)
                         .font(.system(size: textSize))
                         .lineSpacing(textSize * 0.3)
-                        .foregroundStyle(translation.recovered || segment.translationIsProvisional == true ? .tertiary : .secondary)
+                    if let translation, let target {
+                        if translation.recovered {
+                            Label(L("Unconfirmed translation (not exported)"), systemImage: "exclamationmark.circle")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        words(target)
+                            .font(.system(size: textSize))
+                            .lineSpacing(textSize * 0.3)
+                            .foregroundStyle(translation.recovered || segment.translationIsProvisional == true ? .tertiary : .secondary)
+                    }
                 }
                 if let error = segment.translationError {
                     Label(error.text, systemImage: "exclamationmark.triangle.fill")
