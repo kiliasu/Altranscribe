@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:altranscribe/app/l10n/strings.dart';
 import 'package:altranscribe/data/services/cloud/cloud_api.dart';
 import 'package:altranscribe/data/services/translation/translation_service.dart';
 import 'package:altranscribe/features/settings/translation_settings_dialog.dart';
@@ -102,6 +103,95 @@ Future<void> checkCompatibleConnection(
 }
 
 void main() {
+  for (final english in [false, true]) {
+    testWidgets(
+      'model list, connection and save use the latest localized result (English: $english)',
+      (tester) async {
+        useWindow(tester, const Size(950, 1000));
+        String t(String key) => strings[key]![english ? 1 : 0];
+        final error = t('llmHttpError').replaceFirst('{status}', '502');
+        final delays = LocalLlmService.retryDelays;
+        LocalLlmService.retryDelays = const [];
+        addTearDown(() => LocalLlmService.retryDelays = delays);
+        final credentials = NamedCredentials();
+        final live =
+            testController(
+                translator: LocalLlmService(cloudApi: CloudApi(credentials)),
+                credentials: credentials,
+                catalog: FakeModelCatalog(),
+              )
+              ..initialized = true
+              ..llmProvider = LlmProvider.openAICompatible
+              ..translationAddress = 'http://127.0.0.1:1234/v1'
+              ..translationModel = 'first';
+        addTearDown(live.dispose);
+        var unavailable = true;
+        Future<String> reply(Uri uri) async {
+          if (unavailable) throw LlmHttpException(502, 'gateway diagnostic');
+          return switch (uri.path) {
+            '/v1/models' => '{"data":[{"id":"first"}]}',
+            '/v1/chat/completions' => completion('你好'),
+            '/api/tags' => '{"models":[{"name":"second"}]}',
+            _ => throw StateError('Unexpected request'),
+          };
+        }
+
+        Future<void> tap(Finder control) async {
+          await tester.ensureVisible(control);
+          await tester.pumpAndSettle();
+          await tester.tap(control);
+          await tester.pumpAndSettle();
+        }
+
+        void failed() {
+          expect(find.text(error), findsOneWidget);
+          expect(find.text(t('llmConnected')), findsNothing);
+          expect(find.text(t('llmConnectionVerified')), findsNothing);
+          expect(find.textContaining('gateway diagnostic'), findsNothing);
+        }
+
+        await HttpOverrides.runZoned(() async {
+          await showTestDialog(
+            tester,
+            TranslationSettingsDialog(controller: live, english: english),
+          );
+          failed();
+          final load = find.byKey(const Key('llm-load-models'));
+          await tap(load);
+          failed();
+          unavailable = false;
+          await tap(load);
+          expect(find.text(error), findsNothing);
+          expect(find.text(t('llmConnected')), findsOneWidget);
+          final check = find.byKey(const Key('llm-check-connection'));
+          await tap(check);
+          expect(find.text(t('llmConnectionVerified')), findsOneWidget);
+          unavailable = true;
+          await tap(check);
+          failed();
+          unavailable = false;
+          await tap(check);
+          expect(find.text(error), findsNothing);
+          expect(find.text(t('llmConnectionVerified')), findsOneWidget);
+
+          // Only a changed, listed service rechecks the model on Save.
+          await tap(find.byKey(const Key('provider-ollama')));
+          await tap(find.byKey(const Key('llm-model-second')));
+          unavailable = true;
+          await tap(find.text(t('save')).last);
+          failed();
+          expect(live.translationModel, 'first');
+          expect(live.llmProvider, LlmProvider.openAICompatible);
+          unavailable = false;
+          await tap(find.text(t('save')).last);
+          expect(find.byType(TranslationSettingsDialog), findsNothing);
+          expect(live.translationModel, 'second');
+          expect(live.llmProvider, LlmProvider.ollama);
+        }, createHttpClient: (_) => _Client(reply));
+      },
+    );
+  }
+
   testWidgets(
     'a cancelled connection check cannot stop the next live session',
     (tester) async {

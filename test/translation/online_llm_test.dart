@@ -38,9 +38,10 @@ void main() {
       addTearDown(() => server.close(force: true));
       var status = 502;
       var body = '<html>\n' * 18;
+      var malformed = false;
       server.listen((request) async {
         request.response.statusCode = status;
-        request.response.write(body);
+        request.response.add([...utf8.encode(body), if (malformed) 0xff]);
         await request.response.close();
       });
       final llm = LocalLlmService();
@@ -64,12 +65,82 @@ void main() {
           message,
         );
       }
+      // A gateway may return a page in a different encoding. Its status
+      // still determines retries and the message shown to the user.
+      malformed = true;
+      expect(await failure(), code);
+      status = 401;
+      expect(await failure(), 'cloudHttp401');
       status = 200;
+      expect(await failure(), 'FormatException: llmInvalidResponse');
+      malformed = false;
       expect(await failure(), 'FormatException: llmInvalidResponse');
       body = jsonEncode({'error': 'server diagnostic'});
       expect(await failure(), 'FormatException: llmServiceError');
     },
   );
+  test(
+    'a truncated error page cannot replace the status with a request URL',
+    () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      var status = 502;
+      server.listen((request) async {
+        await request.drain<void>();
+        final socket = await request.response.detachSocket(writeHeaders: false);
+        socket.write(
+          'HTTP/1.1 $status Error\r\nContent-Length: 1024\r\n'
+          'Connection: close\r\n\r\nshort',
+        );
+        await socket.close();
+      });
+      final service = LocalLlmService(
+        cloudApi: CloudApi(
+          MemoryCredentials(),
+          clientFactory: () => FixtureHttpClient(server, []),
+        ),
+      );
+      addTearDown(service.stop);
+      for (status in [502, 422]) {
+        await expectLater(
+          service.models('http://127.0.0.1:${server.port}'),
+          throwsA(
+            isA<LlmHttpException>().having(
+              (e) => e.toString(),
+              'issue',
+              'llmHttpError: $status',
+            ),
+          ),
+        );
+        await expectLater(
+          service.models('', provider: LlmProvider.openAI),
+          throwsA(
+            isA<StateError>().having(
+              (e) => e.message,
+              'issue',
+              'cloudHttp$status',
+            ),
+          ),
+        );
+      }
+    },
+  );
+
+  test('cloud status fallback preserves specific errors and hides details', () {
+    for (final english in [false, true]) {
+      final message = localizedIssue('Bad state: cloudHttp502', english);
+      expect(message, contains('HTTP 502'));
+      expect(message, contains(english ? 'provider' : '云端'));
+      expect(localizedIssue('cloudHttp504', english), contains('HTTP 504'));
+      expect(localizedIssue('cloudHttp401', english), isNot(contains('401')));
+    }
+    const body = 'private gateway page';
+    for (final status in [400, 422, 502]) {
+      final error = LlmHttpException(status, body);
+      expect(error.toString(), isNot(contains(body)));
+      expect(error.message, isNot(contains(body)));
+    }
+  });
   test(
     'address policy keeps keys off plain HTTP and Ollama on this machine',
     () {

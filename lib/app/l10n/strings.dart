@@ -234,6 +234,10 @@ const strings = <String, List<String>>{
     '云端返回了无效的上传地址。',
     'The provider returned an invalid upload address.',
   ],
+  'cloudHttpError': [
+    '云端服务返回 HTTP {status}。请稍后重试。',
+    'The provider returned HTTP {status}. Try again later.',
+  ],
   'cloudHttp400': [
     '请求未被云端接受，请检查模型和语言支持。',
     'Request rejected. Check model and language support.',

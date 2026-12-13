@@ -72,6 +72,20 @@ class _TranslationSettingsState
   LocalLlmService? _connectionCheck;
   bool connected = false;
   bool verified = false;
+
+  // A previous successful list or test cannot describe the current request
+  // while it is pending or after it failed. Keep the choices for a retry.
+  String? get connectionLabel {
+    if (busy ||
+        error != null ||
+        compatibleEditor.currentState?.hasDraft == true) {
+      return null;
+    }
+    if (verified) return t('llmConnectionVerified');
+    if (!connected) return null;
+    return t(models.isEmpty ? 'llmNoModels' : 'llmConnected');
+  }
+
   @override
   String get title => 'translationSettings';
 
@@ -349,18 +363,9 @@ class _TranslationSettingsState
             onPressed: canSave ? () => run(checkConnection) : null,
             child: Text(t('llmCheckConnection')),
           ),
-        // Automatic refresh uses the stored key. Its result says nothing
-        // about the replacement still being edited.
-        if (verified ||
-            (connected && compatibleEditor.currentState?.hasDraft != true))
+        if (connectionLabel case final label?)
           Text(
-            t(
-              verified
-                  ? 'llmConnectionVerified'
-                  : models.isEmpty
-                  ? 'llmNoModels'
-                  : 'llmConnected',
-            ),
+            label,
             style: Theme.of(context).textTheme.labelLarge?.copyWith(
               color: Theme.of(context).colorScheme.onSurfaceVariant,
             ),

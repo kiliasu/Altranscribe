@@ -14,6 +14,12 @@ String localizedIssue(String value, bool english) {
   if (http != null) {
     return t('llmHttpError').replaceFirst('{status}', http[1]!);
   }
+  // A provider may return a status without a dedicated explanation.
+  // Keep specific guidance for authentication, quotas and known failures.
+  final cloud = RegExp(r'^cloudHttp(\d{3})$').firstMatch(key);
+  if (cloud != null && !strings.containsKey(key)) {
+    return t('cloudHttpError').replaceFirst('{status}', cloud[1]!);
+  }
   if (key.startsWith('HttpException: LLM:')) return t('llmServiceError');
   if (key.startsWith('fileDecodeFailed:')) {
     return '${t('fileDecodeFailed')}\n${key.substring('fileDecodeFailed:'.length).trim()}';

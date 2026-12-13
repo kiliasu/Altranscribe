@@ -19,20 +19,23 @@ enum LlmProvider { ollama, openAICompatible, openAI, gemini, anthropic }
 const compatibleKeyName = 'openAICompatible';
 
 class LlmHttpException extends HttpException {
-  LlmHttpException(this.statusCode, String detail)
-    : super('LLM $statusCode: $detail');
+  LlmHttpException(this.statusCode, this._detail) : super('LLM $statusCode');
   final int statusCode;
+
+  // Only the compatibility checks in this library inspect a refusal.
+  // Both HttpException.message and toString() can reach logs or the UI.
+  final String _detail;
 
   bool get unsupportedSchema =>
       (statusCode == 400 || statusCode == 422) &&
       RegExp(
         r'response_format|json_schema',
         caseSensitive: false,
-      ).hasMatch(message) &&
+      ).hasMatch(_detail) &&
       RegExp(
         r'unsupported|not support|unavailable|not available',
         caseSensitive: false,
-      ).hasMatch(message);
+      ).hasMatch(_detail);
 
   @override
   // Keep the response private to compatibility checks. This string is
@@ -299,18 +302,23 @@ class LocalLlmService implements TranslationService {
     }
     try {
       final response = await request.close().timeout(timeout);
-      final text = await response
-          .transform(utf8.decoder)
-          .join()
-          .timeout(timeout);
-      if (response.statusCode != 200) {
+      final status = response.statusCode;
+      if (status != 200) {
+        final detail = await consumeErrorResponse(
+          response,
+          keepDetail: status == 400 || status == 422,
+        );
         throw LlmHttpException(
-          response.statusCode,
-          key.isEmpty ? text : text.replaceAll(key, '[redacted]'),
+          status,
+          key.isEmpty ? detail : detail.replaceAll(key, '[redacted]'),
         );
       }
       final Object? result;
       try {
+        final text = await response
+            .transform(utf8.decoder)
+            .join()
+            .timeout(timeout);
         result = jsonDecode(text);
       } on FormatException {
         // Gateways can return a sign-in or error page even with HTTP 200.
@@ -1542,7 +1550,7 @@ class _Quiet {
   /// none of them. False when nothing was left to give up.
   bool relax(LlmHttpException error, Map<String, Object?> body) {
     if (error.statusCode != 400 && error.statusCode != 422) return false;
-    final text = error.message.toLowerCase();
+    final text = error._detail.toLowerCase();
     if (body.containsKey('chat_template_kwargs') &&
         text.contains('chat_template_kwargs')) {
       templateSwitch = false;
@@ -1562,12 +1570,12 @@ class _Quiet {
         RegExp(
           r'parameter|argument|field|property|extra inputs',
           caseSensitive: false,
-        ).hasMatch(error.message) &&
+        ).hasMatch(text) &&
         RegExp(
           r'unrecognized|unknown|unexpected|not permitted|not allowed|'
           r'unsupported|not supported|invalid',
           caseSensitive: false,
-        ).hasMatch(error.message) &&
+        ).hasMatch(text) &&
         (body.containsKey('reasoning_effort') ||
             body.containsKey('chat_template_kwargs') ||
             body.containsKey('thinking') ||

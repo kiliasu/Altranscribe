@@ -6,6 +6,27 @@ import 'dart:typed_data';
 import 'package:altranscribe/data/services/cloud/cloud_provider.dart';
 import 'package:altranscribe/data/services/cloud/credential_store.dart';
 
+/// The HTTP status determines retries and the user-facing issue even if a
+/// proxy truncates the page. Only a model compatibility check needs its text.
+Future<String> consumeErrorResponse(
+  HttpClientResponse response, {
+  bool keepDetail = false,
+}) async {
+  const limit = Duration(seconds: 5);
+  try {
+    if (keepDetail) {
+      return await response
+          .transform(const Utf8Decoder(allowMalformed: true))
+          .join()
+          .timeout(limit);
+    }
+    await response.drain<void>().timeout(limit);
+  } on Exception {
+    // Transport diagnostics can include the request URL. The status is known.
+  }
+  return '';
+}
+
 /// One cancellable cloud operation. Endpoints are fixed to the provider;
 /// test clients can redirect the transport without changing production URLs.
 class CloudApi {
@@ -71,7 +92,7 @@ class CloudApi {
       }
       final response = await request.close().timeout(timeout);
       if (response.statusCode < 200 || response.statusCode >= 300) {
-        await response.drain<void>().timeout(const Duration(seconds: 5));
+        await consumeErrorResponse(response);
         throw StateError('cloudHttp${response.statusCode}');
       }
       return response;

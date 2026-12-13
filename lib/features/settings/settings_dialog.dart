@@ -3,6 +3,7 @@ import 'package:altranscribe/shared/ui/notice.dart';
 import 'package:altranscribe/shared/ui/motion.dart';
 import 'package:altranscribe/shared/ui/page_layout.dart';
 
+import 'package:altranscribe/app/l10n/localized_issue.dart';
 import 'package:altranscribe/app/l10n/strings.dart';
 import 'package:altranscribe/features/transcription/realtime_controller.dart';
 
@@ -60,15 +61,7 @@ abstract class SettingsDialogState<T extends SettingsDialog> extends State<T>
       await operation();
       if (close && mounted) Navigator.pop(context);
     } catch (e) {
-      final key = e.toString().replaceFirst(
-        RegExp(r'^(FormatException|Bad state):\s*'),
-        '',
-      );
-      if (mounted) {
-        setState(
-          () => error = strings.containsKey(key) ? t(key) : e.toString(),
-        );
-      }
+      if (mounted) setState(() => error = e.toString());
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -136,7 +129,10 @@ abstract class SettingsDialogState<T extends SettingsDialog> extends State<T>
                 ),
                 child: SingleChildScrollView(
                   primary: false,
-                  child: AltNotice.error(error!, selectable: true),
+                  child: AltNotice.error(
+                    localizedIssue(error!, widget.english),
+                    selectable: true,
+                  ),
                 ),
               ),
             ),
