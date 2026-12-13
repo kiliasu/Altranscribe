@@ -75,6 +75,8 @@ class CloudLiveSession {
   /// translation across rests without interrupting the next capture.
   final _rested = <CloudLive>{};
   bool _incompleteAtRest = false;
+  bool _unansweredAudio = false;
+  bool get hasUnansweredAudio => _unansweredAudio;
 
   /// Audio that arrived while no connection was open, and the one being
   /// opened for it.
@@ -209,7 +211,8 @@ class CloudLiveSession {
     _retiring[previous] = Future<void>.microtask(previous.finish)
         .catchError((Object _) {})
         .whenComplete(() {
-          _incompleteAtRest |= previous.hasUnpairedTranslation;
+          _incompleteAtRest |= previous.missingTranslation;
+          _unansweredAudio |= previous.hasUnansweredAudio;
           _retiring.remove(previous);
           _rested.remove(previous);
         });
@@ -307,6 +310,7 @@ class CloudLiveSession {
           _fail('cloudIncomplete');
         })
         .whenComplete(() {
+          _unansweredAudio |= previous.hasUnansweredAudio;
           _retiring.remove(previous);
         });
     onRenewed?.call();
@@ -337,6 +341,7 @@ class CloudLiveSession {
         if (_active != null) _active!.finish(),
         ..._retiring.values,
       ]);
+      _unansweredAudio |= _active?.hasUnansweredAudio ?? false;
       if (_failure != null) throw StateError(_failure!);
       if (_incompleteAtRest) throw StateError('cloudIncomplete');
     } finally {

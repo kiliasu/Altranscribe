@@ -2502,6 +2502,14 @@ class RealtimeController extends ChangeNotifier {
     } finally {
       _saveTimer?.cancel();
       _saveTimer = null;
+      final unansweredAudio = _cloudLive.values.any(
+        (live) => live.hasUnansweredAudio,
+      );
+      String savedStatus() => error != null
+          ? 'error'
+          : unansweredAudio
+          ? 'noTailText'
+          : 'completed';
       for (final connection in _cloudLive.values) {
         connection.cancel();
       }
@@ -2542,11 +2550,7 @@ class RealtimeController extends ChangeNotifier {
             line.translationStatus = 'interrupted';
           }
         }
-        current.status = backgroundFinishing
-            ? 'finishing'
-            : error == null
-            ? 'completed'
-            : 'error';
+        current.status = backgroundFinishing ? 'finishing' : savedStatus();
         current.error = error;
         try {
           if (_deferForSession && !_disposed) {
@@ -2578,7 +2582,7 @@ class RealtimeController extends ChangeNotifier {
               }
             }
           }
-          current.status = error == null ? 'completed' : 'error';
+          current.status = savedStatus();
           await store.save(current);
           await _reloadRecords();
         } catch (e, s) {

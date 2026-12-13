@@ -274,7 +274,7 @@ void main() {
       expect(first.id, 'microphone:stream');
       expect(first.text, 'First part. Second part.');
       expect(first.translation, '第一部分。第二部分。');
-      expect(first.serverConfirmed, isTrue);
+      expect(first.serverConfirmed, isFalse);
       expect((first.startMs, first.endMs), (0, 32000));
       // Translation that comes after the close, before new speech, still
       // belongs to the row it translates.
@@ -286,6 +286,10 @@ void main() {
       expect(texts.last.id, 'microphone:stream');
       expect(texts.last.translation, '第一部分。第二部分。（完）');
       expect(texts.last.finalized, isTrue);
+      live.handle({
+        'serverContent': {'generationComplete': true},
+      });
+      expect(texts.last.serverConfirmed, isTrue);
       // What follows is a row of its own, from where the voice resumed.
       audio(33500, 36000, speaking: true);
       say('Third part', '第三部分');

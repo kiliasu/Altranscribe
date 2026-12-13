@@ -8,7 +8,7 @@ import 'dart:typed_data';
 import 'package:altranscribe/data/services/audio/speech_detector.dart';
 import 'package:altranscribe/data/services/cloud/cloud_provider.dart';
 import 'package:altranscribe/data/services/cloud/credential_store.dart';
-import 'package:altranscribe/data/services/cloud/gemini_audio_tail.dart';
+import 'package:altranscribe/data/services/cloud/gemini_translation_progress.dart';
 
 class CloudLiveText {
   const CloudLiveText({
@@ -108,26 +108,19 @@ class CloudLive {
   bool _windowHasVoice = false, _awaitingOutput = false;
   String _input = '', _output = '';
 
-  /// A Gemini interpreter can deliver either text first. A completion
-  /// signal or a quiet connection does not supply the missing half.
-  bool get hasUnpairedTranslation =>
-      provider == SpeechProvider.gemini &&
-      directTranslation &&
-      _input.trim().isEmpty != _output.trim().isEmpty;
+  bool get _interpreting =>
+      provider == SpeechProvider.gemini && directTranslation;
+  late final _progress = GeminiTranslationProgress(speechDetector);
+  bool get missingTranslation => _interpreting && _progress.incomplete;
+  bool get hasUnansweredAudio => _interpreting && _unansweredAudio;
+  bool _unansweredAudio = false;
 
   /// A Gemini interpreter streams all of a connection's text as one, and a
   /// connection can last an hour. Where both texts end a sentence in a
-  /// pause, once the row holds half a minute, the row is closed and the
-  /// next begins, so rows, their times and subtitle cues stay short. After
+  /// pause, a confirmed output or half a minute of text closes the row,
+  /// keeping rows, their times and subtitle cues short. After
   /// two minutes without such an end the row closes at the next pause.
   int _rows = 0, _rowStartMs = -1, _rowClosedMs = -1, _lastTextMs = -1;
-  int _rowAudibleBytes = 0;
-  GeminiAudioTail? _tail;
-
-  /// Enough sound to start a new row when the translation arrives first.
-  /// Whether we still expect text at Stop is a separate question.
-  bool get _rowHasAudio =>
-      _rowAudibleBytes >= sampleRate * 2 * GeminiAudioTail.minimumMs ~/ 1000;
 
   /// The row closed last, which a translation that is still coming in joins
   /// until the next row has speech of its own.
@@ -136,7 +129,17 @@ class CloudLive {
   static const _rowMinMs = 30000, _rowMaxMs = 120000, _rowPauseMs = 1000;
   static final _sentenceEnd = RegExp(r'''[.!?。！？…][\s"'”’」』）)\]]*$''');
   DateTime? _lastTranscriptAt;
-  bool _generationCompleted = false;
+  bool _transcriptionCompleted = false, _streamEnded = false;
+
+  bool get _normalEnd {
+    if (!directTranslation) return _transcriptionCompleted;
+    final code = _socket?.closeCode;
+    final clean =
+        code == WebSocketStatus.normalClosure ||
+        code == WebSocketStatus.noStatusReceived;
+    return clean &&
+        (_streamEnded || (_progress.confirmed && !_progress.hasAudio));
+  }
 
   /// Gemini answers each turn of speech with a completion, in order, without
   /// saying which audio it covered. Runs of voice it has not answered yet,
@@ -275,8 +278,9 @@ class CloudLive {
             _fail(refusal);
           } else if (provider == SpeechProvider.gemini &&
               _finishing &&
-              _generationCompleted) {
-            // A completed drain may be followed immediately by server expiry.
+              _normalEnd) {
+            // A clean close leaves no more time to complete a partial pair.
+            // Let the drain decide what text is still missing.
             _closedByServer = true;
             _signal();
           } else if (onIdleClosed != null &&
@@ -347,20 +351,16 @@ class CloudLive {
         _unansweredRuns++;
       }
       _lastVoiceMs = endMs;
-      _rowAudibleBytes += pcm.length;
       _windowHasVoice = true;
       _awaitingOutput = true;
       if (_rows > 0 && _rowStartMs < 0) _rowStartMs = startMs;
     }
     _quietBytes = voice ? 0 : _quietBytes + pcm.length;
-    // Keep the gaps between sounds, without buffering long silences.
-    if (_tail != null &&
-        _rowAudibleBytes > 0 &&
-        _quietBytes <= sampleRate * 2) {
-      _tail?.add(pcm);
+    if (_interpreting) {
+      _progress.audio(pcm, audible: voice, inGap: _quietBytes > sampleRate * 2);
+      _closeRowInPause();
     }
     _windowBytes += pcm.length;
-    _closeRowInPause();
     _send(
       provider == SpeechProvider.openAI
           ? {
@@ -452,16 +452,13 @@ class CloudLive {
 
   /// Closes the interpreter's row where both texts rest in a pause.
   void _closeRowInPause() {
-    if (provider != SpeechProvider.gemini || !directTranslation) return;
-    if (_input.trim().isEmpty || _output.trim().isEmpty) return;
+    if (!_progress.paired || _input.isEmpty || _output.isEmpty) return;
     final start = _rowStart;
     final age = _lastMs - start;
-    if (age < _rowMinMs ||
-        _lastVoiceMs < 0 ||
-        _lastMs - _lastVoiceMs < _rowPauseMs ||
-        _lastMs - _lastTextMs < _rowPauseMs) {
-      return;
-    }
+    if (_lastMs - _lastTextMs < _rowPauseMs) return;
+    _progress.textSettled();
+    if (_lastVoiceMs < 0 || _lastMs - _lastVoiceMs < _rowPauseMs) return;
+    if (age < _rowMinMs && !_progress.confirmed) return;
     final whole =
         _sentenceEnd.hasMatch(_input.trimRight()) &&
         _sentenceEnd.hasMatch(_output.trimRight());
@@ -476,9 +473,6 @@ class CloudLive {
     _output = '';
     _rowClosedMs = _lastMs;
     _rowStartMs = -1;
-    _rowAudibleBytes = 0;
-    final detector = speechDetector;
-    _tail = detector == null ? null : GeminiAudioTail(detector);
   }
 
   // Both came to rest in the pause; what follows belongs to the next row.
@@ -488,7 +482,7 @@ class CloudLive {
     translation: _closedOutput,
     continuous: true,
     finalized: true,
-    serverConfirmed: true,
+    serverConfirmed: _progress.confirmed,
     range: _closedRange,
   );
 
@@ -625,6 +619,14 @@ class CloudLive {
         }
       }
       final content = event['serverContent'] as Map?;
+      if (directTranslation) {
+        final activity = (event['voiceActivity'] as Map?)?['type'];
+        final parts = (content?['modelTurn'] as Map?)?['parts'];
+        if (activity == 'ACTIVITY_START' ||
+            (parts is List && parts.isNotEmpty)) {
+          _progress.serviceActivity();
+        }
+      }
       if (content != null) {
         final interim =
             (content['interimInputTranscription'] as Map?)?['text'] as String?;
@@ -632,35 +634,42 @@ class CloudLive {
             (content['inputTranscription'] as Map?)?['text'] as String?;
         final output =
             (content['outputTranscription'] as Map?)?['text'] as String?;
+        final generation = content['generationComplete'] == true;
+        final turn = content['turnComplete'] == true;
         if (directTranslation) {
-          if (input != null) _input += input;
-          // A generation ends after its last output transcription. More
-          // output supersedes that confirmation, including during the flush.
-          // Input can arrive independently, even after its own translation.
-          if (output?.isNotEmpty == true) _generationCompleted = false;
-          // After speech resumes, the new translation can arrive before
-          // its source. Until then a late fragment finishes the previous row.
-          final lagging =
-              output != null &&
+          final hasInput = input?.trim().isNotEmpty == true;
+          final hasOutput = output?.trim().isNotEmpty == true;
+          final hasInterim = interim?.trim().isNotEmpty == true;
+          final closed =
               _closedId.isNotEmpty &&
               _input.isEmpty &&
-              !_rowHasAudio;
-          if (lagging) {
-            _closedOutput += output;
-            _emitClosed();
-          } else if (output != null) {
-            _output += output;
-          }
-          if (input?.isNotEmpty == true || output?.isNotEmpty == true) {
+              _output.isEmpty &&
+              _progress.paired;
+          // A late fragment still completes the last row until new speech
+          // starts. After that the next translation can precede its source.
+          final lagging =
+              closed && !hasInput && !hasInterim && !_progress.hasAudio;
+          final wasConfirmed = _progress.confirmed;
+          _progress.update(
+            input: hasInput,
+            output: hasOutput,
+            interim: hasInterim,
+            startsRow: closed && !lagging,
+            generationComplete: generation,
+            turnComplete: turn,
+          );
+          if (hasInput || hasOutput || hasInterim) {
             _lastTranscriptAt = DateTime.now();
             _lastTextMs = _lastMs;
           }
-          if (input != null || (output != null && !lagging)) {
-            if (_tail != null &&
-                (input?.trim().isNotEmpty == true ||
-                    output?.trim().isNotEmpty == true)) {
-              _tail = null;
-            }
+          if (closed && !hasInput && !hasInterim && (lagging || !hasOutput)) {
+            if (output != null) _closedOutput += output;
+            if (hasOutput || wasConfirmed != _progress.confirmed) _emitClosed();
+          } else if (hasInput ||
+              hasOutput ||
+              (!closed && (input != null || output != null))) {
+            _input += input ?? '';
+            _output += output ?? '';
             _continuous();
           }
         } else {
@@ -687,10 +696,9 @@ class CloudLive {
         }
         // Transcribe Live sends generationComplete without turnComplete.
         // We consume text and do not wait for generated audio to be played.
-        if (content['generationComplete'] == true ||
-            content['turnComplete'] == true) {
+        if (!directTranslation && (generation || turn)) {
           _awaitingOutput = false;
-          _generationCompleted = true;
+          _transcriptionCompleted = true;
           // A turn's text answers one run; a second signal for it does not.
           if (_turnText && _unansweredRuns > 0) _unansweredRuns--;
           _turnText = false;
@@ -748,38 +756,36 @@ class CloudLive {
     onError(error);
   }
 
-  /// Flush the final spoken audio before closing; a timeout is an incomplete
-  /// record, never a successful stop with silently missing last words.
+  /// Flush the final spoken audio. A missing half of an interpretation is
+  /// distinct from sound for which the service returned neither text.
   Future<void> finish() async {
     if (_cancelled) return;
     if (_idleClosed) {
       // Nothing more can come; the streams end with what they hold.
-      if (hasUnpairedTranslation) {
+      if (missingTranslation) {
         cancel();
         throw StateError('cloudIncomplete');
       }
-      if (provider == SpeechProvider.gemini &&
-          directTranslation &&
-          (_input.isNotEmpty || _output.isNotEmpty)) {
-        _continuous(finalized: true, serverConfirmed: _generationCompleted);
+      if (_interpreting) {
+        _unansweredAudio = _progress.hasAudio;
+        if (_input.isNotEmpty || _output.isNotEmpty) {
+          _continuous(finalized: true, serverConfirmed: _progress.confirmed);
+        }
       }
       cancel();
       return;
     }
     _finishing = true;
-    _generationCompleted = false;
-    var backgroundOnly = false;
-    final tail = _tail;
-    if (tail != null && _rowHasAudio) {
-      // Never block a completion signal, cancellation or the deadline on VAD.
-      unawaited(tail.backgroundOnly().then((quiet) => backgroundOnly = quiet));
-    }
-    if (provider == SpeechProvider.gemini &&
-        directTranslation &&
-        _firstMs >= 0) {
+    _transcriptionCompleted = false;
+    if (_interpreting) _progress.beginDrain();
+    if (_interpreting && _firstMs >= 0) {
       // This interpreter advances on audio frames. Give it trailing silence at
       // real-time pace before ending the stream, so final words can be emitted.
-      for (var i = 0; i < 30 && !_cancelled && _failure == null; i++) {
+      for (
+        var i = 0;
+        i < 30 && !_cancelled && !_closedByServer && _failure == null;
+        i++
+      ) {
         _send({
           'realtimeInput': {
             'audio': {
@@ -797,51 +803,42 @@ class CloudLive {
       } else {
         _commit();
       }
-    } else {
+    } else if (!_closedByServer) {
+      _streamEnded = true;
       _send({
         'realtimeInput': {'audioStreamEnd': true},
       });
     }
     final deadline = DateTime.now().add(drainTimeout);
     try {
-      if (provider == SpeechProvider.gemini && directTranslation) {
-        // Without a completion event a bounded text drain can settle a row,
-        // but only an explicit signal can confirm its streamed output.
+      if (_interpreting) {
         final drainStarted = DateTime.now();
         while (!_cancelled && _failure == null) {
           final now = DateTime.now();
-          // A closed row says nothing about a translation still owed for
-          // the open one. Either side can arrive first.
-          if (!hasUnpairedTranslation) {
-            if (_generationCompleted) break;
-            final quietFrom =
-                _lastTranscriptAt == null ||
-                    _lastTranscriptAt!.isBefore(drainStarted)
-                ? drainStarted
-                : _lastTranscriptAt!;
-            final settled = now.difference(quietFrom);
-            final quietRow = _rows == 0 ? _lastVoiceMs < 0 : !_rowHasAudio;
-            if (settled >= const Duration(seconds: 2) &&
-                (_input.trim().isNotEmpty || quietRow)) {
-              break;
-            }
-            // After sound that appeared to be background only, allow an
-            // extra second for late text. Either side overrides local VAD.
-            if (backgroundOnly &&
-                _tail != null &&
-                settled >= const Duration(seconds: 3)) {
-              break;
-            }
-          } else if (_closedByServer) {
+          final last = _lastTranscriptAt;
+          final quietFrom = last != null && last.isAfter(drainStarted)
+              ? last
+              : drainStarted;
+          final state = _progress.drain(
+            now.difference(quietFrom),
+            expired: _closedByServer || !now.isBefore(deadline),
+          );
+          if (state == GeminiDrain.incomplete) {
             throw StateError('cloudIncomplete');
           }
-          if (now.isAfter(deadline)) throw TimeoutException('drain');
+          if (state != GeminiDrain.waiting) {
+            _unansweredAudio = state == GeminiDrain.noText;
+            if (_input.isNotEmpty || _output.isNotEmpty) {
+              _continuous(
+                finalized: true,
+                serverConfirmed: _progress.confirmed,
+              );
+            }
+            break;
+          }
           await Future<void>.delayed(const Duration(milliseconds: 100));
         }
         if (_failure != null) throw StateError(_failure!);
-        if (_rows == 0 || _input.isNotEmpty || _output.isNotEmpty) {
-          _continuous(finalized: true, serverConfirmed: _generationCompleted);
-        }
         return;
       }
       bool pending() => provider == SpeechProvider.openAI
@@ -878,7 +875,7 @@ class CloudLive {
 
   void cancel() {
     _cancelled = true;
-    _tail = null;
+    if (_interpreting) _progress.dispose();
     if (!_ready.isCompleted) _ready.complete(false);
     _signal();
     unawaited(_socket?.close());

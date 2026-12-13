@@ -468,6 +468,10 @@ const strings = <String, List<String>>{
   "recordIncompleteText": ["文字处理未完成", "Text processing incomplete"],
   "recordStatus_recording": ["转录中", "Recording"],
   "recordStatus_finishing": ["已保存，后台收尾中", "Saved, finishing in background"],
+  "recordStatus_noTailText": [
+    "已保存，部分音频没有对应文字",
+    "Saved, some audio has no text",
+  ],
   "recordStatus_error": ["因错误结束", "Ended with an error"],
   "recordStatus_interrupted": ["上次意外中断", "Interrupted"],
   "noSpeechRecorded": ["没有识别出语音。", "No speech was recognized."],
