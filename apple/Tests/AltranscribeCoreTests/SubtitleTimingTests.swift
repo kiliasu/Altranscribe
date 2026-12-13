@@ -34,6 +34,19 @@ final class SubtitleTimingTests: XCTestCase {
         XCTAssertTrue(TranscriptExport.render(input, as: .text).contains(passage.text))
     }
 
+    func testLiveMergedTranslationKeepsItsSourceRange() {
+        var input = TranscriptRecord(title: "Orders", source: .system, language: "zh", speechModel: GeminiSpeechModels.liveTranslation[0])
+        let source = "请把101号的红苹果送到东门。请把102号的白茶送到南站。"
+        let translation = "For orders 101 and 102, take red apples to the east gate and white tea to the south station!"
+        var passage = TranscriptSegment(start: 0, end: 8, text: source, estimated: true)
+        passage.translation = translation
+        input.segments = [passage]
+        let cues = TranscriptExport.cues(input)
+        XCTAssertEqual(cues.map(\.lines), [[source, translation]])
+        XCTAssertEqual(cues.first?.start, 0)
+        XCTAssertEqual(cues.last?.end, 8)
+    }
+
     func testUnpunctuatedSpeechAndDifferentSentenceCountsKeepBothTails() {
         let original = String(repeating: "这是一段包含图标👩‍💻且没有标点的中文", count: 48)
         let translation = Array(repeating: "An entire clause with multiple words. This one is also included!", count: 24)

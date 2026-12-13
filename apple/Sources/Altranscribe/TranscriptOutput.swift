@@ -22,12 +22,25 @@ extension TranscriptSegment {
     var hasUnconfirmedTranslation: Bool {
         translationIsProvisional == true || recoveredTranslation != nil
     }
+    /// A combined translation is usable as-is. An optional review prompt
+    /// must never put a translated paragraph in the automatic retry queue.
+    var endingForReview: String? {
+        guard let tail = translationTailForReview, hasTranslation, !hasUnconfirmedTranslation,
+              text.hasSuffix(tail), text.count > tail.count else { return nil }
+        let trimmed = tail.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
     var needsTranslation: Bool {
         text.contains { !$0.isWhitespace } && (!hasTranslation || translationIsProvisional == true || translationError != nil)
     }
 }
 
 extension TranscriptRecord {
+    var translationToReview: TranscriptSegment? {
+        guard status == .completed, targetLanguage != nil else { return nil }
+        return segments.last { $0.endingForReview != nil }
+    }
+
     var textGaps: TextGaps {
         guard !segments.isEmpty else { return [] }
         var gaps: TextGaps = []
@@ -45,6 +58,7 @@ struct ExportNotes: OptionSet {
     static let summary = ExportNotes(rawValue: 2)
     static let unconfirmed = ExportNotes(rawValue: 4)
     static let estimated = ExportNotes(rawValue: 8)
+    static let reviewEnding = ExportNotes(rawValue: 16)
 
     init(rawValue: Int) { self.rawValue = rawValue }
     init(_ record: TranscriptRecord) {
@@ -54,6 +68,7 @@ struct ExportNotes: OptionSet {
             insert(.translation)
         }
         if gaps.contains(.summary) { insert(.summary) }
+        if record.translationToReview != nil { insert(.reviewEnding) }
         if record.segments.contains(where: \.hasUnconfirmedTranslation) { insert(.unconfirmed) }
         if record.segments.contains(where: \.estimated) { insert(.estimated) }
     }
@@ -62,6 +77,7 @@ struct ExportNotes: OptionSet {
         let subtitles = format == .subtitles || format == .webVTT
         if contains(.unconfirmed) { notes.append(L("Unconfirmed translations are omitted.")) }
         if contains(.translation) { notes.append(L("Some lines have no translation.")) }
+        if contains(.reviewEnding) { notes.append(L("Check whether the translation includes the last sentence.")) }
         if contains(.summary) && !subtitles { notes.append(L("A requested summary is missing.")) }
         if contains(.estimated) && subtitles { notes.append(L("Some subtitle times are estimated.")) }
         return notes.isEmpty ? nil : notes.joined(separator: " ")

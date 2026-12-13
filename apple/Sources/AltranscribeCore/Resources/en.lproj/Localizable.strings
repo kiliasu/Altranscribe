@@ -354,3 +354,6 @@
 "This deletes the transcript. Audio with an unverified source is kept." = "This deletes the transcript. Audio with an unverified source is kept.";
 "A recovery copy of the original was kept." = "A recovery copy of the original was kept.";
 "The transcript was saved. Later changes could not be saved. " = "The transcript was saved. Later changes could not be saved. ";
+"Already Included" = "Already Included";
+"Check whether the translation includes the last sentence." = "Check whether the translation includes the last sentence.";
+"Translate Last Sentence" = "Translate Last Sentence";

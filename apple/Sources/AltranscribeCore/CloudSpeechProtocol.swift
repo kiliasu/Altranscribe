@@ -128,6 +128,7 @@ struct CloudSpeechState {
             var line: TranscriptSegment
             let last: Side
             var firstChange: Side?
+            var published = false
         }
         var alignment: Alignment = .aligned
         var boundary: Boundary?
@@ -135,7 +136,10 @@ struct CloudSpeechState {
         /// one merged translation, so wait for evidence from the other side.
         var lead: (side: Side, first: Int)?
         var block: TranscriptSegment?
+        /// The output had already started when the next input arrived. Its
+        /// closing punctuation may still be in flight.
         var unanswered: TranscriptSegment?
+        var witnessedPrefix = false
         var firstOpen = 0
         var resumedSinceText = false
         var outputEnded = false
@@ -147,6 +151,7 @@ struct CloudSpeechState {
             lead = nil
             block = nil
             unanswered = nil
+            witnessedPrefix = false
             outputEnded = false
         }
     }
@@ -157,10 +162,19 @@ struct CloudSpeechState {
         guard let tail = lines[directKey], directProgress.unanswered == nil else { return false }
         return tail.text.contains(where: Self.isWord) && tail.translation?.contains(where: Self.isWord) == true
     }
+    /// Generation ends, pauses and joint packets have no source offsets. Use
+    /// the same test at all three boundaries. A numerical tie after a disputed
+    /// merge cannot by itself release that range.
+    private var canCloseDirectRange: Bool {
+        guard directProgress.alignment == .aligned || directProgress.alignment == .caughtUp,
+              let line = lines[directKey], let translation = line.translation else { return false }
+        return Self.sentences(in: line.text).count == Self.sentences(in: translation).count
+    }
+
     /// The provider may end a generation before independent input text has
     /// finished. Hold a non-terminal pair open until a clean drain.
     var directOutputAcknowledged: Bool {
-        directProgress.outputEnded && directPairAvailable && directProgress.boundary?.firstChange == nil
+        directProgress.outputEnded && directPairAvailable && canCloseDirectRange && directProgress.boundary?.firstChange == nil
     }
     /// A late end during a new fragment cannot vouch for that fragment when
     /// multiple ranges are still open. It remains publishable on a clean stop.
@@ -306,6 +320,15 @@ struct CloudSpeechState {
             if !interrupted, !awaitingOutput, !directTextSettled,
                directOutputAcknowledged, directProgress.boundary != nil {
                 updates += settleDirectOutput()
+            } else if ended, !interrupted, !awaitingOutput, !directTextSettled,
+                      directProgress.lead == nil, directPairAvailable,
+                      let cut = directProgress.boundary, cut.firstChange == nil, !cut.published {
+                // A whole merged/split exchange may be saved on its existing ID,
+                // but the generation end cannot make that boundary irreversible.
+                // A later one-sided delta will revise it on the same ID.
+                directProgress.boundary?.published = true
+                updates += publishDirectRows()
+                directProgress.firstOpen = sequence
             } else {
                 updates += changes
             }
@@ -331,11 +354,32 @@ struct CloudSpeechState {
         return updates
     }
 
+    /// Keep a disputed run on the first visible ID. Internally buffered
+    /// paragraph breaks are candidates only, never evidence of alignment.
+    private func disputedRange(endingWith last: TranscriptSegment? = nil) -> TranscriptSegment? {
+        guard provider == .gemini, let start = directProgress.lead?.first, start < sequence,
+              var first = lines["stream:\(start)"], let tail = last ?? lines[directKey] else { return nil }
+        let rows = (start..<sequence).compactMap { lines["stream:\($0)"] } + [tail]
+        first.end = tail.end
+        first.text = rows.map(\.text).joined()
+        first.translation = rows.compactMap(\.translation).joined()
+        return first
+    }
+
     /// Stop owns the final publication after the socket has drained. A local commit
     /// makes received text available to history, copy and export. It is not a receipt.
     mutating func settleDirectOutput() -> [CloudSpeechUpdate] {
-        guard !directTextSettled, let tail = lines[directKey] else { return [] }
+        guard !directTextSettled else { return [] }
         resolveCaughtUpBatch()
+        if let group = disputedRange(), let start = directProgress.lead?.first {
+            if let prefix = directProgress.unanswered {
+                directProgress.unanswered = disputedRange(endingWith: prefix)
+            }
+            for i in (start + 1)...sequence { lines["stream:\(i)"] = nil }
+            sequence = start
+            lines[directKey] = group
+        }
+        guard let tail = lines[directKey] else { return [] }
         var pending: CloudSpeechUpdate?
         if let prefix = directProgress.unanswered {
             // The next translation never arrived. Keep the complete prefix and leave
@@ -346,6 +390,18 @@ struct CloudSpeechState {
             pending = emit(directKey, text: String(tail.text.dropFirst(prefix.text.count)),
                            range: (prefix.end, tail.end))
         }
+        if provider == .gemini, pending == nil, let translation = tail.translation,
+           let last = Self.reviewableEnding(of: tail.text, against: translation) {
+            lines[directKey]?.translationTailForReview = last
+        }
+        var updates = publishDirectRows()
+        if let pending { updates.append(pending) }
+        directProgress.firstOpen = sequence + 1
+        directProgress.boundary = nil
+        return updates
+    }
+
+    private func publishDirectRows() -> [CloudSpeechUpdate] {
         var updates: [CloudSpeechUpdate] = []
         for index in directProgress.firstOpen...sequence {
             let key = "stream:\(index)"
@@ -353,9 +409,6 @@ struct CloudSpeechState {
                 updates.append(CloudSpeechUpdate(segment: line, finalized: true, directLine: directLine(for: key)))
             }
         }
-        if let pending { updates.append(pending) }
-        directProgress.firstOpen = sequence + 1
-        directProgress.boundary = nil
         return updates
     }
 
@@ -379,6 +432,9 @@ struct CloudSpeechState {
         previous.translation = translation
         guard previous != lines[key] else { return [] }
         lines[key] = previous
+        if let group = disputedRange() {
+            return [CloudSpeechUpdate(segment: group, finalized: false, directLine: directLine(for: key))]
+        }
         return [CloudSpeechUpdate(segment: previous, finalized: true, directLine: directLine(for: key))]
     }
 
@@ -402,9 +458,10 @@ struct CloudSpeechState {
             // An output fragment such as "To" + "day" can be carried by
             // the packet that starts the following source sentence.
             let joint = directProgress.outputEnded && target.last?.isLetter == false && output?.first?.isLetter == true
-            if end > previous.end, !Self.hasAnotherSentence(target), pause || joint {
+            if canCloseDirectRange, end > previous.end, !Self.hasAnotherSentence(target), pause || joint {
                 startDirectLine(at: pause ? end : previous.end)
-            } else if !outputWords {
+            } else if !outputWords || !Self.sentences(in: target).complete {
+                directProgress.witnessedPrefix = canCloseDirectRange && directProgress.lead == nil
                 directProgress.unanswered = previous
             }
         }
@@ -423,24 +480,15 @@ struct CloudSpeechState {
             directProgress.resumedSinceText = false
         }
         if outputWords { directProgress.outputEnded = false }
-        if let output, let previous = directProgress.unanswered?.translation {
-            let before = Self.sentences(in: previous), after = Self.sentences(in: previous + output)
-            if !outputWords || (!before.complete && after.count == before.count) {
-                // The new words can still be the end of the previous translation.
-                directProgress.unanswered?.translation = previous + output
-            } else {
-                directProgress.unanswered = nil
-            }
-        }
-
+        let witnessed = output.flatMap { consumePendingTranslation($0) }
         var source = (lines[directKey]?.text ?? "") + (input ?? "")
         var target = (lines[directKey]?.translation ?? "") + (output ?? "")
         var changes: [CloudSpeechUpdate] = []
-        if let prefix = nextBoundary(source, target, delayed: delayed), let earlier = prefix.translation {
+        if let prefix = witnessed ?? nextBoundary(source, target, delayed: delayed), let earlier = prefix.translation {
             if lines[directKey] != prefix {
                 changes.append(emit(directKey, text: prefix.text, translation: earlier, range: (prefix.start, prefix.end)))
             }
-            let grouped = directProgress.alignment == .grouped
+            let grouped = witnessed == nil && directProgress.alignment == .grouped
             let lead = directProgress.lead
             startDirectLine(at: prefix.end)
             if grouped {
@@ -449,6 +497,9 @@ struct CloudSpeechState {
             }
             source = String(source.dropFirst(prefix.text.count))
             target = String(target.dropFirst(earlier.count))
+            if witnessed != nil, Self.hasAnotherSentence(source) {
+                directProgress.lead = (.source, sequence)
+            }
         }
         let lhs = Self.sentences(in: source), rhs = Self.sentences(in: target)
         let complete = lhs.complete && rhs.complete
@@ -463,13 +514,50 @@ struct CloudSpeechState {
         changes += batch
         if complete, let last = batch.last?.segment, directProgress.boundary?.firstChange == nil {
             if !paired, directProgress.alignment == .aligned { directProgress.alignment = .unequal }
+            if paired, directProgress.alignment == .grouped, directProgress.lead?.first == sequence {
+                // Both texts cover one whole block. Keep it grouped: the
+                // interior may contain a merge followed by a split.
+                directProgress.lead = nil
+                directProgress.block = nil
+            }
             directProgress.boundary = .init(line: last, last: side)
             if directProgress.alignment != .aligned, directProgress.block == nil,
                min(lhs.count, rhs.count) >= 3 || max(source.count, target.count) >= 160 {
                 directProgress.block = last
             }
         }
+        if let group = disputedRange() {
+            // A new ID tells the app that the previous row is safe to commit.
+            // Candidate cuts may still move. Publish only the original ID until
+            // an independent catch-up establishes the sides of each cut.
+            return [CloudSpeechUpdate(segment: group, finalized: false, directLine: directLine(for: directKey))]
+        }
         return changes
+    }
+
+    /// The target began before the new source. Wait until both the end of
+    /// that target and the beginning of a distinct following target are
+    /// observed. Either or both may be in this delta.
+    private mutating func consumePendingTranslation(_ delta: String) -> TranscriptSegment? {
+        guard var prefix = directProgress.unanswered, let previous = prefix.translation else { return nil }
+        let combined = previous + delta
+        let before = Self.sentences(in: previous)
+        var rest = combined[...]
+        for _ in 0..<before.count {
+            guard let stop = Self.sentenceEnd(in: rest) else {
+                directProgress.unanswered?.translation = combined
+                return nil
+            }
+            rest = rest[stop...]
+        }
+        guard rest.contains(where: Self.isWord) else {
+            directProgress.unanswered?.translation = combined
+            return nil
+        }
+        directProgress.unanswered = nil
+        guard directProgress.witnessedPrefix else { return nil }
+        prefix.translation = String(combined[..<rest.startIndex])
+        return prefix
     }
 
     /// A merge and a translation lag can look identical over several messages.
@@ -480,6 +568,23 @@ struct CloudSpeechState {
         let left = source.dropFirst(cut.line.text.count), right = target.dropFirst(earlier.count)
         let moreSource = left.contains(where: Self.isWord), moreTarget = right.contains(where: Self.isWord)
         if moreSource && moreTarget {
+            // Both sides of another complete exchange have now begun after
+            // the saved generation, with no independently outstanding source.
+            let difference = Self.sentences(in: cut.line.text).count - Self.sentences(in: earlier).count
+            if cut.published, directProgress.lead == nil,
+               difference == 0 || (difference > 0 && cut.last == .source),
+               Self.sentences(in: left).complete, Self.sentences(in: right).complete {
+                // If an intermediate draft grew on this ID, the consumer
+                // needs its correction even if the next delta also ends a turn.
+                if lines[directKey] == cut.line { directProgress.firstOpen = sequence + 1 }
+                directProgress.alignment = .aligned
+                return cut.line
+            }
+            // A and B can arrive in a single packet before a. The following
+            // packet can then contain C with b, even after a generation end.
+            if provider == .gemini, difference != 0, directProgress.lead == nil {
+                directProgress.lead = (difference > 0 ? .source : .target, sequence)
+            }
             // Even a joint packet can contain S3 with T2. It cannot settle
             // an already disputed range in Gemini's independently sent streams.
             if provider == .compatible || (directProgress.alignment == .aligned && cut.firstChange != cut.last) {
@@ -501,7 +606,13 @@ struct CloudSpeechState {
             if moreTarget, cut.last == .target, directProgress.block == cut.line {
                 directProgress.block = nil
             }
-            if lhs.complete, rhs.complete, lhs.count == rhs.count, directProgress.alignment != .aligned {
+            if cut.published, moreSource {
+                // The next input can make a prior split look numerically even.
+                // Hold the observed generation until its other side progresses.
+                cut.firstChange = .source
+                cut.line.translation = target
+                directProgress.boundary = cut
+            } else if lhs.complete, rhs.complete, lhs.count == rhs.count, directProgress.alignment != .aligned {
                 // Only the lagging stream grew. Wait for the next stable boundary
                 // before treating the numerical tie as evidence of a catch-up.
                 directProgress.unanswered = nil
@@ -619,6 +730,18 @@ struct CloudSpeechState {
         return (count + (open ? 1 : 0), count > 0 && !open)
     }
 
+    /// Fewer translated sentences can mean a legitimate merge or a missing
+    /// ending. Only the user can decide which. Keep the received text intact.
+    private static func reviewableEnding(of source: String, against target: String) -> String? {
+        let translated = sentences(in: target).count
+        guard translated > 0, sentences(in: source).count > translated else { return nil }
+        var rest = source[...]
+        while let stop = sentenceEnd(in: rest), rest[stop...].contains(where: isWord) {
+            rest = rest[stop...]
+        }
+        return String(rest)
+    }
+
     private static func hasAnotherSentence(_ value: String) -> Bool {
         guard let stop = sentenceEnd(in: value) else { return false }
         return value[stop...].contains(where: isWord)
@@ -652,33 +775,10 @@ struct CloudSpeechState {
     }
 
     private static func bilingualCut(_ source: String, _ target: String, splitSentences: Bool) -> (String.Index, String.Index)? {
-        guard source.contains(where: isWord), target.contains(where: isWord) else { return nil }
-        if splitSentences, let left = sentenceEnd(in: source) {
-            guard source[left...].contains(where: isWord) else { return nil }
-            if let right = sentenceEnd(in: target) { return (left, right) }
-        }
-        // An unpunctuated dictation can last minutes. Bound by text, not capture time (which
-        // includes silence). Leave a tail on both sides and wait for more than a token of translation.
-        let a = source.count, b = target.count
-        guard max(a, b) > 240, min(a, b) >= 24 else { return nil }
-        let share = 180 / Double(max(a, b))
-        guard let left = wordBreak(in: source, share: share), let right = wordBreak(in: target, share: share) else { return nil }
+        guard splitSentences,
+              let left = sentenceEnd(in: source), source[left...].contains(where: isWord),
+              let right = sentenceEnd(in: target), target[right...].contains(where: isWord) else { return nil }
         return (left, right)
-    }
-
-    private static func wordBreak(in value: String, share: Double) -> String.Index? {
-        let limit = value.index(value.startIndex, offsetBy: Int(Double(value.count) * share))
-        let words = NLTokenizer(unit: .word)
-        words.string = value
-        var cut: String.Index?
-        words.enumerateTokens(in: value.startIndex..<value.endIndex) { range, _ in
-            if range.lowerBound >= limit, value[..<range.lowerBound].contains(where: isWord) {
-                cut = range.lowerBound
-                return false
-            }
-            return true
-        }
-        return cut
     }
 
     private mutating func invalid() -> [CloudSpeechUpdate] {
@@ -693,12 +793,28 @@ extension TranscriptSegment {
     public func liveParagraphs(_ value: String, limit: Int? = nil) -> String {
         guard estimated, translationIsProvisional == true, recoveredTranslation != nil else { return value }
         var lines: [Substring] = []
+        func wrap(_ text: Substring) {
+            // Without punctuation, the display still needs short paragraphs.
+            // A word boundary in one language says nothing about the other.
+            guard text.count > 240 else { lines.append(text); return }
+            let tokenizer = NLTokenizer(unit: .word)
+            tokenizer.string = value
+            var start = text.startIndex
+            tokenizer.enumerateTokens(in: start..<text.endIndex) { token, _ in
+                if text.distance(from: start, to: token.lowerBound) >= 180 {
+                    lines.append(text[start..<token.lowerBound])
+                    start = token.lowerBound
+                }
+                return true
+            }
+            lines.append(text[start...])
+        }
         var rest = value[...]
         while let end = CloudSpeechState.sentenceEnd(in: rest) {
-            lines.append(rest[..<end])
+            wrap(rest[..<end])
             rest = rest[end...]
         }
-        if !rest.allSatisfy(\.isWhitespace) { lines.append(rest) }
+        if !rest.allSatisfy(\.isWhitespace) { wrap(rest) }
         guard lines.count > 1 else { return value }
         return lines.suffix(max(1, limit ?? lines.count))
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.joined(separator: "\n")

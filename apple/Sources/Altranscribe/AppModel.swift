@@ -678,6 +678,9 @@ private actor RecordWriter {
         case .compatible: speechModel = configuration.effectiveSpeechModel
         } }
         var record = TranscriptRecord(title: title, source: source, language: configuration.recognitionLanguage, speechModel: speechModel)
+        if source != .file, configuration.speechProvider == .gemini, configuration.usesDirectSpeechTranslation {
+            record.preservesTranslationRanges = true
+        }
         record.sourcePath = file?.path
         record.recordingDuration = duration
         record.hasRecording = source != .file && configuration.keepsRecording ? true : nil
@@ -1703,16 +1706,44 @@ private actor RecordWriter {
 
     func retryTextTasks(_ recordID: UUID) {
         guard let record = records.first(where: { $0.id == recordID }) else { return }
-        startTextTasks(record, tasks: record.textGaps, language: record.targetLanguage, retry: true)
+        startTextTasks(record, tasks: record.textGaps, language: record.targetLanguage, mode: .fillGaps)
     }
 
     /// A manual translation replaces every line atomically. Queue recovery fills only missing results
     /// in the language the user originally chose, without reading or submitting the audio again.
     func postProcess(_ record: TranscriptRecord, summary: Bool, into language: String? = nil) {
-        startTextTasks(record, tasks: summary ? .summary : .translation, language: language, retry: false)
+        startTextTasks(record, tasks: summary ? .summary : .translation, language: language, mode: .replace)
     }
 
-    private func startTextTasks(_ record: TranscriptRecord, tasks: TextGaps, language: String?, retry: Bool) {
+    func reviewTranslation(_ recordID: UUID, lineID: UUID, translate: Bool) {
+        guard !busy, let record = records.first(where: { $0.id == recordID }),
+              let line = record.translationToReview, line.id == lineID else { return }
+        if translate {
+            startTextTasks(record, tasks: .translation, language: record.targetLanguage, mode: .ending(line))
+        } else {
+            do { try resolveEnding(of: recordID, original: line, adding: nil) }
+            catch { self.error = LocalizedText(error: error) }
+        }
+    }
+
+    /// The user decides whether the combined translation covers the ending.
+    /// Preserve the provider's whole paragraph and timing.
+    private func resolveEnding(of recordID: UUID, original: TranscriptSegment, adding result: String?) throws {
+        guard let index = records.firstIndex(where: { $0.id == recordID }),
+              let line = records[index].segments.firstIndex(of: original),
+              let existing = original.translation else { return }
+        var updated = records[index]
+        if let result { updated.segments[line].translation = existing + "\n" + result }
+        updated.segments[line].translationTailForReview = nil
+        try store.save(updated)
+        records[index] = updated
+    }
+
+    private enum TextTaskMode {
+        case replace, fillGaps, ending(TranscriptSegment)
+    }
+
+    private func startTextTasks(_ record: TranscriptRecord, tasks: TextGaps, language: String?, mode: TextTaskMode) {
         guard !busy, !record.segments.isEmpty, !tasks.isEmpty else { return }
         var configuration = settings
         if let language { configuration.targetLanguage = language }
@@ -1736,7 +1767,13 @@ private actor RecordWriter {
                     throw AppError("Save an API key for the text service.")
                 }
                 var missed: LocalizedText?
-                if retry, tasks.contains(.translation) {
+                if case .ending(let line) = mode {
+                    guard let tail = line.endingForReview else { return }
+                    let result = try await api.translate(tail, sourceLanguage: record.language,
+                                                         context: "", settings: configuration, key: key)
+                    try Task.checkCancellation()
+                    try resolveEnding(of: record.id, original: line, adding: result)
+                } else if case .fillGaps = mode, tasks.contains(.translation) {
                     let indices = record.segments.indices.filter { record.segments[$0].needsTranslation }
                     missed = try await fillTranslations(record, indices: indices, configuration: configuration, key: key, reporting: true)
                 } else if tasks.contains(.translation) {
@@ -1752,6 +1789,7 @@ private actor RecordWriter {
                     var completed = 0
                     try await translateBatch(record, indices: indices, configuration: configuration, key: key) { line, result in
                         lines[line].translation = try result.get()
+                        lines[line].translationTailForReview = nil
                         lines[line].translationError = nil
                         lines[line].translationIsProvisional = nil
                         lines[line].translationSource = nil

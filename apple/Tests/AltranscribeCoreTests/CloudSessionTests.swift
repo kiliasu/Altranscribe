@@ -585,7 +585,12 @@ final class CloudSessionTests: XCTestCase {
         XCTAssertEqual(live.compactMap(\.translation), [target.prefix(3).joined(), target.suffix(2).joined()])
         XCTAssertFalse(state.directTailConfirmed)
         let settled = state.settleDirectOutput()
-        XCTAssertEqual(settled.map(\.segment), live)
+        // The same packet counts can also mean that the last translation
+        // is missing. Do not save unverified live cuts as independent pairs.
+        XCTAssertEqual(settled.map(\.segment.text), [source.joined()])
+        XCTAssertEqual(settled.map(\.segment.translation), [target.joined()])
+        XCTAssertEqual(settled.first?.segment.translationTailForReview, source.last)
+        XCTAssertEqual(settled.first?.segment.id, live.first?.id)
         XCTAssertTrue(settled.allSatisfy(\.finalized))
         XCTAssertTrue(state.settleDirectOutput().isEmpty)
         XCTAssertFalse(state.directTailConfirmed, "A local commit cannot invent a receipt")
@@ -662,22 +667,110 @@ final class CloudSessionTests: XCTestCase {
         XCTAssertTrue(final.allSatisfy(\.finalized))
     }
 
+    func testContinuousOverlapKeepsTheSameOrdersOnBothSidesOfEveryCut() {
+        // For each four-second order, the final destination arrives after the
+        // next order has started. Six translations arrive in two deltas, then
+        // the provider sends whole sentences. A character cut can preserve
+        // both complete texts and still put the items in the wrong rows.
+        let terms = [("红苹果", "red apples", "东门", "east gate"), ("白茶", "white tea", "南站", "south station"),
+                     ("蓝书包", "blue bags", "北桥", "north bridge"), ("黄雨伞", "yellow umbrellas", "西院", "west courtyard")]
+        let orders = (0..<80).map { i in
+            let item = terms[i % terms.count]
+            return (source: "请把\(101 + i)号的\(item.0)送到\(item.2)。",
+                    start: "Send order \(101 + i): \(item.1)", end: " to the \(item.3)!")
+        }
+        var state = CloudSpeechState(provider: .gemini, direct: true)
+        var frame = 0
+        let sound = [Float](repeating: 0.04, count: 1600)
+        func advance(to next: Int) {
+            while frame < next {
+                state.accept(AudioChunk(samples: sound, start: Double(frame) / 10))
+                frame += 1
+            }
+        }
+        func check(_ rows: [TranscriptSegment], missingLast: Bool) {
+            var next = 0
+            for row in rows {
+                var source = row.text[...], expected = ""
+                while next < orders.count, source.hasPrefix(orders[next].source) {
+                    source = source.dropFirst(orders[next].source.count)
+                    if !missingLast || next < orders.count - 1 {
+                        expected += orders[next].start + orders[next].end
+                    }
+                    next += 1
+                }
+                guard source.isEmpty, !expected.isEmpty, row.translation == expected else {
+                    return XCTFail("A cut split an order or assigned a different destination near order \(101 + next)")
+                }
+            }
+            XCTAssertEqual(next, orders.count)
+            XCTAssertEqual(rows.last?.translationTailForReview, missingLast ? orders.last?.source : nil)
+        }
+
+        _ = state.receive(directEvent(orders[0].source))
+        for (i, order) in orders.enumerated() {
+            advance(to: i * 40 + 20)
+            if i < 6 { _ = state.receive(directEvent(nil, order.start)) }
+            advance(to: i * 40 + 40)
+            let following = i + 1 < orders.count ? orders[i + 1].source : nil
+            // A joint packet may contain the next source and the previous tail.
+            if i == 2 {
+                _ = state.receive(directEvent(following, order.end))
+                continue
+            }
+            if let following { _ = state.receive(directEvent(following)) }
+            advance(to: i * 40 + 45)
+            if i == orders.count - 1 {
+                // Stopping before the final reply must not commit disputed
+                // offsets or let a numerically even last block hide the gap.
+                var early = state
+                check(early.settleDirectOutput().map(\.segment), missingLast: true)
+            }
+            _ = state.receive(directEvent(nil, (i < 6 ? "" : order.start) + order.end))
+        }
+        XCTAssertGreaterThan(state.lines.count, 1, "Resolved ranges should advance during capture")
+        check(state.settleDirectOutput().map(\.segment), missingLast: false)
+    }
+
+    func testEndAfterBothInputsCannotSealTheFirstTranslationOverTheSecond() throws {
+        var state = CloudSpeechState(provider: .gemini, direct: true)
+        let first = try XCTUnwrap(state.receive(directEvent("开门。")).first)
+        _ = state.receive(directEvent("关灯。"))
+        _ = state.receive(directEvent(nil, "Open!"))
+        _ = state.receive(directEvent(end: "generationComplete"))
+        _ = state.receive(directEvent(end: "turnComplete"))
+        XCTAssertFalse(state.directTailConfirmed)
+        _ = state.receive(directEvent(nil, "Lights off!"))
+        XCTAssertTrue(state.directPairAvailable)
+        _ = state.settleDirectOutput()
+        let saved = state.directKeysInOrder.compactMap { state.lines[$0] }
+        XCTAssertEqual(saved.first?.id, first.segment.id)
+        XCTAssertEqual(saved.map(\.text), ["开门。", "关灯。"])
+        XCTAssertEqual(saved.map(\.translation), ["Open!", "Lights off!"])
+    }
+
+
     func testAnOutputOneSentenceBehindCannotBeAttachedToItsNeighbour() {
         var state = CloudSpeechState(provider: .gemini, direct: true)
-        let source = ["开门。", "关灯。", "出发。", "停车。", "下车。", "到家。"]
-        let target = ["Open!", "Lights off!", "Go!", "Stop!", "Get out!", "Home!"]
-        _ = state.receive(directEvent(source[0]))
-        _ = state.receive(directEvent(source[1]))
-        _ = state.receive(directEvent(nil, target[0]))
-        // Input and output in the same packet can also belong to different utterances.
+        let source = ["开门。", "关灯。", "出发。", "停车。", "下车。", "到家。", "休息。"]
+        let target = ["Open!", "Lights off!", "Go!", "Stop!", "Get out!", "Home!", "Rest!"]
+        // The first two inputs can share a packet. A generation end doesn't
+        // identify its source, and the next joint packet holds C with b.
+        _ = state.receive(directEvent(source[0] + source[1]))
+        _ = state.receive(directEvent(nil, target[0], end: "generationComplete"))
         _ = state.receive(directEvent(source[2], target[1]))
-        for i in 3...5 {
-            _ = state.receive(directEvent(source[i]))
-            _ = state.receive(directEvent(nil, target[i - 1]))
-        }
+        // The delay briefly grows to two sentences. Two successive replies
+        // still leave one outstanding and must not release the disputed cut.
+        _ = state.receive(directEvent(source[3]))
+        _ = state.receive(directEvent(source[4]))
+        _ = state.receive(directEvent(nil, target[2]))
+        _ = state.receive(directEvent(nil, target[3]))
+        _ = state.receive(directEvent(source[5]))
+        _ = state.receive(directEvent(nil, target[4]))
+        _ = state.receive(directEvent(source[6], target[5]))
         let ids = state.directKeysInOrder.compactMap { state.lines[$0]?.id }
         XCTAssertGreaterThan(ids.count, 1)
-        _ = state.receive(directEvent(nil, target[5]))
+        _ = state.receive(directEvent(nil, target[6]))
         let rows = state.directKeysInOrder.compactMap { state.lines[$0] }
         XCTAssertEqual(rows.map(\.id), ids)
         XCTAssertEqual(state.settleDirectOutput().map(\.segment), rows)
@@ -1011,11 +1104,19 @@ final class CloudSessionTests: XCTestCase {
         let output = String(repeating: "das Gespräch weiterführen ", count: 40)
         let changes = state.receive(["serverContent": ["inputTranscription": ["text": input],
                                                        "outputTranscription": ["text": output]]])
-        XCTAssertGreaterThan(changes.count, 2)
-        XCTAssertEqual(changes.map(\.segment.text).joined(), input)
-        XCTAssertEqual(changes.compactMap(\.segment.translation).joined(), output)
-        XCTAssertTrue(changes.allSatisfy { $0.segment.text.count <= 240 && $0.segment.translation?.isEmpty == false })
-        XCTAssertEqual(state.lines.count, changes.count)
+        XCTAssertEqual(changes.count, 1)
+        guard var draft = changes.last?.segment else { return XCTFail("No bilingual row") }
+        XCTAssertEqual(draft.text, input)
+        XCTAssertEqual(draft.translation, output)
+        draft.translationIsProvisional = true
+        draft.recoveredTranslation = output
+        for side in [input, output] {
+            let paragraphs = draft.liveParagraphs(side).split(separator: "\n")
+            XCTAssertGreaterThan(paragraphs.count, 2)
+            XCTAssertTrue(paragraphs.allSatisfy { $0.count <= 240 })
+            XCTAssertEqual(paragraphs.joined(separator: " ") + " ", side)
+        }
+        XCTAssertEqual(state.settleDirectOutput().count, 1)
     }
 
     func testDirectTranslationDropKeepsBilingualPrefixAndUnconfirmedTail() async throws {

@@ -7,6 +7,10 @@ extension TranscriptExport {
 
     /// A translated cue shows its original first. A missing end allows two seconds, up to the next cue.
     static func cues(_ record: TranscriptRecord) -> [Cue] {
+        // A direct translation can span multiple source sentences. Splitting
+        // it by display width would invent pairs the provider never supplied.
+        let preserveRanges = record.source != .file &&
+            (record.preservesTranslationRanges ?? GeminiSpeechModels.liveTranslation.contains(record.speechModel))
         var result: [Cue] = []
         for (index, segment) in record.segments.enumerated() {
             let next = index + 1 < record.segments.count ? record.segments[index + 1].start : .infinity
@@ -15,7 +19,8 @@ extension TranscriptExport {
             // Leave the next line its own time. Both formats have millisecond precision.
             let end = max(start + 0.001, min(knownEnd, next))
             let passage = Passage(source: segment.text, translation: segment.translation ?? "")
-            guard segment.estimated, passage.width > 64 else {
+            let bilingual = segment.hasTranslation && segment.text.contains { !$0.isWhitespace }
+            guard segment.estimated, !(preserveRanges && bilingual), passage.width > 64 else {
                 let lines = passage.lines
                 if !lines.isEmpty { result.append((start, end, lines)) }
                 continue

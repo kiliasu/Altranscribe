@@ -458,6 +458,22 @@ struct RecordHeader: View {
                 }
                 .font(.callout)
             }
+            if let line = record.translationToReview, let tail = line.endingForReview {
+                VStack(alignment: .leading, spacing: 6) {
+                    Label(L("Check whether the translation includes the last sentence."), systemImage: "text.bubble")
+                    Text(tail).lineLimit(2).foregroundStyle(.secondary).help(tail)
+                    HStack {
+                        Button(L("Already Included")) {
+                            model.reviewTranslation(record.id, lineID: line.id, translate: false)
+                        }
+                        Button(L("Translate Last Sentence")) {
+                            model.reviewTranslation(record.id, lineID: line.id, translate: true)
+                        }
+                    }
+                    .disabled(model.busy)
+                }
+                .font(.callout)
+            }
             if record.status == .completed, let message = record.textGaps.message {
                 HStack {
                     Label(message, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)

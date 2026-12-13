@@ -272,15 +272,26 @@ private final class ResponseGate: @unchecked Sendable {
         }
         let source = ["开门。关灯。", "出发。", "停车。"]
         let translations = ["Open the door and turn off the light!", "Go! Now!", "Stop!"]
+        // A two-to-one exchange followed by a one-to-two reply can be a
+        // merge/split or a delay. Keep the disputed span as one bilingual unit.
+        func groups(_ values: [String], through i: Int) -> [String] {
+            [values.prefix(min(i + 1, 2)).joined()] + values.prefix(i + 1).dropFirst(2)
+        }
         for i in source.indices {
             state.accept(AudioChunk(samples: [Float](repeating: 0.1, count: 16_000), start: Double(i)))
             try await receive(["inputTranscription": ["text": source[i]]])
-            try await receive(["outputTranscription": ["text": translations[i]]])
-            try await receive(["generationComplete": true])
+            // The last translation and its receipt can share a packet. Keep
+            // revisions to the earlier ID when that packet closes the new one.
+            if i == source.count - 1 {
+                try await receive(["outputTranscription": ["text": translations[i]], "generationComplete": true])
+            } else {
+                try await receive(["outputTranscription": ["text": translations[i]]])
+                try await receive(["generationComplete": true])
+            }
             try await receive(["turnComplete": true])
             let snapshot = try XCTUnwrap(model.store.load().records.first)
-            XCTAssertEqual(snapshot.segments.map(\.text), Array(source[...i]))
-            XCTAssertEqual(snapshot.segments.compactMap(\.translation), Array(translations[...i]))
+            XCTAssertEqual(snapshot.segments.map(\.text), groups(source, through: i))
+            XCTAssertEqual(snapshot.segments.compactMap(\.translation), groups(translations, through: i))
         }
 
         let stable = model.records[0].segments.map(\.id)
@@ -298,9 +309,9 @@ private final class ResponseGate: @unchecked Sendable {
         try await model.finishRecord(record.id, configuration: settings, textKey: "")
         let reopened = app(at: root)
         let saved = try XCTUnwrap(reopened.records.first)
-        XCTAssertEqual(saved.segments.map(\.text), source + ["在这里。"])
+        XCTAssertEqual(saved.segments.map(\.text), groups(source, through: 2) + ["在这里。"])
         XCTAssertEqual(Array(saved.segments.dropLast().map(\.id)), stable)
-        XCTAssertEqual(saved.segments.compactMap(\.translation), translations + ["Here"])
+        XCTAssertEqual(saved.segments.compactMap(\.translation), groups(translations, through: 2) + ["Here"])
         XCTAssertTrue(saved.segments.compactMap(\.recoveredTranslation).isEmpty)
         XCTAssertTrue(saved.textGaps.isEmpty)
         XCTAssertFalse(ExportNotes(saved).contains(.unconfirmed))
@@ -312,6 +323,50 @@ private final class ResponseGate: @unchecked Sendable {
                 XCTAssertEqual(exported.components(separatedBy: translation).count, 2, "\(format)")
             }
         }
+    }
+
+    func testAmbiguousEndingCanBeRetriedWithoutReplacingTheEarlierTranslation() async throws {
+        defer { WorkflowProtocol.handler = nil }
+        let root = temporaryRoot()
+        var state = CloudSpeechState(provider: .gemini, direct: true)
+        for source in ["开门。", "关灯。"] {
+            _ = state.receive(["serverContent": ["inputTranscription": ["text": source]]])
+        }
+        _ = state.receive(["serverContent": ["outputTranscription": ["text": "Open the door!"]]])
+        var record = TranscriptRecord(title: "Ending", source: .system, language: "zh", speechModel: "test")
+        record.targetLanguage = "en"
+        record.status = .completed
+        record.segments = state.settleDirectOutput().map(\.segment)
+        try app(at: root).store.save(record)
+
+        let model = app(at: root)
+        let reopened = try XCTUnwrap(model.records.first)
+        let line = try XCTUnwrap(reopened.translationToReview)
+        XCTAssertEqual(line.endingForReview, "关灯。")
+        XCTAssertTrue(reopened.textGaps.isEmpty, "A combined translation must never be retried automatically.")
+        XCTAssertTrue(ExportNotes(reopened).contains(.reviewEnding))
+        model.settings.textModel = "test-model"
+        var inputs: [String] = []
+        WorkflowProtocol.handler = { request in
+            let body = try? JSONSerialization.jsonObject(with: request.encodedBody()) as? [String: Any]
+            let messages = body?["messages"] as? [[String: Any]]
+            inputs.append(messages?.last?["content"] as? String ?? "")
+            if inputs.count == 1 { request.reply("", status: 400) }
+            else { request.reply("Turn off the light!") }
+        }
+        model.reviewTranslation(record.id, lineID: line.id, translate: true)
+        try await waitUntil { !model.busy }
+        XCTAssertNotNil(model.error)
+        XCTAssertEqual(try model.store.load().records.first?.segments, reopened.segments)
+        model.error = nil
+        model.reviewTranslation(record.id, lineID: line.id, translate: true)
+        try await waitUntil { !model.busy }
+        let saved = try XCTUnwrap(app(at: root).records.first)
+        XCTAssertEqual(inputs, Array(repeating: LineTranslation.message("关灯。"), count: 2))
+        XCTAssertEqual(saved.segments.map(\.id), [line.id])
+        XCTAssertEqual(saved.segments.first?.translation, "Open the door!\nTurn off the light!")
+        XCTAssertNil(saved.translationToReview)
+        XCTAssertFalse(ExportNotes(saved).contains(.reviewEnding))
     }
 
     func testDirectSpeechHandoverCannotCommitAnUnconfirmedLineFromAnotherConnection() async throws {

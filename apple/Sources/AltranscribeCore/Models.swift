@@ -357,6 +357,9 @@ public struct TranscriptSegment: Codable, Equatable, Identifiable, Sendable {
     public var translationSource: String?
     /// A direct speech service's unconfirmed tail can be recovered after a disconnect, but never shared.
     public var recoveredTranslation: String?
+    /// An ambiguous closing source sentence. A joint translation may already
+    /// include it, so never retry it automatically or hide the received text.
+    public var translationTailForReview: String?
     public var hasTranslation: Bool { translation?.contains { !$0.isWhitespace } == true }
     public var displayedTranslation: (text: String, recovered: Bool)? {
         if let translation, hasTranslation { return (translation, false) }
@@ -405,6 +408,9 @@ public struct TranscriptRecord: Codable, Equatable, Identifiable, Sendable {
     public var language: String
     public var targetLanguage: String?
     public var speechModel: String
+    /// Live translation can supply bilingual ranges without any finer timing.
+    /// Older records identify the built-in service by its speech model.
+    public var preservesTranslationRanges: Bool?
     public var status: RecordStatus = .inProgress
     public var segments: [TranscriptSegment] = []
     public var summary: String?
