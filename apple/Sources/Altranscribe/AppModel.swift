@@ -815,9 +815,11 @@ private actor RecordWriter {
         phase = .finishing
         do {
             if configuration.speechProvider == .appleSpeech { try await appleSpeech.finishLive() }
-            if let cloudSpeech, try await !cloudSpeech.finish(), let index = records.firstIndex(where: { $0.id == id }) {
-                records[index].error = await cloudSpeech.warning?.message
-                    ?? LocalizedText("The translation service did not confirm the final output. Review the last sentence.")
+            if let cloudSpeech {
+                _ = try await cloudSpeech.finish()
+                if let warning = await cloudSpeech.warning, let index = records.firstIndex(where: { $0.id == id }) {
+                    records[index].error = warning.message
+                }
             }
             try await finishRecord(id, configuration: configuration, textKey: keys.textKey,
                                    summaryLanguage: summaryLanguage, interruption: interruption)

@@ -110,7 +110,8 @@ public actor CloudSpeechSession {
     nonisolated let renewAfter: Duration, renewBy: Duration, drainTimeout: Duration
     private var connections: [UUID: Connection] = [:]
     private var active: UUID?, candidate: UUID?
-    private var retiring: [UUID: Task<Bool, Error>] = [:]
+    private enum DrainResult { case confirmed, received, incomplete }
+    private var retiring: [UUID: Task<DrainResult, Error>] = [:]
     private var renewTimer: Task<Void, Never>?, replacement: Task<Void, Never>?, idleWatch: Task<Void, Never>?
     /// No connection is open because the recording is paused; the next audio opens one.
     private var parked = false
@@ -120,7 +121,7 @@ public actor CloudSpeechSession {
     public private(set) var renewalCount = 0
     /// How many times a connection was opened again after a long pause.
     public private(set) var resumeCount = 0
-    /// A renewed connection ended before confirming its final text. The recording continued on the new one.
+    /// A gap in the live or a retiring connection that needs review.
     public private(set) var warning: AppError?
 
     public init(settings: AppSettings, key: String,
@@ -443,9 +444,9 @@ public actor CloudSpeechSession {
             retiring[id] = Task {
                 defer { close(id) }
                 let state = connection.state
-                if state.direct { return state.directTailConfirmed }
+                if state.direct { return state.directTailConfirmed ? .confirmed : .incomplete }
                 if state.awaitingOutput || state.mayOweText { throw Self.connectionLost }
-                return true
+                return .confirmed
             }
         }
         Task { [weak self] in await self?.finishRetiring(id) }
@@ -530,34 +531,44 @@ public actor CloudSpeechSession {
 
     private func finishRetiring(_ id: UUID) async {
         guard let task = retiring[id] else { return }
-        do { if try await !task.value { unconfirmedRenewal() } }
+        do { record(try await task.value, retiring: true) }
         catch is CancellationError { }
-        catch { unconfirmedRenewal() }
+        catch { record(.incomplete, retiring: true) }
         retiring.removeValue(forKey: id)
     }
 
-    /// The audio already moved to the new connection; the recording continues with a note.
-    private func unconfirmedRenewal() {
-        allConfirmed = false
-        warning = AppError("A renewed cloud connection ended before its final text was confirmed. Review the text around that point.")
+    /// A clean drain with received text can succeed without a provider receipt.
+    /// Only an actual gap or interruption calls for a warning, including at renewal.
+    private func record(_ result: DrainResult, retiring: Bool) {
+        if result != .confirmed { allConfirmed = false }
+        guard result == .incomplete, warning == nil else { return }
+        if retiring {
+            warning = AppError("A renewed cloud connection ended before its final text was confirmed. Review the text around that point.")
+        } else if settings.usesDirectSpeechTranslation {
+            warning = AppError("The translation service did not confirm the final output. Review the last sentence.")
+        } else {
+            warning = AppError("Cloud speech ended before all audio was confirmed. The received text was retained.")
+        }
     }
 
+    /// Returns whether the provider confirmed every connection. Use `warning` to
+    /// distinguish an incomplete result from a locally settled translation.
     public func finish() async throws -> Bool {
         stopping = true; renewTimer?.cancel(); replacement?.cancel(); idleWatch?.cancel()
         if let candidate { close(candidate); self.candidate = nil }
         defer { cancel() }
         try check()
-        if let active { let confirmed = try await drain(active); allConfirmed = allConfirmed && confirmed }
+        if let active { record(try await drain(active), retiring: false) }
         for task in retiring.values {
-            do { if try await !task.value { unconfirmedRenewal() } }
+            do { record(try await task.value, retiring: true) }
             catch is CancellationError { throw CancellationError() }
-            catch { unconfirmedRenewal() }
+            catch { record(.incomplete, retiring: true) }
         }
         try check()
         return allConfirmed
     }
 
-    private func drain(_ id: UUID) async throws -> Bool {
+    private func drain(_ id: UUID) async throws -> DrainResult {
         guard let connection = connections[id] else { throw CancellationError() }
         connection.state.finishing = true
         // Direct output is committed per confirmed range while the reader is still running.
@@ -590,48 +601,35 @@ public actor CloudSpeechSession {
             if connection.delivering > 0 {
                 // The final event is not saved until the consumer finishes its update.
             } else if settings.speechProvider == .compatible {
-                if settings.usesDirectSpeechTranslation ? state.closed : connection.transcriptionAcknowledged { return true }
+                if settings.usesDirectSpeechTranslation ? state.closed : connection.transcriptionAcknowledged { return .confirmed }
             } else if settings.usesDirectSpeechTranslation {
-                let quiet = max(ended, state.lastText).duration(to: .now)
-                if quiet >= tuning.directSettle {
-                    if state.directTailConfirmed { return true }
-                    if state.canCommitDirectRange {
-                        // The server ended its output first. Allow the independent input
-                        // transcription to finish growing, even without a terminal mark.
-                        for update in connection.state.confirmDirectRange() { try await onUpdate(update) }
-                        continue
-                    }
-                }
-                if quiet >= tuning.directSettle, ended.duration(to: .now) >= tuning.directFlush {
-                    // One cloud capture frame can be just a click. More sound or a single
-                    // new transcription still deserves the full drain budget.
-                    if state.hasOnlyTrailingSound(upTo: settings.liveChunkSeconds) { return true }
-                    if state.directPairAvailable && !state.directTextConfirmed {
-                        // Independent deltas can settle an earlier mismatch without a turn
-                        // event. Publish the revised rows, keeping the last one recoverable.
-                        for update in connection.state.reconcileDirectDraft() { try await onUpdate(update) }
-                        if state.lastText == connection.state.lastText && connection.delivering == 0 { return false }
-                    }
+                let now = ContinuousClock.now
+                let quiet = max(ended, state.lastText).duration(to: now)
+                if quiet >= tuning.directSettle, state.directTailConfirmed { return .confirmed }
+
+                // Extra sound is a reason to listen for late words, not proof that a
+                // translation is missing. Allow a flush plus one settling interval
+                // after it. New one-sided text still gets the entire drain budget.
+                let grace = state.awaitingOutput ? tuning.directFlush + tuning.directSettle : tuning.directFlush
+                let ready = state.directPairAvailable && quiet >= tuning.directSettle && ended.duration(to: now) >= grace
+                if ready || now >= deadline {
+                    let updates = connection.state.settleDirectOutput()
+                    // Stop the reader before yielding to the consumer. No older final
+                    // snapshot can overtake a new delta while MainActor saves a row.
+                    close(id)
+                    for update in updates { try await onUpdate(update) }
+                    guard ready else { return .incomplete }
+                    return state.directReceiptIsCurrent ? .confirmed : .received
                 }
             } else if !state.awaitingOutput && !state.mayOweText {
-                return true
+                return .confirmed
             }
             guard ContinuousClock.now < deadline else {
-                let incomplete = AppError("Cloud speech ended before all audio was confirmed. The received text was retained.")
                 if settings.speechProvider == .gemini && !settings.usesDirectSpeechTranslation &&
                     !state.turnHasText && connection.delivering == 0 {
-                    // No reply can mean noise or delayed speech. Keep listening for the entire drain
-                    // budget, then retain the received text without claiming the service confirmed it.
-                    warning = warning ?? incomplete
-                    return false
+                    return .incomplete
                 }
-                if settings.speechProvider == .gemini && settings.usesDirectSpeechTranslation && connection.delivering == 0 {
-                    // Sound that was never speech, or a last sentence whose translation did not arrive:
-                    // the lines received so far are the session's result, with a note, not a failure.
-                    warning = warning ?? incomplete
-                    return false
-                }
-                throw incomplete
+                throw AppError("Cloud speech ended before all audio was confirmed. The received text was retained.")
             }
             try await Task.sleep(for: .milliseconds(100))
         }

@@ -550,160 +550,100 @@ final class CloudSessionTests: XCTestCase {
 
     // MARK: Direct translation. Neither stream acknowledges individual sentence boundaries.
 
-    func testIndependentFragmentsCannotCommitACutInsideAMergedUtterance() {
-        for marks in [false, true] {
-            for split in [false, true] {
-                var state = CloudSpeechState(provider: .gemini, direct: true)
-                func send(_ source: String?, _ target: String?) {
-                    var content: [String: Any] = [:]
-                    if let source { content["inputTranscription"] = ["text": source] }
-                    if let target { content["outputTranscription"] = ["text": target] }
-                    _ = state.receive(["serverContent": content])
-                }
-                func end() {
-                    if marks { _ = state.receive(["serverContent": ["generationComplete": true]]) }
-                }
-                let first = split ? "开门。" : "开门。关灯。"
-                let output = split ? "Open! Now!" : "Open and turn off the light!"
-                if split {
-                    send("开门。", nil)
-                    send(nil, "Open!")
-                    send(nil, " Now!")
-                } else {
-                    send(nil, output)
-                    send("开门。", nil)
-                    send("关", nil)
-                    send("灯。", nil)
-                }
-                end()
-                XCTAssertEqual(state.lines.count, 1)
-                XCTAssertEqual(state.lines[state.directKey]?.text, first)
-                XCTAssertEqual(state.lines[state.directKey]?.translation, output)
-                send("出发。", nil)
-                send(nil, "Go!")
-                end()
-                send("停车。", "Stop!")
-                end()
-                _ = state.reconcileDirectDraft()
-                let rows = state.directKeysInOrder.compactMap { state.lines[$0] }
-                XCTAssertEqual(rows.last?.text, "停车。")
-                XCTAssertEqual(rows.last?.translation, "Stop!")
-                XCTAssertEqual(rows.dropLast().map(\.text).joined(), first + "出发。")
-                XCTAssertEqual(rows.dropLast().compactMap(\.translation).joined(), output + "Go!")
-                if marks {
-                    XCTAssertEqual(rows.map(\.text), [first, "出发。", "停车。"])
-                    XCTAssertEqual(rows.compactMap(\.translation), [output, "Go!", "Stop!"])
-                }
-                XCTAssertEqual(state.directTailConfirmed, marks)
-            }
-        }
+    private func directEvent(_ source: String? = nil, _ translation: String? = nil, end: String? = nil) -> [String: Any] {
+        var content: [String: Any] = [:]
+        if let source { content["inputTranscription"] = ["text": source] }
+        if let translation { content["outputTranscription"] = ["text": translation] }
+        if let end { content[end] = true }
+        return ["serverContent": content]
     }
 
-    func testLongIndependentDraftWrapsWithoutCommittingItsPresentation() throws {
+    func testIndependentRangesAdvanceBeforeStopWithoutReceipts() throws {
         var state = CloudSpeechState(provider: .gemini, direct: true)
-        let source = (1...45).map { "第\($0)句。" }
-        let target = (1...45).map { "Line\($0)!" }
-        for index in source.indices {
-            let left = state.receive(["serverContent": ["inputTranscription": ["text": source[index]]]])
-            let right = state.receive(["serverContent": ["outputTranscription": ["text": target[index]]]])
-            XCTAssertFalse((left + right).contains(where: \.finalized))
+        let source = ["开门。关灯。", "收伞。上车。", "停车。", "出发。", "到站。"]
+        let target = ["Open and turn off the light!", "Fold the umbrella and board!", "Stop! Now!", "Go!", "Arrive!"]
+        for i in source.indices {
+            // The two transcriptions never share a packet or even a capture frame.
+            state.accept(AudioChunk(samples: [0.1], start: Double(2 * i)))
+            if i == 0 {
+                // A merge can cover separate input packets too.
+                _ = state.receive(directEvent("开门。"))
+                _ = state.receive(directEvent("关灯。"))
+            } else {
+                _ = state.receive(directEvent(source[i]))
+            }
+            state.accept(AudioChunk(samples: [0.1], start: Double(2 * i + 1)))
+            if i == 2 {
+                _ = state.receive(directEvent(nil, "Stop!"))
+                _ = state.receive(directEvent(nil, " Now!"))
+            } else {
+                _ = state.receive(directEvent(nil, target[i]))
+            }
         }
-        var draft = try XCTUnwrap(state.lines[state.directKey])
-        draft.translationIsProvisional = true
-        draft.recoveredTranslation = draft.translation
-        let raw = try XCTUnwrap(draft.translation)
-        XCTAssertEqual(draft.liveParagraphs(draft.text), source.joined(separator: "\n"))
-        XCTAssertEqual(draft.liveParagraphs(raw, limit: 3), target.suffix(3).joined(separator: "\n"))
-        XCTAssertEqual(draft.liveParagraphs("A cost of 3.50 USD. Next!"), "A cost of 3.50 USD.\nNext!")
-        XCTAssertEqual(raw, target.joined())
+        let live = state.directKeysInOrder.compactMap { state.lines[$0] }
+        XCTAssertEqual(live.map(\.text), [source.prefix(3).joined(), source.suffix(2).joined()])
+        XCTAssertEqual(live.compactMap(\.translation), [target.prefix(3).joined(), target.suffix(2).joined()])
         XCTAssertFalse(state.directTailConfirmed)
-        let settled = state.receive(["serverContent": ["generationComplete": true]])
-        XCTAssertEqual(settled.map(\.segment.text), source)
-        XCTAssertEqual(settled.compactMap(\.segment.translation), target)
-        XCTAssertEqual(Set(settled.map(\.segment.id)).count, source.count)
+        let settled = state.settleDirectOutput()
+        XCTAssertEqual(settled.map(\.segment), live)
         XCTAssertTrue(settled.allSatisfy(\.finalized))
-        let first = try XCTUnwrap(settled.first)
-        XCTAssertEqual(first.segment.id, draft.id)
-        XCTAssertEqual(first.segment.liveParagraphs(raw), raw)
+        XCTAssertTrue(state.settleDirectOutput().isEmpty)
+        XCTAssertFalse(state.directTailConfirmed, "A local commit cannot invent a receipt")
     }
 
-    func testMismatchedSentenceCountsDoNotShiftFollowingRanges() throws {
-        for mark in [false, true] {
-            for split in [false, true] {
-                let source = [split ? "开门。" : "开门。关灯。", "出发。", "停车。"]
-                let output = [split ? "Open! Now!" : "Open and turn off the light!", "Leave!", "Stop!"]
-                for separate in [false, true] {
-                    var state = CloudSpeechState(provider: .gemini, direct: true)
-                    var ids = [UUID]()
-                    for n in source.indices {
-                        state.accept(AudioChunk(samples: [Float](repeating: 0.1, count: 1_600), start: Double(n) / 10))
-                        if separate {
-                            _ = state.receive(["serverContent": ["inputTranscription": ["text": source[n]]]])
-                            _ = state.receive(["serverContent": ["outputTranscription": ["text": output[n]]]])
-                        } else {
-                            _ = state.receive(["serverContent": ["inputTranscription": ["text": source[n]],
-                                                                "outputTranscription": ["text": output[n]]]])
-                        }
-                        if mark { _ = state.receive(["serverContent": ["turnComplete": true]]) }
-                        let rows = state.directKeysInOrder.compactMap { state.lines[$0] }
-                        XCTAssertEqual(rows.map(\.text), Array(source[...n]))
-                        XCTAssertEqual(rows.compactMap(\.translation), Array(output[...n]))
-                        XCTAssertEqual(Array(rows.dropLast().map(\.id)), ids)
-                        ids.append(try XCTUnwrap(rows.last?.id))
-                        XCTAssertEqual(Set(ids).count, n + 1)
-                        XCTAssertEqual(state.directTailConfirmed, mark)
-                    }
-                }
-            }
-        }
+    func testAnOutputFirstMergeCanGrowOnItsOriginalID() throws {
+        var state = CloudSpeechState(provider: .gemini, direct: true)
+        let merged = "Open and turn off the light!"
+        let first = try XCTUnwrap(state.receive(directEvent(nil, merged)).first)
+        _ = state.receive(directEvent("开门。"))
+        _ = state.receive(directEvent("关"))
+        _ = state.receive(directEvent("灯。"))
+        let firstRange = state.receive(directEvent(end: "generationComplete"))
+        _ = state.receive(directEvent(end: "turnComplete"))
+        let next = state.receive(directEvent("出发。", "Go!", end: "generationComplete"))
+        let rows = (firstRange + next).map(\.segment)
+        XCTAssertEqual(rows.first?.id, first.segment.id)
+        XCTAssertEqual(rows.map(\.text), ["开门。关灯。", "出发。"])
+        XCTAssertEqual(rows.compactMap(\.translation), [merged, "Go!"])
+        var draft = first.segment
+        draft.translationIsProvisional = true
+        draft.recoveredTranslation = merged
+        XCTAssertEqual(draft.liveParagraphs("A cost of 3.50 USD. Next! Last!", limit: 2), "Next!\nLast!")
     }
 
-    func testOutputAheadOfAMergeKeepsTheDisputedRangeTogetherAndResumes() {
-        for merged in [false, true] {
-            var state = CloudSpeechState(provider: .gemini, direct: true)
-            func send(input: String? = nil, output: String? = nil) {
-                var content: [String: Any] = [:]
-                if let input { content["inputTranscription"] = ["text": input] }
-                if let output { content["outputTranscription"] = ["text": output] }
-                _ = state.receive(["serverContent": content])
-            }
-            send(input: "开始。", output: "Start!")
-            send(output: merged ? "Open and turn off the light!" : "Open! Now!")
-            send(input: merged ? "开门。关灯。" : "开门。")
-            send(input: "出发。")
-            send(output: "Go!")
-            send(input: "停车。")
-            send(output: "Stop!")
-            _ = state.receive(["serverContent": ["turnComplete": true]])
-            let rows = state.directKeysInOrder.compactMap { state.lines[$0] }
-            XCTAssertEqual(rows.map(\.text), [merged ? "开始。开门。关灯。" : "开始。开门。", "出发。", "停车。"])
-            XCTAssertEqual(rows.compactMap(\.translation), [merged ? "Start!Open and turn off the light!" : "Start!Open! Now!", "Go!", "Stop!"])
-            XCTAssertTrue(state.directTailConfirmed)
-        }
+    func testLateAndRepeatedEndsCannotSplitTheNextSentence() {
+        var state = CloudSpeechState(provider: .gemini, direct: true)
+        _ = state.receive(directEvent("开门。"))
+        _ = state.receive(directEvent(nil, "Open!"))
+        _ = state.receive(directEvent("今"))
+        let early = state.receive(directEvent(nil, "To", end: "generationComplete"))
+        XCTAssertFalse(early.contains(where: \.finalized))
+        _ = state.receive(directEvent(end: "turnComplete"))
+        _ = state.receive(directEvent(end: "generationComplete"))
+        _ = state.receive(directEvent("天下雨。", "day it rains!"))
+        _ = state.receive(directEvent("明天呢？", "What"))
+        _ = state.receive(directEvent(end: "generationComplete"))
+        _ = state.receive(directEvent("再见。"))
+        _ = state.receive(directEvent(nil, " about tomorrow?"))
+        _ = state.receive(directEvent(nil, "Goodbye!"))
+        let updates = state.settleDirectOutput()
+        XCTAssertEqual(updates.map(\.segment.text), ["开门。", "今天下雨。", "明天呢？", "再见。"])
+        XCTAssertEqual(updates.map(\.segment.translation), ["Open!", "Today it rains!", "What about tomorrow?", "Goodbye!"])
     }
 
-    func testUnmarkedIndependentStreamsRetainTheirPrefixOnDrain() async throws {
-        let server = FakeSpeechServer(), capture = Capture()
-        let speech = session(server, capture: capture, settings: translate4())
-        try await speech.start()
-        let socket = server.socket(1)
-        let source = ["开门。关灯。", "出发。", "停车。"]
-        let target = ["Open and turn off the light!", "Leave!", "Stop!"]
-        var time = 0.0
-        for index in source.indices {
-            time = try await feed(speech, seconds: 0.1, voice: true, from: time)
-            socket.push(["serverContent": ["inputTranscription": ["text": source[index]]]])
-            try await wait(for: { capture.text.contains(source[index]) })
-            time = try await feed(speech, seconds: 0.1, voice: true, from: time)
-            socket.push(["serverContent": ["outputTranscription": ["text": target[index]]]])
-            try await wait(for: { capture.translation.contains(target[index]) })
-        }
-        let confirmed = try await speech.finish()
-        XCTAssertFalse(confirmed)
-        XCTAssertEqual(capture.finalizedCount, 0)
-        XCTAssertEqual(capture.text, source.joined(separator: " "))
-        XCTAssertEqual(capture.translation, target.joined())
-        XCTAssertEqual(capture.lineCount, 3)
+    func testSourceAfterAnUnpunctuatedTargetRemainsEligibleForTranslation() {
+        var state = CloudSpeechState(provider: .gemini, direct: true)
+        _ = state.receive(directEvent("开门。"))
+        _ = state.receive(directEvent(nil, "Open"))
+        _ = state.receive(directEvent("关灯。"))
+        _ = state.receive(directEvent(nil, " the"))
+        _ = state.receive(directEvent(nil, " door!"))
+        _ = state.receive(directEvent(end: "generationComplete"))
+        XCTAssertFalse(state.directPairAvailable)
+        let updates = state.settleDirectOutput()
+        XCTAssertEqual(updates.map(\.segment.text), ["开门。", "关灯。"])
+        XCTAssertEqual(updates.map(\.segment.translation), ["Open the door!", nil])
+        XCTAssertEqual(updates.map(\.finalized), [true, false])
     }
 
     func testUntimedContinuousDeltasAlsoReconcileOnSessionClose() {
@@ -722,52 +662,38 @@ final class CloudSessionTests: XCTestCase {
         XCTAssertTrue(final.allSatisfy(\.finalized))
     }
 
-    func testContinuousFramesDoNotTurnDelayedTranscriptionIntoASentenceMerge() {
-        for outputAhead in [false, true] {
-            var state = CloudSpeechState(provider: .gemini, direct: true)
-            let source = ["开门。", "关灯。", "出发。"]
-            let target = ["Open!", "Lights off!", "Go!"]
-            let packets: [(String?, String?)] = outputAhead
-                ? [(source[0], target[0] + target[1]), (source[1], nil), (nil, target[2]), (source[2], nil)]
-                : [(source[0] + source[1], target[0]), (nil, target[1]), (source[2], nil), (nil, target[2])]
-            for (index, pair) in packets.enumerated() {
-                state.accept(AudioChunk(samples: [Float](repeating: 0.1, count: 1_600), start: Double(index) / 10))
-                var content: [String: Any] = [:]
-                if let input = pair.0 { content["inputTranscription"] = ["text": input] }
-                if let output = pair.1 { content["outputTranscription"] = ["text": output] }
-                _ = state.receive(["serverContent": content])
-            }
-            _ = state.receive(["serverContent": ["generationComplete": true]])
-            let rows = state.directKeysInOrder.compactMap { state.lines[$0] }
-            XCTAssertEqual(rows.map(\.text), source)
-            XCTAssertEqual(rows.compactMap(\.translation), target)
-            XCTAssertTrue(state.directTailConfirmed)
+    func testAnOutputOneSentenceBehindCannotBeAttachedToItsNeighbour() {
+        var state = CloudSpeechState(provider: .gemini, direct: true)
+        let source = ["开门。", "关灯。", "出发。", "停车。", "下车。", "到家。"]
+        let target = ["Open!", "Lights off!", "Go!", "Stop!", "Get out!", "Home!"]
+        _ = state.receive(directEvent(source[0]))
+        _ = state.receive(directEvent(source[1]))
+        _ = state.receive(directEvent(nil, target[0]))
+        // Input and output in the same packet can also belong to different utterances.
+        _ = state.receive(directEvent(source[2], target[1]))
+        for i in 3...5 {
+            _ = state.receive(directEvent(source[i]))
+            _ = state.receive(directEvent(nil, target[i - 1]))
         }
-    }
-
-    func testLateUnpunctuatedSourceCanCompleteOnlyAnAcknowledgedOutput() async throws {
-        for ended in [true, false] {
-            let server = FakeSpeechServer(), capture = Capture()
-            let speech = session(server, capture: capture, settings: translate4())
-            try await speech.start()
-            try await feed(speech, seconds: 0.3, voice: true, from: 0)
-            let socket = server.socket(1)
-            socket.push(["serverContent": ["outputTranscription": ["text": "Open!"], "generationComplete": ended]])
-            socket.push(["serverContent": ["inputTranscription": ["text": "开"]]])
-            socket.push(["serverContent": ["inputTranscription": ["text": "门"]]])
-            try await wait(for: { capture.text == "开门" })
-            let confirmed = try await speech.finish()
-            XCTAssertEqual(confirmed, ended)
-            XCTAssertEqual(capture.finalizedText, ended ? ["开门"] : [])
-            XCTAssertEqual(capture.translation, "Open!")
-            XCTAssertEqual(capture.lineCount, 1)
+        let ids = state.directKeysInOrder.compactMap { state.lines[$0]?.id }
+        XCTAssertGreaterThan(ids.count, 1)
+        _ = state.receive(directEvent(nil, target[5]))
+        let rows = state.directKeysInOrder.compactMap { state.lines[$0] }
+        XCTAssertEqual(rows.map(\.id), ids)
+        XCTAssertEqual(state.settleDirectOutput().map(\.segment), rows)
+        XCTAssertEqual(rows.map(\.text).joined(), source.joined())
+        XCTAssertEqual(rows.compactMap(\.translation).joined(), target.joined())
+        for row in rows {
+            for (input, output) in zip(source, target) {
+                XCTAssertEqual(row.text.contains(input), row.translation?.contains(output), "\(row.text) vs \(output)")
+            }
         }
     }
 
     func testSustainedAudioAfterAConfirmedLineStillAllowsSlowSpeech() async throws {
         let server = FakeSpeechServer(), capture = Capture()
         let speech = session(server, capture: capture, drainTimeout: .seconds(2), settings: translate4(),
-                             directFlush: .milliseconds(400))
+                             directFlush: .milliseconds(600))
         try await speech.start()
         try await feed(speech, seconds: 0.5, voice: true, from: 0)
         let socket = server.socket(1)
@@ -786,32 +712,6 @@ final class CloudSessionTests: XCTestCase {
         XCTAssertEqual(capture.translation, "是。不。")
     }
 
-    func testIndependentDeltasRecoverFromALagBeforeTheThirdSentence() {
-        let pairs = [("开门。", "Open!"), ("关灯。", "Lights off!"), ("出发。", "Go!")]
-        for inputFirst in [false, true] {
-            for ahead in [false, true] {
-                var state = CloudSpeechState(provider: .gemini, direct: true)
-                state.accept(AudioChunk(samples: [0.1], start: 0))
-                func deliver(_ index: Int, input: Bool) {
-                    let field = input ? "inputTranscription" : "outputTranscription"
-                    _ = state.receive(["serverContent": [field: ["text": input ? pairs[index].0 : pairs[index].1]]])
-                }
-                deliver(0, input: inputFirst)
-                if ahead { deliver(1, input: inputFirst) }
-                deliver(0, input: !inputFirst)
-                if !ahead { deliver(1, input: inputFirst) }
-                deliver(1, input: !inputFirst)
-                deliver(2, input: inputFirst)
-                deliver(2, input: !inputFirst)
-                _ = state.receive(["serverContent": ["generationComplete": true]])
-                let rows = state.directKeysInOrder.compactMap { state.lines[$0] }
-                XCTAssertEqual(rows.map(\.text), pairs.map(\.0))
-                XCTAssertEqual(rows.compactMap(\.translation), pairs.map(\.1))
-                XCTAssertTrue(state.directTailConfirmed)
-            }
-        }
-    }
-
     func testSealingAPreviousPairCannotSwallowNewInputOrMoveADecimal() throws {
         var state = CloudSpeechState(provider: .gemini, direct: true)
         _ = state.receive(["serverContent": ["inputTranscription": ["text": "前句。"],
@@ -821,7 +721,8 @@ final class CloudSessionTests: XCTestCase {
         XCTAssertFalse(state.directTailConfirmed)
         _ = state.receive(["serverContent": ["outputTranscription": ["text": "It costs 3"]]])
         _ = state.receive(["serverContent": ["generationComplete": true]])
-        XCTAssertTrue(state.directTailConfirmed)
+        XCTAssertTrue(state.directOutputAcknowledged)
+        XCTAssertFalse(state.directTailConfirmed, "Keep a possible decimal open despite the end signal")
 
         state.accept(AudioChunk(samples: [0.1], start: 0))
         _ = state.receive(["serverContent": ["inputTranscription": ["text": "下一项。"],
@@ -858,6 +759,10 @@ final class CloudSessionTests: XCTestCase {
         XCTAssertFalse(state.directTailConfirmed)
         let partial = state.receive(["serverContent": ["inputTranscription": ["text": "你"]]])
         XCTAssertFalse(partial.contains(where: \.finalized))
+        var stopping = state
+        let unpunctuated = stopping.settleDirectOutput()
+        XCTAssertEqual(unpunctuated.map(\.segment.text), ["你"])
+        XCTAssertEqual(unpunctuated.map(\.segment.translation), ["Hello!"])
         let changes = state.receive(["serverContent": ["inputTranscription": ["text": "好。"]]])
         XCTAssertEqual(changes.last?.segment.text, "你好。")
         XCTAssertTrue(state.directTailConfirmed)
@@ -873,59 +778,45 @@ final class CloudSessionTests: XCTestCase {
         XCTAssertFalse(state.directTailConfirmed)
     }
 
-    func testBriefSoundAfterAConfirmedTranslationKeepsItsExportableText() async throws {
-        for lateSpeech in [false, true] {
-            let server = FakeSpeechServer(), capture = Capture()
-            let speech = session(server, capture: capture, drainTimeout: .seconds(2), settings: translate4(),
-                                 directFlush: .milliseconds(600))
-            try await speech.start()
-            try await feed(speech, seconds: 0.3, voice: true, from: 0)
-            let socket = server.socket(1)
-            socket.push(["serverContent": ["inputTranscription": ["text": "First"],
-                                            "outputTranscription": ["text": "第一句"], "generationComplete": true]])
-            try await wait(for: { capture.translation == "第一句" })
-            XCTAssertEqual(capture.finalizedText, ["First"])
-            var click = [Float](repeating: 0, count: 1600)
-            click[100] = 0.1
-            try await speech.accept(AudioChunk(samples: click, start: 0.3))
-            socket.push(["serverContent": ["turnComplete": true]])
-            let finishing = Task { try await speech.finish() }
-            try await wait(for: { socket.count("audioStreamEnd") == 1 })
-            if lateSpeech {
-                try await Task.sleep(for: .milliseconds(320))
-                socket.push(["serverContent": ["inputTranscription": ["text": "Next"],
-                                                "outputTranscription": ["text": "第二句"], "generationComplete": true]])
-            }
-            let confirmed = try await finishing.value
-            XCTAssertTrue(confirmed)
-            let warning = await speech.warning
-            XCTAssertNil(warning)
-            XCTAssertEqual(capture.finalizedText, lateSpeech ? ["First", "Next"] : ["First"])
-            XCTAssertEqual(capture.translation, lateSpeech ? "第一句第二句" : "第一句")
-        }
+    func testSoundAfterATranslationDoesNotSpendTheMissingTextBudget() async throws {
+        let server = FakeSpeechServer(), capture = Capture()
+        let speech = session(server, capture: capture, drainTimeout: .seconds(2), settings: translate4())
+        try await speech.start()
+        try await feed(speech, seconds: 0.3, voice: true, from: 0)
+        let socket = server.socket(1)
+        socket.push(directEvent("First.", "第一句。", end: "generationComplete"))
+        try await wait(for: { capture.finalizedCount == 1 })
+        try await feed(speech, seconds: 0.2, voice: true, from: 0.3)
+        socket.push(directEvent(end: "turnComplete"))
+        let start = ContinuousClock.now
+        let confirmed = try await speech.finish()
+        XCTAssertLessThan(start.duration(to: .now), .seconds(1.5))
+        XCTAssertTrue(confirmed)
+        let warning = await speech.warning
+        XCTAssertNil(warning)
+        XCTAssertEqual(capture.finalizedText, ["First."])
+        XCTAssertEqual(capture.translation, "第一句。")
     }
 
-    func testUnconfirmedPairAllowsLateOutputAndNeedsARealEnd() async throws {
-        for complete in [true, false] {
-            let server = FakeSpeechServer(), capture = Capture()
-            let speech = session(server, capture: capture, drainTimeout: .seconds(2), settings: translate4(),
-                                 directFlush: .milliseconds(600))
-            try await speech.start()
-            try await feed(speech, seconds: 0.3, voice: true, from: 0)
-            let socket = server.socket(1)
-            socket.push(["serverContent": ["inputTranscription": ["text": "First."],
-                                            "outputTranscription": ["text": "第"]]])
-            try await wait(for: { capture.translation == "第" })
-            let finishing = Task { try await speech.finish() }
-            try await wait(for: { socket.count("audioStreamEnd") == 1 })
-            try await Task.sleep(for: .milliseconds(320))
-            socket.push(["serverContent": ["outputTranscription": ["text": "一句。"], "generationComplete": complete]])
-            let confirmed = try await finishing.value
-            XCTAssertEqual(confirmed, complete)
-            XCTAssertEqual(capture.translation, "第一句。")
-            XCTAssertEqual(capture.finalizedCount, complete ? 1 : 0)
-            XCTAssertEqual(capture.failureCount, 0)
-        }
+    func testLateTranslationSettlesOnStopWithoutAReceipt() async throws {
+        let server = FakeSpeechServer(), capture = Capture()
+        let speech = session(server, capture: capture, settings: translate4(), directFlush: .milliseconds(600))
+        try await speech.start()
+        try await feed(speech, seconds: 0.3, voice: true, from: 0)
+        let socket = server.socket(1)
+        socket.push(directEvent("First.", "第"))
+        try await wait(for: { capture.translation == "第" })
+        let finishing = Task { try await speech.finish() }
+        try await wait(for: { socket.count("audioStreamEnd") == 1 })
+        try await Task.sleep(for: .milliseconds(320))
+        socket.push(directEvent(nil, "一句。"))
+        let confirmed = try await finishing.value
+        XCTAssertFalse(confirmed)
+        let warning = await speech.warning
+        XCTAssertNil(warning)
+        XCTAssertEqual(capture.finalizedText, ["First."])
+        XCTAssertEqual(capture.translation, "第一句。")
+        XCTAssertEqual(capture.failureCount, 0)
     }
 
     func testFreshVoiceDoesNotInheritTheLastDirectConfirmation() {
@@ -933,9 +824,9 @@ final class CloudSessionTests: XCTestCase {
         state.accept(AudioChunk(samples: [0.1], start: 0))
         _ = state.receive(["serverContent": ["inputTranscription": ["text": "Earlier."],
                                             "outputTranscription": ["text": "上一句"], "generationComplete": true]])
-        XCTAssertTrue(state.directTailConfirmed)
+        XCTAssertTrue(state.directOutputAcknowledged)
         state.accept(AudioChunk(samples: [0], start: 1))
-        XCTAssertTrue(state.directTailConfirmed, "Silence alone does not make a confirmed sentence provisional")
+        XCTAssertTrue(state.directOutputAcknowledged, "Silence cannot undo a receipt")
         state.accept(AudioChunk(samples: [0.1], start: 2))
         _ = state.receive(["serverContent": ["turnComplete": true]])
         XCTAssertTrue(state.awaitingOutput)
@@ -943,7 +834,10 @@ final class CloudSessionTests: XCTestCase {
         _ = state.receive(["serverContent": ["inputTranscription": ["text": " Next."], "generationComplete": true]])
         XCTAssertFalse(state.directTailConfirmed, "Earlier output on the same line is not the new translation")
         _ = state.receive(["serverContent": ["outputTranscription": ["text": "。下一句。"], "turnComplete": true]])
-        XCTAssertTrue(state.directTailConfirmed)
+        XCTAssertFalse(state.directTailConfirmed, "The old generation's turn end may accompany new text")
+        let saved = state.settleDirectOutput()
+        XCTAssertEqual(saved.map(\.segment.text), ["Earlier.", " Next."])
+        XCTAssertEqual(saved.map(\.segment.translation), ["上一句。", "下一句。"])
     }
 
     func testFirstDelayedCompletionCannotAcknowledgeSpeechAfterSilenceOrPause() {
@@ -962,7 +856,7 @@ final class CloudSessionTests: XCTestCase {
             _ = state.receive(["serverContent": ["generationComplete": true]])
             XCTAssertTrue(state.awaitingOutput)
             XCTAssertFalse(state.directTailConfirmed)
-            XCTAssertFalse(state.directPairAvailable)
+            XCTAssertTrue(state.directPairAvailable, "Resumed audio cannot erase already received text")
             _ = state.receive(["serverContent": ["inputTranscription": ["text": " Next."], "turnComplete": true]])
             XCTAssertFalse(state.directTailConfirmed)
             _ = state.receive(["serverContent": ["outputTranscription": ["text": "下一句。"], "generationComplete": true]])
@@ -1334,11 +1228,13 @@ final class CloudSessionTests: XCTestCase {
             }
         }
         let confirmed = try await speech.finish()
-        XCTAssertFalse(confirmed, "Nothing confirmed the ends, so the transcript says so")
+        XCTAssertFalse(confirmed, "All three drains settled locally without provider receipts")
+        let warning = await speech.warning
+        XCTAssertNil(warning)
         XCTAssertEqual(capture.failureCount, 0)
         XCTAssertEqual(capture.text, "Sentence 1. Sentence 2. Sentence 3.")
         XCTAssertEqual(capture.translation, "第1句。第2句。第3句。")
-        XCTAssertEqual(capture.lineCount, 3); XCTAssertEqual(capture.finalizedCount, 0)
+        XCTAssertEqual(capture.lineCount, 3); XCTAssertEqual(capture.finalizedCount, 3)
         XCTAssertEqual(capture.streamCount, 3)
         XCTAssertEqual(server.connectionCount, 3)
         // Every frame went to one connection, and each connection was ended with its own trailing silence.
