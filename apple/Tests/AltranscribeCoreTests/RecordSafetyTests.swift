@@ -21,6 +21,95 @@ final class RecordSafetyTests: XCTestCase {
             .map { try Data(contentsOf: $0) }
     }
 
+    func testStartupDurationOnALegacyAppSnapshotDoesNotRequireRecoveryOnFirstEdit() throws {
+        let paths = try library(), store = RecordStore(paths: paths)
+        var record = TranscriptRecord(title: "Talk", source: .file, language: "en", speechModel: "tiny")
+        record.status = .completed
+        record.sourcePath = "synthetic.wav"
+        record.titleOrigin = nil // Older app releases already saved v2, without title provenance.
+        record.segments = [TranscriptSegment(start: 0, end: 2, text: "Words")]
+        try store.save(record)
+        let file = paths.records.appendingPathComponent("\(record.id).json")
+        let original = try Data(contentsOf: file)
+        record.recordingDuration = 12.375
+        try store.restoreDuration(record)
+        let repaired = try Data(contentsOf: file)
+        XCTAssertEqual(repaired, Data("{\"recordingDuration\":12.375,".utf8) + original.dropFirst())
+        XCTAssertNil(store.recoveryFolder(for: record.id))
+
+        let reopened = RecordStore(paths: paths)
+        let loaded = try XCTUnwrap(reopened.load().records.first)
+        XCTAssertNil(loaded.titleOrigin)
+        let renamed = try reopened.rename(loaded, title: "My talk")
+        XCTAssertEqual(renamed.recordingDuration, 12.375)
+        XCTAssertEqual(renamed.segments, record.segments)
+        let next = RecordStore(paths: paths)
+        XCTAssertEqual(try next.load().records.first, renamed)
+        try next.save(renamed)
+        XCTAssertTrue(try copies(paths, record.id).isEmpty)
+        XCTAssertNil(next.recoveryFolder(for: record.id))
+    }
+
+    func testInsertedDurationCannotHideVersionChangesOrLossyFields() throws {
+        let paths = try library()
+        var record = TranscriptRecord(title: "Talk", source: .file, language: "en", speechModel: "tiny")
+        record.sourcePath = "synthetic.wav"
+        record.status = .completed
+        record.segments = [TranscriptSegment(start: 1.25, end: 2, text: "Words")]
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let normal = String(decoding: try encoder.encode(record), as: UTF8.self)
+        record.version = 1
+        let legacy = String(decoding: try encoder.encode(record), as: UTF8.self)
+        let variants = [
+            legacy,
+            normal.replacingOccurrences(of: "\"estimated\"", with: "\"speaker\":\"A\",\"estimated\""),
+            normal.replacingOccurrences(of: "\"estimated\"", with: "\"translation\":null,\"estimated\""),
+            normal.replacingOccurrences(of: "1.25", with: "1.250000000000000000001"),
+            normal.replacingOccurrences(of: "1.25", with: "\"damaged\"")
+        ]
+        let file = paths.records.appendingPathComponent("\(record.id).json")
+        var originals = Set<Data>()
+        for input in variants {
+            XCTAssertNotEqual(input, normal)
+            try Data(input.utf8).write(to: file, options: .atomic)
+            let store = RecordStore(paths: paths)
+            var loaded = try XCTUnwrap(store.load().records.first)
+            loaded.recordingDuration = 12.375
+            try store.restoreDuration(loaded)
+            let repaired = try Data(contentsOf: file)
+            XCTAssertEqual(repaired.suffix(input.utf8.count - 1), Data(input.utf8.dropFirst()))
+            XCTAssertTrue(originals.insert(repaired).inserted)
+            let reopened = RecordStore(paths: paths)
+            let edited = try reopened.rename(try XCTUnwrap(reopened.load().records.first), title: "Edited")
+            try RecordStore(paths: paths).save(edited)
+            XCTAssertEqual(Set(try copies(paths, record.id)), originals)
+            XCTAssertNotNil(reopened.recoveryFolder(for: record.id))
+        }
+    }
+
+    func testManagedFilenameInsertionIsRecognizedAfterRestartEvenWithQuotedCommas() throws {
+        let paths = try library(), store = RecordStore(paths: paths)
+        var record = TranscriptRecord(title: "访谈, \"Part 1\"", source: .microphone, language: "en", speechModel: "tiny")
+        record.hasRecording = true
+        record.status = .completed
+        try store.save(record)
+        let legacy = paths.recording(record)
+        try FileManager.default.createDirectory(at: legacy.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let audio = Data("synthetic".utf8)
+        try audio.write(to: legacy)
+        try store.relocateRecording(&record)
+        let fresh = RecordStore(paths: paths)
+        let saved = try XCTUnwrap(fresh.load().records.first)
+        XCTAssertEqual(saved.recordingFilename, record.recordingFilename)
+        XCTAssertNil(saved.recordingDirectory)
+        let renamed = try fresh.rename(saved, title: "Interview")
+        XCTAssertEqual(try Data(contentsOf: paths.recording(renamed)), audio)
+        XCTAssertTrue(try copies(paths, record.id).isEmpty)
+        XCTAssertNil(fresh.recoveryFolder(for: record.id))
+    }
+
     func testDurationRepairKeepsOriginalVersionUnknownFieldsAndDamagedLines() throws {
         let paths = try library(), id = UUID()
         let store = RecordStore(paths: paths)

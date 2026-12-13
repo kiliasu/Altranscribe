@@ -125,10 +125,23 @@ public struct RecordStore: Sendable {
     public func restoreDuration(_ record: TranscriptRecord) throws {
         guard record.source == .file, let duration = record.recordingDuration,
               duration.isFinite, duration > 0 else { return }
-        try fillMissing("recordingDuration", with: duration, in: record)
+        try fillMissing(.recordingDuration, with: duration, in: record)
     }
 
-    private func fillMissing(_ key: String, with value: Any, in record: TranscriptRecord) throws {
+    private enum StartupField: String {
+        case recordingDuration, recordingFilename
+
+        /// The exact bytes inserted after the opening brace, including the separator.
+        func insertion(_ value: Any) throws -> Data {
+            let member = try JSONSerialization.data(withJSONObject: [rawValue: value])
+            var addition = Data(member.dropFirst().dropLast())
+            addition.append(UInt8(ascii: ","))
+            return addition
+        }
+    }
+
+    private func fillMissing(_ field: StartupField, with value: Any, in record: TranscriptRecord) throws {
+        let key = field.rawValue
         let url = file(for: record.id)
         var data = try Data(contentsOf: url)
         guard var object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -147,10 +160,7 @@ public struct RecordStore: Sendable {
         if object[key] == nil, !data.contains(0), let opening = data.firstIndex(of: UInt8(ascii: "{")) {
             // Our encoder omits nil keys. Insert one JSON member into the validated UTF-8 object,
             // preserving even the original spelling and precision of unknown numeric values.
-            let member = try JSONSerialization.data(withJSONObject: [key: value])
-            var addition = Data(member.dropFirst().dropLast())
-            addition.append(UInt8(ascii: ","))
-            data.insert(contentsOf: addition, at: data.index(after: opening))
+            data.insert(contentsOf: try field.insertion(value), at: data.index(after: opening))
         } else {
             // Explicit nulls and non-UTF-8 files need a rewrite. Keep the exact input as well.
             try keepOriginal(data, for: record.id)
@@ -172,7 +182,7 @@ public struct RecordStore: Sendable {
         guard !FileManager.default.fileExists(atPath: target.path) else { throw CocoaError(.fileWriteFileExists) }
         if record.recordingFilename == nil {
             // Persist the new name first. The resolver still finds the old file until the move succeeds.
-            try fillMissing("recordingFilename", with: filename, in: record)
+            try fillMissing(.recordingFilename, with: filename, in: record)
             record.recordingFilename = filename
         }
         try FileManager.default.createDirectory(at: paths.recordings, withIntermediateDirectories: true,
@@ -269,9 +279,32 @@ public struct RecordStore: Sendable {
         // A strict decode alone is insufficient: Codable also accepts documents with extra fields.
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        if let old = try? decoder.decode(TranscriptRecord.self, from: original),
-           old.id == id, old.version == 2, try encoder.encode(old) == original { return }
+        if let old = try? decoder.decode(TranscriptRecord.self, from: original), old.id == id, old.version == 2 {
+            if try encoder.encode(old) == original { return }
+            if try matchesStartupRepair(old, original: original, encoder: encoder) { return }
+        }
         try keepOriginal(original, for: id)
+    }
+
+    /// A startup repair preserves the old JSON, so it is no longer in sorted order. Reproduce
+    /// the insertion on a canonical snapshot without that field. The entire file must match,
+    /// including any text or numbers the decoder might otherwise silently normalize or omit.
+    private func matchesStartupRepair(_ record: TranscriptRecord, original: Data, encoder: JSONEncoder) throws -> Bool {
+        var before = record
+        let addition: Data
+        if record.source == .file, let duration = record.recordingDuration, duration.isFinite, duration > 0 {
+            before.recordingDuration = nil
+            addition = try StartupField.recordingDuration.insertion(duration)
+        } else if record.hasManagedRecording, record.recordingDirectory == nil, let name = record.recordingFilename {
+            before.recordingFilename = nil
+            addition = try StartupField.recordingFilename.insertion(name)
+        } else {
+            return false
+        }
+        guard original.dropFirst().starts(with: addition) else { return false }
+        var expected = try encoder.encode(before)
+        expected.insert(contentsOf: addition, at: expected.index(after: expected.startIndex))
+        return expected == original
     }
 
     /// Store exact recovery copies outside the library listing. An edit cannot proceed if its

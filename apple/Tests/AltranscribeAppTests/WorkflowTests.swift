@@ -284,6 +284,57 @@ private final class ResponseGate: @unchecked Sendable {
         XCTAssertNil(final.segments.last?.recoveredTranslation)
     }
 
+    func testRestoringANormalFileDurationDoesNotShowRecoveryAfterTheNextEdit() async throws {
+        defer { WorkflowProtocol.handler = nil }
+        enum Edit: CaseIterable { case rename, translate, retry, summarize }
+        for edit in Edit.allCases {
+            let root = temporaryRoot()
+            let original = app(at: root)
+            let file = root.appendingPathComponent("Meeting.wav")
+            let audio = WaveEncoder.encode([Float](repeating: 0.05, count: 32_000))
+            try audio.write(to: file)
+            var record = TranscriptRecord(title: "Meeting", source: .file, language: "en", speechModel: "test")
+            record.titleOrigin = nil
+            record.sourcePath = file.path
+            record.status = .completed
+            record.segments = [TranscriptSegment(start: 0, end: 1, text: "First line.")]
+            if edit == .retry { record.targetLanguage = "zh" }
+            try original.store.save(record)
+            let restoring = app(at: root)
+            await restoring.restoreFileDurations()
+            XCTAssertNil(restoring.error)
+            XCTAssertNil(restoring.store.recoveryFolder(for: record.id))
+
+            // The repair may have run in an earlier launch. An in-memory write stamp cannot explain it.
+            let editor = app(at: root)
+            let loaded = try XCTUnwrap(editor.records.first)
+            XCTAssertEqual(loaded.recordingDuration, 2)
+            editor.settings.textBaseURL = "http://127.0.0.1:10/v1"
+            editor.settings.textModel = "test-model"
+            let response = edit == .summarize ? #"{"title":"Auto","summary":"Brief notes."}"# : "第一行。"
+            WorkflowProtocol.handler = { $0.reply(response) }
+            switch edit {
+            case .rename: editor.renameRecord(record.id, title: "Notes")
+            case .translate: editor.postProcess(loaded, summary: false, into: "zh")
+            case .retry: editor.retryTextTasks(record.id)
+            case .summarize: editor.postProcess(loaded, summary: true)
+            }
+            try await waitUntil { !editor.busy }
+            XCTAssertNil(editor.error)
+            let reopened = app(at: root)
+            let saved = try XCTUnwrap(reopened.records.first)
+            switch edit {
+            case .rename: XCTAssertEqual(saved.title, "Notes")
+            case .translate, .retry: XCTAssertEqual(saved.segments.first?.translation, "第一行。")
+            case .summarize: XCTAssertEqual(saved.summary, "Brief notes.")
+            }
+            XCTAssertEqual(saved.recordingDuration, 2)
+            XCTAssertEqual(saved.fullText, record.fullText)
+            XCTAssertNil(reopened.store.recoveryFolder(for: record.id), "\(edit)")
+            XCTAssertEqual(try Data(contentsOf: file), audio)
+        }
+    }
+
     func testManualAndLegacyTitlesSurviveSummaryAndReloadWithTheirRecording() async throws {
         defer { WorkflowProtocol.handler = nil }
         for manual in [true, false] {
