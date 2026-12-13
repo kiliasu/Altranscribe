@@ -35,7 +35,9 @@ Successfully listing models does not mean your account can call every model. For
 
 ## Known limitations
 
-Long Gemini sessions switch to new connections automatically: `gemini-4-live-translate` allows up to 60 minutes per connection, the other live models about 10. Switching can split words, so uninterrupted recognition is not guaranteed. The preview translation API may not send final confirmation; the transcript is marked unconfirmed in that case. Waiting after stopping cannot guarantee that all delayed final words arrive.
+Long Gemini sessions switch to new connections automatically: `gemini-4-live-translate` allows up to 60 minutes per connection, the other live models about 10. Switching can split words, so uninterrupted recognition is not guaranteed. The preview translation API may not send final confirmation.
+
+On Windows, Gemini live translation saves and exports the text it receives even without that confirmation. If audio follows a bilingual passage and the service returns no further text, the saved record may say “Saved, some audio has no text”. Check the end of the transcript. If only one side of a new passage arrives, the app waits longer and reports an incomplete translation if its counterpart never arrives. A response that arrives after the connection closes cannot be recovered.
 
 Timestamps and the grouping of source text and translations may be approximate. Review model output. Long-running capture from both audio sources depends on network stability and service limits.
 
