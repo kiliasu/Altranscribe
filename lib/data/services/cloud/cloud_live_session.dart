@@ -74,7 +74,7 @@ class CloudLiveSession {
   /// A quiet connection closing is expected. Remember an actual missing
   /// translation across rests without interrupting the next capture.
   final _rested = <CloudLive>{};
-  bool _incompleteAtRest = false;
+  String? _restFailure;
   bool _unansweredAudio = false;
   bool get hasUnansweredAudio => _unansweredAudio;
 
@@ -126,7 +126,11 @@ class CloudLiveSession {
         );
       },
       onError: (message) {
-        if (!_rested.contains(connection)) _fail(message);
+        if (!_rested.contains(connection)) {
+          _fail(message);
+        } else if (provider == SpeechProvider.gemini && directTranslation) {
+          _restFailure ??= message;
+        }
       },
       // Closed by the provider during a pause, before it was ended here.
       onIdleClosed: () {
@@ -209,9 +213,14 @@ class CloudLiveSession {
     _candidateReady = _urgent = false;
     _rested.add(previous);
     _retiring[previous] = Future<void>.microtask(previous.finish)
-        .catchError((Object _) {})
+        .catchError((Object _) {
+          // An idle interpreter can finish after a new connection has
+          // opened. Keep its failure without interrupting resumed capture.
+          if (provider == SpeechProvider.gemini && directTranslation) {
+            _restFailure ??= 'cloudIncomplete';
+          }
+        })
         .whenComplete(() {
-          _incompleteAtRest |= previous.missingTranslation;
           _unansweredAudio |= previous.hasUnansweredAudio;
           _retiring.remove(previous);
           _rested.remove(previous);
@@ -343,7 +352,7 @@ class CloudLiveSession {
       ]);
       _unansweredAudio |= _active?.hasUnansweredAudio ?? false;
       if (_failure != null) throw StateError(_failure!);
-      if (_incompleteAtRest) throw StateError('cloudIncomplete');
+      if (_restFailure != null) throw StateError(_restFailure!);
     } finally {
       cancel();
     }

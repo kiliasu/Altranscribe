@@ -2,9 +2,9 @@ import 'dart:typed_data';
 
 import 'package:altranscribe/data/services/audio/speech_detector.dart';
 
-/// Audio after a complete interpreter row, until either side of a new
-/// sentence arrives. Energy alone cannot tell typing or music from speech.
-/// This evidence is local to one source, connection and row.
+/// Audio before the first text or after a bilingual phrase. Energy alone
+/// cannot tell typing or music from speech. Each source and connection
+/// keeps its own buffer until the next text or the end of capture.
 class GeminiAudioTail {
   GeminiAudioTail(this._detect);
   final SpeechDetector _detect;
@@ -18,9 +18,11 @@ class GeminiAudioTail {
   static const _block = 30 * _second;
   final _pending = BytesBuilder();
   Future<void>? _scan;
+  Future<bool>? _assessment;
   bool _possibleSpeech = false;
 
   void add(Uint8List pcm) {
+    assert(_assessment == null);
     if (_possibleSpeech) return;
     if (pcm.length > _block) {
       _keepWaiting();
@@ -66,11 +68,17 @@ class GeminiAudioTail {
     }
   }
 
-  /// Called after capture stops, in parallel with the interpreter's flush.
-  Future<bool> backgroundOnly() async {
+  /// Seals this buffer. A late translation and Stop can both need the
+  /// result, even though the scan consumes the remaining bytes.
+  Future<bool> backgroundOnly() => _assessment ??= _finish().timeout(
+    const Duration(seconds: 2),
+    onTimeout: () => false,
+  );
+
+  Future<bool> _finish() async {
     await _scan;
     if (_possibleSpeech || _pending.isEmpty) return false;
-    // Give a word right at Stop a little following silence in the detector.
+    // Give a word at the boundary a little following silence in the detector.
     _pending.add(Uint8List(10 * _windowMs * _second ~/ 1000));
     await _check(_pending.takeBytes());
     return !_possibleSpeech;

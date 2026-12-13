@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:altranscribe/data/services/audio/speech_detector.dart';
@@ -16,22 +15,28 @@ class GeminiTranslationProgress {
   bool _draining = false, _confirmedDuringDrain = false;
   int _audibleBytes = 0;
   GeminiAudioTail? _tail;
-  bool _background = false, _serviceActive = false;
+  bool _background = false, _serviceActive = false, _heardSpeech = false;
+  bool _continuedAcrossAudio = false;
 
   bool get paired => _input && _output && !_interim;
   bool get confirmed => paired && _confirmed;
+  bool get _oneSided => _interim || _input != _output;
+  bool get _unanswered => !_input && !_output && _audibleBytes > 0;
   bool get incomplete =>
-      _interim || _input != _output || (!paired && _audibleBytes > 0);
+      _oneSided || (_unanswered && (!_background || _serviceActive));
   // Mono PCM16 at 16 kHz.
   bool get hasAudio => _audibleBytes >= 32 * GeminiAudioTail.minimumMs;
+  bool get mayStartWithOutput =>
+      paired && (_textSettled || _confirmed) && hasAudio;
   bool get drained => confirmed && _confirmedDuringDrain && !hasAudio;
 
   void audio(Uint8List pcm, {required bool audible, required bool inGap}) {
     if (audible) _audibleBytes += pcm.length;
-    // No detector can settle one-sided text. Retain only sound after a pair,
-    // including short gaps so the detector sees words in context.
+    // A connection may retire before the first word of a meeting. Keep
+    // the same bounded audio evidence before and after a bilingual phrase.
+    // Never let local inference clear actual one-sided text.
     final detector = _detector;
-    if (!paired || detector == null || _audibleBytes == 0 || inGap) return;
+    if (_oneSided || detector == null || _audibleBytes == 0 || inGap) return;
     (_tail ??= GeminiAudioTail(detector)).add(pcm);
   }
 
@@ -39,15 +44,26 @@ class GeminiTranslationProgress {
 
   // Model audio can be part of an output already in progress. It may
   // extend the wait for text but must never begin a new translation.
-  void serviceActivity() {
-    if (paired && _audibleBytes > 0) _serviceActive = true;
+  void serviceActivity({bool speechStart = false}) {
+    if (_audibleBytes == 0) return;
+    _serviceActive = true;
+    _heardSpeech |= speechStart;
   }
+
+  // Playback can delay a turn end. Until it arrives, a bare repeat of the
+  // generation end (or its turn end) cannot certify newer output.
+  bool acceptsEnd({
+    required bool generation,
+    required bool turn,
+    required bool output,
+  }) => (generation || turn) && (!_turnPending || (generation && output));
 
   void update({
     bool input = false,
     bool output = false,
     bool interim = false,
     bool startsRow = false,
+    bool continuation = false,
     bool generationComplete = false,
     bool turnComplete = false,
   }) {
@@ -56,25 +72,32 @@ class GeminiTranslationProgress {
       // earlier pair in the display row supply the missing counterpart.
       final resumed =
           (_textSettled || _confirmed) &&
-          (hasAudio || (input && _audibleBytes > 0));
-      if (startsRow || (paired && (resumed || interim))) {
+          (hasAudio || (input && (_audibleBytes > 0 || _continuedAcrossAudio)));
+      if (startsRow || (paired && (interim || (resumed && !continuation)))) {
         _input = _output = _confirmed = _confirmedDuringDrain = false;
       }
       _input |= input;
       _output |= output;
       _interim = !input && (interim || _interim);
       if (output) _confirmed = _confirmedDuringDrain = false;
-      _textSettled = _serviceActive = false;
+      // A delayed translation does not restart the source's pause.
+      if (continuation || (_textSettled && paired && !input && !interim)) {
+        _textSettled = true;
+        _continuedAcrossAudio |= hasAudio;
+      } else {
+        _textSettled = _continuedAcrossAudio = false;
+      }
+      _serviceActive = _heardSpeech = false;
       _audibleBytes = 0;
       _tail = null;
       _background = false;
     }
-    // Playback can delay a turn end. Until it arrives, a bare repeat of
-    // the generation end (or its turn end) cannot certify newer output.
-    final receipt = generationComplete || turnComplete;
     if (_output &&
-        receipt &&
-        (!_turnPending || (generationComplete && output))) {
+        acceptsEnd(
+          generation: generationComplete,
+          turn: turnComplete,
+          output: output,
+        )) {
       _confirmed = true;
       _confirmedDuringDrain = _draining;
     }
@@ -82,17 +105,17 @@ class GeminiTranslationProgress {
     if (turnComplete) _turnPending = false;
   }
 
-  void beginDrain() {
-    _draining = true;
+  Future<bool> backgroundOnly() async {
     final tail = _tail;
-    if (tail != null && hasAudio) {
-      // Inference never holds up Stop. Late text supersedes this evidence.
-      unawaited(
-        tail.backgroundOnly().then((quiet) {
-          if (_tail == tail) _background = quiet;
-        }),
-      );
-    }
+    if (_heardSpeech || tail == null) return false;
+    final quiet = await tail.backgroundOnly();
+    if (_tail == tail) _background = quiet;
+    return quiet;
+  }
+
+  Future<void> beginDrain() async {
+    _draining = true;
+    if (_tail != null && (hasAudio || _unanswered)) await backgroundOnly();
   }
 
   /// With no new text a voice-like sound could be TV, or a real last word.
@@ -101,6 +124,13 @@ class GeminiTranslationProgress {
   GeminiDrain drain(Duration quiet, {required bool expired}) {
     if (incomplete) {
       return expired ? GeminiDrain.incomplete : GeminiDrain.waiting;
+    }
+    if (_unanswered) {
+      // With an uncertain detector or actual provider activity, the
+      // incomplete branch above has already kept the full deadline.
+      return expired || quiet >= const Duration(seconds: 3)
+          ? GeminiDrain.settled
+          : GeminiDrain.waiting;
     }
     if (hasAudio) {
       if (_serviceActive) {

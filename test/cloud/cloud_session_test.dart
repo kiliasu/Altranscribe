@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:altranscribe/data/services/audio/speech_detector.dart';
 import 'package:altranscribe/data/services/cloud/cloud_live.dart';
 import 'package:altranscribe/data/services/cloud/cloud_live_session.dart';
 import 'package:altranscribe/data/services/cloud/cloud_provider.dart';
@@ -31,6 +32,7 @@ CloudLiveSession session(
   void Function(String)? onError,
   void Function()? onRenewed,
   CloudSocketConnector? connect,
+  SpeechDetector? detector,
   Duration renewAfter = const Duration(minutes: 9),
   Duration renewBy = const Duration(minutes: 9, seconds: 30),
   Duration restAfter = const Duration(seconds: 90),
@@ -48,6 +50,7 @@ CloudLiveSession session(
     onError: onError ?? (_) {},
     onRenewed: onRenewed,
     connect: connect ?? fixture.connect,
+    speechDetector: detector,
     renewAfter: renewAfter,
     renewBy: renewBy,
     restAfter: restAfter,
@@ -528,6 +531,56 @@ void main() {
     expect(errors, isEmpty);
   });
 
+  test(
+    'room noise before a pause does not spoil the resumed translation',
+    () async {
+      final rows = <String, CloudLiveText>{};
+      WebSocket? first;
+      final fixture = await SocketFixture.start((socket, event) {
+        if (event.containsKey('setup')) {
+          first ??= socket;
+          send(socket, {'setupComplete': {}});
+        }
+        if (socket != first &&
+            event['realtimeInput']?['audioStreamEnd'] == true) {
+          send(socket, {
+            'serverContent': {
+              'inputTranscription': {
+                'text': 'The amber train arrives at East Station.',
+              },
+              'outputTranscription': {'text': '琥珀号抵达东站。'},
+              'generationComplete': true,
+            },
+          });
+        }
+      });
+      final live = session(
+        fixture,
+        direct: true,
+        detector: (_) async => Float32List(32),
+        restAfter: const Duration(milliseconds: 100),
+        onText: (row) => rows[row.id] = row,
+        onError: fail,
+      );
+      await live.start();
+      live.add(Uint8List(3200), 0, 100);
+      live.add(voice(12800, level: 200), 100, 900);
+      live.pause(900);
+      // Resume while the first connection is still finishing.
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      live.add(voice(16000), 900, 1900);
+      await live.finish();
+      expect(fixture.sockets, hasLength(2));
+      expect(live.hasUnansweredAudio, isFalse);
+      final row = rows.values.single;
+      expect(
+        (row.text, row.translation),
+        ('The amber train arrives at East Station.', '琥珀号抵达东站。'),
+      );
+      expect(row.finalized && row.serverConfirmed, isTrue);
+    },
+  );
+
   test('a connection that cannot open again reports why', () async {
     final errors = <String>[];
     var setups = 0;
@@ -699,27 +752,35 @@ void main() {
     expect(texts.values.last.serverConfirmed, isTrue);
   });
 
+  Future<void> expectDisconnectAfter(Duration idle) async {
+    final errors = <String>[];
+    final fixture = await SocketFixture.start((socket, event) {
+      if (event.containsKey('setup')) send(socket, {'setupComplete': {}});
+    });
+    final live = session(
+      fixture,
+      direct: true,
+      restAfter: const Duration(milliseconds: 1500),
+      onError: errors.add,
+    );
+    await live.start();
+    live.add(voice(1600), 0, 100);
+    await Future<void>.delayed(idle);
+    await fixture.sockets.first.close(1011, 'Internal error');
+    await until(() => errors.isNotEmpty);
+    expect(errors, ['cloudDisconnected']);
+    await expectLater(live.finish(), throwsStateError);
+  }
+
   test(
     'a connection lost while someone speaks still ends the session',
-    () async {
-      final errors = <String>[];
-      final fixture = await SocketFixture.start((socket, event) {
-        if (event.containsKey('setup')) send(socket, {'setupComplete': {}});
-      });
-      final live = session(
-        fixture,
-        direct: true,
-        restAfter: const Duration(milliseconds: 1500),
-        onError: errors.add,
-      );
-      await live.start();
-      live.add(voice(1600), 0, 100);
-      await Future<void>.delayed(const Duration(milliseconds: 100));
-      await fixture.sockets.first.close(1011, 'Internal error');
-      await until(() => errors.isNotEmpty);
-      expect(errors, ['cloudDisconnected']);
-      await expectLater(live.finish(), throwsStateError);
-    },
+    () => expectDisconnectAfter(const Duration(milliseconds: 100)),
+  );
+
+  // In the idle-close window, before the app retires this connection.
+  test(
+    'an idle Gemini connection still reports internal errors',
+    () => expectDisconnectAfter(const Duration(milliseconds: 1200)),
   );
 
   test('each Gemini model renews ahead of its own session limit', () {

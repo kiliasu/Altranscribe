@@ -111,9 +111,9 @@ class CloudLive {
   bool get _interpreting =>
       provider == SpeechProvider.gemini && directTranslation;
   late final _progress = GeminiTranslationProgress(speechDetector);
-  bool get missingTranslation => _interpreting && _progress.incomplete;
   bool get hasUnansweredAudio => _interpreting && _unansweredAudio;
   bool _unansweredAudio = false;
+  Future<void>? _pendingUpdate;
 
   /// A Gemini interpreter streams all of a connection's text as one, and a
   /// connection can last an hour. Where both texts end a sentence in a
@@ -128,16 +128,28 @@ class CloudLive {
   (int, int) _closedRange = (0, 0);
   static const _rowMinMs = 30000, _rowMaxMs = 120000, _rowPauseMs = 1000;
   static final _sentenceEnd = RegExp(r'''[.!?。！？…][\s"'”’」』）)\]]*$''');
+  static final _firstEnd = RegExp(r'''(?:[!?。！？…]+|\.+(?!\d))["'”’」』）)\]]*''');
+  int _sourceEndMs = -1, _resumedMs = -1;
+  int? _suffixStart;
   DateTime? _lastTranscriptAt;
   bool _transcriptionCompleted = false, _streamEnded = false;
 
+  bool get _cleanClose =>
+      _socket?.closeCode == WebSocketStatus.normalClosure ||
+      _socket?.closeCode == WebSocketStatus.noStatusReceived;
+
+  bool get _expectedIdleClose {
+    if (!_interpreting) return true;
+    final code = _socket?.closeCode;
+    final reason = _socket?.closeReason?.toLowerCase() ?? '';
+    return _cleanClose ||
+        (code == WebSocketStatus.policyViolation &&
+            (reason.contains('inactiv') || reason.contains('idle')));
+  }
+
   bool get _normalEnd {
     if (!directTranslation) return _transcriptionCompleted;
-    final code = _socket?.closeCode;
-    final clean =
-        code == WebSocketStatus.normalClosure ||
-        code == WebSocketStatus.noStatusReceived;
-    return clean &&
+    return _cleanClose &&
         (_streamEnded || (_progress.confirmed && !_progress.hasAudio));
   }
 
@@ -276,20 +288,26 @@ class CloudLive {
           );
           if (refusal != null) {
             _fail(refusal);
-          } else if (provider == SpeechProvider.gemini &&
-              _finishing &&
-              _normalEnd) {
-            // A clean close leaves no more time to complete a partial pair.
-            // Let the drain decide what text is still missing.
-            _closedByServer = true;
-            _signal();
           } else if (onIdleClosed != null &&
-              !_finishing &&
+              (!_finishing || _interpreting) &&
               _failure == null &&
               _ready.isCompleted &&
-              idle >= idleAfter) {
+              idle >= idleAfter &&
+              _expectedIdleClose) {
             _idleClosed = _closedByServer = true;
-            onIdleClosed!();
+            if (!_finishing) onIdleClosed!();
+          } else if (provider == SpeechProvider.gemini &&
+              _finishing &&
+              (_normalEnd ||
+                  (_interpreting && _cleanClose && _pendingUpdate != null))) {
+            // Stop writing immediately. The last message may still be
+            // waiting for local inference when the close frame arrives.
+            _closedByServer = true;
+            _inOrder(() {
+              if (!_normalEnd) _fail('cloudDisconnected');
+              _signal();
+              return null;
+            });
           } else {
             _fail('cloudDisconnected');
           }
@@ -330,6 +348,41 @@ class CloudLive {
   void add(Uint8List pcm, int startMs, int endMs) {
     if (_cancelled || _finishing || _failure != null) return;
     _sinceAudio.reset();
+    if (_pendingUpdate == null) {
+      _observeAudio(pcm, startMs, endMs);
+    } else {
+      // Keep attribution in capture order while sending audio without delay.
+      _inOrder(() {
+        _observeAudio(pcm, startMs, endMs);
+        return null;
+      });
+    }
+    _send(
+      provider == SpeechProvider.openAI
+          ? {
+              'type': directTranslation
+                  ? 'session.input_audio_buffer.append'
+                  : 'input_audio_buffer.append',
+              'audio': base64Encode(pcm),
+            }
+          : {
+              'realtimeInput': {
+                'audio': {
+                  'data': base64Encode(pcm),
+                  'mimeType': 'audio/pcm;rate=16000',
+                },
+              },
+            },
+    );
+    if (provider == SpeechProvider.openAI &&
+        !directTranslation &&
+        (_windowBytes >= sampleRate * 2 * 4 ||
+            (_windowHasVoice && _quietBytes >= sampleRate * 2 * 0.6))) {
+      _commit(continues: _quietBytes < sampleRate * 2 * 0.6);
+    }
+  }
+
+  void _observeAudio(Uint8List pcm, int startMs, int endMs) {
     if (_firstMs < 0) {
       _firstMs = startMs;
       _windowStart = startMs;
@@ -354,6 +407,7 @@ class CloudLive {
       _windowHasVoice = true;
       _awaitingOutput = true;
       if (_rows > 0 && _rowStartMs < 0) _rowStartMs = startMs;
+      if (_sourceEndMs >= 0 && _resumedMs < 0) _resumedMs = startMs;
     }
     _quietBytes = voice ? 0 : _quietBytes + pcm.length;
     if (_interpreting) {
@@ -361,29 +415,6 @@ class CloudLive {
       _closeRowInPause();
     }
     _windowBytes += pcm.length;
-    _send(
-      provider == SpeechProvider.openAI
-          ? {
-              'type': directTranslation
-                  ? 'session.input_audio_buffer.append'
-                  : 'input_audio_buffer.append',
-              'audio': base64Encode(pcm),
-            }
-          : {
-              'realtimeInput': {
-                'audio': {
-                  'data': base64Encode(pcm),
-                  'mimeType': 'audio/pcm;rate=16000',
-                },
-              },
-            },
-    );
-    if (provider == SpeechProvider.openAI &&
-        !directTranslation &&
-        (_windowBytes >= sampleRate * 2 * 4 ||
-            (_windowHasVoice && _quietBytes >= sampleRate * 2 * 0.6))) {
-      _commit(continues: _quietBytes < sampleRate * 2 * 0.6);
-    }
   }
 
   void _commit({bool continues = false}) {
@@ -458,33 +489,176 @@ class CloudLive {
     if (_lastMs - _lastTextMs < _rowPauseMs) return;
     _progress.textSettled();
     if (_lastVoiceMs < 0 || _lastMs - _lastVoiceMs < _rowPauseMs) return;
+    final sourceEnded = _sentenceEnd.hasMatch(_input.trimRight());
+    final targetEnded = _sentenceEnd.hasMatch(_output.trimRight());
+    if (age < _rowMaxMs &&
+        sourceEnded &&
+        !targetEnded &&
+        !_progress.confirmed) {
+      // A second source may start before the interpreter finishes this
+      // sentence. Keep its boundary until we see which side arrives next.
+      if (_sourceEndMs < 0) _sourceEndMs = _lastVoiceMs;
+      return;
+    }
     if (age < _rowMinMs && !_progress.confirmed) return;
-    final whole =
-        _sentenceEnd.hasMatch(_input.trimRight()) &&
-        _sentenceEnd.hasMatch(_output.trimRight());
-    if (!whole && age < _rowMaxMs) return;
+    if (!(sourceEnded && targetEnded) && age < _rowMaxMs) return;
+    _closeRow(_lastVoiceMs);
+  }
+
+  void _closeRow(int endMs, {bool needsSuffix = false}) {
+    final start = _rowStart;
     _closedId = _rowId;
     _closedInput = _input;
     _closedOutput = _output;
-    _closedRange = (start, max(start, _lastVoiceMs));
+    _closedRange = (start, max(start, endMs));
+    _suffixStart = needsSuffix ? _closedOutput.length : null;
     _emitClosed();
     _rows++;
     _input = '';
     _output = '';
     _rowClosedMs = _lastMs;
-    _rowStartMs = -1;
+    _rowStartMs = needsSuffix ? _resumedMs : -1;
+    _sourceEndMs = _resumedMs = -1;
   }
 
-  // Both came to rest in the pause; what follows belongs to the next row.
-  void _emitClosed() => _emit(
+  void _emitClosed({bool? confirmed}) => _emit(
     _closedId,
     _closedInput,
     translation: _closedOutput,
     continuous: true,
     finalized: true,
-    serverConfirmed: _progress.confirmed,
+    serverConfirmed: confirmed ?? _progress.confirmed,
     range: _closedRange,
   );
+
+  // Most events are synchronous. Only the first output across an ambiguous
+  // audio gap needs local inference. Later events cannot overtake it.
+  void _inOrder(Future<void>? Function() apply) {
+    final previous = _pendingUpdate;
+    final task = previous == null
+        ? apply()
+        : previous.then<void>((_) async {
+            if (!_cancelled) await apply();
+          });
+    if (task == null) return;
+    late final Future<void> ordered;
+    ordered = task
+        .catchError((Object _) => _fail('cloudInvalidResponse'))
+        .whenComplete(() {
+          if (_pendingUpdate == ordered) _pendingUpdate = null;
+        });
+    _pendingUpdate = ordered;
+  }
+
+  Future<void> _settleUpdates() async {
+    while (!_cancelled && _pendingUpdate != null) {
+      await _pendingUpdate;
+    }
+  }
+
+  bool get _atClosedRow =>
+      _closedId.isNotEmpty &&
+      _input.isEmpty &&
+      _output.isEmpty &&
+      _progress.paired;
+
+  // A source advanced while the previous target was mid-sentence. Keep
+  // the pending suffix with its source. If a packet crosses the sentence
+  // boundary, only the remainder can count towards the new translation.
+  String? _splitLateTranslation(String? output, bool generation, bool turn) {
+    final start = _suffixStart;
+    if (start == null) return output;
+    final text = output ?? '';
+    final boundary = _firstEnd.firstMatch(text);
+    final cut = boundary?.end ?? text.length;
+    final suffix = text.substring(0, cut);
+    final rest = text.substring(cut);
+    final receipt = _progress.acceptsEnd(
+      generation: generation,
+      turn: turn,
+      output: suffix.trim().isNotEmpty,
+    );
+    _closedOutput += suffix;
+    // A fresh end without more text can release a complete but unpunctuated
+    // translation. A duplicate end alone cannot consume the pending suffix.
+    if (boundary != null ||
+        receipt ||
+        ((generation || turn) && _closedOutput.length > start)) {
+      _suffixStart = null;
+    }
+    if (suffix.isNotEmpty || receipt) {
+      _emitClosed(confirmed: receipt && rest.trim().isEmpty);
+    }
+    return rest.isEmpty ? null : rest;
+  }
+
+  Future<void>? _interpret({
+    String? input,
+    String? output,
+    required bool interim,
+    required bool generation,
+    required bool turn,
+  }) {
+    final hasInput = input?.trim().isNotEmpty == true;
+    if (_sourceEndMs >= 0 &&
+        _resumedMs >= 0 &&
+        (hasInput || interim) &&
+        !_progress.confirmed) {
+      _closeRow(_sourceEndMs, needsSuffix: true);
+    }
+
+    final fragment = _splitLateTranslation(output, generation, turn);
+    final hasOutput = fragment?.trim().isNotEmpty == true;
+    final closed = _atClosedRow;
+    final outputOnly = hasOutput && !hasInput && !interim;
+    void accept(bool continuation) {
+      if (_cancelled) return;
+      final wasConfirmed = _progress.confirmed;
+      _progress.update(
+        input: hasInput,
+        output: hasOutput,
+        interim: interim,
+        startsRow: closed && !continuation,
+        continuation: continuation,
+        generationComplete: generation,
+        turnComplete: turn,
+      );
+      if (hasInput || hasOutput || interim) {
+        _lastTranscriptAt = DateTime.now();
+        _lastTextMs = _lastMs;
+        _resumedMs = -1;
+        // A partial target can span multiple messages, even across
+        // background noise. Only the source advancing, the target ending
+        // or a real receipt can retire the previous source boundary.
+        if (_sourceEndMs >= 0 &&
+            (!outputOnly ||
+                !_progress.paired ||
+                _progress.confirmed ||
+                _sentenceEnd.hasMatch(fragment ?? ''))) {
+          _sourceEndMs = -1;
+        }
+      }
+      if (closed && !hasInput && !interim && (continuation || !hasOutput)) {
+        if (fragment != null) _closedOutput += fragment;
+        if (continuation && hasOutput) _rowStartMs = -1;
+        if (hasOutput || wasConfirmed != _progress.confirmed) _emitClosed();
+      } else if (hasInput ||
+          hasOutput ||
+          (!closed && (input != null || fragment != null))) {
+        _input += input ?? '';
+        _output += fragment ?? '';
+        _continuous();
+      }
+    }
+
+    if (outputOnly &&
+        _progress.hasAudio &&
+        (closed || _progress.mayStartWithOutput)) {
+      return _progress.backgroundOnly().then(accept);
+    }
+    accept(outputOnly && closed);
+    return null;
+  }
 
   void _translationDelta(Map<String, dynamic> event, {required bool input}) {
     final delta = event['delta'] as String;
@@ -624,7 +798,12 @@ class CloudLive {
         final parts = (content?['modelTurn'] as Map?)?['parts'];
         if (activity == 'ACTIVITY_START' ||
             (parts is List && parts.isNotEmpty)) {
-          _progress.serviceActivity();
+          _inOrder(() {
+            _progress.serviceActivity(
+              speechStart: activity == 'ACTIVITY_START',
+            );
+            return null;
+          });
         }
       }
       if (content != null) {
@@ -637,41 +816,15 @@ class CloudLive {
         final generation = content['generationComplete'] == true;
         final turn = content['turnComplete'] == true;
         if (directTranslation) {
-          final hasInput = input?.trim().isNotEmpty == true;
-          final hasOutput = output?.trim().isNotEmpty == true;
-          final hasInterim = interim?.trim().isNotEmpty == true;
-          final closed =
-              _closedId.isNotEmpty &&
-              _input.isEmpty &&
-              _output.isEmpty &&
-              _progress.paired;
-          // A late fragment still completes the last row until new speech
-          // starts. After that the next translation can precede its source.
-          final lagging =
-              closed && !hasInput && !hasInterim && !_progress.hasAudio;
-          final wasConfirmed = _progress.confirmed;
-          _progress.update(
-            input: hasInput,
-            output: hasOutput,
-            interim: hasInterim,
-            startsRow: closed && !lagging,
-            generationComplete: generation,
-            turnComplete: turn,
+          _inOrder(
+            () => _interpret(
+              input: input,
+              output: output,
+              interim: interim?.trim().isNotEmpty == true,
+              generation: generation,
+              turn: turn,
+            ),
           );
-          if (hasInput || hasOutput || hasInterim) {
-            _lastTranscriptAt = DateTime.now();
-            _lastTextMs = _lastMs;
-          }
-          if (closed && !hasInput && !hasInterim && (lagging || !hasOutput)) {
-            if (output != null) _closedOutput += output;
-            if (hasOutput || wasConfirmed != _progress.confirmed) _emitClosed();
-          } else if (hasInput ||
-              hasOutput ||
-              (!closed && (input != null || output != null))) {
-            _input += input ?? '';
-            _output += output ?? '';
-            _continuous();
-          }
         } else {
           if (interim != null || input != null) _turnText = true;
           if (interim != null) {
@@ -760,25 +913,18 @@ class CloudLive {
   /// distinct from sound for which the service returned neither text.
   Future<void> finish() async {
     if (_cancelled) return;
-    if (_idleClosed) {
-      // Nothing more can come; the streams end with what they hold.
-      if (missingTranslation) {
-        cancel();
-        throw StateError('cloudIncomplete');
-      }
-      if (_interpreting) {
-        _unansweredAudio = _progress.hasAudio;
-        if (_input.isNotEmpty || _output.isNotEmpty) {
-          _continuous(finalized: true, serverConfirmed: _progress.confirmed);
-        }
-      }
+    if (_idleClosed && !_interpreting) {
       cancel();
       return;
     }
     _finishing = true;
     _transcriptionCompleted = false;
-    if (_interpreting) _progress.beginDrain();
-    if (_interpreting && _firstMs >= 0) {
+    if (_pendingUpdate != null) await _settleUpdates();
+    if (_cancelled) return;
+    // Assess in parallel with the flush. If the idle peer has closed first
+    // we skip the flush but still use the same bounded check.
+    final assessment = _interpreting ? _progress.beginDrain() : null;
+    if (_interpreting && !_closedByServer && _firstMs >= 0) {
       // This interpreter advances on audio frames. Give it trailing silence at
       // real-time pace before ending the stream, so final words can be emitted.
       for (
@@ -813,7 +959,10 @@ class CloudLive {
     try {
       if (_interpreting) {
         final drainStarted = DateTime.now();
-        while (!_cancelled && _failure == null) {
+        await assessment;
+        while (!_cancelled) {
+          if (_pendingUpdate != null) await _settleUpdates();
+          if (_cancelled || _failure != null) break;
           final now = DateTime.now();
           final last = _lastTranscriptAt;
           final quietFrom = last != null && last.isAfter(drainStarted)

@@ -187,7 +187,7 @@ void main() {
     expect(live.warning, 'audioGap');
   });
 
-  test('Gemini late translation stays with the closed row across silence and a brief noise', () async {
+  test('Gemini keeps late fragments with their source', () async {
     final fixture = await SocketFixture.start((socket, event) {
       if (event.containsKey('setup')) send(socket, {'setupComplete': {}});
     });
@@ -202,6 +202,8 @@ void main() {
       targetLanguage: 'zh',
       onText: texts.add,
       onError: fail,
+      speechDetector: (_) async => Float32List(32),
+      drainTimeout: const Duration(milliseconds: 350),
     );
     addTearDown(live.cancel);
     await live.start();
@@ -230,6 +232,52 @@ void main() {
     expect(texts.last.endMs, first.endMs);
     expect(texts.last.translation, '第一句。（补充）（完）');
     expect(texts.last.finalized, isTrue);
+
+    // More than 300 ms above the volume gate. New audio and text may
+    // arrive before the background assessment completes.
+    live.add(voice(12800, level: 200), 32700, 33500);
+    late('（甲站台）');
+    live.add(voice(16000), 33500, 34500);
+    live.handle({
+      'serverContent': {
+        'inputTranscription': {
+          'text': 'The blue bus leaves from the west gate.',
+        },
+        'outputTranscription': {'text': '蓝色巴士'},
+      },
+    });
+    live.add(Uint8List(48000), 34500, 36000);
+    live.add(voice(12800, level: 200), 36000, 36800);
+    late('从');
+    live.add(voice(16000), 36800, 37800);
+    // Part of the bus translation shares a message with the boat source.
+    live.handle({
+      'serverContent': {
+        'inputTranscription': {'text': 'The red boat docks at the south pier.'},
+        'outputTranscription': {'text': '西门'},
+      },
+    });
+    late('出发。');
+    live.handle({
+      'serverContent': {'generationComplete': true},
+    });
+    await expectLater(
+      live.finish(),
+      throwsA(
+        isA<StateError>().having(
+          (e) => e.message,
+          'message',
+          'cloudIncomplete',
+        ),
+      ),
+    );
+    final latest = {for (final t in texts) t.id: t}.values;
+    expect(latest.map((t) => (t.startMs, t.endMs, t.text, t.translation)), [
+      (0, 31000, 'First sentence.', '第一句。（补充）（完）（甲站台）'),
+      (33500, 34500, 'The blue bus leaves from the west gate.', '蓝色巴士从西门出发。'),
+      (36800, 37800, 'The red boat docks at the south pier.', ''),
+    ]);
+    expect(latest.last.finalized, isFalse);
   });
 
   Future<RealtimeController> closedRow(
@@ -404,9 +452,15 @@ void main() {
     },
   );
 
-  test('sound, missing text and an output receipt have separate lifetimes', () {
-    final progress = GeminiTranslationProgress(null);
-    progress.audio(voice(16000), audible: true, inGap: false);
+  test('sound, missing text and output receipts stay separate', () async {
+    final speech = pcm16(syntheticVoice(2500));
+    final progress = GeminiTranslationProgress(
+      sileroDetector(
+        File('assets/models/ggml-silero-v5.1.2.bin').readAsBytesSync(),
+      ),
+    );
+    progress.audio(speech, audible: true, inGap: false);
+    await progress.beginDrain();
     progress.update(generationComplete: true);
     expect(
       progress.drain(Duration.zero, expired: true),
@@ -420,8 +474,8 @@ void main() {
     progress.update(output: true, generationComplete: true);
     expect(progress.confirmed, isTrue);
     progress.textSettled();
-    progress.audio(voice(40000), audible: true, inGap: false);
-    progress.beginDrain();
+    progress.audio(speech, audible: true, inGap: false);
+    await progress.beginDrain();
     progress.update(turnComplete: true);
     expect(progress.confirmed, isTrue);
     expect(
@@ -450,6 +504,18 @@ void main() {
     expect(
       progress.drain(const Duration(seconds: 2), expired: false),
       GeminiDrain.settled,
+    );
+
+    // A second packet of the same suffix must not erase the source pause.
+    progress.textSettled();
+    progress.audio(voice(8000), audible: true, inGap: false);
+    progress.update(output: true, continuation: true);
+    progress.update(output: true);
+    progress.audio(voice(1600), audible: true, inGap: false);
+    progress.update(input: true);
+    expect(
+      progress.drain(Duration.zero, expired: true),
+      GeminiDrain.incomplete,
     );
   });
 
