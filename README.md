@@ -60,29 +60,23 @@ Recognition and translation can contain errors, timestamps marked "≈" are esti
 
 ## macOS
 
-The Mac app is a separate native app with the same core: live transcription with translation, a file queue, floating captions and a searchable library.
+> The Mac screenshots preview the `devMacAstra` development build (1.4.0), while the current download (1.0.0) uses the earlier interface.
 
-![Altranscribe for macOS transcribing an English lecture into Chinese](docs/images/macos-live-light-en.png)
+Altranscribe for Mac is a native app with live transcription, translation, floating captions and a searchable library. Follow each line as it arrives, then open a recent transcript to review its summary or export subtitles.
 
-<details><summary>Dark appearance</summary>
+![Live English transcription with Chinese translations, timestamps and input levels in dark mode](docs/images/macos/live-en.png)
 
-![Altranscribe for macOS in the dark appearance](docs/images/macos-live-dark-en.png)
+The file queue shows which transcripts are ready to open. If a translation or summary is missing, choose **Retry** to finish it without transcribing the audio again.
 
-</details>
+![File queue with five files waiting and a Retry button for an incomplete translation and summary](docs/images/macos/files-en.png)
 
-It differs from the Windows app in a few ways:
+- Choose Nemotron streaming models (the default), Whisper, Parakeet (English or 25 European languages), Apple SpeechTranscriber, OpenAI or Gemini. Cohere Transcribe 2.0 is available for files. Download local models in Settings.
+- Use Apple Intelligence on the device for translation and summaries.
+- Capture the microphone or system audio, one source at a time.
+- Drop in WAV, M4A, MP3, AAC, AIFF, MP4 or MOV files, or a whole folder.
+- Local network sharing, automatic term correction and the HTML player are unavailable on Mac.
 
-- Speech recognition offers Nemotron streaming models (the default), Whisper, Parakeet (English and 25 European languages), Apple SpeechTranscriber, or OpenAI / Gemini. Models download in Settings.
-- Translation and summaries can also use Apple Intelligence on the device.
-- It captures one source at a time: the microphone or the system audio.
-- Files can be WAV, M4A, MP3, AAC, AIFF, MP4 or MOV, and whole folders can be dropped in.
-- It has no local network sharing, automatic term correction or HTML player.
-
-![Floating bilingual captions in Liquid Glass on macOS](docs/images/macos-captions-en.png)
-
-![A saved transcript on macOS with its AI title and summary](docs/images/macos-record-en.png)
-
-The [macOS guide](apple/README.md) (in Chinese) covers every engine, the data folders and permissions.
+The screenshots use synthetic examples. See the [macOS guide and more screenshots](apple/README.md) in Chinese or browse the [earlier Mac screenshots](docs/images/macos/history/README.md).
 
 ## Privacy
 

@@ -2,6 +2,28 @@
 
 基于 `origin/dev` 的 `e90c412`，独立实现的原生 macOS 应用。界面使用 SwiftUI / AppKit，音频使用 AVFoundation / Core Audio。本地支持 Nemotron 流式识别（sherpa-onnx / CPU）、Whisper（whisper.cpp / Metal）、FluidAudio（Parakeet / Core ML）、Cohere Transcribe 2.0（MLX / GPU，仅文件）和系统 Apple SpeechTranscriber。不包含 Flutter、WebView 或本地 HTTP 推理服务器。
 
+## 界面预览
+
+> Mac 截图展示的是 `devMacAstra` 开发分支的 1.4.0 预览界面，当前可下载的 1.0.0 仍使用旧版界面。
+
+在「实时转写」页选择音源、识别引擎和翻译语言。点按「最近」中的卡片可以继续阅读已有文稿。
+
+![实时转写首页、最近记录和底部控制栏](../docs/images/macos/home-zh.png)
+
+| 实时转写 | 文件队列 |
+| --- | --- |
+| [![深色模式下的英文原文、中文译文和输入电平](../docs/images/macos/live-en.png)](../docs/images/macos/live-en.png) | [![队列显示已完成、待处理和缺少翻译与摘要的项目](../docs/images/macos/files-en.png)](../docs/images/macos/files-en.png) |
+| 转写时按时间戳对照原文与译文。 | 语音已转写时，可单独重试缺失的翻译和摘要。 |
+
+| 阅读文稿 | 批量导出 |
+| --- | --- |
+| [![含摘要和双语时间轴的文稿](../docs/images/macos/transcript-zh.png)](../docs/images/macos/transcript-zh.png) | [![批量导出前的记录选择和格式菜单](../docs/images/macos/export-zh.png)](../docs/images/macos/export-zh.png) |
+| 打开文稿查看摘要，也可以复制或分享。 | 按 ⇧⌘E 核对选择数量，再选择导出格式。 |
+
+图中为合成示例。点按小图可看原图，也可以查看 [Mac 历史截图](../docs/images/macos/history/README.md)。
+
+## 界面与交互
+
 最低系统 macOS 26；本机使用 Xcode 27、Swift 6.4、macOS 27.0.1 / Apple Silicon 开发。界面按 macOS 26 设计规范实现：侧栏按日期列出全部记录并可搜索，工具栏、表单、菜单、浮窗、对话框和文件选择器均为系统控件；页面底部的控制栏、录音与文件进度控制条以及悬浮字幕使用系统 Liquid Glass。动效遵循同一套规则：新内容由下方升起，原位状态交叉淡化，页面之间淡化并轻微模糊、保持原尺寸（页面上的文本框、分段控件、开关和进度指示由 AppKit 绘制，缩放会每帧改变它们的尺寸），控制栏和录音控制条在各阶段之间交替淡化，完成的任务以绘制的对勾收尾；开启「减弱动态效果」后只保留淡入淡出。Intel Mac 未验证。
 
 当前版本 1.4.0。窗口只有侧栏和内容两栏。侧栏默认 240 pt（可在 200–270 pt 之间拖动），窗口最小 860×560 pt；侧栏取任何宽度，窗口都能缩到最小尺寸，底部控制栏在最窄时也保持一行（选项依次只留图标）。工具栏和控制栏没有自己的底色，正文和文件队列滚到它们下面时逐渐淡出。侧栏的选中项是浅灰色底，悬停时更浅，不用强调色；颜色只表示状态：录音为红色（闪烁的圆点和录音中的「停止」），需要处理为橙色，完成为绿色；「开始」是深色（深色模式下为浅色）的实心按钮，开关和进度条为石墨色。转写失败的记录在侧栏里整行带浅红底和警告三角，中断的记录带橙色警告三角。

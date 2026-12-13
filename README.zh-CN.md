@@ -60,29 +60,23 @@ Windows、Android 和 macOS 上的实时转录与翻译应用：把麦克风、�
 
 ## macOS
 
-Mac 版是单独的原生应用，同样提供实时转录与翻译、文件队列、悬浮字幕和可搜索的记录库。
+> Mac 截图展示的是 `devMacAstra` 开发分支的 1.4.0 预览界面，当前可下载的 1.0.0 仍使用旧版界面。
 
-![macOS 版 Altranscribe 正在把英文讲座转录并翻译成中文](docs/images/macos-live-light-zh.png)
+原生 Mac 版支持实时转写、翻译、文件队列、悬浮字幕和文稿搜索。首页的「最近」卡片显示摘要、音源和时长，点按即可回到文稿。
 
-<details><summary>深色外观</summary>
+![实时转写首页的六张最近记录卡片，底部可选择音源、识别引擎、翻译和摘要](docs/images/macos/home-zh.png)
 
-![macOS 版 Altranscribe 深色外观](docs/images/macos-live-dark-zh.png)
+| 对照时间戳阅读原文和译文 | 批量导出前核对所选记录和格式 |
+| --- | --- |
+| [![深色模式下的双语文稿与中文摘要](docs/images/macos/transcript-zh.png)](docs/images/macos/transcript-zh.png) | [![批量导出窗口已选中 7 条记录中的 1 条](docs/images/macos/export-zh.png)](docs/images/macos/export-zh.png) |
 
-</details>
+- 语音识别可选 Nemotron 流式模型（默认）、Whisper、Parakeet（英语版或 25 种欧洲语言版）、Apple SpeechTranscriber、OpenAI 或 Gemini。文件转写还可选 Cohere Transcribe 2.0。本地模型可在设置中下载。
+- 翻译和摘要可使用设备端的 Apple 智能。
+- 每次采集一个音源，可选麦克风或系统声音。
+- 支持 WAV、M4A、MP3、AAC、AIFF、MP4 和 MOV，也可以拖入整个文件夹。
+- Mac 版不提供局域网共享、自动术语纠错或网页播放器。
 
-与 Windows 版的不同之处：
-
-- 语音识别可选 Nemotron 流式模型（默认）、Whisper、Parakeet（英语及 25 种欧洲语言）、系统的 Apple SpeechTranscriber，或 OpenAI / Gemini；模型在设置中下载。
-- 翻译和摘要还可以使用设备端的 Apple Intelligence。
-- 一次采集一个音源：麦克风或系统声音。
-- 文件支持 WAV、M4A、MP3、AAC、AIFF、MP4 和 MOV，可以拖入整个文件夹。
-- 没有局域网共享、自动术语纠错和网页播放器。
-
-![macOS 上的 Liquid Glass 双语悬浮字幕](docs/images/macos-captions-zh.png)
-
-![macOS 上保存后的文稿，带 AI 生成的标题和摘要](docs/images/macos-record-zh.png)
-
-各引擎、数据目录和权限见 [macOS 说明](apple/README.md)。
+截图使用合成示例。更多界面、引擎说明、数据目录和权限见 [macOS 使用指南](apple/README.md)，旧版界面见 [Mac 历史截图](docs/images/macos/history/README.md)。
 
 ## 隐私
 
