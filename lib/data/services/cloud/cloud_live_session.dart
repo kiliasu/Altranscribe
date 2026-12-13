@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:altranscribe/data/services/audio/speech_detector.dart';
 import 'package:altranscribe/data/services/cloud/cloud_live.dart';
 import 'package:altranscribe/data/services/cloud/cloud_provider.dart';
 import 'package:altranscribe/data/services/cloud/credential_store.dart';
@@ -24,6 +25,7 @@ class CloudLiveSession {
     this.model,
     this.onRenewed,
     this.connect,
+    this.speechDetector,
     this._renewAfter,
     this._renewBy,
     this.restAfter = const Duration(seconds: 90),
@@ -39,6 +41,7 @@ class CloudLiveSession {
   final void Function(String) onError;
   final void Function()? onRenewed;
   final CloudSocketConnector? connect;
+  final SpeechDetector? speechDetector;
 
   /// The hosted model to use; the provider's default when null.
   final String? model;
@@ -96,6 +99,7 @@ class CloudLiveSession {
       language: language,
       targetLanguage: targetLanguage,
       connect: connect,
+      speechDetector: speechDetector,
       drainTimeout: drainTimeout,
       onText: (text) {
         if (_cancelled ||

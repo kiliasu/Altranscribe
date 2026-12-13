@@ -239,8 +239,8 @@ class RealtimeController extends ChangeNotifier {
   final SpeechDetector? _providedDetector;
   SpeechDetector? _bundledDetector;
 
-  /// Hears where speech pauses, so files are cut there. The bundled model
-  /// is read when a file first needs it.
+  /// Shared by file splitting and the interpreter's untranscribed audio
+  /// tail. The bundled model is read only on first use.
   Future<Float32List> _detectSpeech(Uint8List pcm) async {
     final detector =
         _providedDetector ??
@@ -1897,6 +1897,7 @@ class RealtimeController extends ChangeNotifier {
             targetLanguage: targetLanguage,
             onText: _cloudText,
             connect: cloudSocketConnector,
+            speechDetector: _detectSpeech,
             onError: (message) {
               error ??= message;
               if (phase != SessionPhase.loading) unawaited(stop());

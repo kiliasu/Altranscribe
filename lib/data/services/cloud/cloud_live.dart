@@ -5,8 +5,10 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:altranscribe/data/services/audio/speech_detector.dart';
 import 'package:altranscribe/data/services/cloud/cloud_provider.dart';
 import 'package:altranscribe/data/services/cloud/credential_store.dart';
+import 'package:altranscribe/data/services/cloud/gemini_audio_tail.dart';
 
 class CloudLiveText {
   const CloudLiveText({
@@ -58,6 +60,7 @@ class CloudLive {
     this.onIdleClosed,
     this.idleAfter = const Duration(seconds: 60),
     CloudSocketConnector? connect,
+    this.speechDetector,
     this.drainTimeout = const Duration(seconds: 20),
   }) : model =
            model ??
@@ -90,6 +93,7 @@ class CloudLive {
   final Duration idleAfter;
   bool _idleClosed = false;
   final CloudSocketConnector connect;
+  final SpeechDetector? speechDetector;
   final Duration drainTimeout;
   int get sampleRate => provider == SpeechProvider.openAI ? 24000 : 16000;
   bool get atQuietBoundary => _firstMs < 0 || _quietBytes >= sampleRate * 2;
@@ -117,11 +121,13 @@ class CloudLive {
   /// next begins, so rows, their times and subtitle cues stay short. After
   /// two minutes without such an end the row closes at the next pause.
   int _rows = 0, _rowStartMs = -1, _rowClosedMs = -1, _lastTextMs = -1;
-  int _rowVoiceBytes = 0;
+  int _rowAudibleBytes = 0;
+  GeminiAudioTail? _tail;
 
-  /// A brief noise after a closed row (under 300 ms) is not enough to
-  /// claim a late translation or to wait for another turn at stop.
-  bool get _rowHasSpeech => _rowVoiceBytes >= sampleRate * 2 * 3 ~/ 10;
+  /// Enough sound to start a new row when the translation arrives first.
+  /// Whether we still expect text at Stop is a separate question.
+  bool get _rowHasAudio =>
+      _rowAudibleBytes >= sampleRate * 2 * GeminiAudioTail.minimumMs ~/ 1000;
 
   /// The row closed last, which a translation that is still coming in joins
   /// until the next row has speech of its own.
@@ -341,12 +347,18 @@ class CloudLive {
         _unansweredRuns++;
       }
       _lastVoiceMs = endMs;
-      _rowVoiceBytes += pcm.length;
+      _rowAudibleBytes += pcm.length;
       _windowHasVoice = true;
       _awaitingOutput = true;
       if (_rows > 0 && _rowStartMs < 0) _rowStartMs = startMs;
     }
     _quietBytes = voice ? 0 : _quietBytes + pcm.length;
+    // Keep the gaps between sounds, without buffering long silences.
+    if (_tail != null &&
+        _rowAudibleBytes > 0 &&
+        _quietBytes <= sampleRate * 2) {
+      _tail?.add(pcm);
+    }
     _windowBytes += pcm.length;
     _closeRowInPause();
     _send(
@@ -464,7 +476,9 @@ class CloudLive {
     _output = '';
     _rowClosedMs = _lastMs;
     _rowStartMs = -1;
-    _rowVoiceBytes = 0;
+    _rowAudibleBytes = 0;
+    final detector = speechDetector;
+    _tail = detector == null ? null : GeminiAudioTail(detector);
   }
 
   // Both came to rest in the pause; what follows belongs to the next row.
@@ -620,13 +634,17 @@ class CloudLive {
             (content['outputTranscription'] as Map?)?['text'] as String?;
         if (directTranslation) {
           if (input != null) _input += input;
+          // A generation ends after its last output transcription. More
+          // output supersedes that confirmation, including during the flush.
+          // Input can arrive independently, even after its own translation.
+          if (output?.isNotEmpty == true) _generationCompleted = false;
           // After speech resumes, the new translation can arrive before
           // its source. Until then a late fragment finishes the previous row.
           final lagging =
               output != null &&
               _closedId.isNotEmpty &&
               _input.isEmpty &&
-              !_rowHasSpeech;
+              !_rowHasAudio;
           if (lagging) {
             _closedOutput += output;
             _emitClosed();
@@ -637,7 +655,14 @@ class CloudLive {
             _lastTranscriptAt = DateTime.now();
             _lastTextMs = _lastMs;
           }
-          if (input != null || (output != null && !lagging)) _continuous();
+          if (input != null || (output != null && !lagging)) {
+            if (_tail != null &&
+                (input?.trim().isNotEmpty == true ||
+                    output?.trim().isNotEmpty == true)) {
+              _tail = null;
+            }
+            _continuous();
+          }
         } else {
           if (interim != null || input != null) _turnText = true;
           if (interim != null) {
@@ -743,6 +768,12 @@ class CloudLive {
     }
     _finishing = true;
     _generationCompleted = false;
+    var backgroundOnly = false;
+    final tail = _tail;
+    if (tail != null && _rowHasAudio) {
+      // Never block a completion signal, cancellation or the deadline on VAD.
+      unawaited(tail.backgroundOnly().then((quiet) => backgroundOnly = quiet));
+    }
     if (provider == SpeechProvider.gemini &&
         directTranslation &&
         _firstMs >= 0) {
@@ -774,8 +805,8 @@ class CloudLive {
     final deadline = DateTime.now().add(drainTimeout);
     try {
       if (provider == SpeechProvider.gemini && directTranslation) {
-        // The preview interpreter may never emit a completion event. A bounded
-        // text drain is useful, but must NOT be presented as server-confirmed.
+        // Without a completion event a bounded text drain can settle a row,
+        // but only an explicit signal can confirm its streamed output.
         final drainStarted = DateTime.now();
         while (!_cancelled && _failure == null) {
           final now = DateTime.now();
@@ -788,9 +819,17 @@ class CloudLive {
                     _lastTranscriptAt!.isBefore(drainStarted)
                 ? drainStarted
                 : _lastTranscriptAt!;
-            final quietRow = _rows == 0 ? _lastVoiceMs < 0 : !_rowHasSpeech;
-            if (now.difference(quietFrom) >= const Duration(seconds: 2) &&
+            final settled = now.difference(quietFrom);
+            final quietRow = _rows == 0 ? _lastVoiceMs < 0 : !_rowHasAudio;
+            if (settled >= const Duration(seconds: 2) &&
                 (_input.trim().isNotEmpty || quietRow)) {
+              break;
+            }
+            // After sound that appeared to be background only, allow an
+            // extra second for late text. Either side overrides local VAD.
+            if (backgroundOnly &&
+                _tail != null &&
+                settled >= const Duration(seconds: 3)) {
               break;
             }
           } else if (_closedByServer) {
@@ -839,6 +878,7 @@ class CloudLive {
 
   void cancel() {
     _cancelled = true;
+    _tail = null;
     if (!_ready.isCompleted) _ready.complete(false);
     _signal();
     unawaited(_socket?.close());

@@ -1,23 +1,27 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:altranscribe/data/services/cloud/cloud_live.dart';
 import 'package:altranscribe/data/services/cloud/cloud_provider.dart';
+import 'package:altranscribe/data/services/audio/speech_detector.dart';
 import 'package:altranscribe/data/services/files/transcript_export.dart';
 import 'package:altranscribe/features/transcription/realtime_controller.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../support/fakes.dart';
+import '../support/synthetic_voice.dart';
 import 'cloud_session_test.dart' show until;
 import 'cloud_test.dart' show MemoryCredentials, SocketFixture, send, voice;
 
 RealtimeController controller(
   FakeAudio audio,
   SocketFixture fixture,
-  SpeechProvider provider,
-) {
+  SpeechProvider provider, {
+  SpeechDetector? detector,
+}) {
   final live =
       RealtimeController(
           audio: audio,
@@ -27,6 +31,7 @@ RealtimeController controller(
           translator: FakeTranslator(),
           credentials: MemoryCredentials(),
           cloudSocketConnector: fixture.connect,
+          speechDetector: detector,
         )
         ..initialized = true
         ..speechProvider = provider
@@ -226,10 +231,83 @@ void main() {
     expect(texts.last.finalized, isTrue);
   });
 
-  for (final (earlySource, earlyTranslation, waitingFor) in [
-    (true, false, 'the translation'),
-    (false, false, 'both texts'),
-    (false, true, 'the source'),
+  Future<RealtimeController> closedRow(
+    FakeAudio audio,
+    SocketFixture fixture,
+    SpeechDetector detector, {
+    bool confirmed = false,
+  }) async {
+    final live = controller(
+      audio,
+      fixture,
+      SpeechProvider.gemini,
+      detector: detector,
+    )..cloudDirectTranslation = true;
+    await live.start(
+      microphone: true,
+      system: false,
+      language: 'en',
+      targetLanguage: 'zh',
+    );
+    for (var ms = 0; ms < 31000; ms += 1000) {
+      audio.events.add(frame(ms, ms + 1000, voice(16000)));
+    }
+    await until(() => audio.events.isEmpty);
+    send(fixture.sockets.single, {
+      'serverContent': {
+        'inputTranscription': {'text': 'First sentence.'},
+        'outputTranscription': {'text': '第一句。'},
+        if (confirmed) 'generationComplete': true,
+      },
+    });
+    await until(() => live.record!.lines.isNotEmpty);
+    audio.events.add(frame(31000, 32500, Uint8List(48000)));
+    await until(() => live.record!.lines.single.transcriptionStatus == 'done');
+    return live;
+  }
+
+  test('Gemini finishes a closed bilingual row followed by music without an end signal', () async {
+    final fixture = await SocketFixture.start((socket, event) {
+      if (event.containsKey('setup')) send(socket, {'setupComplete': {}});
+    });
+    final audio = FakeAudio();
+    final detector = sileroDetector(
+      File('assets/models/ggml-silero-v5.1.2.bin').readAsBytesSync(),
+    );
+    final live = await closedRow(audio, fixture, detector, confirmed: true);
+    // A sustained chord clears the volume gate, without a new spoken word.
+    for (var i = 0; i < 25; i++) {
+      final pcm = Uint8List(3200);
+      final data = ByteData.sublistView(pcm);
+      for (var j = 0; j < 1600; j++) {
+        final t = (1600 * i + j) / 16000;
+        final value = [
+          220,
+          277,
+          330,
+        ].fold<double>(0, (sum, hz) => sum + math.sin(2 * math.pi * hz * t));
+        data.setInt16(j * 2, (1200 * value).round(), Endian.little);
+      }
+      final start = 32500 + i * 100;
+      audio.events.add(frame(start, start + 100, pcm));
+    }
+    await until(() => audio.events.isEmpty);
+    await live.stopAndSave();
+    expect(live.records.single.status, 'finishing');
+    await live.stop();
+    final record = (await live.store.loadRecords()).single;
+    expect(record.status, 'completed', reason: record.error);
+    expect(record.error, isNull);
+    expect(record.lines.single.translationStatus, 'done');
+    expect(record.lines.single.endMs, 31000);
+    expect(exporter.vtt(record), contains('First sentence.\n第一句。'));
+  });
+
+  for (final (earlySource, earlyTranslation, speech, waitingFor) in [
+    (true, false, false, 'the translation'),
+    (false, false, false, 'both texts'),
+    (false, true, false, 'the source'),
+    (false, false, true, 'a late pair after speech'),
   ]) {
     test(
       'Gemini waits after a closed row for $waitingFor and keeps both translations separate',
@@ -238,7 +316,7 @@ void main() {
           if (event.containsKey('setup')) send(socket, {'setupComplete': {}});
           if (event['realtimeInput']?['audioStreamEnd'] == true) {
             // Later than the two seconds allowed for a complete bilingual row.
-            Timer(const Duration(milliseconds: 2500), () {
+            Timer(Duration(milliseconds: speech ? 4100 : 2500), () {
               if (socket.readyState == WebSocket.open) {
                 send(socket, {
                   'serverContent': {
@@ -255,31 +333,21 @@ void main() {
           }
         });
         final audio = FakeAudio();
-        final live = controller(audio, fixture, SpeechProvider.gemini)
-          ..cloudDirectTranslation = true;
-        await live.start(
-          microphone: true,
-          system: false,
-          language: 'en',
-          targetLanguage: 'zh',
+        // A negative result allows a short drain. A spoken tail still gets
+        // the full deadline when both texts are late.
+        final live = await closedRow(
+          audio,
+          fixture,
+          speech
+              ? sileroDetector(
+                  File('assets/models/ggml-silero-v5.1.2.bin')
+                      .readAsBytesSync(),
+                )
+              : (_) async => Float32List(80),
         );
         final socket = fixture.sockets.single;
-        for (var ms = 0; ms < 31000; ms += 1000) {
-          audio.events.add(frame(ms, ms + 1000, voice(16000)));
-        }
-        await until(() => audio.events.isEmpty);
-        send(socket, {
-          'serverContent': {
-            'inputTranscription': {'text': 'First sentence.'},
-            'outputTranscription': {'text': '第一句。'},
-          },
-        });
-        await until(() => live.record!.lines.isNotEmpty);
-        audio.events.add(frame(31000, 32500, Uint8List(48000)));
-        await until(
-          () => live.record!.lines.first.transcriptionStatus == 'done',
-        );
-        audio.events.add(frame(32500, 35000, voice(40000)));
+        final tail = speech ? pcm16(syntheticVoice(2500)) : voice(40000);
+        audio.events.add(frame(32500, 35000, tail));
         await until(() => audio.events.isEmpty);
         if (earlySource || earlyTranslation) {
           final before = live.transcriptRevision;
@@ -303,6 +371,103 @@ void main() {
         expect(saved.lines.map((line) => line.translation), ['第一句。', '明天发报告。']);
         expect(saved.lines.last.translationStatus, 'streamed');
         expect(exporter.vtt(saved), contains('明天发报告。'));
+      },
+    );
+  }
+
+  test(
+    'Gemini keeps waiting when text starts during a background-only drain',
+    () async {
+      final fixture = await SocketFixture.start((socket, event) {
+        if (event.containsKey('setup')) send(socket, {'setupComplete': {}});
+        if (event['realtimeInput']?['audioStreamEnd'] != true) return;
+        void later(int ms, String side, String content) {
+          Timer(Duration(milliseconds: ms), () {
+            if (socket.readyState == WebSocket.open) {
+              send(socket, {
+                'serverContent': {
+                  side: {'text': content},
+                },
+              });
+            }
+          });
+        }
+
+        later(2400, 'inputTranscription', 'Last.');
+        later(4100, 'outputTranscription', '最后。');
+      });
+      final audio = FakeAudio();
+      final live = await closedRow(
+        audio,
+        fixture,
+        (_) async => Float32List(80),
+      );
+      audio.events.add(frame(32500, 35000, voice(40000)));
+      await until(() => audio.events.isEmpty);
+      await live.stop();
+      final saved = (await live.store.loadRecords()).single;
+      expect(saved.status, 'completed');
+      expect(saved.lines.last.text, 'Last.');
+      expect(saved.lines.last.translation, '最后。');
+      expect(saved.lines.last.translationStatus, 'streamed');
+    },
+  );
+
+  for (final inputLate in [false, true]) {
+    test(
+      'Gemini completion applies to the output it followed (late input: $inputLate)',
+      () async {
+        final fixture = await SocketFixture.start((socket, event) {
+          if (event.containsKey('setup')) send(socket, {'setupComplete': {}});
+          if (event['realtimeInput']?['audioStreamEnd'] == true &&
+              socket.readyState == WebSocket.open) {
+            send(socket, {
+              'serverContent': {
+                if (inputLate)
+                  'inputTranscription': {'text': 'Remember the map.'}
+                else
+                  'outputTranscription': {'text': '带地图。'},
+              },
+            });
+          }
+        });
+        final texts = <CloudLiveText>[];
+        final live = CloudLive(
+          provider: SpeechProvider.gemini,
+          credentials: MemoryCredentials(),
+          connect: fixture.connect,
+          directTranslation: true,
+          source: 'system',
+          language: 'en',
+          targetLanguage: 'zh',
+          onText: texts.add,
+          onError: fail,
+        );
+        addTearDown(live.cancel);
+        await live.start();
+        live.add(voice(16000), 0, 1000);
+        final finishing = live.finish();
+        // During the trailing silence: a confirmation precedes the next
+        // output, or covers the whole translation before its source arrives.
+        live.handle({
+          'serverContent': {
+            if (inputLate) 'outputTranscription': {'text': '记得带地图。'},
+            'generationComplete': true,
+          },
+        });
+        if (!inputLate) {
+          live.handle({
+            'serverContent': {
+              'inputTranscription': {'text': 'Remember the map.'},
+              'outputTranscription': {'text': '记得'},
+            },
+          });
+        }
+        await finishing;
+        expect(texts.last.finalized, isTrue);
+        expect(texts.last.text, 'Remember the map.');
+        expect(texts.last.translation, '记得带地图。');
+        expect(texts.last.serverConfirmed, inputLate);
       },
     );
   }
