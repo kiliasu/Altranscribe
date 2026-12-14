@@ -36,8 +36,32 @@ extension TranscriptSegment {
 }
 
 extension TranscriptRecord {
+    private var interruptedDirect: Bool {
+        preservesTranslationRanges == true && source != .file && (status == .failed || status == .interrupted)
+    }
+
+    /// Reopening a failed live session must not submit its entire draft or
+    /// request a summary of incomplete audio. Offer only genuine omissions.
+    func canRetryTranslation(of line: TranscriptSegment) -> Bool {
+        line.needsTranslation && (!interruptedDirect || (!line.hasTranslation && !line.hasUnconfirmedTranslation))
+    }
+
+    var retryableTextGaps: TextGaps {
+        guard interruptedDirect else { return textGaps }
+        guard targetLanguage != nil,
+              segments.contains(where: canRetryTranslation) else { return [] }
+        return .translation
+    }
+
+    var retryMessage: String? {
+        guard status == .completed || interruptedDirect else { return nil }
+        let gaps = retryableTextGaps
+        if interruptedDirect, gaps.contains(.translation) { return L("Some lines have no translation.") }
+        return gaps.message
+    }
+
     var translationToReview: TranscriptSegment? {
-        guard status == .completed, targetLanguage != nil else { return nil }
+        guard status == .completed || interruptedDirect, targetLanguage != nil else { return nil }
         return segments.last { $0.endingForReview != nil }
     }
 

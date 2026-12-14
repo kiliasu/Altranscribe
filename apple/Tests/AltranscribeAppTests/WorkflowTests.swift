@@ -369,6 +369,98 @@ private final class ResponseGate: @unchecked Sendable {
         XCTAssertFalse(ExportNotes(saved).contains(.reviewEnding))
     }
 
+    func testTwoLateRepliesCanCorrectAnApparentInitialMergeOnTheSameIDs() async throws {
+        var state = CloudSpeechState(provider: .gemini, direct: true)
+        var updates: [CloudSpeechUpdate] = []
+        let samples = [Float](repeating: 0.04, count: 1600)
+        state.accept(AudioChunk(samples: samples, start: 0))
+        func send(_ frame: Int, _ input: String?, _ output: String? = nil, end: Bool = false) {
+            state.accept(AudioChunk(samples: samples, start: Double(frame - 1) / 10))
+            var content: [String: Any] = [:]
+            if let input { content["inputTranscription"] = ["text": input] }
+            if let output { content["outputTranscription"] = ["text": output] }
+            if end { content["generationComplete"] = true }
+            updates += state.receive(["serverContent": content])
+        }
+        func reopen(_ changes: [CloudSpeechUpdate]) async throws -> [TranscriptSegment] {
+            let root = temporaryRoot(), record = TranscriptRecord(title: "Delay", source: .system, language: "zh", speechModel: "live")
+            let model = app(at: root)
+            model.records = [record]
+            var settings = AppSettings()
+            settings.speechProvider = .gemini
+            settings.translate = true
+            for update in changes {
+                try await model.saveSpeechUpdate(update, recordID: record.id, configuration: settings, textKey: "")
+            }
+            return try XCTUnwrap(app(at: root).records.first).segments
+        }
+        // A three-second delay initially looks like AB translated together
+        // after one second. Two independent replies follow the last source.
+        send(18, "开门。")
+        send(38, "关灯。")
+        send(43, "穿好")
+        send(48, nil, "Open the door!")
+        send(58, "外套。")
+        send(63, "拿好")
+        send(68, nil, "Turn off the lights!")
+        send(78, "雨伞。")
+        let ids = state.directKeysInOrder.compactMap { state.lines[$0]?.id }
+        send(88, nil, "Put on your coat!")
+        let earlier = (state, updates)
+        send(108, nil, "Take the umbrella!", end: true)
+        let rows = try await reopen(updates + state.settleDirectOutput())
+        XCTAssertEqual(rows.map(\.id), ids)
+        XCTAssertEqual(rows.map(\.text), ["开门。关灯。", "穿好外套。", "拿好雨伞。"])
+        XCTAssertEqual(rows.compactMap(\.translation), ["Open the door!Turn off the lights!", "Put on your coat!", "Take the umbrella!"])
+        XCTAssertEqual(rows.map { Int(($0.start * 10).rounded()) }, [0, 38, 58])
+
+        // With no matching cadence the last reply could also be a split.
+        // Keep the whole bilingual span and retire the old rows atomically.
+        (state, updates) = earlier
+        send(111, nil, "Take the umbrella!", end: true)
+        let grouped = try await reopen(updates + state.settleDirectOutput())
+        XCTAssertEqual(grouped.map(\.id), Array(ids.prefix(1)))
+        XCTAssertEqual(grouped.map(\.text), [rows.map(\.text).joined()])
+        XCTAssertEqual(grouped.compactMap(\.translation), [rows.compactMap(\.translation).joined()])
+    }
+
+    func testLostConnectionKeepsOnlyMatchingLiveTranslationsAndOffersRealGaps() async throws {
+        let root = temporaryRoot()
+        let model = app(at: root)
+        var record = TranscriptRecord(title: "Disconnect", source: .system, language: "zh", speechModel: "live")
+        record.targetLanguage = "en"
+        record.preservesTranslationRanges = true
+        record.summaryRequested = true
+        model.records = [record]
+        var settings = AppSettings()
+        settings.speechProvider = .gemini
+        settings.translate = true
+        var current = TranscriptSegment(start: 0, end: 3, text: "开门。关灯。")
+        current.translation = "Open the door!"
+        try await model.saveSegments([], partial: current, recordID: record.id, configuration: settings,
+                                     textKey: "", directLine: .continuous(UUID()))
+        let live = model.records[0]
+        var older = live.committedSnapshot
+        older.status = .failed
+        older.retainInterruptedDirectOutput()
+        XCTAssertNil(older.segments[0].translation)
+        XCTAssertEqual(older.segments[0].recoveredTranslation, current.translation)
+        XCTAssertTrue(older.retryableTextGaps.isEmpty)
+
+        var lost = live
+        lost.status = .failed
+        lost.retainInterruptedDirectOutput()
+        try model.store.save(lost)
+        let reopened = try XCTUnwrap(app(at: root).records.first)
+        XCTAssertEqual(reopened.status, .failed)
+        XCTAssertEqual(reopened.translationToReview?.endingForReview, "关灯。")
+        XCTAssertTrue(reopened.retryableTextGaps.isEmpty)
+        XCTAssertTrue(TranscriptExport.render(reopened, as: .subtitles).contains("开门。关灯。\nOpen the door!"))
+        lost.segments.append(TranscriptSegment(start: 3, end: 5, text: "上车。"))
+        XCTAssertEqual(lost.retryableTextGaps, .translation)
+        XCTAssertEqual(lost.segments.filter(lost.canRetryTranslation).map(\.text), ["上车。"])
+    }
+
     func testDirectSpeechHandoverCannotCommitAnUnconfirmedLineFromAnotherConnection() async throws {
         let app = app(at: temporaryRoot())
         var record = TranscriptRecord(title: "Handover", source: .system, language: "en", speechModel: "live")

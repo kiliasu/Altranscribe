@@ -165,6 +165,7 @@ private final class Capture: @unchecked Sendable {
     private var streams: Set<UUID> = []
     func accept(_ update: CloudSpeechUpdate) {
         lock.withLock {
+            for id in update.supersededIDs { lines[id] = nil; finalized.remove(id) }
             lines[update.segment.id] = update.segment
             if case .continuous(let id) = update.directLine { streams.insert(id) }
             if update.finalized { finalized.insert(update.segment.id) }
@@ -730,6 +731,48 @@ final class CloudSessionTests: XCTestCase {
         }
         XCTAssertGreaterThan(state.lines.count, 1, "Resolved ranges should advance during capture")
         check(state.settleDirectOutput().map(\.segment), missingLast: false)
+    }
+
+    func testInterleavedSpeechKeepsAnInitialMergeAndReleasesTimedPrefixesBeforeStop() throws {
+        var state = CloudSpeechState(provider: .gemini, direct: true)
+        let source = [("打开", "门。"), ("关上", "灯。"), ("穿好", "外套。"), ("拿好", "雨伞。"), ("赶上", "火车。")]
+        let output = ["Open the door and turn off the lights!", "Put on your coat!", "Take the umbrella! Hold tight!", "Catch the train!"]
+        var released: [TranscriptSegment] = []
+        func send(_ frame: Int, input: String? = nil, translation: String? = nil) {
+            state.accept(AudioChunk(samples: [Float](repeating: 0.04, count: 1600), start: Double(frame - 1) / 10))
+            let deltas = state.receive(directEvent(input, translation))
+            released += deltas.filter(\.finalized).map(\.segment)
+        }
+
+        // Normal speech can advance the row ID before any provider receipt.
+        send(1, input: "起床。")
+        send(2, translation: "Wake up!")
+        send(3, input: "洗脸。")
+        send(4, translation: "Wash your face!")
+        // Each translation arrives a second after its source closes, while
+        // the next sentence is still being dictated. No end signals.
+        for i in source.indices {
+            // The coat translation begins before the next source opens and
+            // finishes afterwards. Its two deltas still belong together.
+            if i == 3 { send(4 + i * 20 + 1, translation: "Put on ") }
+            send(4 + i * 20 + 3, input: source[i].0)
+            if i >= 2 { send(4 + i * 20 + 8, translation: i == 3 ? "your coat!" : output[i - 2]) }
+            send(4 + i * 20 + 18, input: source[i].1)
+        }
+        let expected = ["起床。", "洗脸。", "打开门。关上灯。", "穿好外套。", "拿好雨伞。"]
+        XCTAssertEqual(released.map(\.text), expected)
+        XCTAssertEqual(released.compactMap(\.translation), ["Wake up!", "Wash your face!"] + output.dropLast())
+        XCTAssertEqual(released.map { Int(($0.end * 10).rounded()) }, [2, 4, 42, 62, 82])
+        let pending = try XCTUnwrap(state.lines[state.directKey])
+        XCTAssertEqual(pending.text, "赶上火车。")
+        XCTAssertNil(pending.translation)
+        XCTAssertFalse(state.directTailConfirmed)
+        send(112, translation: output.last)
+        released += state.settleDirectOutput().map(\.segment)
+        XCTAssertEqual(released.map(\.text), expected + [pending.text])
+        XCTAssertEqual(released.compactMap(\.translation), ["Wake up!", "Wash your face!"] + output)
+        XCTAssertEqual(released.last?.id, pending.id)
+        XCTAssertTrue(released.allSatisfy { $0.translationTailForReview == nil })
     }
 
     func testEndAfterBothInputsCannotSealTheFirstTranslationOverTheSecond() throws {

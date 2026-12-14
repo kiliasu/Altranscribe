@@ -474,7 +474,7 @@ struct RecordHeader: View {
                 }
                 .font(.callout)
             }
-            if record.status == .completed, let message = record.textGaps.message {
+            if let message = record.retryMessage {
                 HStack {
                     Label(message, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
                     Spacer(minLength: 8)

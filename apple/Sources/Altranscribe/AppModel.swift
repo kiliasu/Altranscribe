@@ -719,9 +719,7 @@ private actor RecordWriter {
                 recordID = id
                 if configuration.usesCloudLive {
                     let speech = CloudSpeechSession(settings: configuration, key: keys.speechKey, onUpdate: { [weak self] update in
-                        try await self?.saveSegments(update.finalized ? [update.segment] : [], partial: update.finalized ? nil : update.segment,
-                                                     recordID: id, configuration: configuration, textKey: keys.textKey,
-                                                     directLine: update.directLine)
+                        try await self?.saveSpeechUpdate(update, recordID: id, configuration: configuration, textKey: keys.textKey)
                     }, onFailure: { [weak self] _ in
                         Task { @MainActor in
                             guard let self, self.activeRecordID == id else { return }
@@ -879,9 +877,15 @@ private actor RecordWriter {
                                completesSpeech: endOfFile && !hasTail)
     }
 
+    func saveSpeechUpdate(_ update: CloudSpeechUpdate, recordID: UUID, configuration: AppSettings, textKey: String) async throws {
+        try await saveSegments(update.finalized ? [update.segment] : [], partial: update.finalized ? nil : update.segment,
+                               recordID: recordID, configuration: configuration, textKey: textKey,
+                               directLine: update.directLine, supersededIDs: update.supersededIDs)
+    }
+
     func saveSegments(_ segments: [TranscriptSegment], partial: TranscriptSegment? = nil,
                       recordID: UUID, configuration: AppSettings, textKey: String, completesSpeech: Bool = false,
-                      directLine: CloudSpeechUpdate.DirectLine? = nil) async throws {
+                      directLine: CloudSpeechUpdate.DirectLine? = nil, supersededIDs: [UUID] = []) async throws {
         try Task.checkCancellation()
         guard let index = records.firstIndex(where: { $0.id == recordID }) else { return }
         var segments = segments, partial = partial
@@ -894,6 +898,11 @@ private actor RecordWriter {
         let previousDraft: UUID?
         switch directLine {
         case .continuous(let stream):
+            if !supersededIDs.isEmpty {
+                let retired = Set(supersededIDs)
+                records[index].segments.removeAll { retired.contains($0.id) }
+                if let draft = directDrafts[stream], retired.contains(draft) { directDrafts[stream] = nil }
+            }
             if segments.contains(where: { $0.id == directDrafts[stream] }) { directDrafts[stream] = nil }
             previousDraft = directDrafts[stream]
             if let partial { directDrafts[stream] = partial.id }
@@ -980,7 +989,7 @@ private actor RecordWriter {
         let complete = completesSpeech && records[index].source == .file
         if changed || complete {
             if needsSort { records[index].segments.sort { $0.start < $1.start } }
-            if !complete, segments.isEmpty, partial != nil { scheduleSave(recordID) }
+            if !complete, segments.isEmpty, partial != nil, supersededIDs.isEmpty { scheduleSave(recordID) }
             else { try await persistNow(index, completingSpeech: complete) }
         }
         if configuration.translate && !direct {
@@ -1293,11 +1302,13 @@ private actor RecordWriter {
         // A transcript that was already complete when the rest was stopped stays complete.
         guard let index = records.firstIndex(where: { $0.id == id }), records[index].status != .completed else { return }
         records[index].status = .interrupted
+        records[index].retainInterruptedDirectOutput()
         await persist(index)
     }
     private func failRecord(_ id: UUID, error: Error) async {
         guard let index = records.firstIndex(where: { $0.id == id }) else { return }
         records[index].status = .failed; records[index].error = LocalizedText(error: error)
+        records[index].retainInterruptedDirectOutput()
         await persist(index)
     }
     private func persist(_ index: Int) async {
@@ -1706,7 +1717,7 @@ private actor RecordWriter {
 
     func retryTextTasks(_ recordID: UUID) {
         guard let record = records.first(where: { $0.id == recordID }) else { return }
-        startTextTasks(record, tasks: record.textGaps, language: record.targetLanguage, mode: .fillGaps)
+        startTextTasks(record, tasks: record.retryableTextGaps, language: record.targetLanguage, mode: .fillGaps)
     }
 
     /// A manual translation replaces every line atomically. Queue recovery fills only missing results
@@ -1774,7 +1785,7 @@ private actor RecordWriter {
                     try Task.checkCancellation()
                     try resolveEnding(of: record.id, original: line, adding: result)
                 } else if case .fillGaps = mode, tasks.contains(.translation) {
-                    let indices = record.segments.indices.filter { record.segments[$0].needsTranslation }
+                    let indices = record.segments.indices.filter { record.canRetryTranslation(of: record.segments[$0]) }
                     missed = try await fillTranslations(record, indices: indices, configuration: configuration, key: key, reporting: true)
                 } else if tasks.contains(.translation) {
                     // An output-only recovery row cannot be replaced from source text we never received.

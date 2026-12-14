@@ -12,6 +12,9 @@ public struct CloudSpeechUpdate: Sendable {
         case timedWindow
     }
     public let directLine: DirectLine?
+    /// A later reply can invalidate a tentative split. The consumer replaces
+    /// just these IDs with the enclosing segment in the same save.
+    public internal(set) var supersededIDs: [UUID] = []
 }
 
 extension AppSettings {
@@ -166,7 +169,7 @@ struct CloudSpeechState {
     /// the same test at all three boundaries. A numerical tie after a disputed
     /// merge cannot by itself release that range.
     private var canCloseDirectRange: Bool {
-        guard directProgress.alignment == .aligned || directProgress.alignment == .caughtUp,
+        guard !cadence.holding, directProgress.alignment == .aligned || directProgress.alignment == .caughtUp,
               let line = lines[directKey], let translation = line.translation else { return false }
         return Self.sentences(in: line.text).count == Self.sentences(in: translation).count
     }
@@ -317,9 +320,10 @@ struct CloudSpeechState {
                lines[directKey]?.translation?.contains(where: Self.isWord) == true {
                 directProgress.outputEnded = true
             }
+            var committed: [CloudSpeechUpdate]?
             if !interrupted, !awaitingOutput, !directTextSettled,
                directOutputAcknowledged, directProgress.boundary != nil {
-                updates += settleDirectOutput()
+                committed = settleDirectOutput()
             } else if ended, !interrupted, !awaitingOutput, !directTextSettled,
                       directProgress.lead == nil, directPairAvailable,
                       let cut = directProgress.boundary, cut.firstChange == nil, !cut.published {
@@ -327,8 +331,15 @@ struct CloudSpeechState {
                 // but the generation end cannot make that boundary irreversible.
                 // A later one-sided delta will revise it on the same ID.
                 directProgress.boundary?.published = true
-                updates += publishDirectRows()
+                committed = publishDirectRows()
                 directProgress.firstOpen = sequence
+            }
+            if let committed {
+                // A receipt may share a packet with the reply that corrects
+                // earlier IDs. The final snapshot supersedes only its own IDs.
+                let ids = Set(committed.map { $0.segment.id })
+                updates += changes.filter { $0.finalized && !ids.contains($0.segment.id) }
+                updates += committed
             } else {
                 updates += changes
             }
@@ -366,19 +377,24 @@ struct CloudSpeechState {
         return first
     }
 
-    /// Stop owns the final publication after the socket has drained. A local commit
-    /// makes received text available to history, copy and export. It is not a receipt.
-    mutating func settleDirectOutput() -> [CloudSpeechUpdate] {
-        guard !directTextSettled else { return [] }
-        resolveCaughtUpBatch()
+    private mutating func collapseDisputedRange() {
         if let group = disputedRange(), let start = directProgress.lead?.first {
             if let prefix = directProgress.unanswered {
                 directProgress.unanswered = disputedRange(endingWith: prefix)
             }
             for i in (start + 1)...sequence { lines["stream:\(i)"] = nil }
             sequence = start
+            windowStart = group.start
             lines[directKey] = group
         }
+    }
+
+    /// Stop owns the final publication after the socket has drained. A local commit
+    /// makes received text available to history, copy and export. It is not a receipt.
+    mutating func settleDirectOutput() -> [CloudSpeechUpdate] {
+        guard !directTextSettled else { return [] }
+        resolveCaughtUpBatch()
+        collapseDisputedRange()
         guard let tail = lines[directKey] else { return [] }
         var pending: CloudSpeechUpdate?
         if let prefix = directProgress.unanswered {
@@ -438,6 +454,64 @@ struct CloudSpeechState {
         return [CloudSpeechUpdate(segment: previous, finalized: true, directLine: directLine(for: key))]
     }
 
+    private var cadence = DirectSpeechCadence()
+
+    private mutating func publishTimedRanges(_ plan: DirectSpeechCadence.Plan, input: String, output: String) -> [CloudSpeechUpdate]? {
+        // firstOpen may precede this run when ordinary rows await a receipt.
+        let first = directProgress.lead?.first ?? sequence
+        guard first >= plan.revisions.count, let pending = disputedRange() ?? lines[directKey],
+              pending.id == lines["stream:\(first)"]?.id else { return nil }
+        let keys = ((first - plan.revisions.count)..<first).map { "stream:\($0)" }
+        let earlier = keys.compactMap { lines[$0] }
+        // Never cross a different stream, a manual boundary or a revision
+        // which has changed the text since the observations were collected.
+        guard pending.text + input == plan.prefixes.map(\.source).joined() + plan.tail,
+              earlier.map(\.text) == plan.revisions.map(\.source),
+              earlier.map(\.end) == plan.revisions.map(\.end),
+              earlier.compactMap(\.translation).joined() + (pending.translation ?? "") + output
+                == (plan.revisions + plan.prefixes).map(\.target).joined() + (plan.translation ?? "") else { return nil }
+        if plan.regroup, let initial = earlier.first {
+            let start = first - earlier.count
+            let retired = ((start + 1)...sequence).map { "stream:\($0)" }
+            let ids = retired.compactMap { lines[$0]?.id }
+            for key in retired { lines[key] = nil }
+            sequence = start
+            windowStart = initial.start
+            directProgress.advance()
+            directProgress.firstOpen = start
+            directProgress.alignment = .grouped
+            let text = earlier.map(\.text).joined() + pending.text + input
+            let target = earlier.compactMap(\.translation).joined() + (pending.translation ?? "") + output
+            var replacement = emit(directKey, text: text, translation: target, range: (windowStart, end))
+            replacement.supersededIDs = ids
+            return [replacement]
+        }
+        var updates: [CloudSpeechUpdate] = []
+        for (index, correction) in plan.revisions.enumerated() where earlier[index].translation != correction.target {
+            var row = earlier[index]
+            row.translation = correction.target
+            let key = keys[index]
+            lines[key] = row
+            updates.append(CloudSpeechUpdate(segment: row, finalized: true, directLine: directLine(for: key)))
+        }
+        collapseDisputedRange()
+        let observations = cadence
+        for prefix in plan.prefixes {
+            _ = emit(directKey, text: prefix.source, translation: prefix.target, range: (windowStart, prefix.end))
+            updates += publishDirectRows()
+            directProgress.firstOpen = sequence + 1
+            startDirectLine(at: prefix.end)
+        }
+        cadence = observations
+        directProgress.advance()
+        let tail = emit(directKey, text: plan.tail, translation: plan.translation, range: (windowStart, end))
+        if plan.translation != nil {
+            directProgress.boundary = .init(line: tail.segment, last: .target)
+        }
+        updates.append(tail)
+        return updates
+    }
+
     /// A range can grow on either side. Never use a completion's arrival as a
     /// source offset, or let an earlier output cover a later unanswered source.
     private mutating func appendDirect(input: String?, output: String?) -> [CloudSpeechUpdate] {
@@ -480,6 +554,10 @@ struct CloudSpeechState {
             directProgress.resumedSinceText = false
         }
         if outputWords { directProgress.outputEnded = false }
+        if provider == .gemini, let plan = cadence.observe(input: input, output: output, at: end) {
+            if let updates = publishTimedRanges(plan, input: input ?? "", output: output ?? "") { return updates }
+            cadence = DirectSpeechCadence()
+        }
         let witnessed = output.flatMap { consumePendingTranslation($0) }
         var source = (lines[directKey]?.text ?? "") + (input ?? "")
         var target = (lines[directKey]?.translation ?? "") + (output ?? "")
@@ -490,10 +568,15 @@ struct CloudSpeechState {
             }
             let grouped = witnessed == nil && directProgress.alignment == .grouped
             let lead = directProgress.lead
+            let observations = cadence
             startDirectLine(at: prefix.end)
             if grouped {
                 directProgress.alignment = .grouped
                 directProgress.lead = lead
+                if lead != nil { cadence = observations }
+            } else {
+                cadence = observations
+                cadence.advance(past: prefix)
             }
             source = String(source.dropFirst(prefix.text.count))
             target = String(target.dropFirst(earlier.count))
@@ -504,12 +587,12 @@ struct CloudSpeechState {
         let lhs = Self.sentences(in: source), rhs = Self.sentences(in: target)
         let complete = lhs.complete && rhs.complete
         var paired = lhs.count == rhs.count
-        if complete, !paired, directProgress.alignment == .grouped {
+        if !cadence.holding, complete, !paired, directProgress.alignment == .grouped {
             let revisions = settleLag(side, difference: lhs.count - rhs.count, target: &target)
             changes += revisions
             paired = !revisions.isEmpty
         }
-        let split = directProgress.alignment == .aligned && paired
+        let split = !cadence.holding && directProgress.alignment == .aligned && paired
         let batch = emitSpan(source, target, until: end, split: split)
         changes += batch
         if complete, let last = batch.last?.segment, directProgress.boundary?.firstChange == nil {
@@ -682,10 +765,11 @@ struct CloudSpeechState {
         sequence += 1
         windowStart = time
         directProgress.advance()
+        cadence = DirectSpeechCadence()
     }
 
     private mutating func resolveCaughtUpBatch() {
-        guard directProgress.alignment == .caughtUp, let cut = directProgress.boundary,
+        guard !cadence.holding, directProgress.alignment == .caughtUp, let cut = directProgress.boundary,
               cut.firstChange == nil, let target = cut.line.translation,
               Self.sentences(in: cut.line.text).count == Self.sentences(in: target).count else { return }
         let ended = directProgress.outputEnded
@@ -720,7 +804,7 @@ struct CloudSpeechState {
 
     /// Count the open sentence too. Two source sentences and just one translation may
     /// mean either a merge or a delay. A single comma/decimal is never a cut.
-    private static func sentences(in text: some StringProtocol) -> (count: Int, complete: Bool) {
+    static func sentences(in text: some StringProtocol) -> (count: Int, complete: Bool) {
         var rest = text[...], count = 0
         while let stop = sentenceEnd(in: rest) {
             count += 1
@@ -732,7 +816,7 @@ struct CloudSpeechState {
 
     /// Fewer translated sentences can mean a legitimate merge or a missing
     /// ending. Only the user can decide which. Keep the received text intact.
-    private static func reviewableEnding(of source: String, against target: String) -> String? {
+    fileprivate static func reviewableEnding(of source: String, against target: String) -> String? {
         let translated = sentences(in: target).count
         guard translated > 0, sentences(in: source).count > translated else { return nil }
         var rest = source[...]
@@ -783,6 +867,27 @@ struct CloudSpeechState {
 
     private mutating func invalid() -> [CloudSpeechUpdate] {
         failure = AppError("The API returned an invalid response."); return []
+    }
+}
+
+extension TranscriptRecord {
+    /// Only a live, matching Gemini draft can cross this boundary. Recovered
+    /// copies read from disk and translations of an older revision stay private.
+    /// Keep the failed/interrupted status even when all received text is usable.
+    public mutating func retainInterruptedDirectOutput() {
+        guard preservesTranslationRanges == true, source != .file,
+              status == .failed || status == .interrupted else { return }
+        for index in segments.indices where segments[index].translationIsProvisional == true {
+            var line = segments[index]
+            guard line.translationSource == line.text, line.text.contains(where: { $0.isLetter || $0.isNumber }),
+                  let received = line.translation, received == line.recoveredTranslation,
+                  received.contains(where: { $0.isLetter || $0.isNumber }) else { continue }
+            line.translationTailForReview = CloudSpeechState.reviewableEnding(of: line.text, against: received)
+            line.translationIsProvisional = nil
+            line.translationSource = nil
+            line.recoveredTranslation = nil
+            segments[index] = line
+        }
     }
 }
 
