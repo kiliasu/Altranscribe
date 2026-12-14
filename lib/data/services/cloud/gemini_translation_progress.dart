@@ -42,6 +42,13 @@ class GeminiTranslationProgress {
 
   void textSettled() => _textSettled = true;
 
+  // Provisional output was resolved as a suffix of an earlier phrase.
+  // Keep the current source (possibly interim) and any outstanding turn.
+  void detachOutput() {
+    _output = _confirmed = _confirmedDuringDrain = false;
+    _textSettled = _continuedAcrossAudio = false;
+  }
+
   // Model audio can be part of an output already in progress. It may
   // extend the wait for text but must never begin a new translation.
   void serviceActivity({bool speechStart = false}) {
@@ -121,18 +128,30 @@ class GeminiTranslationProgress {
   /// With no new text a voice-like sound could be TV, or a real last word.
   /// Reserve ten seconds after stream end for a slow first response. Once
   /// either text starts, the full provider deadline protects the other.
-  GeminiDrain drain(Duration quiet, {required bool expired}) {
-    if (incomplete) {
+  GeminiDrain drain(
+    Duration quiet, {
+    required bool expired,
+    bool retiringForPause = false,
+    bool awaitingAlignment = false,
+  }) {
+    // A single end on a shared target may only finish the earlier
+    // phrase. Closing its display row must not shorten the provider wait.
+    if (awaitingAlignment && !expired) return GeminiDrain.waiting;
+    // A connection retired during a pause can have sound but no words
+    // at all. Only the recording knows if another connection got text.
+    // Preserve the full wait for service activity and any one-sided text.
+    final pausedAudio =
+        retiringForPause && _unanswered && !_oneSided && incomplete;
+    if (incomplete && !pausedAudio) {
       return expired ? GeminiDrain.incomplete : GeminiDrain.waiting;
     }
-    if (_unanswered) {
-      // With an uncertain detector or actual provider activity, the
-      // incomplete branch above has already kept the full deadline.
+    if (_unanswered && !pausedAudio) {
+      // The detector found only background sound.
       return expired || quiet >= const Duration(seconds: 3)
           ? GeminiDrain.settled
           : GeminiDrain.waiting;
     }
-    if (hasAudio) {
+    if (hasAudio || pausedAudio) {
       if (_serviceActive) {
         return expired ? GeminiDrain.noText : GeminiDrain.waiting;
       }

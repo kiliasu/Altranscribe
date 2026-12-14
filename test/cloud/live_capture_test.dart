@@ -187,6 +187,130 @@ void main() {
     expect(live.warning, 'audioGap');
   });
 
+  test(
+    'Gemini separates unpunctuated turns and bounds an uncertain target',
+    () async {
+      final fixture = await SocketFixture.start((socket, event) {
+        if (event.containsKey('setup')) send(socket, {'setupComplete': {}});
+        if (event['realtimeInput']?['audioStreamEnd'] != true) return;
+        send(socket, {
+          'serverContent': {
+            'outputTranscription': {'text': '从南门出发'},
+            'generationComplete': true,
+          },
+        });
+        Timer(const Duration(milliseconds: 350), () {
+          if (socket.readyState != WebSocket.open) return;
+          send(socket, {
+            'serverContent': {
+              'outputTranscription': {'text': '紫色渡轮停靠北岸'},
+              'turnComplete': true,
+            },
+          });
+        });
+      });
+      final rows = <String, CloudLiveText>{};
+      final live = CloudLive(
+        provider: SpeechProvider.gemini,
+        credentials: MemoryCredentials(),
+        connect: fixture.connect,
+        directTranslation: true,
+        source: 'system',
+        language: 'en',
+        targetLanguage: 'zh',
+        onText: (row) => rows[row.id] = row,
+        onError: fail,
+        drainTimeout: const Duration(milliseconds: 850),
+      );
+      addTearDown(live.cancel);
+      await live.start();
+      void reply({String? source, String? target, bool end = false}) =>
+          live.handle({
+            'serverContent': {
+              if (source != null) 'inputTranscription': {'text': source},
+              if (target != null) 'outputTranscription': {'text': target},
+              if (end) 'turnComplete': true,
+            },
+          });
+
+      // Waiting for the meeting must not stretch the first cue to time zero.
+      live.add(voice(16000), 0, 1000);
+      live.add(Uint8List(32000 * 45), 1000, 46000);
+      live.add(voice(16000), 46000, 47000);
+      reply(source: 'Amber train.', target: '琥珀号', end: true);
+      // The Pause button sends silence without advancing recording time.
+      live.add(Uint8List(32000), 47000, 47000);
+      live.add(voice(16000), 48000, 49000);
+      reply(source: 'Blue bus.', target: '蓝色');
+      live.add(Uint8List(32000), 49000, 50000);
+      reply(target: '巴士');
+      live.add(voice(16000), 50000, 51000);
+      reply(source: 'Red boat.');
+      // Splitting a fresh reply into packets is not proof of a late suffix.
+      reply(target: '红');
+      reply(target: '船。', end: true);
+      live.add(Uint8List(32000), 51000, 52000);
+      live.add(voice(16000), 52000, 53000);
+      reply(source: 'Green tram.');
+      live.add(Uint8List(32000), 53000, 54000);
+      live.add(voice(4800), 54000, 54300);
+      // Its first target arrives after audio has already resumed.
+      reply(target: '绿色电车', end: true);
+      live.add(voice(11200), 54300, 55000);
+      reply(source: 'Silver plane.', target: '银色飞机');
+      live.add(Uint8List(32000), 55000, 56000);
+      live.add(voice(16000), 56000, 57000);
+      reply(source: 'White taxi.');
+      // This time the preceding turn ends before the next target.
+      reply(end: true);
+      reply(target: '白色出租车', end: true);
+      live.add(Uint8List(32000), 57000, 58000);
+
+      expect(
+        rows.values.map(
+          (t) =>
+              (t.startMs, t.endMs, t.text, t.translation, t.alignmentUncertain),
+        ),
+        [
+          (46000, 47000, 'Amber train.', '琥珀号', false),
+          (48000, 51000, 'Blue bus. Red boat.', '蓝色巴士 红船。', true),
+          (52000, 53000, 'Green tram.', '绿色电车', false),
+          (54000, 55000, 'Silver plane.', '银色飞机', false),
+          (56000, 57000, 'White taxi.', '白色出租车', false),
+        ],
+      );
+      expect(rows.values.every((row) => row.finalized), isTrue);
+      expect(rows.values.map((row) => row.serverConfirmed), [
+        true,
+        false,
+        true,
+        true,
+        true,
+      ]);
+
+      // A closed but unresolved group still needs its second response.
+      live.add(voice(16000), 58000, 59000);
+      reply(source: 'Gold cab leaves through the south gate.', target: '金色出租车');
+      live.add(Uint8List(32000), 59000, 60000);
+      live.add(voice(16000), 60000, 61000);
+      reply(source: 'Purple ferry docks on the north bank.');
+      live.add(Uint8List(32000), 61000, 62000);
+      await live.finish();
+      final last = rows.values.last;
+      expect(
+        (last.startMs, last.endMs, last.text, last.translation),
+        (
+          58000,
+          61000,
+          'Gold cab leaves through the south gate. Purple ferry docks on the north bank.',
+          '金色出租车 从南门出发 紫色渡轮停靠北岸',
+        ),
+      );
+      expect(last.alignmentUncertain, isTrue);
+      expect(last.serverConfirmed, isFalse);
+    },
+  );
+
   test('Gemini keeps late fragments with their source', () async {
     final fixture = await SocketFixture.start((socket, event) {
       if (event.containsKey('setup')) send(socket, {'setupComplete': {}});

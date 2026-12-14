@@ -2083,7 +2083,9 @@ class RealtimeController extends ChangeNotifier {
       continuous: update.continuous,
       timingEstimated: update.timingEstimated,
       translation: translation,
-      translationStatus: _directForSession
+      translationStatus: update.alignmentUncertain
+          ? 'unaligned'
+          : _directForSession
           ? (translationFinalized
                 ? (update.serverConfirmed ? 'done' : 'streamed')
                 : (translation?.trim().isNotEmpty == true
@@ -2505,11 +2507,17 @@ class RealtimeController extends ChangeNotifier {
       final unansweredAudio = _cloudLive.values.any(
         (live) => live.hasUnansweredAudio,
       );
-      String savedStatus() => error != null
-          ? 'error'
-          : unansweredAudio
-          ? 'noTailText'
-          : 'completed';
+      String savedStatus(TranscriptRecord current) {
+        if (error != null) return 'error';
+        if (unansweredAudio) return 'noTailText';
+        if (current.lines.any(
+          (line) => line.translationStatus == 'unaligned',
+        )) {
+          return 'reviewTranslation';
+        }
+        return 'completed';
+      }
+
       for (final connection in _cloudLive.values) {
         connection.cancel();
       }
@@ -2550,7 +2558,9 @@ class RealtimeController extends ChangeNotifier {
             line.translationStatus = 'interrupted';
           }
         }
-        current.status = backgroundFinishing ? 'finishing' : savedStatus();
+        current.status = backgroundFinishing
+            ? 'finishing'
+            : savedStatus(current);
         current.error = error;
         try {
           if (_deferForSession && !_disposed) {
@@ -2582,7 +2592,7 @@ class RealtimeController extends ChangeNotifier {
               }
             }
           }
-          current.status = savedStatus();
+          current.status = savedStatus(current);
           await store.save(current);
           await _reloadRecords();
         } catch (e, s) {

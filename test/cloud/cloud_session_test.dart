@@ -531,54 +531,62 @@ void main() {
     expect(errors, isEmpty);
   });
 
+  Future<void> resumeAfterNoise({required bool voiceLike}) async {
+    final rows = <String, CloudLiveText>{};
+    WebSocket? first;
+    final fixture = await SocketFixture.start((socket, event) {
+      if (event.containsKey('setup')) {
+        first ??= socket;
+        send(socket, {'setupComplete': {}});
+      }
+      if (socket != first &&
+          event['realtimeInput']?['audioStreamEnd'] == true) {
+        send(socket, {
+          'serverContent': {
+            'inputTranscription': {
+              'text': 'The amber train arrives at East Station.',
+            },
+            'outputTranscription': {'text': '琥珀号抵达东站。'},
+            'generationComplete': true,
+          },
+        });
+      }
+    });
+    final live = session(
+      fixture,
+      direct: true,
+      detector: (_) async =>
+          Float32List(32)..fillRange(0, 32, voiceLike ? .99 : 0),
+      restAfter: const Duration(milliseconds: 100),
+      onText: (row) => rows[row.id] = row,
+      onError: fail,
+    );
+    await live.start();
+    live.add(Uint8List(3200), 0, 100);
+    live.add(voice(12800, level: 200), 100, 900);
+    live.pause(900);
+    // Resume while the first connection is still finishing.
+    await Future<void>.delayed(const Duration(milliseconds: 250));
+    live.add(voice(16000), 900, 1900);
+    await live.finish();
+    expect(fixture.sockets, hasLength(2));
+    expect(live.hasUnansweredAudio, voiceLike);
+    final row = rows.values.single;
+    expect(
+      (row.text, row.translation),
+      ('The amber train arrives at East Station.', '琥珀号抵达东站。'),
+    );
+    expect(row.finalized && row.serverConfirmed, isTrue);
+  }
+
   test(
     'room noise before a pause does not spoil the resumed translation',
-    () async {
-      final rows = <String, CloudLiveText>{};
-      WebSocket? first;
-      final fixture = await SocketFixture.start((socket, event) {
-        if (event.containsKey('setup')) {
-          first ??= socket;
-          send(socket, {'setupComplete': {}});
-        }
-        if (socket != first &&
-            event['realtimeInput']?['audioStreamEnd'] == true) {
-          send(socket, {
-            'serverContent': {
-              'inputTranscription': {
-                'text': 'The amber train arrives at East Station.',
-              },
-              'outputTranscription': {'text': '琥珀号抵达东站。'},
-              'generationComplete': true,
-            },
-          });
-        }
-      });
-      final live = session(
-        fixture,
-        direct: true,
-        detector: (_) async => Float32List(32),
-        restAfter: const Duration(milliseconds: 100),
-        onText: (row) => rows[row.id] = row,
-        onError: fail,
-      );
-      await live.start();
-      live.add(Uint8List(3200), 0, 100);
-      live.add(voice(12800, level: 200), 100, 900);
-      live.pause(900);
-      // Resume while the first connection is still finishing.
-      await Future<void>.delayed(const Duration(milliseconds: 250));
-      live.add(voice(16000), 900, 1900);
-      await live.finish();
-      expect(fixture.sockets, hasLength(2));
-      expect(live.hasUnansweredAudio, isFalse);
-      final row = rows.values.single;
-      expect(
-        (row.text, row.translation),
-        ('The amber train arrives at East Station.', '琥珀号抵达东站。'),
-      );
-      expect(row.finalized && row.serverConfirmed, isTrue);
-    },
+    () => resumeAfterNoise(voiceLike: false),
+  );
+
+  test(
+    'voice-like sound before a pause keeps a warning with the resumed translation',
+    () => resumeAfterNoise(voiceLike: true),
   );
 
   test('a connection that cannot open again reports why', () async {

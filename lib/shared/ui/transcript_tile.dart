@@ -174,7 +174,9 @@ class TranscriptTile extends StatelessWidget {
             ],
           ),
           SizedBox(height: compact ? 4 : 8),
-          if (line.continuous)
+          if (line.translationStatus == 'unaligned')
+            pageHint(context, t('cloudAlignmentReview'))
+          else if (line.continuous)
             pageHint(
               context,
               t(line.timingEstimated ? 'cloudTimedGroups' : 'cloudContinuous'),

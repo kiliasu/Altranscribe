@@ -1,7 +1,7 @@
 name: altranscribe
 description: "Altranscribe — real-time transcription and translation for Windows and Android."
 publish_to: 'none'
-version: 1.4.3+16
+version: 1.4.4+17
 
 environment:
   sdk: ^3.13.3

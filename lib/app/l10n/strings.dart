@@ -305,6 +305,10 @@ const strings = <String, List<String>>{
     "原文与译文未逐句对齐",
     "Original and translation are not aligned line by line",
   ],
+  'cloudAlignmentReview': [
+    "这段译文可能跨句或有缺漏，请对照原文核对",
+    "The translation may span sentences or be incomplete. Check it against the original.",
+  ],
   'cloudPartialSaved': ["未确认文本", "Unconfirmed text"],
   "processingPrivacy": [
     "本机处理时音频留在电脑上；使用远程主机或云端时，音频与处理所需的文字会发送给所选服务。API Key 和主机令牌使用系统加密存储。删除记录不会删除导入的原始文件。",
@@ -471,6 +475,10 @@ const strings = <String, List<String>>{
   "recordStatus_noTailText": [
     "已保存，部分音频没有对应文字",
     "Saved, some audio has no text",
+  ],
+  "recordStatus_reviewTranslation": [
+    "已保存，部分译文需核对",
+    "Saved, some translations need review",
   ],
   "recordStatus_error": ["因错误结束", "Ended with an error"],
   "recordStatus_interrupted": ["上次意外中断", "Interrupted"],
