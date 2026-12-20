@@ -1,10 +1,20 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show kDebugMode;
+
 import 'package:altranscribe/data/services/audio/speech_detector.dart';
 import 'package:altranscribe/data/services/cloud/cloud_live.dart';
 import 'package:altranscribe/data/services/cloud/cloud_provider.dart';
 import 'package:altranscribe/data/services/cloud/credential_store.dart';
+
+/// Installed only by the separate development entry point. There is one
+/// observer for a recording source, even across connection renewals.
+abstract interface class GeminiTrace {
+  static GeminiTrace? Function(String source)? open;
+  void receive(int connection, int audioMs, Object payload);
+  Future<void> close();
+}
 
 /// Keeps one recording across Gemini connection limits. Each captured frame is
 /// sent to exactly one connection; the retiring connection only drains its tail.
@@ -90,9 +100,12 @@ class CloudLiveSession {
   String? _failure;
   int _generation = 0;
   Future<void>? _finishing;
+  GeminiTrace? _trace;
+  Future<void>? _flushing;
 
   CloudLive _create() {
     final generation = _generation++;
+    final trace = _trace;
     late final CloudLive connection;
     connection = CloudLive(
       credentials: credentials,
@@ -103,6 +116,9 @@ class CloudLiveSession {
       language: language,
       targetLanguage: targetLanguage,
       connect: connect,
+      debugReceived: !kDebugMode || trace == null
+          ? null
+          : (ms, data) => trace.receive(generation, ms, data),
       speechDetector: speechDetector,
       drainTimeout: drainTimeout,
       onText: (text) {
@@ -170,6 +186,9 @@ class CloudLiveSession {
   }
 
   Future<void> start() async {
+    if (kDebugMode && provider == SpeechProvider.gemini && directTranslation) {
+      _trace = GeminiTrace.open?.call(source);
+    }
     _age = Stopwatch()..start();
     _active = _create();
     await _active!.start();
@@ -358,6 +377,7 @@ class CloudLiveSession {
       if (_restFailure != null) throw StateError(_restFailure!);
     } finally {
       cancel();
+      if (_flushing != null) await _flushing;
     }
   }
 
@@ -378,5 +398,6 @@ class CloudLiveSession {
     for (final connection in _retiring.keys) {
       connection.cancel();
     }
+    if (kDebugMode) _flushing ??= _trace?.close();
   }
 }

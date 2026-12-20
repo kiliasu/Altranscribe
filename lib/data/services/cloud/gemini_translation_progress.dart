@@ -29,10 +29,14 @@ class GeminiTranslationProgress {
     (_tail ??= GeminiAudioTail(detector)).add(pcm);
   }
 
-  void serviceActivity({required bool speechStart}) {
-    // Translation audio may still be arriving after the user has stopped
-    // speaking. It extends the grace for text but is not new speech.
-    if (speechStart && _audibleBytes == 0) return;
+  void serviceActivity({
+    required bool speechStart,
+    required bool trailingPlayback,
+  }) {
+    // After a bilingual boundary, model audio alone must not restart the
+    // wait on every packet. New speech, missing or unfinished text still
+    // receive the usual budget, including late replies during the flush.
+    if (_audibleBytes == 0 && (speechStart || trailingPlayback)) return;
     _speechStart |= speechStart;
     _modelActive |= !speechStart;
     lastActivity = DateTime.now();

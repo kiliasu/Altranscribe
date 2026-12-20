@@ -8,7 +8,7 @@ Real-time transcription and translation for Windows, Android and macOS. Micropho
 
 ![Altranscribe on Windows transcribing an English astronomy lesson and translating it into Chinese](docs/images/windows/live-en.png)
 
-> The Windows build on `devWinAstra` is 1.4.5+18. The screenshots were taken with the 1.4.2 preview. The current 1.0.0 download uses the earlier interface.
+> The Windows build on `devWinAstra` is 1.4.6+19. The screenshots were taken with the 1.4.2 preview. The current 1.0.0 download uses the earlier interface.
 
 ## Download
 

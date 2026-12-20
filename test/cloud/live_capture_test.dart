@@ -212,8 +212,19 @@ void main() {
     );
     addTearDown(live.cancel);
     await live.start();
-    void source(int at, String text) {
+    expect(fixture.requested.single.hasQuery, isFalse);
+    expect(fixture.requested.single.port, 443);
+    expect(fixture.headers.single['x-goog-api-key']?.isNotEmpty, isTrue);
+
+    void source(int at, String text, {String? delayed}) {
       live.add(voice(16000), at, at + 1000);
+      if (delayed != null) {
+        live.handle({
+          'serverContent': {
+            'outputTranscription': {'text': delayed},
+          },
+        });
+      }
       live.handle({
         'serverContent': {
           'inputTranscription': {'text': text},
@@ -239,8 +250,16 @@ void main() {
     // A long wait and the explicit Pause frame add no time to a cue.
     live.add(voice(16000), 0, 1000);
     live.add(Uint8List(32000 * 45), 1000, 46000);
-    source(46000, 'Amber train.');
+    source(46000, 'Amber');
     translation('琥珀号');
+    // The final input delta can arrive after the output receipt, even
+    // across a pause. The trailing word is still part of this source.
+    live.add(Uint8List(32000), 47000, 47000);
+    live.handle({
+      'serverContent': {
+        'inputTranscription': {'text': ' train.'},
+      },
+    });
     // The next rendering can also lead the next source during continuous speech.
     live.add(voice(16000), 47000, 48000);
     live.handle({
@@ -273,16 +292,35 @@ void main() {
 
     source(56000, 'Dock 18 closed.');
     pause(57000);
-    source(58000, 'Use the east gate.');
-    translation('18号码头关闭，请改走东门。', end: false);
+    source(58000, 'Ask Alice about the east gate.');
+    translation('18号码头关闭，请向爱丽丝询问东门。', end: false);
     pause(59000);
     source(60000, 'Feed the cat.');
     translation('喂猫。');
     pause(61000);
-    source(62000, 'Read a book.');
-    translation('读书。');
+    source(62000, 'Send Dr. Lee to example.com.');
+    translation('请李医生访问 example.com。');
     pause(63000);
-    source(64000, 'Meet at desk 308.');
+    source(64000, 'Hmm.');
+    pause(65000);
+
+    // No completion. The last fragment arrives during the next utterance,
+    // before its transcript. The next translation takes the same route.
+    source(66000, 'Open the gate.');
+    translation('请把', end: false);
+    pause(67000);
+    source(68000, 'Check the map.', delayed: '门打开。');
+    pause(69000);
+    source(70000, 'Close the curtains.', delayed: '查看地图。');
+    translation('拉上', end: false);
+    live.handle({
+      'serverContent': {'interrupted': true},
+    });
+    live.handle({
+      'serverContent': {'turnComplete': true},
+    });
+    pause(71000);
+    source(72000, 'Meet at desk 308.');
     await live.finish();
     expect(
       rows.values.map(
@@ -304,13 +342,18 @@ void main() {
         (
           56000,
           59000,
-          'Dock 18 closed. Use the east gate.',
-          '18号码头关闭，请改走东门。',
+          'Dock 18 closed. Ask Alice about the east gate.',
+          '18号码头关闭，请向爱丽丝询问东门。',
           true,
           false,
         ),
-        (60000, 63000, 'Feed the cat. Read a book.', '喂猫。 读书。', true, false),
-        (64000, 65000, 'Meet at desk 308.', '在308号柜台见', false, false),
+        (60000, 61000, 'Feed the cat.', '喂猫。', false, true),
+        (62000, 63000, 'Send Dr. Lee to example.com.', '请李医生访问 example.com。', false, true),
+        (64000, 65000, 'Hmm.', '', true, false),
+        (66000, 67000, 'Open the gate.', '请把门打开。', true, false),
+        (68000, 69000, 'Check the map.', '查看地图。', false, false),
+        (70000, 71000, 'Close the curtains.', '拉上', true, false),
+        (72000, 73000, 'Meet at desk 308.', '在308号柜台见', false, false),
       ],
     );
     expect(rows.values.every((r) => r.finalized), isTrue);

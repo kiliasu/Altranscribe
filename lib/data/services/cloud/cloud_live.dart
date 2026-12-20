@@ -5,6 +5,8 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show kDebugMode;
+
 import 'package:altranscribe/data/services/audio/speech_detector.dart';
 import 'package:altranscribe/data/services/cloud/cloud_provider.dart';
 import 'package:altranscribe/data/services/cloud/credential_store.dart';
@@ -63,6 +65,7 @@ class CloudLive {
     this.idleAfter = const Duration(seconds: 60),
     CloudSocketConnector? connect,
     this.speechDetector,
+    this.debugReceived,
     this.drainTimeout = const Duration(seconds: 20),
   }) : model =
            model ??
@@ -71,10 +74,7 @@ class CloudLive {
                  directTranslation ? CloudTask.translate : CloudTask.live,
                )
                .id,
-       connect =
-           connect ??
-           ((uri, headers) =>
-               WebSocket.connect(uri.toString(), headers: headers));
+       connect = connect ?? _connect;
   final CredentialStore credentials;
   final SpeechProvider provider;
   final bool directTranslation;
@@ -96,6 +96,7 @@ class CloudLive {
   bool _idleClosed = false;
   final CloudSocketConnector connect;
   final SpeechDetector? speechDetector;
+  final void Function(int audioMs, Object payload)? debugReceived;
   final Duration drainTimeout;
   int get sampleRate => provider == SpeechProvider.openAI ? 24000 : 16000;
   bool get atQuietBoundary => _firstMs < 0 || _quietBytes >= sampleRate * 2;
@@ -115,6 +116,10 @@ class CloudLive {
   late final _progress = GeminiTranslationProgress(speechDetector);
   bool get hasUnansweredAudio => _interpreting && _unansweredAudio;
   bool _unansweredAudio = false;
+  // Observer-only replay time. Count the flush frames as well, then use
+  // elapsed time after end-of-stream. Neither affects transcript timestamps.
+  int _sentMs = 0;
+  Stopwatch? _debugEnd;
   Future<void>? _pendingUpdate;
 
   late final _transcript = GeminiTranscript(
@@ -175,17 +180,51 @@ class CloudLive {
   int _inputWindow = -1, _outputWindow = -1;
   static const _translationWindowMs = 5000;
 
-  Uri endpoint(String key) => provider == SpeechProvider.openAI
+  static Future<WebSocket> _connect(
+    Uri endpoint,
+    Map<String, String> headers,
+  ) async {
+    if (!headers.containsKey('x-goog-api-key')) {
+      return WebSocket.connect(endpoint.toString(), headers: headers);
+    }
+    // A custom API-key header must never follow an upgrade redirect to
+    // another origin. Use a fresh client with the same TLS and proxy routes.
+    final client = HttpClient();
+    client.connectionFactory = (uri, proxyHost, proxyPort) {
+      if (uri.scheme != 'https' ||
+          uri.host != endpoint.host ||
+          uri.port != 443) {
+        throw StateError('cloudConnectionFailed');
+      }
+      return proxyHost == null
+          ? SecureSocket.startConnect(uri.host, uri.port)
+          : Socket.startConnect(proxyHost, proxyPort!);
+    };
+    try {
+      return await WebSocket.connect(
+        endpoint.toString(),
+        headers: headers,
+        customClient: client,
+      );
+    } finally {
+      client.close();
+    }
+  }
+
+  Uri get endpoint => provider == SpeechProvider.openAI
       ? Uri.parse(
           directTranslation
               ? 'wss://api.openai.com/v1/realtime/translations?model=$model'
               : 'wss://api.openai.com/v1/realtime?intent=transcription',
         )
-      : Uri.https(
-          'generativelanguage.googleapis.com',
-          '/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent',
-          {'key': key},
-        ).replace(scheme: 'wss');
+      // Dart otherwise passes port 0 to a custom socket factory when
+      // converting a wss URI without an explicit port to an HTTPS upgrade.
+      : Uri(
+          scheme: 'wss',
+          host: 'generativelanguage.googleapis.com',
+          port: 443,
+          path: '/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent',
+        );
 
   Map<String, Object?> setup() {
     if (provider == SpeechProvider.openAI) {
@@ -251,8 +290,11 @@ class CloudLive {
       final key = await credentials.read(provider.cloud);
       if (_cancelled) throw StateError('cloudCancelled');
       if (key.isEmpty) throw StateError('cloudKeyMissing');
-      final connection = connect(endpoint(key), {
-        if (provider == SpeechProvider.openAI) 'Authorization': 'Bearer $key',
+      final connection = connect(endpoint, {
+        if (provider == SpeechProvider.openAI)
+          'Authorization': 'Bearer $key'
+        else
+          'x-goog-api-key': key,
       });
       // Close late connections even if startup was cancelled or timed out.
       unawaited(
@@ -265,6 +307,12 @@ class CloudLive {
       _socket!.pingInterval = const Duration(seconds: 15);
       _socket!.listen(
         (data) {
+          if (kDebugMode) {
+            debugReceived?.call(
+              _sentMs + (_debugEnd?.elapsedMilliseconds ?? 0),
+              data as Object,
+            );
+          }
           try {
             handle(
               jsonDecode(data is String ? data : utf8.decode(data as List<int>))
@@ -345,6 +393,7 @@ class CloudLive {
   void add(Uint8List pcm, int startMs, int endMs) {
     if (_cancelled || _finishing || _failure != null) return;
     _sinceAudio.reset();
+    if (kDebugMode && debugReceived != null) _sentMs = endMs;
     if (_pendingUpdate == null) {
       _observeAudio(pcm, startMs, endMs);
     } else {
@@ -507,6 +556,7 @@ class CloudLive {
     required bool interim,
     required bool generation,
     required bool turn,
+    required bool interrupted,
   }) {
     final hasInput = input?.trim().isNotEmpty == true;
     final hasOutput = output?.trim().isNotEmpty == true;
@@ -526,11 +576,12 @@ class CloudLive {
         output: output,
         interim: interim,
         receipt: _progress.receipt(
-          generation: generation,
+          generation: generation || interrupted,
           turn: turn,
           output: hasOutput,
         ),
         continuation: continuation,
+        interrupted: interrupted,
       );
     }
 
@@ -683,9 +734,19 @@ class CloudLive {
         final parts = (content?['modelTurn'] as Map?)?['parts'];
         if (activity == 'ACTIVITY_START' ||
             (parts is List && parts.isNotEmpty)) {
+          final playback =
+              parts is List &&
+              parts.isNotEmpty &&
+              parts.every((p) {
+                if (p is! Map || p.length != 1) return false;
+                final inline = p['inlineData'];
+                final type = inline is Map ? inline['mimeType'] : null;
+                return type is String && type.startsWith('audio/');
+              });
           _inOrder(() {
             _progress.serviceActivity(
               speechStart: activity == 'ACTIVITY_START',
+              trailingPlayback: playback && _transcript.bilingualBoundary,
             );
             return null;
           });
@@ -708,6 +769,7 @@ class CloudLive {
               interim: interim?.trim().isNotEmpty == true,
               generation: generation,
               turn: turn,
+              interrupted: content['interrupted'] == true,
             ),
           );
         } else {
@@ -741,7 +803,9 @@ class CloudLive {
           if (_turnText && _unansweredRuns > 0) _unansweredRuns--;
           _turnText = false;
         }
-        if (content['interrupted'] == true) _fail('cloudIncomplete');
+        if (!directTranslation && content['interrupted'] == true) {
+          _fail('cloudIncomplete');
+        }
       }
     }
     _signal();
@@ -817,6 +881,7 @@ class CloudLive {
         i < 30 && !_cancelled && !_closedByServer && _failure == null;
         i++
       ) {
+        if (kDebugMode && debugReceived != null) _sentMs += 100;
         _send({
           'realtimeInput': {
             'audio': {
@@ -836,6 +901,7 @@ class CloudLive {
       }
     } else if (!_closedByServer) {
       _streamEnded = true;
+      if (kDebugMode && debugReceived != null) _debugEnd = Stopwatch()..start();
       _send({
         'realtimeInput': {'audioStreamEnd': true},
       });
@@ -858,7 +924,7 @@ class CloudLive {
             expired: _closedByServer || !now.isBefore(deadline),
             missingText: _transcript.missingText,
             needsReview: _transcript.needsReview,
-            confirmed: _transcript.confirmed,
+            confirmed: _transcript.confirmed && _transcript.bilingualBoundary,
             hasText: _transcript.hasText,
           );
           if (state != GeminiDrain.waiting) {
