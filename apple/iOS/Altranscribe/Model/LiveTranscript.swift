@@ -10,7 +10,7 @@ struct LiveTranscript {
     /// A direct speech translation: the service gives the translation with each line.
     let direct: Bool
     private var sentences = LiveSentenceAssembler()
-    private var partialID: UUID?
+    private(set) var partialID: UUID?
     private var directDrafts: [UUID: UUID] = [:]
 
     init(direct: Bool) { self.direct = direct }

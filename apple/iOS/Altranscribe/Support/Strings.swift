@@ -77,3 +77,17 @@ func rowDate(_ date: Date, now: Date = .now) -> String {
     return sameYear ? date.formatted(.dateTime.month(.abbreviated).day().locale(locale))
                     : date.formatted(.dateTime.year().month(.abbreviated).day().locale(locale))
 }
+
+extension TranscriptRecord {
+    /// The title as the interface shows it. A session's default name follows the language the app is in now, not the
+    /// one it was made in: "New Recording 2" reads "新录音 2" once the app is in Chinese.
+    var shownTitle: String {
+        guard titleOrigin == .generated else { return title }
+        for base in ["New Recording", "新录音"] where title == base || title.hasPrefix(base + " ") {
+            let rest = title.dropFirst(base.count).trimmingCharacters(in: .whitespaces)
+            guard rest.isEmpty || Int(rest) != nil else { continue }
+            return rest.isEmpty ? T("New Recording") : T("New Recording") + " " + rest
+        }
+        return title
+    }
+}

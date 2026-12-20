@@ -1,8 +1,8 @@
 import SwiftUI
 import AltranscribeCore
 
-/// The app's settings: the Gemini key, Apple Speech's languages, the version. Edits apply as they are made; what a
-/// session uses — language, model — is chosen in Options.
+/// The app's settings: the Gemini key, the text model, Apple Speech's languages, the version. Edits apply as they are
+/// made; what a session uses — language, speech model — is chosen from the language menu.
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -21,6 +21,9 @@ struct SettingsView: View {
                             }
                     }
                 }
+                Section {
+                    TextModelPicker()
+                }
                 if model.offersAppleSpeech {
                     Section {
                         NavigationLink(L("Apple Speech")) { AppleSpeechSettings() }
@@ -38,6 +41,37 @@ struct SettingsView: View {
         }
         .presentationSizing(.form)
         .modifier(AlertPresenter(model: model))
+    }
+}
+
+/// The model that translates lines and writes summaries: one of Gemini's, with the same key, or Apple Intelligence.
+struct TextModelPicker: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Picker(L("Text Model"), selection: choice) {
+            // Offered where the device has it; still shown while chosen, so the picker never stands empty.
+            if model.offersAppleIntelligence || model.settings.textProvider == .apple {
+                Text(L("Apple Intelligence")).tag(String?.none)
+            }
+            ForEach(TextModelPresets.gemini, id: \.self) { id in Text(modelName(id)).tag(String?.some(id)) }
+        }
+        .pickerStyle(.menu)
+    }
+
+    /// A Gemini model, or nil for Apple Intelligence.
+    private var choice: Binding<String?> {
+        Binding {
+            model.settings.textProvider == .apple ? nil : model.settings.effectiveTextModel
+        } set: { id in
+            if let id {
+                model.settings.textProvider = .gemini
+                model.settings.textModel = id
+                model.settings.textModelOverride = nil
+            } else {
+                model.settings.textProvider = .apple
+            }
+        }
     }
 }
 
@@ -109,11 +143,11 @@ struct APIKeySheet: View {
             .navigationTitle("Gemini")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button(L("Cancel"), role: .cancel) { dismiss() }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(role: .cancel) { dismiss() }
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(L("Done"), role: .confirm, action: save)
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(role: .confirm, action: save)
                         .disabled(key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }

@@ -31,6 +31,12 @@ struct ParagraphsTests {
         #expect(paragraphs.first?.original == "Hello. Welcome.")
     }
 
+    @Test func koreanJoinsWithSpaces() {
+        let paragraphs = Paragraphs.make([segment(0, 1, "Hello.", "안녕하세요."), segment(1.2, 2, "Welcome.", "환영합니다.")], translated: true)
+        #expect(paragraphs.first?.translation == "안녕하세요. 환영합니다.")
+        #expect(Paragraphs.join("こんにちは。", "ようこそ。") == "こんにちは。ようこそ。")
+    }
+
     @Test func theNewestUntranslatedLineWaits() {
         let paragraphs = Paragraphs.make([segment(0, 1, "Hello.", "大家好。"), segment(1.2, 2, "Welcome.")], translated: true)
         #expect(paragraphs.last?.awaitingTranslation == true)

@@ -62,14 +62,59 @@ struct RecordButton: View {
 }
 
 /// What the next session hears and gives, in words — "English", "Auto → Chinese" — at the top of the library, where
-/// Translate puts its languages. It opens Options.
-struct PairButton: View {
-    let model: AppModel
-    let action: () -> Void
+/// Translate puts its languages. It is a menu of the session's choices: Translate To, Language, Speech Model as
+/// submenus, then the switches.
+struct PairMenu: View {
+    @Environment(AppModel.self) private var model
+    let vocabulary: () -> Void
 
     var body: some View {
+        @Bindable var model = model
         let pair = model.pairLabel
-        Button(action: action) {
+        Menu {
+            Menu {
+                Picker(L("Translate To"), selection: translation) {
+                    Text(L("Off")).tag(String?.none)
+                    Divider()
+                    ForEach(model.translationChoices, id: \.0) { Text($0.1).tag(String?.some($0.0)) }
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+            } label: {
+                Text(L("Translate To"))
+                Text(pair.to ?? L("Off"))
+            }
+            if model.choosesSpokenLanguage {
+                Menu {
+                    Picker(L("Language"), selection: $model.spokenLanguage) {
+                        ForEach(model.languageChoices, id: \.0) { Text($0.1).tag($0.0) }
+                    }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
+                } label: {
+                    Text(L("Language"))
+                    Text(pair.from)
+                }
+            }
+            Menu {
+                Picker(L("Speech Model"), selection: $model.speechChoice) {
+                    ForEach(model.speechChoices, id: \.self) { choice in Text(choice.name).tag(choice) }
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+            } label: {
+                Text(L("Speech Model"))
+                Text(model.speechChoice.name)
+            }
+            Section {
+                Toggle(L("Summary"), isOn: $model.settings.summarize)
+                Toggle(L("Save Recording"), isOn: saveRecording)
+                Toggle(L("Reduce Background Noise"), isOn: reduceNoise)
+            }
+            if model.takesVocabulary {
+                Button(L("Vocabulary") + "…", action: vocabulary)
+            }
+        } label: {
             if let to = pair.to {
                 Text("\(pair.from) \(Image(systemName: "arrow.right")) \(to)")
             } else {
@@ -80,6 +125,30 @@ struct PairButton: View {
         .lineLimit(1)
         .accessibilityLabel(L("Language"))
         .accessibilityValue(pair.to.map { pair.from + ", " + L("Translate To") + " " + $0 } ?? pair.from)
+    }
+
+    private var translation: Binding<String?> {
+        Binding { model.translationTarget } set: { model.translate(to: $0) }
+    }
+
+    private var saveRecording: Binding<Bool> {
+        Binding { model.settings.keepsRecording } set: { model.settings.saveRecording = $0 }
+    }
+
+    private var reduceNoise: Binding<Bool> {
+        Binding { model.settings.microphoneVoiceProcessing == true } set: { model.settings.microphoneVoiceProcessing = $0 ? true : nil }
+    }
+}
+
+/// The engine a session runs on, as the Speech Model menu offers it.
+enum SpeechChoice: Hashable {
+    case gemini(String)
+    case appleSpeech
+    var name: String {
+        switch self {
+        case .gemini(let id): modelName(id)
+        case .appleSpeech: L("Apple Speech")
+        }
     }
 }
 
@@ -133,31 +202,17 @@ struct SessionBar: View {
         HStack(spacing: Space.x12) {
             HStack(spacing: Space.x12) {
                 SessionStatus(model: model, compact: true)
-                Text(model.latestLine)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.head)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                LatestWords(text: model.latestLine)
                     .accessibilityHidden(true)
             }
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isButton)
             .accessibilityAction(named: L("Open Transcript"), open)
-            Button(action: model.stop) {
-                ZStack {
-                    if model.phase == .finishing { ProgressView().tint(.white) } else { Image(systemName: "stop.fill") }
-                }
-                .frame(width: Size.glassLabel, height: Size.glassLabel)
-            }
-            .buttonStyle(.borderedProminent)
-            .buttonBorderShape(.circle)
-            .tint(.red)
-            .disabled(model.phase == .finishing)
-            .accessibilityLabel(L("Stop"))
+            // The session screen's Stop, small: a red square in a glass ring.
+            RecordButton(kind: .small, model: model)
         }
         .padding(.leading, Space.x20)
-        .padding([.vertical, .trailing], Space.x8)
+        .padding([.vertical, .trailing], Space.x4)
         .glassEffect(.regular.interactive(), in: .capsule)
         .contentShape(.capsule)
         .onTapGesture(perform: open)
@@ -167,6 +222,36 @@ struct SessionBar: View {
         .padding(.top, Space.x12)
         .padding(.bottom, Space.x8)
         .frame(maxWidth: .infinity)
+    }
+}
+
+/// The newest words of a running session on one line. When they don't fit, the start of the line fades out rather
+/// than breaking a word, and the latest words stay in view.
+private struct LatestWords: View {
+    let text: String
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            words.frame(maxWidth: .infinity, alignment: .leading)
+            words
+                .fixedSize(horizontal: true, vertical: false)
+                .frame(minWidth: .zero, maxWidth: .infinity, alignment: .trailing)
+                .clipped()
+                .mask {
+                    HStack(spacing: .zero) {
+                        LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing)
+                            .frame(width: Space.x24)
+                        Rectangle()
+                    }
+                }
+        }
+    }
+
+    private var words: some View {
+        Text(text)
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
     }
 }
 

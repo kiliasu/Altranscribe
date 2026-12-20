@@ -3,7 +3,7 @@ import AltranscribeCore
 
 /// What the app shows as a sheet; one at a time.
 enum AppSheet: String, Identifiable {
-    case options, settings, apiKey
+    case vocabulary, settings, apiKey
     var id: String { rawValue }
 }
 
@@ -27,7 +27,8 @@ struct RootView: View {
     /// What the detail showed before a session took the window on a wide screen, to show again if nothing was saved.
     @State private var selectionBeforeSession: UUID?
     @State private var sheet: AppSheet?
-    @State private var optionsHeight: CGFloat = Size.target * 8
+    /// What saving the key the sheet asks for leads to: a session when Record asked, a summary when Summarize did.
+    @State private var afterKey = AppModel.KeyFollowUp.start
     @State private var restored = false
     @Namespace private var namespace
 
@@ -40,7 +41,7 @@ struct RootView: View {
         // iPadOS 27.0 that draws the sidebar as a full-height material column.
         NavigationSplitView(columnVisibility: $columns) {
             LibraryView(regular: regular, selection: $selection, sheet: $sheet, bottomControl: libraryBottom,
-                        start: start, options: showOptions, openSession: showSession, namespace: namespace)
+                        start: start, vocabulary: showVocabulary, openSession: showSession, namespace: namespace)
                 .readsLayoutMetrics()
         } detail: {
             NavigationStack { detail }
@@ -63,6 +64,8 @@ struct RootView: View {
         }
         .onChange(of: columns) { _, columns in if !running { libraryHidden = columns == .detailOnly } }
         .onChange(of: model.phase) { old, new in phaseChanged(from: old, to: new) }
+        .onChange(of: model.keyRequest) { _, request in if request != nil { askForKey() } }
+        .onOpenURL { url in if url == SessionLink.url { showSession() } }
         .onChange(of: model.recordIDs) { _, ids in if let selection, !ids.contains(selection) { self.selection = nil } }
         .onChange(of: scenePhase) { _, phase in if phase == .active { model.retryGaps() } }
         .onAppear(perform: restore)
@@ -70,8 +73,16 @@ struct RootView: View {
             await model.refreshKeys()
             await model.refreshAppleSpeech()
             model.retryGaps()
+            if model.keyRequest != nil { askForKey() }
             #if DEBUG
-            if UserDefaults.standard.bool(forKey: "AltranscribeDemoAutostart") { start() }
+            if UserDefaults.standard.bool(forKey: "AltranscribeDemoAutostart") {
+                start()
+                let stopAfter = UserDefaults.standard.double(forKey: "AltranscribeDemoStopAfter")
+                if stopAfter > 0 {
+                    try? await Task.sleep(for: .seconds(stopAfter))
+                    model.stop()
+                }
+            }
             #endif
         }
         .sensoryFeedback(trigger: model.phase, phaseFeedback)
@@ -123,16 +134,18 @@ struct RootView: View {
 
     @ViewBuilder private func sheetContent(_ sheet: AppSheet) -> some View {
         switch sheet {
-        case .options:
-            SessionOptionsView(contentHeight: $optionsHeight)
-                .presentationDetents(regular ? [.large] : [.height(optionsHeight), .large])
-                .presentationDragIndicator(.visible)
-                .presentationSizing(.form.fitted(horizontal: false, vertical: true))
+        case .vocabulary:
+            VocabularySheet()
         case .settings: SettingsView()
         case .apiKey:
             APIKeySheet {
                 self.sheet = nil
-                model.start()
+                switch afterKey {
+                case .start: model.start()
+                case .summarize(let id): Task { await model.summarize(id) }
+                case .translate(let id): Task { await model.completeTranslation(id) }
+                case .none: break
+                }
             }
         }
     }
@@ -141,10 +154,22 @@ struct RootView: View {
 
     /// Starts a session, or asks for the key the chosen engine needs first.
     private func start() {
-        if model.needsKey { sheet = .apiKey } else { model.start() }
+        if model.needsKey {
+            afterKey = .start
+            sheet = .apiKey
+        } else {
+            model.start()
+        }
     }
 
-    private func showOptions() { sheet = .options }
+    /// Shows the key sheet someone asked for — also one asked for before this screen was there.
+    private func askForKey() {
+        guard let request = model.takeKeyRequest() else { return }
+        afterKey = request
+        sheet = .apiKey
+    }
+
+    private func showVocabulary() { sheet = .vocabulary }
 
     private func showSession() {
         guard running else { return }
@@ -153,7 +178,7 @@ struct RootView: View {
     }
 
     private func phaseChanged(from old: AppModel.Phase, to new: AppModel.Phase) {
-        if new != .idle, sheet == .options { sheet = nil }
+        if new != .idle, sheet == .vocabulary { sheet = nil }
         if old == .preparing && new == .recording {
             // Recording takes the screen, over any sheet; on a wide one the sidebar steps aside.
             sheet = nil

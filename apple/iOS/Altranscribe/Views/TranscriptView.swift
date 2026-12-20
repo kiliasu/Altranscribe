@@ -43,6 +43,9 @@ struct TranscriptView: View {
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: s.x24) {
                 header(record)
+                if model.summarizing.contains(id) || record.summary?.isEmpty == false {
+                    SummaryCard(summary: model.summarizing.contains(id) ? nil : record.summary)
+                }
                 ForEach(blocks) { block in
                     switch block {
                     case .paragraph(let paragraph):
@@ -84,7 +87,7 @@ struct TranscriptView: View {
                     .allowsHitTesting(false)
             }
         }
-        .navigationTitle(headerHidden ? record.title : "")
+        .navigationTitle(headerHidden ? record.shownTitle : "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) { ShareMenu(record: record) }
@@ -96,7 +99,13 @@ struct TranscriptView: View {
                     .pickerStyle(.inline)
                 }
                 Toggle(T("Timestamps"), isOn: $timestamps)
-                Button(L("Rename…")) { renameText = record.title; renaming = true }
+                Button(record.summary?.isEmpty == false ? L("Summarize Again") : L("Summarize")) { summarize(record) }
+                    .disabled(record.segments.isEmpty || model.summarizing.contains(id) || model.activeRecordID == id)
+                if model.missesTranslations(record) && model.activeRecordID != id {
+                    Button(T("Complete Translation")) { completeTranslation(record) }
+                        .disabled(model.translating.contains(id))
+                }
+                Button(L("Rename…")) { renameText = record.shownTitle; renaming = true }
                 Button(L("Delete Transcript…"), systemImage: "trash", role: .destructive) { deleting = true }
             }
         }
@@ -117,21 +126,101 @@ struct TranscriptView: View {
         }
     }
 
+    private func summarize(_ record: TranscriptRecord) {
+        guard !model.needsTextKey else { model.requestKey(then: .summarize(record.id)); return }
+        Task { await model.summarize(record.id) }
+    }
+
+    private func completeTranslation(_ record: TranscriptRecord) {
+        guard !model.needsTextKey else { model.requestKey(then: .translate(record.id)); return }
+        Task { await model.completeTranslation(record.id) }
+    }
+
     private func header(_ record: TranscriptRecord) -> some View {
         VStack(alignment: .leading, spacing: s.x4) {
-            Text(record.title)
+            Text(record.shownTitle)
                 .font(.title2.bold())
                 .textSelection(.enabled)
-            Text(meta(record))
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
+            HStack(alignment: .firstTextBaseline, spacing: Space.x8) {
+                Text(fullDate(record.createdAt))
+                Spacer(minLength: .zero)
+                if record.duration >= 1 { Text(clock(record.duration)).monospacedDigit() }
+            }
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
         }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
     }
 
-    private func meta(_ record: TranscriptRecord) -> String {
-        record.duration >= 1 ? fullDate(record.createdAt) + " · " + clock(record.duration) : fullDate(record.createdAt)
+}
+
+/// A transcript's summary above its text, or a spinner while it is written.
+struct SummaryCard: View {
+    let summary: String?
+    private var s = Scaled()
+
+    init(summary: String?) { self.summary = summary }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: s.x12) {
+            HStack(spacing: Space.x8) {
+                Text(L("Summary"))
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                if summary == nil { ProgressView().controlSize(.small) }
+            }
+            if let summary {
+                VStack(alignment: .leading, spacing: s.x8) {
+                    ForEach(Array(SummaryLine.lines(of: summary).enumerated()), id: \.offset) { _, line in
+                        switch line {
+                        case .heading(let text):
+                            Text(SummaryLine.formatted(text)).font(.headline)
+                        case .point(let text):
+                            HStack(alignment: .firstTextBaseline, spacing: Space.x8) {
+                                Text(verbatim: "•").foregroundStyle(.secondary)
+                                Text(SummaryLine.formatted(text))
+                            }
+                        case .text(let text):
+                            Text(SummaryLine.formatted(text))
+                        }
+                    }
+                }
+                .font(.body)
+                .textSelection(.enabled)
+            }
+        }
+        .padding(s.x16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: Radius.card, style: .continuous))
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// A line of a model's summary: a heading, a point of a list, or a sentence. Models write Markdown; the card sets it.
+enum SummaryLine: Equatable {
+    case heading(String), point(String), text(String)
+
+    static func lines(of summary: String) -> [SummaryLine] {
+        summary.split(whereSeparator: \.isNewline).compactMap { raw in
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            guard !line.isEmpty else { return nil }
+            if line.hasPrefix("#") { return .heading(line.drop { $0 == "#" }.trimmingCharacters(in: .whitespaces)) }
+            for marker in ["- ", "* ", "• ", "· "] where line.hasPrefix(marker) {
+                return .point(String(line.dropFirst(marker.count)).trimmingCharacters(in: .whitespaces))
+            }
+            if let dot = line.firstIndex(of: "."), line[..<dot].allSatisfy(\.isNumber), !line[..<dot].isEmpty,
+               line[line.index(after: dot)...].hasPrefix(" ") {
+                return .point(String(line[line.index(after: dot)...]).trimmingCharacters(in: .whitespaces))
+            }
+            return .text(line)
+        }
+    }
+
+    /// Bold, italics and code inside a line.
+    static func formatted(_ text: String) -> AttributedString {
+        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        return (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
     }
 }
 

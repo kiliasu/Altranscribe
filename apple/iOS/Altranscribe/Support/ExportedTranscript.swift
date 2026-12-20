@@ -10,7 +10,7 @@ struct ExportedTranscript: Transferable {
     let load: @Sendable () async -> TranscriptRecord?
 
     init(record: TranscriptRecord, format: ExportFormat) {
-        title = record.title
+        title = record.shownTitle
         self.format = format
         load = { record }
     }
@@ -47,7 +47,7 @@ struct ExportedTranscript: Transferable {
             .appendingPathComponent("Export", isDirectory: true)
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let name = record.title.components(separatedBy: CharacterSet(charactersIn: "/:\\")).joined(separator: " ")
+        let name = record.shownTitle.components(separatedBy: CharacterSet(charactersIn: "/:\\")).joined(separator: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let url = folder.appendingPathComponent(name.isEmpty ? "Transcript" : name).appendingPathExtension(format.rawValue)
         try TranscriptExport.render(record, as: format).write(to: url, atomically: true, encoding: .utf8)

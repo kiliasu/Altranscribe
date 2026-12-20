@@ -40,6 +40,24 @@ struct LibraryTests {
 
 /// How times and models are written.
 struct FormattingTests {
+    @Test func aDefaultTitleFollowsTheInterfaceLanguage() {
+        var record = TranscriptRecord(title: "新录音 3", source: .microphone, language: "en", speechModel: "")
+        record.titleOrigin = .generated
+        #expect(record.shownTitle == T("New Recording") + " 3")
+        record.title = "New Recording"
+        #expect(record.shownTitle == T("New Recording"))
+        record.title = "New Recording Ideas"
+        #expect(record.shownTitle == "New Recording Ideas")
+        record.title = "新录音 3"
+        record.titleOrigin = .manual
+        #expect(record.shownTitle == "新录音 3")
+    }
+
+    @Test func summaryLines() {
+        let lines = SummaryLine.lines(of: "## Key points\n- **Cells** hold silicon.\n2. An inverter.\n\nNext week: batteries.")
+        #expect(lines == [.heading("Key points"), .point("**Cells** hold silicon."), .point("An inverter."), .text("Next week: batteries.")])
+    }
+
     @Test func clocks() {
         #expect(clock(0) == "0:00")
         #expect(clock(65.9) == "1:05")
@@ -87,5 +105,43 @@ struct FormattingTests {
         #expect(paths.recording(loaded) == paths.recordings.appendingPathComponent("Lecture.m4a"))
         let reloaded = try #require(try RecordStore(paths: paths).load().records.first)
         #expect(reloaded.recordingDirectory == nil)
+    }
+}
+
+@MainActor struct FollowUpTests {
+    private func model() throws -> (AppModel, URL) {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let paths = AppPaths(root: root, recordings: root.appendingPathComponent("Recordings", isDirectory: true))
+        try paths.prepare()
+        return (AppModel(paths: paths), root)
+    }
+
+    @Test func aKeyRequestWaitsUntilTheScreenTakesIt() throws {
+        let (model, root) = try model()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let id = UUID()
+        model.requestKey(then: .summarize(id))
+        #expect(model.takeKeyRequest() == .summarize(id))
+        #expect(model.takeKeyRequest() == nil)
+    }
+
+    @Test func missingTranslationsAreFoundOnlyInTranslatedTranscripts() throws {
+        let (model, root) = try model()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var record = TranscriptRecord(title: "Lecture", source: .microphone, language: "en", speechModel: "")
+        var translated = TranscriptSegment(start: 0, end: 1, text: "Hello.")
+        translated.translation = "你好。"
+        record.segments = [translated, TranscriptSegment(start: 1, end: 2, text: "  ")]
+        #expect(!model.missesTranslations(record))
+        record.targetLanguage = "zh"
+        #expect(!model.missesTranslations(record))
+        record.segments.append(TranscriptSegment(start: 2, end: 3, text: "Welcome."))
+        #expect(model.missesTranslations(record))
+    }
+
+    @Test func theIslandClockMakesRoomForHours() {
+        let start = Date.now.addingTimeInterval(-3_600)
+        #expect(SessionActivityAttributes.ContentState(clockStart: start, pausedAt: nil).runsPastTheHour)
+        #expect(!SessionActivityAttributes.ContentState(clockStart: start, pausedAt: start.addingTimeInterval(600)).runsPastTheHour)
     }
 }

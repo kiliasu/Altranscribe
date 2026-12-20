@@ -10,7 +10,7 @@ struct RowInfo: Identifiable, Equatable {
     let status: RecordStatus
     let hasRecording: Bool
     init(_ record: TranscriptRecord) {
-        id = record.id; title = record.title; createdAt = record.createdAt
+        id = record.id; title = record.shownTitle; createdAt = record.createdAt
         duration = record.duration; status = record.status; hasRecording = record.hasRecording == true
     }
 }
@@ -32,7 +32,9 @@ struct LibrarySection: Identifiable {
             else { sections.append(LibrarySection(id: id, title: title(), rows: [row])) }
         }
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        for record in records where record.id != active && (trimmed.isEmpty || record.matches(trimmed)) {
+        // A default title is found under the name it shows, in either language.
+        for record in records where record.id != active
+            && (trimmed.isEmpty || record.matches(trimmed) || record.shownTitle.localizedStandardContains(trimmed)) {
             let row = RowInfo(record)
             let day = calendar.startOfDay(for: record.createdAt)
             let days = calendar.dateComponents([.day], from: day, to: today).day ?? 0
@@ -69,7 +71,7 @@ struct LibraryView: View {
     @Binding var sheet: AppSheet?
     let bottomControl: LibraryBottom
     let start: () -> Void
-    let options: () -> Void
+    let vocabulary: () -> Void
     let openSession: () -> Void
     let namespace: Namespace.ID
     @State private var query = ""
@@ -95,7 +97,7 @@ struct LibraryView: View {
             .modifier(LibrarySearch(regular: regular, query: $query))
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    PairButton(model: model, action: options)
+                    PairMenu(vocabulary: vocabulary)
                         .disabled(model.phase != .idle)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
@@ -256,7 +258,7 @@ private struct LibrarySearch: ViewModifier {
         if regular {
             content.searchable(text: $query, placement: .sidebar, prompt: L("Search"))
         } else {
-            content.searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: L("Search"))
+            content.searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: L("Search"))
         }
     }
 }

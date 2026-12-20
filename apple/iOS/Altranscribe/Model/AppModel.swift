@@ -1,4 +1,5 @@
 import AVFoundation
+import FoundationModels
 import Observation
 import Synchronization
 import AltranscribeCore
@@ -56,10 +57,19 @@ enum AppAlert: Equatable {
     /// Moves on when a transcript is added, removed, renamed or finished — not when a running one grows.
     private(set) var libraryRevision = 0
     private(set) var recordIDs: Set<UUID> = []
-    private(set) var phase: Phase = .idle
+    private(set) var phase: Phase = .idle {
+        didSet {
+            activityChanged()
+            if phase == .idle { finishing?.end(); finishing = nil }
+        }
+    }
     /// When the running clock started, moved on by every pause, and when it was paused.
-    private(set) var clockStart: Date?
-    private(set) var clockPausedAt: Date?
+    private(set) var clockStart: Date? { didSet { activityChanged() } }
+    private(set) var clockPausedAt: Date? { didSet { activityChanged() } }
+    @ObservationIgnored private let liveActivity = SessionLiveActivity()
+    @ObservationIgnored private var activitySyncPending = false
+    /// Background time for a session that was told to stop, until it is saved.
+    @ObservationIgnored private var finishing: BackgroundHold?
     private(set) var activeRecordID: UUID?
     /// Counts sessions saved, for the feedback a saved one gives.
     private(set) var savedSessions = 0
@@ -98,6 +108,18 @@ enum AppAlert: Equatable {
     var gapRecords: Set<UUID> { Set(gapStates.filter { !$0.value.isEmpty }.keys) }
     /// The newest transcript a session saved, for the page that shows it.
     private(set) var lastSavedID: UUID?
+    /// Transcripts whose summary is being written, and those whose missing translations are being filled in.
+    private(set) var summarizing: Set<UUID> = []
+    private(set) var translating: Set<UUID> = []
+    /// The running session's translator, when its lines go through the text service one by one.
+    @ObservationIgnored private var translator: LineTranslator?
+    /// Whether the running session translates as it listens.
+    @ObservationIgnored private var sessionDirect = false
+    /// Each transcript's lines are translated one after another: the newest task of its chain.
+    @ObservationIgnored private var lineTranslations: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored private var queuedLines: Set<UUID> = []
+    /// Transcripts thrown away while lines of theirs were still waiting.
+    @ObservationIgnored private var abandonedTranslations: Set<UUID> = []
     @ObservationIgnored private var gaps: OfflineGaps?
     /// One keeper of missing audio per transcript, so two fills never work on the same stretch.
     @ObservationIgnored private var gapStores: [UUID: OfflineGaps] = [:]
@@ -135,6 +157,9 @@ enum AppAlert: Equatable {
             settings.speechProvider = .gemini
             translationTarget = target.isEmpty || target == "off" ? nil : target
         }
+        if UserDefaults.standard.object(forKey: "AltranscribeDemoSummary") != nil {
+            settings.summarize = UserDefaults.standard.bool(forKey: "AltranscribeDemoSummary")
+        }
         #endif
         keepRecordingsInPlace()
         libraryChanged()
@@ -170,6 +195,9 @@ enum AppAlert: Equatable {
             settings.textProvider = .gemini
             settings.textModel = TextModelPresets.gemini.first ?? ""
             settings.textModelOverride = nil
+        }
+        if settings.textProvider == .apple, SystemLanguageModel.default.availability == .unavailable(.deviceNotEligible) {
+            settings.textProvider = .gemini
         }
         if settings.textProvider == .gemini && settings.effectiveTextModel.isEmpty { settings.textModel = TextModelPresets.gemini.first ?? "" }
         settings.recordingDirectory = nil
@@ -222,7 +250,7 @@ enum AppAlert: Equatable {
 
     /// The language a session translates into, or nil for none. Only Gemini translates while it listens.
     var translationTarget: String? {
-        get { settings.speechProvider == .gemini && settings.translate ? settings.targetLanguage : nil }
+        get { settings.translate ? settings.targetLanguage : nil }
         set {
             if let newValue { settings.targetLanguage = newValue; settings.translate = true } else { settings.translate = false }
         }
@@ -230,9 +258,11 @@ enum AppAlert: Equatable {
 
     /// The newest words of the running session, for the bar that stands in for it: the translation when translating.
     var latestLine: String {
-        guard let segment = activeRecord?.segments.last else { return "" }
-        if activeRecord?.targetLanguage != nil, let translation = segment.translation, !translation.isEmpty { return translation }
-        return segment.text
+        guard let record = activeRecord, let last = record.segments.last else { return "" }
+        guard record.targetLanguage != nil else { return last.text }
+        if sessionDirect { return last.translation.flatMap { $0.isEmpty ? nil : $0 } ?? last.text }
+        // Lines translated one by one: the newest translated line, so the bar doesn't change language with every word.
+        return record.segments.last { $0.translation?.isEmpty == false }?.translation ?? last.text
     }
 
     /// The languages the next session hears and gives, as the dock names them.
@@ -247,28 +277,41 @@ enum AppAlert: Equatable {
         AppSettings.languages.first { $0.0 == code }?.1 ?? code
     }
 
-    @ObservationIgnored private var engineBeforeTranslation: SpeechProvider?
+    /// Turns translation on into a language, or off. Gemini translates as it listens; Apple Speech's lines are
+    /// translated one by one through the text service.
+    func translate(to target: String?) { translationTarget = target }
 
-    /// Turns live translation on into a language, or off. Apple Speech only transcribes, so translating moves the
-    /// session to Gemini, and turning translation off moves it back.
-    func translate(to target: String?) {
-        if let target {
-            if settings.speechProvider != .gemini {
-                engineBeforeTranslation = settings.speechProvider
-                chooseEngine(.gemini)
-            }
-            translationTarget = target
-        } else {
-            translationTarget = nil
-            if let before = engineBeforeTranslation {
-                engineBeforeTranslation = nil
-                chooseEngine(before)
+    /// Whether this session translates as it listens, with Gemini's live translation model.
+    var translatesDirectly: Bool { translationTarget != nil && settings.speechProvider == .gemini }
+
+    /// The engines and models the Speech Model menu offers for the next session.
+    var speechChoices: [SpeechChoice] {
+        let gemini = translatesDirectly ? GeminiSpeechModels.liveTranslation : GeminiSpeechModels.liveTranscription
+        return (offersAppleSpeech ? [.appleSpeech] : []) + gemini.map(SpeechChoice.gemini)
+    }
+
+    var speechChoice: SpeechChoice {
+        get { settings.speechProvider == .appleSpeech ? .appleSpeech : .gemini(settings.liveSpeechModel(direct: translatesDirectly)) }
+        set {
+            switch newValue {
+            case .appleSpeech: chooseEngine(.appleSpeech)
+            case .gemini(let id):
+                UserDefaults.standard.set(true, forKey: Self.engineChosenKey)
+                settings.speechProvider = .gemini
+                if GeminiSpeechModels.liveTranslation.contains(id) {
+                    settings.geminiLiveTranslationModel = id == GeminiSpeechModels.liveTranslation[0] ? nil : id
+                } else {
+                    settings.geminiLiveModel = id == GeminiSpeechModels.liveTranscription[0] ? nil : id
+                }
             }
         }
     }
 
     /// Whether the spoken language is chosen: direct translation hears any language by itself.
-    var choosesSpokenLanguage: Bool { translationTarget == nil }
+    var choosesSpokenLanguage: Bool { !translatesDirectly }
+
+    /// Whether the session's engine takes names and terms it should know.
+    var takesVocabulary: Bool { !translatesDirectly }
 
     /// The languages a session can translate into.
     var translationChoices: [(String, String)] { AppSettings.languages.filter { $0.0 != "auto" } }
@@ -345,18 +388,75 @@ enum AppAlert: Equatable {
         #if DEBUG
         if Self.demo { return false }
         #endif
-        return settings.speechProvider == .gemini && hasGeminiKey == false
+        guard hasGeminiKey == false else { return false }
+        // Gemini hears the session, or translates its lines and writes its summary as the text service.
+        return settings.speechProvider == .gemini || (usesTextService && settings.textProvider == .gemini)
     }
+
+    /// Whether the text service is Gemini and has no key to call it with.
+    var needsTextKey: Bool {
+        #if DEBUG
+        if Self.demo { return false }
+        #endif
+        return settings.textProvider == .gemini && hasGeminiKey != true
+    }
+
+    /// What to do once the Gemini key asked for is saved.
+    enum KeyFollowUp: Equatable { case none, start, summarize(UUID), translate(UUID) }
+
+    /// A request for the key sheet, kept until the screen takes it, so one made before the screen exists — by the
+    /// App Shortcut, on a launch out of sight — still shows.
+    private(set) var keyRequest: KeyFollowUp?
+    func requestKey(then followUp: KeyFollowUp = .none) { keyRequest = followUp }
+    func takeKeyRequest() -> KeyFollowUp? {
+        defer { keyRequest = nil }
+        return keyRequest
+    }
+
+    /// Whether a session can start with the app out of sight: nothing to type, allow or download first. Keys and
+    /// Apple Speech must have been looked at.
+    var canStartUnseen: Bool {
+        let gemini = settings.speechProvider == .gemini || (usesTextService && settings.textProvider == .gemini)
+        if gemini && hasGeminiKey != true { return false }
+        if settings.speechProvider == .appleSpeech && appleSpeechStatus != .installed { return false }
+        return AVAudioApplication.shared.recordPermission == .granted
+    }
+
+    /// A pause or a resume moves the clock and the phase together: the Live Activity takes them once, as they end up.
+    private func activityChanged() {
+        guard !activitySyncPending else { return }
+        activitySyncPending = true
+        Task { @MainActor [weak self] in
+            self?.activitySyncPending = false
+            self?.syncActivity()
+        }
+    }
+
+    /// The Live Activity follows the session: up while it listens or pauses, gone once it stops.
+    private func syncActivity() {
+        switch phase {
+        case .recording, .paused:
+            if let clockStart { liveActivity.show(clockStart: clockStart, pausedAt: phase == .paused ? clockPausedAt ?? .now : nil) }
+        case .finishing, .idle:
+            liveActivity.end()
+        case .preparing:
+            break
+        }
+    }
+
+    /// Whether the next session needs the text service: lines to translate one by one, or a summary to write.
+    var usesTextService: Bool { (translationTarget != nil && !translatesDirectly) || settings.summarize }
+
+    /// Whether Apple Intelligence can be the text service on this device.
+    var offersAppleIntelligence: Bool { NativeAppleText.availabilityIssue == nil }
 
     // MARK: Live sessions
 
     func start() {
         guard !busy else { return }
         var configuration = settings
-        // Live translation is Gemini's direct speech translation; Apple Speech transcribes only.
-        if configuration.speechProvider == .appleSpeech { configuration.translate = false }
-        configuration.cloudDirectTranslation = nil
-        configuration.summarize = false
+        // Gemini translates as it listens; Apple Speech's lines go through the text service.
+        configuration.cloudDirectTranslation = configuration.speechProvider == .gemini ? nil : false
         phase = .preparing
         discarding = false
         pausedByInterruption = false
@@ -364,6 +464,8 @@ enum AppAlert: Equatable {
         sessionFailure = nil
         lastSavedID = nil
         recentChunks = []
+        translator = nil
+        sessionDirect = configuration.usesDirectSpeechTranslation
         transcript = LiveTranscript(direct: configuration.usesDirectSpeechTranslation)
         work = Task { [self] in await run(configuration) }
     }
@@ -381,6 +483,10 @@ enum AppAlert: Equatable {
             }
             let key = configuration.speechProvider == .gemini ? try await KeychainStore.read(endpoint: geminiEndpoint) : ""
             if configuration.speechProvider == .appleSpeech { try await prepareAppleSpeech(configuration.appleSpeechLocale) }
+            if configuration.translate && !configuration.usesDirectSpeechTranslation {
+                let textKey = configuration.textProvider == .gemini ? try await KeychainStore.read(endpoint: configuration.textEndpoint) : ""
+                translator = LineTranslator(configuration: configuration, key: textKey)
+            }
             try Task.checkCancellation()
             let id = try createRecord(configuration: configuration)
             recordID = id
@@ -426,7 +532,18 @@ enum AppAlert: Equatable {
                 try await appleSpeech.finishLive()
             }
             try Task.checkCancellation()
+            if let translator {
+                await awaitTranslations(of: id, using: translator)
+                try Task.checkCancellation()
+            }
             await finish(id, duration: recorder.duration)
+            if configuration.summarize {
+                let hold = BackgroundHold("Summary")
+                Task {
+                    await self.summarize(id, settings: configuration)
+                    hold.end()
+                }
+            }
         } catch is CancellationError {
             if let recordID, capturing, !discarding { await complete(recordID, status: .interrupted, duration: recorder?.duration) }
         } catch {
@@ -465,6 +582,7 @@ enum AppAlert: Equatable {
             await persist(index)
         }
         gaps = nil; sessionConfiguration = nil; sessionKey = ""
+        translator = nil
         activeRecordID = nil
         phase = .idle; levels.set(0); clockStart = nil; clockPausedAt = nil; work = nil
         libraryChanged()
@@ -596,11 +714,14 @@ enum AppAlert: Equatable {
                         offset += part
                     }
                     guard let index = index(of: id) else { await store.discard(); gapStores[id] = nil; return }
+                    let target = records[index].targetLanguage
                     records[index].segments.append(contentsOf: segments)
                     records[index].segments.sort { $0.start < $1.start }
                     await persist(index)
                     await store.remove(gap)
                     gapStates[id]?.removeAll { $0.start == gap.start }
+                    // A translated session's missing stretch gets its translation too.
+                    if let target { await translate(segments.map(\.id), in: id, target: target) }
                 } catch {
                     setGap(id, start: gap.start, end: gap.end, filling: false, failed: true)
                     return
@@ -698,6 +819,7 @@ enum AppAlert: Equatable {
 
     func stop() {
         guard isCapturing else { return }
+        finishing = finishing ?? BackgroundHold("Finish transcript")
         if let paused = clockPausedAt, let start = clockStart { clockStart = start.addingTimeInterval(Date.now.timeIntervalSince(paused)) }
         clockPausedAt = .now
         phase = .finishing
@@ -713,6 +835,11 @@ enum AppAlert: Equatable {
     /// Ends the running session and throws its transcript away.
     func discard() {
         guard busy else { return }
+        finishing = finishing ?? BackgroundHold("Discard transcript")
+        if let id = activeRecordID {
+            abandonedTranslations.insert(id)
+            lineTranslations[id]?.cancel()
+        }
         discarding = true
         work?.cancel()
         recorder?.stop()
@@ -767,9 +894,10 @@ enum AppAlert: Equatable {
     }
 
     /// "New Recording", then "New Recording 2" and on, the first number no transcript has.
+    /// "New Recording", numbered past the ones there are — counted as shown, so one named in either language counts.
     private func newTitle() -> String {
         let base = T("New Recording")
-        let taken = Set(records.map(\.title))
+        let taken = Set(records.map(\.shownTitle))
         guard taken.contains(base) else { return base }
         var number = 2
         while taken.contains("\(base) \(number)") { number += 1 }
@@ -788,6 +916,164 @@ enum AppAlert: Equatable {
         guard let index = index(of: id) else { return }
         let save = transcript.apply(segments, partial: partial, to: &records[index], provider: provider)
         await store(save, at: index)
+        if let translator, id == activeRecordID { queueTranslations(in: id, using: translator) }
+    }
+
+    // MARK: Translating lines and writing summaries
+
+    @MainActor private final class Flag { var isSet = false }
+
+    /// What a transcript's lines are translated with: the settings and key of the moment they were asked for, kept
+    /// with the lines so a later session's choices never reach them.
+    struct LineTranslator: Sendable {
+        let configuration: AppSettings
+        let key: String
+    }
+
+    /// Sends each finished line — and any line whose words changed since it was translated — to the text service. At
+    /// the end of a session every line counts as finished, and lines that failed get one more try.
+    private func queueTranslations(in id: UUID, using translator: LineTranslator, final: Bool = false) {
+        guard let index = index(of: id) else { return }
+        var retries = 0
+        for segment in records[index].segments where (final || segment.id != transcript.partialID) && !queuedLines.contains(segment.id) {
+            let text = segment.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let current = segment.translationSource == segment.text
+            guard !text.isEmpty, segment.translation == nil || !current else { continue }
+            if segment.translationError != nil && current {
+                // A line that failed waits for its words to change rather than going out with every update; at the end
+                // a few get one more try, and Complete Translation takes the rest.
+                guard final, retries < Self.retriesAtEnd else { continue }
+                retries += 1
+            }
+            queuedLines.insert(segment.id)
+            let previous = lineTranslations[id]
+            lineTranslations[id] = Task { [weak self] in
+                // Cancelling the newest line cancels the whole chain, down to the request in flight.
+                await withTaskCancellationHandler {
+                    await previous?.value
+                } onCancel: {
+                    previous?.cancel()
+                }
+                await self?.translateLine(segment.id, in: id, using: translator)
+            }
+        }
+    }
+
+    private static let retriesAtEnd = 5
+
+    /// Gives a session's last lines a few seconds; whatever is still out lands on the transcript when it comes.
+    private func awaitTranslations(of id: UUID, using translator: LineTranslator) async {
+        queueTranslations(in: id, using: translator, final: true)
+        guard let pending = lineTranslations[id] else { return }
+        let landed = Flag()
+        Task { @MainActor in
+            await pending.value
+            landed.isSet = true
+        }
+        // At most eight seconds, and no longer than the session lasts if it is discarded meanwhile.
+        for _ in 0..<80 where !landed.isSet && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(100)) }
+    }
+
+    private func translateLine(_ segmentID: UUID, in id: UUID, using translator: LineTranslator) async {
+        defer { queuedLines.remove(segmentID) }
+        guard !Task.isCancelled, !abandonedTranslations.contains(id), let index = index(of: id),
+              let line = records[index].segments.firstIndex(where: { $0.id == segmentID }) else { return }
+        let text = records[index].segments[line].text
+        let context = records[index].segments[max(0, line - 3)..<line].map(\.text).joined(separator: "\n")
+        let result: Result<String, Error>
+        do {
+            result = .success(try await api.translate(text, sourceLanguage: records[index].language, context: context,
+                                                      settings: translator.configuration, key: translator.key,
+                                                      vocabulary: translator.configuration.vocabularyTerms))
+        } catch is CancellationError {
+            return
+        } catch {
+            result = .failure(error)
+        }
+        guard !abandonedTranslations.contains(id), let index = self.index(of: id),
+              let line = records[index].segments.firstIndex(where: { $0.id == segmentID }) else { return }
+        switch result {
+        case .success(let translation):
+            records[index].segments[line].translation = translation
+            records[index].segments[line].translationError = nil
+        case .failure(let error):
+            records[index].segments[line].translationError = LocalizedText(error: error)
+        }
+        records[index].segments[line].translationSource = text
+        await persist(index)
+    }
+
+    /// Translates the lines of a translated transcript that have none: lines filled in after the connection came back,
+    /// or lines whose translation failed. Without a key the lines wait; Complete Translation asks for it.
+    func completeTranslation(_ id: UUID) async {
+        guard let index = index(of: id), let target = records[index].targetLanguage, id != activeRecordID,
+              !translating.contains(id) else { return }
+        let missing = records[index].segments.filter { $0.translation?.isEmpty != false && $0.text.contains { !$0.isWhitespace } }
+        await translate(missing.map(\.id), in: id, target: target)
+    }
+
+    /// Whether a translated transcript has lines without a translation.
+    func missesTranslations(_ record: TranscriptRecord) -> Bool {
+        record.targetLanguage != nil && record.segments.contains { $0.translation?.isEmpty != false && $0.text.contains { !$0.isWhitespace } }
+    }
+
+    private func translate(_ lines: [UUID], in id: UUID, target: String) async {
+        guard !lines.isEmpty, !translating.contains(id) else { return }
+        translating.insert(id)
+        defer { translating.remove(id) }
+        let hold = BackgroundHold("Translation")
+        defer { hold.end() }
+        var configuration = settings
+        configuration.targetLanguage = target
+        configuration.translate = true
+        guard let key = configuration.textProvider == .gemini ? try? await KeychainStore.read(endpoint: configuration.textEndpoint) : ""
+        else { return }
+        let translator = LineTranslator(configuration: configuration, key: key)
+        for line in lines { await translateLine(line, in: id, using: translator) }
+    }
+
+    /// Writes a transcript's summary and, unless its title was chosen by hand, a title from it.
+    func summarize(_ id: UUID, settings given: AppSettings? = nil) async {
+        guard let index = index(of: id), !records[index].segments.isEmpty, !summarizing.contains(id) else { return }
+        summarizing.insert(id)
+        defer { summarizing.remove(id) }
+        let hold = BackgroundHold("Summary")
+        defer { hold.end() }
+        #if DEBUG
+        if Self.demo { await demoSummary(id); return }
+        #endif
+        let configuration = given ?? settings
+        let language = InterfaceLanguage.current.speechCode
+        let failed = "Summary failed: "
+        do {
+            let key = configuration.textProvider == .gemini ? try await KeychainStore.read(endpoint: configuration.textEndpoint) : ""
+            let result = try await api.summarize(records[index].fullText, language: language, settings: configuration, key: key)
+            guard let index = self.index(of: id) else { return }
+            var updated = records[index]
+            updated.summary = result.summary
+            updated.summaryLanguage = language
+            if updated.error?.context == failed { updated.error = nil }
+            // Only a title the app chose gives way; one typed by hand, or from before titles were told apart, stays.
+            if updated.titleOrigin == .generated, let title = result.title?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !title.isEmpty {
+                updated = renamed(updated, to: title, origin: .generated) ?? updated
+            }
+            records[index] = updated
+            // Through the writer, after anything it already holds for this transcript, so the newest one wins.
+            await persist(index)
+            libraryChanged()
+        } catch is CancellationError {
+        } catch {
+            guard let index = self.index(of: id) else { return }
+            let problem = LocalizedText(error: error, context: failed)
+            if records[index].error == nil || records[index].error?.context == failed {
+                records[index].error = problem
+                await persist(index)
+            } else {
+                // The transcript already shows a problem of its own; this one is said once.
+                alert = .problem(problem)
+            }
+        }
     }
 
     private func store(_ save: LiveTranscript.Save, at index: Int) async {
@@ -851,6 +1137,19 @@ enum AppAlert: Equatable {
         do { try await writer.delete(id) } catch { alert = .problem(LocalizedText(error: error)) }
     }
 
+    /// A record under a new title, with its recording found by name as always.
+    private func renamed(_ record: TranscriptRecord, to title: String, origin: TitleOrigin) -> TranscriptRecord? {
+        var record = record
+        if record.hasRecording == true, !FileManager.default.fileExists(atPath: paths.recording(record).path) { record.hasRecording = nil }
+        guard var renamed = try? store.rename(record, title: title, origin: origin) else { return nil }
+        if renamed.recordingDirectory != nil || renamed.recordingPreviousPath != nil {
+            renamed.recordingDirectory = nil
+            renamed.recordingPreviousPath = nil
+            try? store.save(renamed)
+        }
+        return renamed
+    }
+
     func rename(_ id: UUID, title: String) {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let index = index(of: id), !title.isEmpty, title != records[index].title else { return }
@@ -866,6 +1165,8 @@ enum AppAlert: Equatable {
             }
             records[index] = renamed
             libraryChanged()
+            // After anything the writer already holds for this transcript, so the new name is what stays on disk.
+            Task { if let index = self.index(of: id) { await self.persist(index) } }
         } catch { alert = .problem(LocalizedText(error: error)) }
     }
 }
@@ -947,9 +1248,32 @@ extension AppModel {
         }
         while (phase == .recording || phase == .paused) && !discarding { try? await Task.sleep(for: .milliseconds(100)) }
         meter.cancel()
-        if discarding { await remove(id) } else { await finish(id, duration: elapsedNow) }
+        if discarding {
+            await remove(id)
+        } else {
+            await finish(id, duration: elapsedNow)
+            if configuration.summarize { Task { await self.summarize(id, settings: configuration) } }
+        }
         activeRecordID = nil
         phase = .idle; levels.set(0); clockStart = nil; clockPausedAt = nil; work = nil
+        libraryChanged()
+    }
+
+    /// The lecture's summary and title, as a text model would write them.
+    fileprivate func demoSummary(_ id: UUID) async {
+        try? await Task.sleep(for: .seconds(2))
+        guard let index = index(of: id) else { return }
+        let zh = InterfaceLanguage.current == .simplifiedChinese
+        var updated = records[index]
+        updated.summary = zh
+            ? "- 太阳能板由许多小单元组成，每个单元含一层薄薄的硅。\n- 阳光使硅中的电子脱离，产生直流电。\n- 逆变器把直流电转换为家用的交流电。\n- 下周讲电池如何储存这些电能。"
+            : "- Solar panels are made of many small cells, each with a thin layer of silicon.\n- Sunlight knocks electrons loose in the silicon and creates a direct current.\n- An inverter turns it into the alternating current used at home.\n- Next week: how batteries store this energy."
+        updated.summaryLanguage = zh ? "zh" : "en"
+        if (updated.titleOrigin ?? .generated) == .generated {
+            updated = renamed(updated, to: zh ? "太阳能板发电原理简介" : "How Solar Panels Generate Electricity", origin: .generated) ?? updated
+        }
+        records[index] = updated
+        await persist(index)
         libraryChanged()
     }
 

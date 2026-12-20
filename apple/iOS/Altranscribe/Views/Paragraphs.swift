@@ -68,8 +68,8 @@ enum Paragraphs {
         (paragraphs.map(TextBlock.paragraph) + gaps.map(TextBlock.gap)).sorted { $0.start < $1.start }
     }
 
-    /// Two runs of text joined as a reader expects: with a space between words, without one between Chinese or
-    /// Japanese characters.
+    /// Two runs of text joined as a reader expects: with a space between words — Korean included — and without one
+    /// between Chinese or Japanese characters.
     static func join(_ first: String, _ second: String) -> String {
         guard !first.isEmpty else { return second }
         guard !second.isEmpty else { return first }
@@ -79,7 +79,7 @@ enum Paragraphs {
 
     private static func isWide(_ character: Character) -> Bool {
         character.unicodeScalars.contains { scalar in
-            (0x3000...0x9FFF).contains(scalar.value) || (0xAC00...0xD7AF).contains(scalar.value) || (0xFF00...0xFFEF).contains(scalar.value)
+            (0x3000...0x9FFF).contains(scalar.value) || (0xFF00...0xFFEF).contains(scalar.value)
         }
     }
 }

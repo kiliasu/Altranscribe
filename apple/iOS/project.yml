@@ -19,9 +19,11 @@ targets:
     platform: iOS
     sources:
       - path: Altranscribe
+      - path: Shared
     dependencies:
       - package: Altranscribe
         product: AltranscribeCore
+      - target: AltranscribeWidgets
     info:
       path: Altranscribe/Info.plist
       properties:
@@ -37,6 +39,10 @@ targets:
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
         UIBackgroundModes: [audio]
+        NSSupportsLiveActivities: true
+        CFBundleURLTypes:
+          - CFBundleURLName: app.altranscribe.ios
+            CFBundleURLSchemes: [altranscribe]
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         NSMicrophoneUsageDescription: Altranscribe transcribes what the microphone hears.
@@ -53,6 +59,33 @@ targets:
         ENABLE_PREVIEWS: YES
         SWIFT_STRICT_CONCURRENCY: complete
         LOCALIZATION_PREFERS_STRING_CATALOGS: NO
+  AltranscribeWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Widgets
+      - path: Shared
+      - path: Altranscribe/Design/Metrics.swift
+    info:
+      path: Widgets/Info.plist
+      properties:
+        CFBundleDisplayName: Altranscribe
+        CFBundleDevelopmentRegion: en
+        CFBundleLocalizations: [en, zh-Hans]
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.altranscribe.ios.widgets
+        PRODUCT_NAME: AltranscribeWidgets
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGN_STYLE: Automatic
+        SWIFT_STRICT_CONCURRENCY: complete
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) WIDGET_EXTENSION
+        LOCALIZATION_PREFERS_STRING_CATALOGS: NO
+        APPLICATION_EXTENSION_API_ONLY: YES
   AltranscribeAppTests:
     type: bundle.unit-test
     platform: iOS

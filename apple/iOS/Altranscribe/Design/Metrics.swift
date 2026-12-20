@@ -46,6 +46,7 @@ struct Scaled: DynamicProperty {
     @ScaledMetric(relativeTo: .body) var x4 = Space.x4
     @ScaledMetric(relativeTo: .body) var x8 = Space.x8
     @ScaledMetric(relativeTo: .body) var x12 = Space.x12
+    @ScaledMetric(relativeTo: .body) var x16 = Space.x16
     @ScaledMetric(relativeTo: .body) var x24 = Space.x24
     @ScaledMetric(relativeTo: .body) var x32 = Space.x32
     @ScaledMetric(relativeTo: .title2) var recordDisc = Size.recordDisc
@@ -53,9 +54,4 @@ struct Scaled: DynamicProperty {
     @ScaledMetric(relativeTo: .body) var levelBar = Size.levelBar
     @ScaledMetric(relativeTo: .body) var measure = Size.measure
     @ScaledMetric(relativeTo: .title3) var sessionMeasure = Size.measure
-}
-
-extension LayoutMetrics {
-    /// The width a column of text takes: the system's readable width, no longer than the measure.
-    func textWidth(_ measure: CGFloat) -> CGFloat { min(readableWidth, measure) }
 }

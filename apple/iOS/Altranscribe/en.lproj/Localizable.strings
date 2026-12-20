@@ -31,3 +31,14 @@
 "Display" = "Display";
 "Original" = "Original";
 "Original and Translation" = "Original and Translation";
+
+/* App Shortcut and Live Activity */
+"Start Transcription" = "Start Transcription";
+"Pause or Resume" = "Pause or Resume";
+"Stop" = "Stop";
+
+/* Translation after the session, and Apple Intelligence on iPhone and iPad */
+"Complete Translation" = "Complete Translation";
+"This Mac does not support Apple Intelligence." = "Choose a Gemini text model in Settings; this device doesn't have Apple Intelligence.";
+"Enable Apple Intelligence in System Settings to use the on-device text model." = "Turn on Apple Intelligence in Settings.";
+"Apple's on-device model is not ready. Check Apple Intelligence in System Settings and use the same language for Mac and Siri." = "Apple Intelligence isn't ready yet; check it in Settings.";

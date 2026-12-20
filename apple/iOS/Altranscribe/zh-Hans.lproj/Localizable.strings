@@ -31,3 +31,14 @@
 "Display" = "显示";
 "Original" = "原文";
 "Original and Translation" = "原文和译文";
+
+/* App Shortcut and Live Activity */
+"Start Transcription" = "开始转写";
+"Pause or Resume" = "暂停或继续";
+"Stop" = "停止";
+
+/* Translation after the session, and Apple Intelligence on iPhone and iPad */
+"Complete Translation" = "补全译文";
+"This Mac does not support Apple Intelligence." = "此设备不支持 Apple 智能，请在设置中选择 Gemini 文本模型。";
+"Enable Apple Intelligence in System Settings to use the on-device text model." = "请在“设置”中打开 Apple 智能。";
+"Apple's on-device model is not ready. Check Apple Intelligence in System Settings and use the same language for Mac and Siri." = "Apple 智能尚未就绪，请在“设置”中查看。";

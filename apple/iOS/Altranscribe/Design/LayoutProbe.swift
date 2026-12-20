@@ -80,3 +80,8 @@ private struct LayoutProbe: UIViewRepresentable {
         }
     }
 }
+
+extension LayoutMetrics {
+    /// The width a column of text takes: the system's readable width, no longer than the measure.
+    func textWidth(_ measure: CGFloat) -> CGFloat { min(readableWidth, measure) }
+}
