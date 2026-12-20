@@ -13,7 +13,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../support/bars.dart';
 import '../support/fakes.dart';
 
 TranscriptRecord record(
@@ -62,7 +61,7 @@ void main() {
     useWindow(tester, const Size(1200, 820));
     final live = fakeController()
       ..records.addAll([
-        for (var i = 0; i < 200; i++)
+        for (var i = 0; i < 64; i++)
           record('session-${1000 + i}', title: 'Talk $i'),
       ]);
     addTearDown(live.dispose);
@@ -77,20 +76,20 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('全选'));
     await tester.pumpAndSettle();
-    expect(find.text('已选 200 条'), findsOneWidget);
+    expect(find.text('已选 64 条'), findsOneWidget);
     // The last row, built once it is scrolled to, is picked as well.
     final page = find.descendant(
       of: find.byType(CustomScrollView),
       matching: find.byType(Scrollable),
     );
     await tester.scrollUntilVisible(
-      find.text('Talk 199'),
+      find.text('Talk 63'),
       600,
       scrollable: page.first,
     );
     expect(
       tester
-          .widget<Checkbox>(find.byKey(const ValueKey('select-session-1199')))
+          .widget<Checkbox>(find.byKey(const ValueKey('select-session-1063')))
           .value,
       isTrue,
     );
@@ -107,135 +106,42 @@ void main() {
 
   group('exportRecords', () {
     test(
-      'a finishing record cannot be exported as a completed snapshot',
+      'a mixed batch numbers both formats alike and skips unfinished text',
       () async {
-        final item = record('a', title: 'Talk')..status = 'finishing';
-        final all = ExportFormat.values.toSet();
-        final first = await exportRecords(
-          [item],
-          all,
-          ExportMedia.none,
-          true,
-          folder.path,
-        );
-        expect(first.files, 0);
-        expect(first.failures, hasLength(all.length));
-        expect(names(), isEmpty);
-        item.status = 'interrupted';
-        final recovered = await exportRecords(
-          [item],
-          all,
-          ExportMedia.none,
-          true,
-          folder.path,
-        );
-        expect(recovered.files, all.length);
-      },
-    );
-
-    test(
-      'writes every record in every chosen format, as single exports do',
-      () async {
-        final records = [
-          record('a', title: 'Team: plan?'),
-          record('b', title: 'Review'),
-        ];
-        final progress = <(int, int)>[];
+        File('${folder.path}/notes.SRT').writeAsStringSync('mine');
         final result = await exportRecords(
-          records,
-          {
-            ExportFormat.srt,
-            ExportFormat.text,
-            ExportFormat.markdown,
-            ExportFormat.vtt,
-          },
+          [
+            record('a', title: 'Notes?', text: 'First.')
+              ..status = 'interrupted',
+            record('b', title: 'notes', text: 'Second.'),
+            record('c', title: 'Pending')..status = 'finishing',
+          ],
+          {ExportFormat.text, ExportFormat.srt},
           ExportMedia.none,
           true,
           folder.path,
-          onProgress: (done, total) {
-            progress.add((done, total));
-            return true;
-          },
         );
-        expect(result.files, 8);
-        expect(result.failures, isEmpty);
+        expect(result.files, 4);
+        expect(
+          result.failures.map((item) => item.$1),
+          unorderedEquals(['Pending.srt', 'Pending.txt']),
+        );
         expect(names(), [
-          'Review.md',
-          'Review.srt',
-          'Review.txt',
-          'Review.vtt',
-          'Team plan.md',
-          'Team plan.srt',
-          'Team plan.txt',
-          'Team plan.vtt',
+          'Notes (2).srt',
+          'Notes (2).txt',
+          'notes (3).srt',
+          'notes (3).txt',
+          'notes.SRT',
         ]);
-        expect(progress.first, (0, 8));
-        expect(progress.last, (8, 8));
-        final exporter = TranscriptExporter(exportLabels(true));
-        expect(read('Review.txt'), exporter.text(records.last));
-        expect(read('Review.md'), exporter.markdown(records.last));
-        expect(read('Review.srt'), exporter.srt(records.last));
-        expect(read('Review.vtt'), exporter.vtt(records.last));
+        expect(read('notes.SRT'), 'mine');
+        expect(read('Notes (2).txt'), contains('First.'));
+        expect(read('notes (3).txt'), contains('Second.'));
+        expect(
+          read('Notes (2).srt'),
+          '1\n00:00:00,000 --> 00:00:01,000\nFirst.\n\n',
+        );
       },
     );
-
-    test('never overwrites: taken titles are numbered alike', () async {
-      File('${folder.path}/notes.SRT').writeAsStringSync('mine');
-      final result = await exportRecords(
-        [
-          record('a', title: 'Notes', text: 'First.'),
-          record('b', title: 'notes', text: 'Second.'),
-          record('c', title: 'Notes', text: 'Third.'),
-        ],
-        {ExportFormat.text, ExportFormat.srt},
-        ExportMedia.none,
-        true,
-        folder.path,
-      );
-      expect(result.files, 6);
-      expect(names(), [
-        'Notes (2).srt',
-        'Notes (2).txt',
-        'Notes (4).srt',
-        'Notes (4).txt',
-        'notes (3).srt',
-        'notes (3).txt',
-        'notes.SRT',
-      ]);
-      expect(read('notes.SRT'), 'mine');
-      expect(read('Notes (2).txt'), contains('First.'));
-      expect(read('notes (3).txt'), contains('Second.'));
-      expect(read('Notes (4).srt'), contains('Third.'));
-    });
-
-    test('a file that fails is named and the rest go on', () async {
-      final media = File('${folder.path}/talk.wav')
-        ..writeAsBytesSync([1, 2, 3]);
-      final result = await exportRecords(
-        [
-          record('a', title: 'Gone', inputFile: '${folder.path}/gone.wav'),
-          record('b', title: 'Talk', inputFile: media.path),
-          record('c', title: 'Live'),
-        ],
-        {ExportFormat.html, ExportFormat.text},
-        ExportMedia.embed,
-        true,
-        folder.path,
-      );
-      expect(result.failures.single.$1, 'Gone.html');
-      expect(result.files, 5);
-      expect(names(), [
-        'Gone.txt',
-        'Live.html',
-        'Live.txt',
-        'Talk.html',
-        'Talk.txt',
-        'talk.wav',
-      ]);
-      expect(read('Talk.html'), contains('data:audio/wav;base64,AQID'));
-      // A recording without a file has no player to embed.
-      expect(read('Live.html'), isNot(contains('data:audio')));
-    });
 
     test('stops after the file in hand when asked to', () async {
       final result = await exportRecords(
@@ -266,9 +172,13 @@ void main() {
       live = fakeController()
         ..records = [
           record('a', title: 'Alpha plan'),
-          record('b', title: 'Beta plan', inputFile: r'C:\audio\beta.wav'),
-          record('c', title: 'Gamma'),
-          record('d', title: 'Silent', text: null),
+          record(
+            'b',
+            title: 'Beta plan',
+            inputFile: '${folder.path}/missing.wav',
+          ),
+          record('c', title: 'Gamma', text: 'A different talk.'),
+          record('d', title: 'Silent plan', text: null),
         ];
       addTearDown(live.dispose);
     });
@@ -295,101 +205,29 @@ void main() {
     bool? checked(WidgetTester tester, String id) =>
         tester.widget<Checkbox>(box(id)).value;
 
-    testWidgets(
-      'select all skips finishing transcripts but keeps interrupted text',
-      (tester) async {
-        live.records.first.status = 'finishing';
-        live.records[1].status = 'interrupted';
-        await open(tester);
-        await tap(tester, select);
-        await tap(tester, select);
-        expect(checked(tester, 'a'), isFalse);
-        expect(checked(tester, 'b'), isTrue);
-        expect(checked(tester, 'c'), isTrue);
-        expect(checked(tester, 'd'), isFalse);
-        await tap(tester, find.byKey(const Key('end-selection')));
-        await tap(tester, row('Alpha plan'));
-        expect(
-          tester
-              .widget<IconButton>(find.byKey(const Key('export-record')))
-              .onPressed,
-          isNull,
-        );
-      },
-    );
-
-    testWidgets('picking slides the boxes in, and a picked row says so', (
+    testWidgets('selection survives filtering and Escape returns to browsing', (
       tester,
     ) async {
-      final semantics = tester.ensureSemantics();
+      live.records.first.status = 'finishing';
+      live.records[1].status = 'interrupted';
       await open(tester);
-      final title = row('Alpha plan');
-      final before = tester.getTopLeft(title).dx;
-      await tester.tap(select);
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 60));
-      // On its way, not there yet.
-      final moving = tester.getTopLeft(title).dx;
+      final title = row('Gamma');
+      await tester.longPress(title);
       await tester.pumpAndSettle();
-      final after = tester.getTopLeft(title).dx;
-      expect(after, greaterThan(before));
-      expect(moving, allOf(greaterThan(before), lessThan(after)));
-      await tap(tester, title);
       expect(
         tester.getSemantics(
           find.ancestor(of: title, matching: find.byType(Semantics)).first,
         ),
         isSemantics(hasCheckedState: true, isChecked: true),
       );
-      semantics.dispose();
-    });
-
-    testWidgets('the picking bar holds its buttons with even room, and the '
-        'button beside the search stands as the field does', (tester) async {
-      await open(tester);
-      final field = find.byKey(const Key('record-search'));
-      expect(tester.getSize(select).height, tester.getSize(field).height);
-      final border =
-          Theme.of(tester.element(field)).inputDecorationTheme.border!
-              as OutlineInputBorder;
-      expect(buttonCorner(tester, select), border.borderRadius.topLeft.x);
-      await tap(tester, select);
-      expectRoundedAround(tester, [
-        find.byKey(const Key('export-selected')),
-        find.byKey(const Key('end-selection')),
-      ], room: 12);
-    });
-
-    testWidgets('rows are picked by hand, all at once or by a search', (
-      tester,
-    ) async {
-      await open(tester);
-      expect(bar, findsNothing);
-      await tap(tester, select);
-      expect(find.text('已选 0 条'), findsOneWidget);
-      expect(
-        tester
-            .widget<FilledButton>(find.byKey(const Key('export-selected')))
-            .onPressed,
-        isNull,
-      );
-      // The row picks now instead of opening the transcript.
-      await tap(tester, row('Alpha plan'));
-      expect(find.byType(AlertDialog), findsNothing);
-      expect(checked(tester, 'a'), isTrue);
-      expect(find.text('已选 1 条'), findsOneWidget);
-      expect(find.byKey(const ValueKey('delete-a')), findsNothing);
-      // One without text cannot be picked.
-      await tap(tester, row('Silent'));
-      expect(checked(tester, 'd'), isFalse);
-
-      // All that a search shows join what was picked before it.
-      await tap(tester, row('Alpha plan'));
-      await tap(tester, row('Gamma'));
+      // Filtered selection includes interrupted text, but skips finishing notes.
       await tester.enterText(find.byKey(const Key('record-search')), 'plan');
       await tester.pumpAndSettle();
       await tap(tester, find.text('全选'));
-      expect(find.text('已选 3 条'), findsOneWidget);
+      expect(find.text('已选 2 条'), findsOneWidget);
+      expect(checked(tester, 'a'), isFalse);
+      expect(checked(tester, 'b'), isTrue);
+      expect(checked(tester, 'd'), isFalse);
       await tap(tester, find.text('取消全选'));
       expect(find.text('已选 1 条'), findsOneWidget);
       await tester.enterText(find.byKey(const Key('record-search')), '');
@@ -397,100 +235,90 @@ void main() {
       expect(checked(tester, 'c'), isTrue);
       expect(checked(tester, 'a'), isFalse);
 
-      await tap(tester, find.byKey(const Key('end-selection')));
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
       expect(bar, findsNothing);
       expect(box('a'), findsNothing);
       await tap(tester, row('Alpha plan'));
       expect(find.byType(RecordPage), findsOneWidget);
-      await tester.pumpWidget(const SizedBox());
-    });
-
-    testWidgets('a long press starts picking; Escape and leaving end it', (
-      tester,
-    ) async {
-      await open(tester, size: const Size(390, 844));
-      await tester.longPress(row('Gamma'));
-      await tester.pumpAndSettle();
-      expect(find.text('已选 1 条'), findsOneWidget);
-      expect(checked(tester, 'c'), isTrue);
-      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-      await tester.pumpAndSettle();
-      expect(bar, findsNothing);
-      await tap(tester, select);
-      expect(bar, findsOneWidget);
-      await tap(tester, find.byKey(const Key('nav-3')));
-      await tap(tester, find.byKey(const Key('nav-1')));
-      expect(bar, findsNothing);
-      expect(tester.takeException(), isNull);
-      await tester.pumpWidget(const SizedBox());
-    });
-
-    testWidgets('picked records are exported to the chosen folder', (
-      tester,
-    ) async {
-      await open(tester);
-      await tap(tester, select);
-      await tap(tester, find.text('全选'));
-      await tap(tester, find.byKey(const Key('export-selected')));
-      expect(find.text('导出所选记录'), findsOneWidget);
-      final export = find.byKey(const Key('batch-export'));
-      // Without a format there is nothing to export.
-      await tap(tester, find.byKey(const ValueKey('batch-text')));
-      expect(tester.widget<FilledButton>(export).onPressed, isNull);
-      await tap(tester, find.byKey(const ValueKey('batch-text')));
-      await tap(tester, find.byKey(const ValueKey('batch-srt')));
-      expect(find.byKey(const ValueKey('export-media-none')), findsNothing);
-      await tap(tester, find.byKey(const ValueKey('batch-html')));
-      expect(find.byKey(const ValueKey('export-media-none')), findsOneWidget);
-      await tap(tester, find.byKey(const ValueKey('batch-html')));
-
-      // Giving up on the folder leaves everything as it was.
-      await tap(tester, export);
-      expect(picker.asked, 1);
-      expect(find.text('导出所选记录'), findsOneWidget);
-      expect(names(), isEmpty);
-
-      picker.folder = folder.path;
-      await tester.runAsync(() async {
-        await tester.tap(export);
-        // The dialog closes once the last file is written.
-        final deadline = DateTime.now().add(const Duration(seconds: 10));
-        while (find.text('已导出 6 个文件').evaluate().isEmpty &&
-            DateTime.now().isBefore(deadline)) {
-          await Future<void>.delayed(const Duration(milliseconds: 20));
-          await tester.pump();
-        }
-      });
-      await tester.pumpAndSettle();
-      // The bar began to leave on the real clock, so its end comes there.
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      expect(
+        tester
+            .widget<IconButton>(find.byKey(const Key('export-record')))
+            .onPressed,
+        isNull,
       );
-      await tester.pumpAndSettle();
-      expect(names(), [
-        'Alpha plan.srt',
-        'Alpha plan.txt',
-        'Beta plan.srt',
-        'Beta plan.txt',
-        'Gamma.srt',
-        'Gamma.txt',
-      ]);
-      expect(find.text('导出所选记录'), findsNothing);
-      expect(find.text('已导出 6 个文件'), findsOneWidget);
-      // Done: the library is back to opening transcripts.
-      expect(bar, findsNothing);
-      await tap(tester, find.text('打开文件夹'));
-      expect(opened, [folder.path]);
       await tester.pumpWidget(const SizedBox());
     });
+
+    testWidgets(
+      'a cancelled folder choice can retry the selected subtitle export',
+      (tester) async {
+        await open(tester);
+        await tap(tester, select);
+        await tap(tester, row('Alpha plan'));
+        await tap(tester, row('Gamma'));
+        await tap(tester, find.byKey(const Key('export-selected')));
+        expect(find.text('导出所选记录'), findsOneWidget);
+        final export = find.byKey(const Key('batch-export'));
+        // Without a format there is nothing to export.
+        await tap(tester, find.byKey(const ValueKey('batch-text')));
+        expect(tester.widget<FilledButton>(export).onPressed, isNull);
+        await tap(tester, find.byKey(const ValueKey('batch-srt')));
+
+        // Giving up on the folder leaves everything as it was.
+        await tap(tester, export);
+        expect(picker.asked, 1);
+        expect(find.text('导出所选记录'), findsOneWidget);
+        expect(names(), isEmpty);
+
+        picker.folder = folder.path;
+        await tester.runAsync(() async {
+          await tester.tap(export);
+          // The dialog closes once the last file is written.
+          final deadline = DateTime.now().add(const Duration(seconds: 10));
+          while (find.text('已导出 2 个文件').evaluate().isEmpty &&
+              DateTime.now().isBefore(deadline)) {
+            await Future<void>.delayed(const Duration(milliseconds: 20));
+            await tester.pump();
+          }
+        });
+        await tester.pumpAndSettle();
+        // The bar began to leave on the real clock, so its end comes there.
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pumpAndSettle();
+        expect(names(), ['Alpha plan.srt', 'Gamma.srt']);
+        expect(
+          read('Gamma.srt'),
+          contains('00:00:00,000 --> 00:00:01,000\nA different talk.'),
+        );
+        expect(
+          read('Alpha plan.srt'),
+          contains('00:00:00,000 --> 00:00:01,000\nHello there.'),
+        );
+        expect(find.text('导出所选记录'), findsNothing);
+        expect(find.text('已导出 2 个文件'), findsOneWidget);
+        // Done: the library is back to opening transcripts.
+        expect(bar, findsNothing);
+        await tap(tester, find.text('打开文件夹'));
+        expect(opened, [folder.path]);
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
 
     testWidgets('what could not be exported is listed and stays picked', (
       tester,
     ) async {
       picker.folder = folder.path;
+      final audio = File('${folder.path}/talk.wav')
+        ..writeAsBytesSync([1, 2, 3]);
+      live.records[2] = record('c', title: 'Gamma', inputFile: audio.path);
       await open(tester);
       await tap(tester, select);
+      await tap(tester, row('Alpha plan'));
       await tap(tester, row('Beta plan'));
+      await tap(tester, row('Gamma'));
       await tap(tester, find.byKey(const Key('export-selected')));
       await tap(tester, find.byKey(const ValueKey('batch-html')));
       await tap(tester, find.byKey(const ValueKey('export-media-embed')));
@@ -507,8 +335,18 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.textContaining('1 个文件未能导出'), findsOneWidget);
       expect(find.textContaining('Beta plan.html'), findsOneWidget);
-      expect(find.textContaining('已导出 1 个文件'), findsOneWidget);
-      expect(names(), ['Beta plan.txt']);
+      expect(find.textContaining('已导出 5 个文件'), findsOneWidget);
+      expect(names(), [
+        'Alpha plan.html',
+        'Alpha plan.txt',
+        'Beta plan.txt',
+        'Gamma.html',
+        'Gamma.txt',
+        'talk.wav',
+      ]);
+      expect(read('Beta plan.txt'), contains('Hello there.'));
+      expect(read('Gamma.html'), contains('data:audio/wav;base64,AQID'));
+      expect(read('Alpha plan.html'), isNot(contains('data:audio')));
       // Exporting again would write the text a second time; what was
       // written can be looked at.
       expect(find.byKey(const Key('batch-export')), findsNothing);
@@ -516,7 +354,9 @@ void main() {
       expect(opened, [folder.path]);
       expect(find.text('导出所选记录'), findsOneWidget);
       await tap(tester, find.byKey(const Key('batch-cancel')));
-      expect(find.text('已选 1 条'), findsOneWidget);
+      expect(find.text('已选 3 条'), findsOneWidget);
+      await tap(tester, find.byKey(const Key('end-selection')));
+      expect(bar, findsNothing);
       await tester.pumpWidget(const SizedBox());
     });
   });

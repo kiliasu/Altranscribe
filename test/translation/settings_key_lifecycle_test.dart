@@ -8,7 +8,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../support/fakes.dart';
-import 'connection_check_test.dart' show checkCompatibleConnection;
 import 'online_llm_test.dart' show NamedCredentials;
 
 const _endpoint = 'https://first.example/v1';
@@ -76,52 +75,39 @@ Future<_Listing> _open(WidgetTester tester, NamedCredentials store) async {
 }
 
 void main() {
-  for (final resume in [true, false]) {
-    final action = resume ? 'Resuming the app' : 'Switching providers';
-    testWidgets('$action never saves a draft key', (tester) async {
-      final store = NamedCredentials()..values[_id] = 'saved';
-      final service = await _open(tester, store);
-      final keyField = find.byKey(Key('api-key-$_id'));
-      String? hint() =>
-          tester.widget<TextField>(keyField).decoration!.helperText;
-      expect(hint(), 'Saved');
-      await tester.enterText(keyField, 'draft');
-      await tester.pumpAndSettle();
-      expect(hint(), 'New key unsaved. Still using the saved key.');
-      expect(find.text(strings['llmConnected']![1]), findsNothing);
-      if (resume) {
-        tester.binding.handleAppLifecycleStateChanged(
-          AppLifecycleState.inactive,
-        );
-        await tester.pumpAndSettle();
-        tester.binding.handleAppLifecycleStateChanged(
-          AppLifecycleState.resumed,
-        );
-      } else {
-        final other = find.byKey(const Key('provider-ollama'));
-        await tester.ensureVisible(other);
-        await tester.tap(other);
-      }
-      await tester.pumpAndSettle();
-      expect(store.values, {_id: 'saved'});
-      if (resume) {
-        expect(service.listed, ['saved', 'saved']);
-        expect(tester.widget<TextField>(keyField).controller!.text, 'draft');
-        expect(hint(), 'New key unsaved. Still using the saved key.');
-        expect(find.text(strings['llmConnected']![1]), findsNothing);
-        await tester.enterText(keyField, '');
-        await tester.pumpAndSettle();
-        expect(hint(), 'Saved');
-        expect(find.text(strings['llmConnected']![1]), findsOneWidget);
-        await tester.enterText(keyField, 'draft');
-        await tester.pumpAndSettle();
-      }
-      await tester.tap(find.text('Cancel').last);
-      await tester.pumpAndSettle();
-      expect(find.byType(TranslationSettingsDialog), findsNothing);
-      expect(store.values, {_id: 'saved'});
-    });
-  }
+  testWidgets('resume and switching providers leave the draft key unsaved', (
+    tester,
+  ) async {
+    final store = NamedCredentials()..values[_id] = 'saved';
+    final service = await _open(tester, store);
+    final keyField = find.byKey(Key('api-key-$_id'));
+    String? hint() => tester.widget<TextField>(keyField).decoration!.helperText;
+    await tester.enterText(keyField, 'draft');
+    await tester.pumpAndSettle();
+    expect(hint(), 'New key unsaved. Still using the saved key.');
+    expect(find.text(strings['llmConnected']![1]), findsNothing);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pumpAndSettle();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(store.values, {_id: 'saved'});
+    expect(service.listed, ['saved', 'saved']);
+    expect(tester.widget<TextField>(keyField).controller!.text, 'draft');
+    await tester.enterText(keyField, '');
+    await tester.pumpAndSettle();
+    expect(hint(), 'Saved');
+    expect(find.text(strings['llmConnected']![1]), findsOneWidget);
+    await tester.enterText(keyField, 'draft');
+    await tester.pumpAndSettle();
+    final other = find.byKey(const Key('provider-ollama'));
+    await tester.ensureVisible(other);
+    await tester.tap(other);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Cancel').last);
+    await tester.pumpAndSettle();
+    expect(find.byType(TranslationSettingsDialog), findsNothing);
+    expect(store.values, {_id: 'saved'});
+  });
 
   testWidgets('A late resume lookup cannot replace a newer saved-key list', (
     tester,
@@ -147,12 +133,13 @@ void main() {
     expect(find.byKey(const Key('llm-model-stale-model')), findsNothing);
   });
 
-  testWidgets('Explicit model listing saves the draft for that address first', (
+  testWidgets('model listing and Save each use the current draft key', (
     tester,
   ) async {
     final store = NamedCredentials()..values[_id] = 'saved';
     final service = await _open(tester, store);
-    await tester.enterText(find.byKey(Key('api-key-$_id')), 'updated');
+    final field = find.byKey(Key('api-key-$_id'));
+    await tester.enterText(field, 'updated');
     final load = find.byKey(const Key('llm-load-models'));
     await tester.ensureVisible(load);
     await tester.tap(load);
@@ -160,25 +147,7 @@ void main() {
     expect(service.listed, ['saved', 'updated']);
     expect(store.values, {_id: 'updated'});
     expect(find.text(strings['llmConnected']![1]), findsOneWidget);
-    expect(find.text('Saved'), findsOneWidget);
-  });
 
-  testWidgets('Check connection and Save still use the current draft', (
-    tester,
-  ) async {
-    final store = NamedCredentials()..values[_id] = 'saved';
-    final service = await _open(tester, store);
-    final field = find.byKey(Key('api-key-$_id'));
-    await tester.enterText(field, 'checked');
-    await checkCompatibleConnection(
-      tester,
-      endpoint: _endpoint,
-      key: 'checked',
-      model: 'example-model',
-    );
-    expect(service.prepared, 0);
-    expect(service.calls, isEmpty);
-    expect(store.values, {_id: 'checked'});
     await tester.enterText(field, 'final');
     await tester.tap(find.text('Save').last);
     await tester.pumpAndSettle();

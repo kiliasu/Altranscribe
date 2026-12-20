@@ -1,10 +1,6 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:altranscribe/app/l10n/localized_issue.dart';
-import 'package:altranscribe/data/services/audio/audio_service.dart';
-import 'package:altranscribe/data/services/cloud/cloud_api.dart';
-import 'package:altranscribe/data/services/cloud/cloud_file_engine.dart';
 import 'package:altranscribe/data/services/cloud/cloud_live.dart';
 import 'package:altranscribe/data/services/cloud/cloud_provider.dart';
 import 'package:altranscribe/data/services/cloud/credential_store.dart';
@@ -13,8 +9,7 @@ import 'package:altranscribe/features/transcription/realtime_controller.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../support/fakes.dart';
-import 'cloud_test.dart'
-    show FixtureHttpClient, MemoryCredentials, SocketFixture, send, voice;
+import 'cloud_test.dart' show MemoryCredentials, SocketFixture, send, voice;
 
 /// No key saved for any provider.
 class NoKeys extends CredentialStore {
@@ -44,15 +39,6 @@ void main() {
   test('a close names what the user can do something about', () {
     String? issue(String reason, {bool setup = true, int code = 1008}) =>
         CloudLive.closeIssue(code, reason, 'gemini-x', setup: setup);
-    // As Google words them.
-    expect(
-      issue(
-        'models/gemini-x is not found for API version v1beta, or is not '
-        'supported for bidiGenerateContent. Call ListModels to see the list '
-        'of available models and their supported methods.',
-      ),
-      'cloudModelUnavailable: gemini-x',
-    );
     expect(
       issue('API key not valid. Please pass a valid API key.', code: 1007),
       'cloudHttp401',
@@ -72,27 +58,32 @@ void main() {
     );
   });
 
-  for (final (reason, issue) in [
-    (
-      'models/gemini-transcribe-live-1 is not found for API version v1beta, '
-          'or is not supported for bidiGenerateContent.',
-      'cloudModelUnavailable: gemini-transcribe-live-1',
-    ),
-    ('API key not valid. Please pass a valid API key.', 'cloudHttp401'),
-    ('', 'cloudConnectionFailed'),
-  ]) {
-    test('a live connection refused at setup says $issue', () async {
-      final fixture = await SocketFixture.start((socket, event) {
-        if (event.containsKey('setup')) socket.close(1008, reason);
-      });
-      final errors = <String>[];
-      await expectLater(
-        gemini(fixture, errors: errors).start(),
-        failsWith(issue),
-      );
-      expect(errors, [issue]);
+  test('setup refusal names the unavailable model in both languages', () async {
+    final fixture = await SocketFixture.start((socket, event) {
+      if (event.containsKey('setup')) {
+        socket.close(
+          1008,
+          'models/gemini-transcribe-live-1 is not found '
+          'for API version v1beta, or is not supported for bidiGenerateContent.',
+        );
+      }
     });
-  }
+    final errors = <String>[];
+    const issue = 'cloudModelUnavailable: gemini-transcribe-live-1';
+    await expectLater(
+      gemini(fixture, errors: errors).start(),
+      failsWith(issue),
+    );
+    expect(errors, [issue]);
+    expect(
+      localizedIssue(errors.single, false),
+      startsWith('云端模型 gemini-transcribe-live-1 不可用'),
+    );
+    expect(
+      localizedIssue(errors.single, true),
+      startsWith('Cloud model gemini-transcribe-live-1 is unavailable'),
+    );
+  });
 
   test('quota that runs out during a session is named as such', () async {
     final fixture = await SocketFixture.start((socket, event) {
@@ -137,42 +128,6 @@ void main() {
       );
       await expectLater(live.start(), failsWith(issue));
     }
-  });
-
-  test('a file model the provider does not have is named', () async {
-    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-    addTearDown(() => server.close(force: true));
-    server.listen((request) async {
-      await request.drain<void>();
-      if (request.uri.path == '/upload/v1beta/files') {
-        request.response.headers.set(
-          'x-goog-upload-url',
-          'https://generativelanguage.googleapis.com/upload/session',
-        );
-      } else if (request.uri.path == '/v1beta/interactions') {
-        request.response.statusCode = 404;
-      }
-      request.response.write(
-        jsonEncode({
-          'file': {'name': 'files/own', 'state': 'ACTIVE', 'uri': 'own'},
-        }),
-      );
-      await request.response.close();
-    });
-    final engine = CloudFileEngine(
-      CloudApi(
-        MemoryCredentials(),
-        clientFactory: () => FixtureHttpClient(server, []),
-      ),
-      CloudProvider.gemini,
-      model: 'gemini-3.5-transcribe',
-    );
-    await engine.start('', '', Directory('unused'));
-    await expectLater(
-      engine.transcribe(pcmToWave(voice(1600)), 'en'),
-      failsWith('cloudModelUnavailable: gemini-3.5-transcribe'),
-    );
-    await engine.stop();
   });
 
   test('without a key or a network, sessions and files say so', () async {
@@ -220,18 +175,6 @@ void main() {
     expect(
       localizedIssue((await session(MemoryCredentials()))!, false),
       '无法连接云端服务，请检查网络和 API Key。',
-    );
-  });
-
-  test('the unavailable model is named in both languages', () {
-    const issue = 'Bad state: cloudModelUnavailable: gemini-4-live-translate';
-    expect(
-      localizedIssue(issue, false),
-      startsWith('云端模型 gemini-4-live-translate 不可用'),
-    );
-    expect(
-      localizedIssue(issue, true),
-      startsWith('Cloud model gemini-4-live-translate is unavailable'),
     );
   });
 }

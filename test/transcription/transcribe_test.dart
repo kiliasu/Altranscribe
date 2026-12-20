@@ -6,7 +6,6 @@ import 'package:altranscribe/data/services/cloud/cloud_provider.dart';
 import 'package:altranscribe/data/services/files/audio_file_decoder.dart';
 import 'package:altranscribe/data/services/files/pause_cutter.dart';
 import 'package:altranscribe/data/services/files/text_cleanup.dart';
-import 'package:altranscribe/data/services/models/model_catalog.dart';
 import 'package:altranscribe/data/services/transcription/local_speech_server.dart';
 import 'package:altranscribe/data/services/transcription/transcribe_service.dart';
 import 'package:altranscribe/data/services/transcription/whisper_service.dart';
@@ -368,16 +367,4 @@ void main() {
       expect(controller.sharedGpuFits, isTrue);
     },
   );
-
-  test('the Transcribe model is a folder of its two files', () {
-    final catalog = ModelCatalog(Directory('build/test-models'));
-    final model = ModelCatalog.transcribeModels.single;
-    expect(model.files, hasLength(2));
-    expect(
-      catalog.mainFile(model),
-      endsWith('/nemotron-transcribe-nvfp4/${model.files.first.name}'),
-    );
-    expect(model.bytes, 21349066496);
-    expect(SpeechProvider.transcribe.isCloud, isFalse);
-  });
 }

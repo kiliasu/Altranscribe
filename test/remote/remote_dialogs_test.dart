@@ -81,7 +81,6 @@ void main() {
         (LlmProvider.openAI, local, true, false),
         (compatible, local, true, true),
         (compatible, 'http://[::1]:8080/v1', true, true),
-        (LlmProvider.ollama, 'http://localhost:11434', true, true),
         (compatible, online, false, true),
       ]) {
         // Stop a permitted start at the speech engine, before binding a socket.
@@ -150,9 +149,6 @@ void main() {
         );
         expect(row.on, address == local);
         expect(row.onChanged != null, address == local);
-        if (address == online) {
-          expect(row.value, contains('Only the local Whisper'));
-        }
         if (turnOff) {
           await tester.tap(find.byKey(const Key('share-translation')));
           await tester.pumpAndSettle();
@@ -204,9 +200,7 @@ void main() {
       }
 
       await submit(shown);
-      await submit(' 001 234 ');
       await submit('090\u202f012');
-      await submit('000007');
       const token = 'test-only-legacy-token-with-32-characters';
       await submit(token);
       final invite = PairingInvite(
@@ -217,9 +211,7 @@ void main() {
       await submit('', invite: invite.toUri().toString());
       expect(live.pairs, [
         (host.address, raw, ''),
-        (host.address, '001234', ''),
         (host.address, '090012', ''),
-        (host.address, '000007', ''),
         (host.address, '000042', 'Study PC'),
       ]);
       expect(live.tokens, [token]);

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:altranscribe/data/services/cloud/cloud_api.dart';
@@ -19,14 +20,20 @@ void main() {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       addTearDown(() => server.close(force: true));
       final received = <String>[];
+      Object? requestedModel;
       final inference = Completer<void>();
       final release = Completer<void>();
       addTearDown(() {
         if (!release.isCompleted) release.complete();
       });
       server.listen((req) async {
-        await req.drain<void>();
         final path = req.uri.path;
+        if (path == '/v1beta/interactions') {
+          final body = jsonDecode(await utf8.decodeStream(req)) as Map;
+          requestedModel = body['model'];
+        } else {
+          await req.drain<void>();
+        }
         received.add('${req.method} $path');
         if (path == '/upload/v1beta/files') {
           req.response.headers.set(
@@ -88,6 +95,10 @@ void main() {
       expect(live.fileResult!.failedFiles, outcome == 'failure' ? 1 : 0);
       expect(live.fileResult!.cancelled, outcome == 'cancel');
       expect(live.fileResult!.successful, isFalse);
+      if (outcome == 'success') {
+        expect(requestedModel, 'gemini-transcribe-1');
+        expect(live.records.single.lines.single.text, 'Mock English.');
+      }
       expect(live.records.single.status, switch (outcome) {
         'success' => 'completed',
         'failure' => 'error',

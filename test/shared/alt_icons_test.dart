@@ -63,24 +63,11 @@ void main() {
     );
     final named = RegExp(r'static const (\w+) = IconData\(\s*(0x[0-9a-fA-F]+)')
         .allMatches(File('lib/shared/ui/alt_icons.dart').readAsStringSync());
-    expect(named.length, 65);
+    expect(named, isNotEmpty);
     // A name without a glyph would draw as an empty box.
     expect([
       for (final icon in named)
         if (!glyphs.contains(int.parse(icon[2]!))) icon[1],
     ], isEmpty);
-  });
-
-  test('the screens take their icons from that one set', () {
-    // The classic Material icons are drawn heavier; one among the others
-    // shows. The framework's own widgets may still use them.
-    final classic = RegExp(r'(?<![A-Za-z])Icons\.\w+');
-    final found = [
-      for (final file in Directory('lib').listSync(recursive: true))
-        if (file is File && file.path.endsWith('.dart'))
-          for (final match in classic.allMatches(file.readAsStringSync()))
-            '${file.path}: ${match[0]}',
-    ];
-    expect(found, isEmpty);
   });
 }

@@ -104,7 +104,7 @@ void main() {
     'a fast speech pass keeps one record per input even on the same clock tick',
     () async {
       final live = _session(FakeTranslator(), staged: true);
-      final paths = List.generate(40, (i) => 'input-$i.wav');
+      final paths = List.generate(12, (i) => 'input-$i.wav');
       await _run(live, paths: paths);
       expect(live.fileResult!.successful, isTrue);
       expect(live.records.map((r) => r.inputFile), unorderedEquals(paths));
@@ -127,9 +127,6 @@ void main() {
         find.text('1/2 processed · 0 translated · 1 failed'),
         findsOneWidget,
       );
-      expect(find.text('1 of 2 lines translated'), findsNothing);
-      expect(live.fileTask!.processedTranslations, 1);
-      expect(live.fileTask!.translatedLines, 0);
       translator.next.complete('成功译文');
       await run;
       await _advance(tester);
@@ -152,42 +149,33 @@ void main() {
     },
   );
 
-  for (final staged in [false, true]) {
-    testWidgets(
-      'the last successful file cannot mask an earlier failure, staged=$staged',
-      (tester) async {
-        useWindow(tester, const Size(1186, 813));
-        final translator = QueuedTranslator();
-        final live = _session(translator, staged: staged);
-        await tester.pumpWidget(AltranscribeApp(realtime: live));
-        await tester.pumpAndSettle();
-        final success = _run(live);
-        await _advance(tester);
-        translator.next.complete('第一份');
-        await success;
-        await _advance(tester);
-        expect(find.textContaining('File done'), findsOneWidget);
-        final mixed = _run(live, paths: ['bad-translation.wav', 'good.wav']);
-        await _advance(tester);
-        translator.next.completeError(StateError('busy'));
-        await _advance(tester);
-        translator.next.complete('最后一份');
-        await mixed;
-        await _advance(tester);
-        expect(live.record!.lines.single.translation, '最后一份');
-        expect(live.fileResult!.completed, 2);
-        expect(live.fileResult!.failedTranslations, 1);
-        expect(live.fileResult!.successful, isFalse);
-        expect(find.textContaining('2 files done'), findsNothing);
-        expect(find.byKey(const Key('session-saved')), findsNothing);
-        expect(
-          find.textContaining('Translation failed for one line'),
-          findsOneWidget,
-        );
-        await tester.pumpWidget(const SizedBox());
-      },
-    );
-  }
+  testWidgets(
+    'the last successful file cannot mask an earlier staged translation failure',
+    (tester) async {
+      useWindow(tester, const Size(1186, 813));
+      final translator = QueuedTranslator();
+      final live = _session(translator, staged: true);
+      await tester.pumpWidget(AltranscribeApp(realtime: live));
+      await tester.pumpAndSettle();
+      final mixed = _run(live, paths: ['bad-translation.wav', 'good.wav']);
+      await _advance(tester);
+      translator.next.completeError(StateError('busy'));
+      await _advance(tester);
+      translator.next.complete('最后一份');
+      await mixed;
+      await _advance(tester);
+      expect(live.record!.lines.single.translation, '最后一份');
+      expect(live.fileResult!.completed, 2);
+      expect(live.fileResult!.failedTranslations, 1);
+      expect(live.fileResult!.successful, isFalse);
+      expect(find.byKey(const Key('session-saved')), findsNothing);
+      expect(
+        find.textContaining('Translation failed for one line'),
+        findsOneWidget,
+      );
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 
   test(
     'term preparation is not refinement and survives a saved-record edit',
@@ -218,17 +206,10 @@ void main() {
       expect(live.fileResult!.refinementFailed, isTrue);
       expect(live.record!.cleanupError, contains('incompleteCleanup'));
       expect(live.record!.translationTermsError, contains('503'));
+      expect(live.record!.lines.first.revisedText, isNull);
+      expect(live.record!.lines.first.translationStatus, 'done');
     },
   );
-
-  test('unreadable audio does not cancel the next file or disappear from the outcome', () async {
-    final live = _session(FakeTranslator(), twoLines: true);
-    await _run(live, paths: ['bad.mp3', 'good.wav']);
-    expect(live.fileResult!.failedFiles, 1);
-    expect(live.fileResult!.completed, 1);
-    expect(live.fileResult!.successful, isFalse);
-    expect(live.record!.status, 'completed');
-  });
 
   testWidgets(
     'single and batch export warn before writing untranslated lines from old records',

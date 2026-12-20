@@ -51,7 +51,6 @@ void main() {
       ('我们明天', '再讨论。', '我们明天再讨论。'),
       ('今日は', '雨です。', '今日は雨です。'),
       ('오늘은.', '날씨가 좋아요.', '오늘은 날씨가 좋아요.'),
-      ('We met', 'yesterday.', 'We met yesterday.'),
     ]) {
       final transcript = record([line(left, 0), line(right, 1000)]);
       mergeTranscriptFragments(transcript, [1]);

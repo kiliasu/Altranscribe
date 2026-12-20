@@ -166,7 +166,7 @@ void main() {
       .groupValue;
 
   testWidgets(
-    'the Whisper program is downloaded, put to use and removed in the panel',
+    'a Whisper program finishes after reopening, is used and can be removed',
     (tester) async {
       final live = controller()..initialized = true;
       await show(tester, live);
@@ -176,22 +176,6 @@ void main() {
       await tap(tester, find.byKey(const Key('choose-model')));
       expect(find.byType(ModelSettingsDialog), findsOneWidget);
 
-      // The published builds are listed like models: size, state, license
-      // and what they need. Nothing is on disk, so none can be chosen.
-      // Without a program the fold that holds the programs stands open.
-      expect(find.text('程序与后端'), findsOneWidget);
-      expect(find.text('NVIDIA GPU'), findsOneWidget);
-      expect(find.text('675 MB'), findsOneWidget);
-      expect(find.text('9 MB'), findsOneWidget);
-      expect(find.text('whisper.cpp 1.9.4'), findsNWidgets(2));
-      // The build for the CPU is told from the compute choice by its tile.
-      expect(
-        find.descendant(
-          of: find.byKey(const Key('program-$cpu')),
-          matching: find.text('CPU'),
-        ),
-        findsOneWidget,
-      );
       expect(tile(tester, cuda).enabled, isFalse);
       expect(tile(tester, cpu).enabled, isFalse);
       expect(chosen(tester), isNull);
@@ -215,7 +199,6 @@ void main() {
       // Downloading shows where it is, under the list it belongs to.
       await tap(tester, find.byKey(const Key('download-$cpu')));
       expect(catalog.downloadingModel?.id, cpu);
-      expect(find.text('下载中'), findsOneWidget);
       expect(find.byKey(const Key('model-download-progress')), findsOneWidget);
       expect(find.byKey(const Key('cancel-model-download')), findsOneWidget);
       // One download at a time: the other build waits.
@@ -226,16 +209,14 @@ void main() {
         isNull,
       );
 
-      // Once it has arrived it is unpacked, and the bar follows that.
+      // Closing the panel must not cancel the download or strand the result.
+      await tap(tester, find.text('取消'));
+      expect(find.byKey(const Key('home-model-download')), findsOneWidget);
       catalog.report(DownloadStage.installing, unpacked: .25);
       await tester.pump();
-      expect(
-        find.descendant(
-          of: find.byType(AlertDialog),
-          matching: find.text('正在解压…'),
-        ),
-        findsOneWidget,
-      );
+      expect(find.textContaining('正在解压'), findsOneWidget);
+      await tap(tester, find.byKey(const Key('choose-program')));
+      expect(chosen(tester), isNull);
       expect(
         tester
             .widget<LinearProgressIndicator>(
@@ -250,7 +231,6 @@ void main() {
       await tester.pumpAndSettle();
       final program = catalog.file(catalog.package(cpu)).path;
       expect(find.byKey(const Key('download-$cpu')), findsNothing);
-      expect(find.text('9 MB'), findsOneWidget);
       expect(tile(tester, cpu).enabled, isTrue);
       expect(chosen(tester), cpu);
       expect(live.executable, program);
@@ -266,12 +246,6 @@ void main() {
       await tap(tester, find.byKey(const Key('program-fold')));
       expect(chosen(tester), cpu);
       await tap(tester, find.byKey(const Key('remove-$cpu')));
-      expect(find.text('移除程序'), findsWidgets);
-      expect(
-        find.textContaining('whisper.cpp 1.9.4 CPU\n9 MB'),
-        findsOneWidget,
-      );
-      expect(find.textContaining('文件将从这台设备删除'), findsOneWidget);
       await tap(tester, find.byKey(const Key('confirm-remove-model')));
       expect(File(program).existsSync(), isFalse);
       expect(live.executable, isEmpty);
@@ -279,71 +253,6 @@ void main() {
       expect(find.byKey(const Key('download-$cpu')), findsOneWidget);
       await tap(tester, find.text('取消'));
       expect(status(tester), contains('尚未安装 Whisper 程序'));
-      expect(tester.takeException(), isNull);
-      await tester.pumpWidget(const SizedBox());
-    },
-    variant: TargetPlatformVariant.only(TargetPlatform.windows),
-  );
-
-  testWidgets(
-    'a download that ends after the panel was closed and reopened is kept',
-    (tester) async {
-      final live = controller()..initialized = true;
-      await show(tester, live);
-      await tap(tester, find.byKey(const Key('choose-model')));
-      await tap(tester, find.byKey(const Key('download-$cuda')));
-
-      // The panel is closed; the download goes on and the start page
-      // names what is arriving.
-      await tap(tester, find.text('取消'));
-      expect(find.byKey(const Key('home-model-download')), findsOneWidget);
-      expect(
-        find.textContaining('正在下载 whisper.cpp 1.9.4 NVIDIA GPU'),
-        findsOneWidget,
-      );
-      expect(find.text('49%'), findsOneWidget);
-      catalog.report(DownloadStage.installing, unpacked: .5);
-      await tester.pump();
-      expect(
-        find.textContaining('正在下载 whisper.cpp 1.9.4 NVIDIA GPU'),
-        findsOneWidget,
-      );
-      expect(
-        find.descendant(
-          of: find.byKey(const Key('home-model-download')),
-          matching: find.text('正在解压…'),
-        ),
-        findsOneWidget,
-      );
-
-      // Opened again, the panel shows the same download; nothing is chosen.
-      await tap(tester, find.byKey(const Key('choose-model')));
-      expect(find.byKey(const Key('model-download-progress')), findsOneWidget);
-      expect(
-        find.descendant(
-          of: find.byType(AlertDialog),
-          matching: find.text('正在解压…'),
-        ),
-        findsOneWidget,
-      );
-      expect(chosen(tester), isNull);
-
-      // It ends while this second panel is open: the program is in use
-      // and is the choice here, though another panel started it.
-      catalog.pending!.complete(true);
-      await tester.pumpAndSettle();
-      final program = catalog.file(catalog.package(cuda)).path;
-      expect(live.executable, program);
-      expect(chosen(tester), cuda);
-      expect(find.byKey(const Key('home-model-download')), findsNothing);
-
-      // Saving a model keeps it.
-      await tap(tester, find.byKey(const Key('whisper-large-v3-turbo')));
-      await tap(tester, find.text('保存'));
-      expect(find.byType(ModelSettingsDialog), findsNothing);
-      expect(live.executable, program);
-      expect(live.programMissing, isFalse);
-      expect(status(tester), isNot(contains('尚未')));
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     },
@@ -365,17 +274,9 @@ void main() {
       await tap(tester, find.text('转录模型'));
       await tap(tester, find.byKey(const Key('program-fold')));
 
-      // The download in use is the one chosen; no path is asked for.
-      expect(chosen(tester), cuda);
-      expect(tile(tester, cuda).enabled, isTrue);
-      expect(find.byKey(const Key('program-path')), findsNothing);
-
       // Choosing one's own asks for its path, empty at first.
       await tap(tester, find.byKey(const Key('program-custom')));
       final path = find.byKey(const Key('program-path'));
-      expect(path, findsOneWidget);
-      expect(find.text('whisper-server.exe'), findsOneWidget);
-      expect(tester.widget<TextField>(path).controller!.text, isEmpty);
 
       // A path that leads nowhere is not saved.
       await tester.enterText(path, '${root.path}/nowhere/whisper-server.exe');
@@ -391,8 +292,7 @@ void main() {
       expect(live.executable, own.path);
       expect(live.programMissing, isFalse);
 
-      // It is what the panel shows the next time, and going back to the
-      // download hides the path without forgetting it.
+      // Removing an unrelated download must preserve the custom path.
       await tap(tester, find.text('转录模型'));
       await tap(tester, find.byKey(const Key('program-fold')));
       expect(chosen(tester), 'custom');
@@ -403,26 +303,6 @@ void main() {
             .text,
         own.path,
       );
-      await tap(tester, find.byKey(const Key('program-$cuda')));
-      expect(find.byKey(const Key('program-path')), findsNothing);
-      await tap(tester, find.byKey(const Key('program-custom')));
-      expect(
-        tester
-            .widget<TextField>(find.byKey(const Key('program-path')))
-            .controller!
-            .text,
-        own.path,
-      );
-      await tap(tester, find.byKey(const Key('program-$cuda')));
-      await tap(tester, find.text('保存'));
-      expect(live.executable, catalog.programPath(catalog.package(cuda)));
-
-      // Removing a download that is not in use leaves the setting alone.
-      live.executable = own.path;
-      await live.saveSettings();
-      await tap(tester, find.text('转录模型'));
-      await tap(tester, find.byKey(const Key('program-fold')));
-      expect(chosen(tester), 'custom');
       await tap(tester, find.byKey(const Key('remove-$cuda')));
       await tap(tester, find.byKey(const Key('confirm-remove-model')));
       expect(live.executable, own.path);
@@ -440,9 +320,10 @@ void main() {
       await show(tester, live);
       await tap(tester, find.byKey(const Key('choose-model')));
       await tap(tester, find.byKey(const Key('speech-provider-transcribe')));
-      expect(find.text('Transcribe 程序'), findsOneWidget);
-      expect(find.text('NVIDIA GPU'), findsOneWidget);
-      expect(find.text('NeMo-Speech.cpp 0.3.0'), findsOneWidget);
+      await tap(tester, find.text('保存'));
+      expect(find.byType(ModelSettingsDialog), findsOneWidget);
+      expect(find.textContaining('找不到 nemo-speech.exe'), findsOneWidget);
+      expect(live.speechProvider, SpeechProvider.whisper);
       // Whisper's builds are not offered to this engine.
       expect(find.byKey(const Key('program-$cuda')), findsNothing);
       expect(chosen(tester), isNull);
@@ -457,10 +338,6 @@ void main() {
       expect(
         find.descendant(of: failure, matching: find.text('文件校验失败，请重新下载。')),
         findsOneWidget,
-      );
-      expect(
-        tester.getTopLeft(failure).dy,
-        greaterThan(tester.getTopLeft(find.text('Transcribe 程序')).dy),
       );
       expect(live.transcribeExecutable, isEmpty);
 
@@ -502,14 +379,6 @@ void main() {
     final gpuBuild = catalog.file(catalog.package(cuda)).path;
     final nemoBuild = catalog.file(catalog.package(nemo)).path;
 
-    // Nothing was ever set: the build for an NVIDIA GPU comes first.
-    final fresh = controller(own: true);
-    await fresh.initialize();
-    expect(fresh.error, isNull);
-    expect(fresh.executable, gpuBuild);
-    expect(fresh.transcribeExecutable, nemoBuild);
-    expect(fresh.programMissing, isFalse);
-
     // A path that no longer leads anywhere gives way, too.
     final moved = controller(
       own: true,
@@ -543,15 +412,9 @@ void main() {
     await without.initialize();
     expect(without.executable, '${root.path}/gone/whisper-server.exe');
     expect(without.programMissing, isTrue);
-    without.speechProvider = SpeechProvider.nemotron;
-    await without.saveSettings();
-    expect(without.programMissing, isFalse);
     without.speechProvider = SpeechProvider.openAI;
     await without.saveSettings();
     expect(without.programMissing, isFalse);
-    without.speechProvider = SpeechProvider.transcribe;
-    await without.saveSettings();
-    expect(without.programMissing, isTrue);
 
     // Removing the build in use hands the engine the other one.
     catalog

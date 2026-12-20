@@ -48,11 +48,19 @@ TranscriptRecord record(List<TranscriptLine> lines) => TranscriptRecord(
 );
 
 void main() {
-  test('replacing a preview does not revisit the whole long conversation', () {
+  test('context and preview updates stay bounded on the same long call', () {
+    final name = line(0, 'Hinata joined.')..translation = '日向加入了。';
     final lines = CountingLines([
-      for (var i = 0; i < 20000; i++) line(i * 2000, 'A finished sentence.'),
+      name,
+      for (var i = 1; i < 20000; i++) line(i * 2000, 'This is sentence $i.'),
     ]);
     final item = record(lines);
+    final context = const TranslationContextPolicy().select(item, lines.last);
+    expect(lines.reads, lessThan(100));
+    expect(context.map((item) => item.text), [
+      for (var i = 19993; i < 19999; i++) 'This is sentence $i.',
+    ]);
+    lines.reads = 0;
     final assembler = TranscriptAssembler();
     for (var i = 0; i < 3; i++) {
       assembler.accept(
@@ -67,7 +75,22 @@ void main() {
     expect(lines.reads, lessThan(200));
     expect(lines.length, 20001);
     expect(lines.last.text, 'A changing preview 2.');
-    expect(lines.first.text, 'A finished sentence.');
+    expect(lines.first.text, name.text);
+
+    // A later mention can still use the first translation, never a future one.
+    final current = line(50000000, 'Hinata is ready.');
+    lines.add(current);
+    lines.add(line(50002000, 'Hinata left.'));
+    final reference = const TranslationContextPolicy().select(item, current);
+    expect(reference.single.text, 'Hinata joined.');
+    expect(reference.single.translation, '日向加入了。');
+    expect(
+      const TranslationContextPolicy(
+        automatic: false,
+        count: 0,
+      ).select(item, current),
+      isEmpty,
+    );
   });
 
   test('late and equal-time sources remain ordered when previews finish', () {
@@ -99,43 +122,4 @@ void main() {
       'Later.',
     ]);
   });
-
-  test('ordinary translation context reads only the recent tail', () {
-    final lines = CountingLines([
-      for (var i = 0; i < 20000; i++) line(i * 2000, 'This is sentence $i.'),
-    ]);
-    final current = lines.last;
-    final context = const TranslationContextPolicy().select(
-      record(lines),
-      current,
-    );
-    expect(lines.reads, lessThan(100));
-    expect(context.map((item) => item.text), [
-      for (var i = 19993; i < 19999; i++) 'This is sentence $i.',
-    ]);
-  });
-
-  test(
-    'long context retains old name translations and excludes future text',
-    () {
-      final name = line(0, 'Hinata joined.')..translation = '日向加入了。';
-      final current = line(50000000, 'Hinata is ready.');
-      final item = record([
-        name,
-        for (var i = 1; i < 20000; i++) line(i * 2000, 'A finished sentence.'),
-        current,
-        line(50002000, 'Hinata left.'),
-      ]);
-      final context = const TranslationContextPolicy().select(item, current);
-      expect(context.single.text, name.text);
-      expect(context.single.translation, name.translation);
-      expect(
-        const TranslationContextPolicy(
-          automatic: false,
-          count: 0,
-        ).select(item, current),
-        isEmpty,
-      );
-    },
-  );
 }

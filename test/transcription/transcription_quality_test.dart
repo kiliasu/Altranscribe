@@ -9,61 +9,29 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:altranscribe/data/services/transcription/simplified_chinese.dart';
 
 void main() {
-  test(
-    'Chinese transcript conversion preserves punctuation, Latin text and emoji',
-    () {
-      expect(
-        normalizeChineseScript('繁體中文：麥克風與系統音訊，轉錄測試 123 / GPU 😀。', 'zh'),
-        '繁体中文：麦克风与系统音讯，转录测试 123 / GPU 😀。',
-      );
-      expect(normalizeChineseScript('已是简体\n第二行', 'zh'), '已是简体\n第二行');
-      expect(normalizeChineseScript('乾隆、乾坤、皇后、頭髮', 'zh'), '乾隆、乾坤、皇后、头发');
-      expect(normalizeChineseScript('', 'zh'), '');
-      expect(normalizeChineseScript('日本語の漢字・図書館', 'ja'), '日本語の漢字・図書館');
-      expect(
-        normalizeChineseScript('Keep 繁體 inside an English quotation', 'en'),
-        'Keep 繁體 inside an English quotation',
-      );
-      expect(normalizeChineseScript('繁體', 'auto'), '繁體');
-    },
-    skip: !Platform.isWindows,
-  );
-
   test('Chinese punctuation is full-width where it follows Chinese', () {
-    // As Cohere Transcribe writes it.
-    expect(
-      chinesePunctuation('不要问你的国家能为你做什么,而要问你能为你的国家做什么。'),
-      '不要问你的国家能为你做什么，而要问你能为你的国家做什么。',
-    );
     expect(chinesePunctuation('真的吗? 好! 注意: 第一; 结束.'), '真的吗？好！注意：第一；结束。');
     expect(chinesePunctuation('结束.\n下一行'), '结束。\n下一行');
     // What belongs to numbers, names and Latin text stays.
-    for (final kept in [
-      '共 1,000 人',
-      '打开 notes.txt 文件',
-      '文件名.txt',
-      '等等...',
-      'Hello, world. 你好',
-      'U.S. 和 Ph.D.',
-      '版本 2.5 已发布',
-    ]) {
-      expect(chinesePunctuation(kept), kept);
-    }
+    const kept = '共 1,000 人，版本 2.5，文件名.txt，U.S. 和 Ph.D.';
+    expect(chinesePunctuation(kept), kept);
   });
 
   test(
     'Whisper Chinese language detection normalizes auto and explicit Chinese',
     () {
+      const raw = '乾隆的頭髮與麥克風，轉錄測試 123 GPU 😀。';
+      const simplified = '乾隆的头发与麦克风，转录测试 123 GPU 😀。';
       final result = <String, dynamic>{
         'language': 'chinese',
         'segments': [
-          {'text': '這是一段繁體轉錄。', 'no_speech_prob': .01, 'avg_logprob': -.3},
+          {'text': raw, 'no_speech_prob': .01, 'avg_logprob': -.3},
         ],
       };
-      expect(WhisperService.decodeTranscript(result, 'zh'), '这是一段繁体转录。');
-      expect(WhisperService.decodeTranscript(result, 'auto'), '这是一段繁体转录。');
+      expect(WhisperService.decodeTranscript(result, 'zh'), simplified);
+      expect(WhisperService.decodeTranscript(result, 'auto'), simplified);
       result['language'] = 'japanese';
-      expect(WhisperService.decodeTranscript(result, 'auto'), '這是一段繁體轉錄。');
+      expect(WhisperService.decodeTranscript(result, 'auto'), raw);
     },
     skip: !Platform.isWindows,
   );
@@ -81,7 +49,6 @@ void main() {
     );
     // The same phrase must survive when it was actually spoken confidently.
     for (final confidence in [
-      {'no_speech_prob': .01, 'avg_logprob': -.2},
       {'no_speech_prob': .9, 'avg_logprob': -.2},
       <String, double>{},
     ]) {

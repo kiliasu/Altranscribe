@@ -23,45 +23,36 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadAppFonts);
 
-  for (final (size, scale, english) in [
-    (const Size(1186, 813), 1.0, true),
-    (const Size(384, 552), 1.0, true),
-    (const Size(384, 552), 1.5, false),
-  ]) {
-    testWidgets(
-      'A missing speech model is visible beside Save at $size x$scale',
-      (tester) async {
-        useWindow(tester, size);
-        tester.platformDispatcher.textScaleFactorTestValue = scale;
-        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-        String t(String key) => strings[key]![english ? 1 : 0];
-        final live = fakeController()
-          ..speechProvider = SpeechProvider.transcribe;
-        addTearDown(live.dispose);
-        live.interface['english'] = english;
-        await tester.pumpWidget(AltranscribeApp(realtime: live));
-        await tester.pumpAndSettle();
-        final entry = find.byKey(const Key('home-speech-model'));
-        await tester.ensureVisible(entry);
-        await tester.pumpAndSettle();
-        await tester.tap(entry);
-        await tester.pumpAndSettle();
-        expect(find.byType(ModelSettingsDialog), findsOneWidget);
-        final save = find.text(t('save')).last;
-        await tester.tap(save);
-        await tester.pumpAndSettle();
-        final error = find.text(t('transcribeModelMissing'));
-        expect(error.hitTestable(), findsOneWidget);
-        expect(
-          tester.getBottomLeft(error).dy,
-          lessThan(tester.getTopLeft(save).dy),
-        );
-        expect(save.hitTestable(), findsOneWidget);
-        expect(find.text(t('cancel')).last.hitTestable(), findsOneWidget);
-        expect(tester.takeException(), isNull);
-      },
+  testWidgets('a missing speech model stays visible beside Save at 150%', (
+    tester,
+  ) async {
+    useWindow(tester, const Size(384, 552));
+    tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    String t(String key) => strings[key]![0];
+    final live = fakeController()..speechProvider = SpeechProvider.transcribe;
+    addTearDown(live.dispose);
+    await tester.pumpWidget(AltranscribeApp(realtime: live));
+    await tester.pumpAndSettle();
+    final entry = find.byKey(const Key('home-speech-model'));
+    await tester.ensureVisible(entry);
+    await tester.pumpAndSettle();
+    await tester.tap(entry);
+    await tester.pumpAndSettle();
+    expect(find.byType(ModelSettingsDialog), findsOneWidget);
+    final save = find.text(t('save')).last;
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    final error = find.text(t('transcribeModelMissing'));
+    expect(error.hitTestable(), findsOneWidget);
+    expect(
+      tester.getBottomLeft(error).dy,
+      lessThan(tester.getTopLeft(save).dy),
     );
-  }
+    expect(save.hitTestable(), findsOneWidget);
+    expect(find.text(t('cancel')).last.hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets(
     'A long settings error leaves content and both actions reachable',

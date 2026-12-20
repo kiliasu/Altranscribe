@@ -56,32 +56,20 @@ void main() {
     addTearDown(() => folder.delete(recursive: true));
   });
 
-  test('cancelling the initial picker writes nothing', () async {
-    picker.choices.add(null);
-    expect(await save(), isNull);
-    expect(await folder.list().toList(), isEmpty);
-  });
-
-  for (final format in ExportFormat.values) {
-    test(
-      'a new stem gets one .${format.extension} without another prompt',
-      () async {
-        picker.choices.add(path('校订稿'));
-        final target = File(path('校订稿.${format.extension}'));
-        expect(await save(format), target.path);
-        expect(
-          picker.prompts.single.suggestedName,
-          'Interview.${format.extension}',
-        );
-        expect(picker.filters.single.extensions, [format.extension]);
-        expect(
-          await target.readAsBytes(),
-          await exportBytes(record, format, ExportMedia.none, true),
-        );
-        expect(await folder.list().length, 1);
-      },
-    );
-  }
+  test(
+    'a bare Unicode filename gets one WebVTT suffix and the timed cue',
+    () async {
+      picker.choices.add(path('校订稿'));
+      final target = File(path('校订稿.vtt'));
+      expect(await save(ExportFormat.vtt), target.path);
+      expect(picker.prompts.single.suggestedName, 'Interview.vtt');
+      expect(picker.filters.single.extensions, ['vtt']);
+      expect(
+        await target.readAsString(),
+        'WEBVTT\n\n1\n00:00:00.000 --> 00:00:01.000\nHello\n\n',
+      );
+    },
+  );
 
   test('a bare name cannot silently replace the existing .txt', () async {
     final draft = await File(path('review.txt')).writeAsString('edited draft');
@@ -96,13 +84,14 @@ void main() {
   });
 
   test(
-    'a new choice is checked again, including a different extension',
+    'only the explicitly chosen mixed-case suffix authorizes replacement',
     () async {
       final first = await File(path('first.txt')).writeAsString('first draft');
       final second = await File(path('second.md.txt'))
           .writeAsString('second draft');
-      picker.choices.addAll([path('first'), path('second.md'), path('third')]);
-      expect(await save(), path('third.txt'));
+      final chosen = await File(path('final.TxT')).writeAsString('draft');
+      picker.choices.addAll([path('first'), path('second.md'), chosen.path]);
+      expect(await save(), chosen.path);
       expect(picker.prompts.map((p) => p.suggestedName), [
         'Interview.txt',
         'first.txt',
@@ -110,28 +99,10 @@ void main() {
       ]);
       expect(await first.readAsString(), 'first draft');
       expect(await second.readAsString(), 'second draft');
-      expect(await File(path('third.txt')).readAsString(), contains('Hello'));
+      expect(await chosen.readAsString(), contains('Hello'));
       expect(await folder.list().length, 3);
     },
   );
-
-  test('the user can confirm the exact path after a collision', () async {
-    final draft = await File(path('review.txt')).writeAsString('edited draft');
-    picker.choices.addAll([path('review'), draft.path]);
-    expect(await save(), draft.path);
-    expect(picker.prompts, hasLength(2));
-    expect(await draft.readAsString(), contains('Hello'));
-    expect(await folder.list().length, 1);
-  });
-
-  test('an explicit mixed-case suffix can replace in one prompt', () async {
-    final draft = await File(path('review.TxT')).writeAsString('edited draft');
-    picker.choices.add(draft.path);
-    expect(await save(), draft.path);
-    expect(picker.prompts, hasLength(1));
-    expect(await draft.readAsString(), contains('Hello'));
-    expect(await folder.list().length, 1);
-  });
 
   test(
     'two simultaneous unconfirmed saves cannot overwrite each other',
@@ -207,8 +178,9 @@ void main() {
       );
       expect(await draft.readAsString(), 'edited draft');
       expect(await folder.list().length, 1);
-      picker.choices.add(draft.path);
+      picker.choices.addAll([path('review'), draft.path]);
       expect(await save(), draft.path);
+      expect(picker.prompts, hasLength(2));
       expect(await draft.readAsString(), contains('Hello'));
       expect(await folder.list().length, 1);
     },

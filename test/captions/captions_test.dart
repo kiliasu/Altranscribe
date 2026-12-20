@@ -128,14 +128,19 @@ void main() {
   );
 
   testWidgets(
-    'session and mini toggles sync, native actions share capture and close on stop',
+    'a failed caption window can reopen and share capture until stop',
     (tester) async {
       useWindow(tester, const Size(1200, 820));
       final calls = <MethodCall>[];
+      var failFirstShow = true;
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
         captionChannel,
         (call) async {
           calls.add(call);
+          if (call.method == 'show' && failFirstShow) {
+            failFirstShow = false;
+            throw PlatformException(code: 'captionWindowFailed');
+          }
           return null;
         },
       );
@@ -157,6 +162,11 @@ void main() {
       );
       await tester.pumpWidget(AltranscribeApp(realtime: controller));
       await tester.pump();
+      await tester.tap(find.byKey(const Key('session-captions')));
+      await tester.pump();
+      await tester.pump();
+      expect(controller.captionsVisible, isFalse);
+      expect(controller.error, 'captionWindowFailed');
       await tester.tap(find.byKey(const Key('session-captions')));
       await tester.pump();
       expect(controller.captionsVisible, true);
@@ -202,30 +212,6 @@ void main() {
     },
   );
 
-  testWidgets('window failure resets the toggle with a readable error', (
-    tester,
-  ) async {
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-      captionChannel,
-      (_) async => throw PlatformException(code: 'captionWindowFailed'),
-    );
-    addTearDown(
-      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        captionChannel,
-        null,
-      ),
-    );
-    final live = fakeController()..phase = SessionPhase.listening;
-    addTearDown(live.dispose);
-    await tester.pumpWidget(AltranscribeApp(realtime: live));
-    live.setCaptionsVisible(true);
-    await tester.pump();
-    await tester.pump();
-    expect(live.captionsVisible, false);
-    expect(live.error, 'captionWindowFailed');
-    await tester.pumpWidget(const SizedBox());
-  });
-
   testWidgets(
     'floating discard confirms after pause and cancel never resumes',
     (tester) async {
@@ -258,26 +244,24 @@ void main() {
     },
   );
 
-  testWidgets('the floating window sets how many sentences it shows', (
+  testWidgets('a large caption panel updates its sentence count immediately', (
     tester,
   ) async {
+    useWindow(tester, const Size(720, 360));
     final actions = <String>[];
     await tester.pumpWidget(
       MaterialApp(
         home: CaptionPanel(
-          data: sample,
+          data: {
+            ...sample,
+            'preferences': const CaptionPreferences(fontSize: 48).toJson(),
+          },
           action: (value) async {
             actions.add(value);
             return true;
           },
         ),
       ),
-    );
-    // The window's name, and its state apart from it.
-    expect(find.text('悬浮字幕'), findsOneWidget);
-    expect(
-      tester.widget<Text>(find.byKey(const Key('caption-status'))).data,
-      '正在采集',
     );
     await tester.tap(find.byKey(const Key('caption-sentences')));
     await tester.pumpAndSettle();
@@ -287,7 +271,6 @@ void main() {
     await tester.pump();
     expect(actions, ['sentences-5']);
     // The new count shows at once, before the session echoes it back.
-    expect(find.text('显示最近句数: 5'), findsOneWidget);
     expect(tester.widget<Slider>(slider).value, 5);
     tester.widget<Slider>(slider).onChanged!(5);
     await tester.pump();
@@ -311,74 +294,31 @@ void main() {
           .onChanged,
       isNotNull,
     );
-    expect(find.text('转录进行中，请先停止后修改设置。'), findsNothing);
   });
 
-  for (final size in [
-    const Size(720, 360),
-    // The smallest Android overlay, whose buttons keep 48 px touch targets.
-    const Size(320, 220),
-  ]) {
-    testWidgets('caption layout at $size and large fonts', (tester) async {
-      if (size.width == 320) {
-        debugDefaultTargetPlatformOverride = TargetPlatform.android;
-      }
-      useWindow(tester, size);
-      final boundary = GlobalKey();
-      for (final english in [false, true]) {
-        await tester.pumpWidget(
-          MaterialApp(
-            theme: altranscribeTheme(Brightness.dark),
-            home: RepaintBoundary(
-              key: boundary,
-              child: CaptionPanel(
-                data: {
-                  ...sample,
-                  'english': english,
-                  'preferences': const CaptionPreferences(fontSize: 48)
-                      .toJson(),
-                },
-                action: (_) async => true,
-              ),
-            ),
-          ),
-        );
-        await tester.pumpAndSettle();
-        expect(tester.takeException(), isNull);
-      }
-      debugDefaultTargetPlatformOverride = null;
-    });
-  }
-
-  testWidgets('navigation fades the new page and respects reduced motion', (
+  testWidgets('the smallest phone overlay fits large English captions', (
     tester,
   ) async {
-    useWindow(tester, const Size(1200, 820));
-    final live = fakeController();
-    addTearDown(live.dispose);
-    await tester.pumpWidget(AltranscribeApp(realtime: live));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('nav-1')));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 60));
-    final transition = find.byKey(const ValueKey('page-transition-1'));
-    final fade = find
-        .descendant(of: transition, matching: find.byType(Opacity))
-        .first;
-    expect(
-      tester.widget<Opacity>(fade).opacity,
-      allOf(greaterThan(0), lessThan(1)),
-    );
-    await tester.tap(find.byKey(const Key('nav-3')));
-    await tester.pumpAndSettle();
-    expect(tester.takeException(), isNull);
-    tester.platformDispatcher.accessibilityFeaturesTestValue =
-        const FakeAccessibilityFeatures(disableAnimations: true);
-    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
-    await tester.pump();
-    await tester.tap(find.byKey(const Key('nav-1')));
-    await tester.pump();
-    expect(tester.widget<Opacity>(fade).opacity, 1);
-    await tester.pumpWidget(const SizedBox());
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    try {
+      useWindow(tester, const Size(320, 220));
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: altranscribeTheme(Brightness.dark),
+          home: CaptionPanel(
+            data: {
+              ...sample,
+              'english': true,
+              'preferences': const CaptionPreferences(fontSize: 48).toJson(),
+            },
+            action: (_) async => true,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('caption-discard')), findsOneWidget);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
   });
 }

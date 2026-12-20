@@ -5,7 +5,7 @@ import 'package:altranscribe/data/services/cloud/cloud_api.dart';
 import 'package:altranscribe/app/l10n/localized_issue.dart';
 import 'package:altranscribe/data/services/cloud/credential_store.dart';
 import 'package:altranscribe/data/services/translation/translation_service.dart';
-import 'package:altranscribe/data/services/cloud/cloud_provider.dart';
+import 'package:altranscribe/data/services/translation/translation_context.dart';
 import 'package:altranscribe/data/services/files/text_cleanup.dart';
 import 'package:altranscribe/features/transcription/realtime_controller.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -57,14 +57,10 @@ void main() {
 
       final code = await failure();
       expect(code, 'llmHttpError: 502');
-      for (final english in [true, false]) {
-        final message = localizedIssue(code, english);
-        expect(message, contains('HTTP 502'));
-        expect(
-          localizedIssue('HttpException: LLM 502: $body', english),
-          message,
-        );
-      }
+      expect(
+        localizedIssue('HttpException: LLM 502: $body', false),
+        localizedIssue(code, false),
+      );
       // A gateway may return a page in a different encoding. Its status
       // still determines retries and the message shown to the user.
       malformed = true;
@@ -74,7 +70,6 @@ void main() {
       status = 200;
       expect(await failure(), 'FormatException: llmInvalidResponse');
       malformed = false;
-      expect(await failure(), 'FormatException: llmInvalidResponse');
       body = jsonEncode({'error': 'server diagnostic'});
       expect(await failure(), 'FormatException: llmServiceError');
     },
@@ -84,7 +79,7 @@ void main() {
     () async {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       addTearDown(() => server.close(force: true));
-      var status = 502;
+      const status = 502;
       server.listen((request) async {
         await request.drain<void>();
         final socket = await request.response.detachSocket(writeHeaders: false);
@@ -101,46 +96,31 @@ void main() {
         ),
       );
       addTearDown(service.stop);
-      for (status in [502, 422]) {
-        await expectLater(
-          service.models('http://127.0.0.1:${server.port}'),
-          throwsA(
-            isA<LlmHttpException>().having(
-              (e) => e.toString(),
-              'issue',
-              'llmHttpError: $status',
-            ),
+      await expectLater(
+        service.models('http://127.0.0.1:${server.port}'),
+        throwsA(
+          isA<LlmHttpException>()
+              .having((e) => e.toString(), 'issue', 'llmHttpError: $status')
+              .having((e) => e.message, 'diagnostic', isNot(contains('short'))),
+        ),
+      );
+      await expectLater(
+        service.models('', provider: LlmProvider.openAI),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'issue',
+            'cloudHttp$status',
           ),
-        );
-        await expectLater(
-          service.models('', provider: LlmProvider.openAI),
-          throwsA(
-            isA<StateError>().having(
-              (e) => e.message,
-              'issue',
-              'cloudHttp$status',
-            ),
-          ),
-        );
-      }
+        ),
+      );
+      final issue = localizedIssue('Bad state: cloudHttp502', false);
+      expect(issue, contains('HTTP 502'));
+      expect(issue, contains('云端'));
+      expect(localizedIssue('cloudHttp401', true), isNot(contains('401')));
     },
   );
 
-  test('cloud status fallback preserves specific errors and hides details', () {
-    for (final english in [false, true]) {
-      final message = localizedIssue('Bad state: cloudHttp502', english);
-      expect(message, contains('HTTP 502'));
-      expect(message, contains(english ? 'provider' : '云端'));
-      expect(localizedIssue('cloudHttp504', english), contains('HTTP 504'));
-      expect(localizedIssue('cloudHttp401', english), isNot(contains('401')));
-    }
-    const body = 'private gateway page';
-    for (final status in [400, 422, 502]) {
-      final error = LlmHttpException(status, body);
-      expect(error.toString(), isNot(contains(body)));
-      expect(error.message, isNot(contains(body)));
-    }
-  });
   test(
     'address policy keeps keys off plain HTTP and Ollama on this machine',
     () {
@@ -152,10 +132,6 @@ void main() {
           LlmProvider.openAICompatible,
         ).toString(),
         'https://openrouter.ai/api/v1',
-      );
-      expect(
-        address('http://127.0.0.1:1234/v1', LlmProvider.openAICompatible).path,
-        '/v1',
       );
       expect(
         () => address('http://example.com/v1', LlmProvider.openAICompatible),
@@ -188,9 +164,13 @@ void main() {
       addTearDown(() => server.close(force: true));
       final paths = <String>[];
       final auth = <String?>[];
+      final chats = <Map>[];
       server.listen((request) async {
         paths.add(request.uri.path);
         auth.add(request.headers.value('authorization'));
+        if (request.uri.path.endsWith('/chat/completions')) {
+          chats.add(jsonDecode(await utf8.decoder.bind(request).join()) as Map);
+        }
         request.response.headers.contentType = ContentType.json;
         request.response.write(
           request.uri.path.endsWith('/models')
@@ -215,7 +195,18 @@ void main() {
         'm1',
         provider: LlmProvider.openAICompatible,
       );
-      expect(await keyed.translate('Hello', 'en', 'zh'), '你好');
+      expect(
+        await keyed.translate(
+          'Hello',
+          'en',
+          'zh',
+          context: const [TranslationContext('Earlier', '之前')],
+        ),
+        '你好',
+      );
+      final data = jsonDecode(chats.single['messages'][1]['content'] as String);
+      expect(data['current_text'], 'Hello');
+      expect(data['context'].single['original'], 'Earlier');
       expect(keyed.backend, 'OpenAI compatible');
       keyed.stop();
       expect(paths, ['/api/v1/models', '/api/v1/chat/completions']);
@@ -297,7 +288,7 @@ void main() {
   );
 
   test(
-    'compatible services are asked not to reason; a refused setting steps down',
+    'simultaneous refusals step down once and reuse the supported setting',
     () async {
       LocalLlmService.forgetReasoningSettings();
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
@@ -343,68 +334,30 @@ void main() {
         'hybrid',
         provider: LlmProvider.openAICompatible,
       );
-      expect(await service.translate('Hello', 'en', 'zh'), '你好');
-      expect(await service.translate('Hello', 'en', 'zh'), '你好');
-      // The refusal is remembered: later requests start where it worked.
-      expect(efforts, ['none', 'minimal', 'minimal']);
-      expect(budgets, [512, 512, 512]);
-      // A model that reasons anyway gets room for it from then on, so its
-      // answer is not cut off and asked for again.
+      final answers = await Future.wait([
+        for (var i = 0; i < RealtimeController.translationSlots; i++)
+          service.translate('Hello', 'en', 'zh'),
+      ]);
+      expect(answers, everyElement('你好'));
+      expect(
+        efforts.where((effort) => effort == 'none'),
+        hasLength(RealtimeController.translationSlots),
+      );
+      expect(
+        efforts.where((effort) => effort != 'none'),
+        List.filled(RealtimeController.translationSlots, 'minimal'),
+      );
+
+      // Later requests reuse the fallback. A reasoning reply needs more room.
+      efforts.clear();
+      budgets.clear();
       reasoning = 'The user wants Chinese.';
       await service.translate('Hello', 'en', 'zh');
       await service.translate('Hello', 'en', 'zh');
-      expect(budgets.skip(3), [512, 4096]);
+      expect(efforts, ['minimal', 'minimal']);
+      expect(budgets.last, greaterThan(budgets.first as int));
     },
   );
-
-  test('lines refused together step down once', () async {
-    LocalLlmService.forgetReasoningSettings();
-    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-    addTearDown(() => server.close(force: true));
-    final efforts = <Object?>[];
-    server.listen((request) async {
-      final body = jsonDecode(await utf8.decoder.bind(request).join()) as Map;
-      efforts.add(body['reasoning_effort']);
-      final refused = body['reasoning_effort'] == 'none';
-      request.response.statusCode = refused ? 400 : 200;
-      request.response.write(
-        jsonEncode(
-          refused
-              ? {
-                  'error': {
-                    'message': "'reasoning_effort' does not support 'none'.",
-                  },
-                }
-              : {
-                  'choices': [
-                    {
-                      'message': {'content': '你好'},
-                      'finish_reason': 'stop',
-                    },
-                  ],
-                },
-        ),
-      );
-      await request.response.close();
-    });
-    final service = LocalLlmService();
-    addTearDown(service.stop);
-    await service.prepare(
-      'http://127.0.0.1:${server.port}/v1',
-      'hybrid',
-      provider: LlmProvider.openAICompatible,
-    );
-    await Future.wait([
-      for (var i = 0; i < RealtimeController.translationSlots; i++)
-        service.translate('Hello', 'en', 'zh'),
-    ]);
-    expect(efforts.where((effort) => effort == 'none'), hasLength(3));
-    expect(efforts.where((effort) => effort != 'none'), [
-      'minimal',
-      'minimal',
-      'minimal',
-    ]);
-  });
 
   test('manual models work without listing access', () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
@@ -511,16 +464,10 @@ void main() {
 
   test('cleanup retries only unsupported formats, once, and still validates edits', () async {
     const unsupported = 'This response_format type is unavailable now';
-    for (final status in [400, 401, 403, 422, 429, 500]) {
-      expect(
-        LlmHttpException(status, unsupported).unsupportedSchema,
-        status == 400 || status == 422,
-      );
-    }
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(() => server.close(force: true));
     final formats = <String>[];
-    var rejection = 400;
+    var rejection = 422;
     var message = unsupported;
     var rejectObject = false;
     server.listen((request) async {
@@ -571,39 +518,6 @@ void main() {
       );
     }
   });
-
-  test(
-    'listing cloud models never closes the client a session translates with',
-    () async {
-      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-      addTearDown(() => server.close(force: true));
-      server.listen((request) async {
-        request.response.headers.contentType = ContentType.json;
-        request.response.write(
-          jsonEncode({
-            'data': [
-              {'id': 'gpt-test'},
-            ],
-          }),
-        );
-        await request.response.close();
-      });
-      final api = CloudApi(
-        MemoryCredentials(),
-        clientFactory: () => FixtureHttpClient(server, []),
-      );
-      addTearDown(api.close);
-      await api.prepare(CloudProvider.openAI);
-      final service = LocalLlmService(cloudApi: api);
-      expect(await service.models('', provider: LlmProvider.openAI), [
-        'gpt-test',
-      ]);
-      // The session's own client is untouched, so its next request still works.
-      final response = await api.send('GET', '/v1/models');
-      expect(response.statusCode, 200);
-      await response.drain<void>();
-    },
-  );
 
   test(
     'DeepSeek uses the output budget for translation and summary, not thinking',

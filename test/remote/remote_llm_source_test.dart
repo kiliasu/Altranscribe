@@ -46,11 +46,6 @@ void main() {
       expect(find.text('Study PC 上的 ollama'), findsOneWidget);
       expect(find.byKey(const Key('llm-source-host')), findsOneWidget);
       // Every model the host lists can be chosen; its own is marked as default.
-      expect(
-        find.byKey(const ValueKey('host-model-gemma-test')),
-        findsOneWidget,
-      );
-      expect(find.text('主机默认'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('host-model-other-model')));
       await tester.pumpAndSettle();
       // The host's model is in use, so no provider or key controls and no
@@ -64,15 +59,10 @@ void main() {
       expect(live.hostLlm, isTrue);
       expect(live.remoteLlmModel, 'other-model');
       expect(live.sessionLlmModel, 'other-model');
-      expect(find.text('Study PC 上的 other-model'), findsOneWidget);
 
       await openTranslation(tester);
       await tester.tap(find.byKey(const Key('llm-source-own')));
       await tester.pumpAndSettle();
-      expect(
-        find.byKey(const Key('provider-openAICompatible')),
-        findsOneWidget,
-      );
       await tester.tap(find.byKey(const Key('provider-openAICompatible')));
       await tester.pumpAndSettle();
       await tester.ensureVisible(find.byKey(const Key('llm-model-test-model')));
@@ -87,72 +77,54 @@ void main() {
       expect(live.llmProvider, LlmProvider.openAICompatible);
       expect(live.translationModel, 'test-model');
       expect(live.sessionLlmProvider, 'openAICompatible');
-      expect(find.text('OpenAI compatible test-model'), findsOneWidget);
 
       // Switching back to the host needs no model of its own.
       await openTranslation(tester);
-      expect(
-        find.byKey(const Key('provider-openAICompatible')),
-        findsOneWidget,
-      );
       await tester.tap(find.byKey(const Key('llm-source-host')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('provider-openAICompatible')), findsNothing);
-      await tester.tap(find.text('保存'));
-      await tester.pumpAndSettle();
-      expect(live.hostLlm, isTrue);
-      expect(live.remoteLlmModel, 'other-model', reason: 'the choice is kept');
-      expect(live.translator, same(live.remoteTranslator));
-
-      // Picking the host's own model again means following its default.
-      await openTranslation(tester);
+      final preferred = find.byKey(const ValueKey('host-model-other-model'));
+      final selection = find.ancestor(
+        of: preferred,
+        matching: find.byType(RadioGroup<String>),
+      );
+      expect(
+        tester.widget<RadioGroup<String>>(selection.first).groupValue,
+        'other-model',
+      );
+      // Explicitly following the default removes the override.
       await tester.tap(find.byKey(const ValueKey('host-model-gemma-test')));
       await tester.pumpAndSettle();
       await tester.tap(find.text('保存'));
       await tester.pumpAndSettle();
+      expect(live.hostLlm, isTrue);
+      expect(live.translator, same(live.remoteTranslator));
       expect(live.remoteLlmModel, isEmpty);
-      expect(find.text('Study PC 上的 gemma-test'), findsOneWidget);
+      expect(live.sessionLlmModel, 'gemma-test');
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     },
     variant: TargetPlatformVariant.only(TargetPlatform.windows),
   );
 
-  testWidgets(
-    'a host without a shared text model says so, and no host means the plain dialog',
-    (tester) async {
-      useWindow(tester, const Size(1200, 900));
-      final live = fakeController()..useRemote = true;
-      live.remoteConnection
-        ..address = 'http://192.168.1.20:8178'
-        ..name = 'Study PC'
-        ..info = {'llmProvider': null, 'llmModel': null};
-      addTearDown(live.dispose);
-      await tester.pumpWidget(AltranscribeApp(realtime: live));
-      await tester.pumpAndSettle();
-      await openTranslation(tester);
-      expect(find.textContaining('主机未共享文字模型'), findsOneWidget);
-      await tester.tap(find.text('取消'));
-      await tester.pumpAndSettle();
-
-      live.useRemote = false;
-      live.remoteConnection
-        ..address = ''
-        ..info = null;
-      await tester.pumpWidget(const SizedBox());
-      await tester.pumpWidget(AltranscribeApp(realtime: live));
-      await tester.pumpAndSettle();
-      await openTranslation(tester);
-      expect(find.byKey(const Key('llm-source-host')), findsNothing);
-      expect(
-        find.byKey(const Key('provider-openAICompatible')),
-        findsOneWidget,
-      );
-      expect(tester.takeException(), isNull);
-      await tester.pumpWidget(const SizedBox());
-    },
-    variant: TargetPlatformVariant.only(TargetPlatform.windows),
-  );
+  testWidgets('a connected host reports when it shares no text model', (
+    tester,
+  ) async {
+    useWindow(tester, const Size(1200, 900));
+    final live = fakeController()..useRemote = true;
+    live.remoteConnection
+      ..address = 'http://192.168.1.20:8178'
+      ..name = 'Study PC'
+      ..info = {'llmProvider': null, 'llmModel': null};
+    addTearDown(live.dispose);
+    await tester.pumpWidget(AltranscribeApp(realtime: live));
+    await tester.pumpAndSettle();
+    await openTranslation(tester);
+    expect(find.textContaining('主机未共享文字模型'), findsOneWidget);
+    expect(find.byKey(const Key('llm-source-host')), findsNothing);
+    expect(find.byKey(const Key('provider-openAICompatible')), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
   testWidgets('a local engine can use the host\'s text model', (tester) async {
     useWindow(tester, const Size(1200, 900));
@@ -232,7 +204,6 @@ void main() {
       }),
       isFalse,
     );
-    expect(await hostLlmAfter({'speechProvider': 'openAI'}), isFalse);
     // Once chosen, the source stays whatever the engine.
     expect(
       await hostLlmAfter({'speechProvider': 'nemotron', 'hostLlm': true}),

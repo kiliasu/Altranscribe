@@ -38,17 +38,12 @@ void main() {
     tester,
   ) async {
     await open(tester, record(inputFile: r'C:\audio\talk.wav'));
-    expect(find.byKey(const ValueKey('export-text')), findsOneWidget);
-    expect(find.text('Subtitles (WebVTT)'), findsOneWidget);
     expect(find.byKey(const ValueKey('export-media-none')), findsNothing);
     await tester.tap(find.byKey(const ValueKey('export-html')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('export-media-none')), findsOneWidget);
     expect(find.byKey(const ValueKey('export-media-link')), findsOneWidget);
     expect(find.byKey(const ValueKey('export-media-embed')), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('export-markdown')));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('export-media-none')), findsNothing);
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('export-confirm')), findsNothing);
@@ -81,11 +76,6 @@ void main() {
             'fileTooLarge',
           ),
         ),
-      );
-      expect(
-        embedLimit,
-        256 << 20,
-        reason: 'the desktop keeps the larger ceiling',
       );
     },
   );

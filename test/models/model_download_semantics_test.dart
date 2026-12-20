@@ -1,87 +1,14 @@
-import 'dart:ui' as ui;
-
 import 'package:altranscribe/app/app.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../support/fakes.dart';
+import '../support/semantics_binding.dart';
 import 'model_download_ui_test.dart' show DownloadCatalog;
 
-// Mirrors the native accessibility tree across incremental updates, as the
-// Windows bridge does, and records nodes that are sent while detached from
-// the root: those are what "will not be in the tree" errors report.
-class _SemanticsBinding extends AutomatedTestWidgetsFlutterBinding {
-  final children = <int, List<int>>{};
-  final orphans = <String>[];
-  String stage = 'application';
-
-  @override
-  ui.SemanticsUpdateBuilder createSemanticsUpdateBuilder() => _BuilderSpy(this);
-
-  void accept(Map<int, ({List<int> children, String label})> updates) {
-    for (final entry in updates.entries) {
-      children[entry.key] = entry.value.children;
-    }
-    final reachable = <int>{};
-    void visit(int id) {
-      if (!reachable.add(id)) return;
-      for (final child in children[id] ?? <int>[]) {
-        visit(child);
-      }
-    }
-
-    visit(0);
-    for (final entry in updates.entries) {
-      if (!reachable.contains(entry.key)) {
-        orphans.add('$stage: node ${entry.key} "${entry.value.label}"');
-      }
-    }
-    children.removeWhere((id, _) => !reachable.contains(id));
-  }
-}
-
-class _BuilderSpy extends Fake implements ui.SemanticsUpdateBuilder {
-  _BuilderSpy(this.binding);
-  final _SemanticsBinding binding;
-  final delegate = ui.SemanticsUpdateBuilder();
-  final updates = <int, ({List<int> children, String label})>{};
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) {
-    if (invocation.memberName == #updateNode) {
-      final values = invocation.namedArguments;
-      updates[values[#id] as int] = (
-        children: List<int>.from(values[#childrenInTraversalOrder] as Iterable),
-        label: values[#label] as String,
-      );
-      return null;
-    }
-    return super.noSuchMethod(invocation);
-  }
-
-  @override
-  void updateCustomAction({
-    required int id,
-    String? label,
-    String? hint,
-    int overrideId = -1,
-  }) => delegate.updateCustomAction(
-    id: id,
-    label: label,
-    hint: hint,
-    overrideId: overrideId,
-  );
-
-  @override
-  ui.SemanticsUpdate build() {
-    binding.accept(updates);
-    return delegate.build();
-  }
-}
-
 void main() {
-  final binding = _SemanticsBinding();
+  final binding = SemanticsTreeBinding();
   testWidgets(
     'a download in progress keeps its cancel button attached to the tree',
     (tester) async {
@@ -130,6 +57,7 @@ void main() {
         await tester.pump(const Duration(seconds: 1));
         catalog.pending!.complete(false);
         await tester.pumpAndSettle();
+        expect(binding.batches, isPositive);
         expect(binding.orphans, isEmpty, reason: binding.orphans.join('\n'));
       } finally {
         semantics.dispose();

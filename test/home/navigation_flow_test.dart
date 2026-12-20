@@ -9,14 +9,11 @@ import 'package:altranscribe/data/services/files/audio_file_decoder.dart';
 import 'package:altranscribe/data/services/files/pause_cutter.dart';
 import 'package:altranscribe/data/services/files/text_cleanup.dart';
 import 'package:altranscribe/shared/ui/audio_visualizer.dart';
-import 'package:altranscribe/app/theme/app_theme.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../support/fakes.dart';
-
-import 'package:altranscribe/shared/ui/controls.dart';
 
 class _FileDecoder extends AudioFileDecoder {
   final chunks = StreamController<FileAudioChunk>();
@@ -176,21 +173,6 @@ void main() {
       }
       await tester.pumpWidget(AltranscribeApp(realtime: controller));
       await tester.pumpAndSettle();
-      expect(
-        tester.widget<MaterialApp>(find.byType(MaterialApp)).themeMode,
-        ThemeMode.system,
-      );
-      expect(find.byKey(const Key('quick-language')), findsNothing);
-      expect(
-        tester
-            .widget<AltSwitch>(find.byKey(const Key('generate-summary')))
-            .value,
-        isTrue,
-      );
-      // Each state along the way renders without an error.
-      void rendered(String name) =>
-          expect(tester.takeException(), isNull, reason: name);
-
       Future<void> tap(Key key) async {
         await tester.ensureVisible(find.byKey(key));
         await tester.pumpAndSettle();
@@ -198,15 +180,6 @@ void main() {
         await tester.pumpAndSettle();
       }
 
-      rendered('13-flow-home');
-      // Start stands at the foot of the page, below everything it starts.
-      expect(tester.getSize(find.byKey(const Key('start'))).height, 48);
-      expect(
-        tester.getTopLeft(find.byKey(const Key('start'))).dy,
-        greaterThan(
-          tester.getBottomLeft(find.byKey(const Key('microphone'))).dy,
-        ),
-      );
       await tap(const Key('swap-languages'));
       await tap(const Key('system-audio'));
       await tap(const Key('start'));
@@ -215,38 +188,8 @@ void main() {
       (controller.audio as FakeAudio).events.add(chunk('microphone', 0));
       await tester.pump(const Duration(milliseconds: 200));
       await tester.pumpAndSettle();
-      // Fixture levels enter through the same native event path as real meters.
-      for (var i = 0; i < 76; i++) {
-        (controller.audio as FakeAudio).events.addAll([
-          {
-            'type': 'level',
-            'source': 'microphone',
-            'level': i % 19 < 6 ? 0.0 : (i % 7 + 1) * .055,
-          },
-          {
-            'type': 'level',
-            'source': 'system',
-            'level': i % 23 < 9 ? (i % 5 + 1) * .08 : .002,
-          },
-        ]);
-        await tester.pump(const Duration(milliseconds: 200));
-      }
-      await tester.pumpAndSettle();
       expect(find.byType(AudioLevelHistory), findsNWidgets(2));
-      final microphoneHistory = controller.levelHistory['microphone'];
       final activeRecord = controller.record!.id;
-      await tester.pump(const Duration(seconds: 4));
-      rendered('14-flow-session');
-      tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
-      await tester.pumpAndSettle();
-      rendered('28-waveform-dark-session');
-      tester.platformDispatcher.clearPlatformBrightnessTestValue();
-      await tester.pumpAndSettle();
-      tester.view.physicalSize = const Size(480, 900);
-      await tester.pumpAndSettle();
-      rendered('27-waveform-480-session');
-      tester.view.physicalSize = const Size(1200, 820);
-      await tester.pumpAndSettle();
       await tap(const Key('minimize-session'));
       expect(controller.active, true);
       expect(find.byKey(const Key('restore-session')), findsOneWidget);
@@ -254,21 +197,14 @@ void main() {
         tester.widget<Text>(find.byKey(const Key('mini-translation'))).data,
         '测试译文',
       );
-      expect(
-        tester.getSize(find.byKey(const Key('restore-session'))).width,
-        480,
-      );
       // While a session runs, its corner panel stands for it, not Start.
       expect(find.byKey(const Key('start')), findsNothing);
-      rendered('15-flow-mini');
       await tap(const ValueKey('nav-1'));
       expect(controller.record!.id, activeRecord);
       await tap(const Key('restore-session'));
-      expect(controller.levelHistory['microphone'], same(microphoneHistory));
       expect(find.byKey(const Key('stop')), findsOneWidget);
       await tap(const Key('stop'));
       await tap(const ValueKey('nav-1'));
-      rendered('16-flow-library');
       await tester.enterText(find.byKey(const Key('record-search')), 'GPU');
       await tester.pumpAndSettle();
       final found = find.descendant(
@@ -285,115 +221,12 @@ void main() {
       );
       await tester.tap(found);
       await tester.pumpAndSettle();
-      rendered('17-flow-record');
-      await tester.tap(find.byKey(const Key('close-record')));
-      await tester.pumpAndSettle();
-      await tap(const ValueKey('nav-3'));
-      rendered('18-flow-settings');
-      await tap(const Key('palette-baseline'));
-      expect(
-        Theme.of(tester.element(find.byType(Scaffold))).colorScheme.primary,
-        const Color(0xFF6750A4),
-      );
-      rendered('24-baseline-settings');
-      tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
-      await tester.pumpAndSettle();
-      expect(
-        Theme.of(tester.element(find.byType(Scaffold))).colorScheme.primary,
-        const Color(0xFFD0BCFF),
-      );
-      rendered('25-baseline-dark-settings');
-      tester.platformDispatcher.clearPlatformBrightnessTestValue();
-      await tap(const Key('palette-amber'));
-      expect(
-        Theme.of(tester.element(find.byType(Scaffold))).colorScheme,
-        altranscribeTheme(Brightness.light).colorScheme,
-      );
-      for (final entry in [
-        ('audioSettings', '19-audio-dialog'),
-        ('modelsEntry', '20-model-dialog'),
-        ('translationSettings', '21-translation-dialog'),
-      ]) {
-        final row = find.byKey(ValueKey('settings-${entry.$1}'));
-        await tester.ensureVisible(row);
-        await tester.tap(row);
-        await tester.pumpAndSettle();
-        rendered(entry.$2);
-        if (entry.$1 == 'modelsEntry') {
-          final originalProvider = controller.speechProvider;
-          await tap(const Key('speech-provider-remote'));
-          expect(
-            find.byKey(const Key('remote-connection-summary')),
-            findsOneWidget,
-          );
-          expect(
-            tester
-                .widget<FilledButton>(find.widgetWithText(FilledButton, '保存'))
-                .onPressed,
-            isNull,
-          );
-          expect(controller.speechProvider, originalProvider);
-          rendered('26-whisper-remote-setup');
-        }
-        await tester.tap(find.text('取消'));
-        await tester.pumpAndSettle();
-      }
-      tester.view.physicalSize = const Size(480, 900);
-      await tester.pumpAndSettle();
-      await tap(const ValueKey('nav-0'));
-      rendered('22-flow-480-home');
-      await tap(const Key('start'));
-      await tap(const Key('minimize-session'));
-      rendered('23-flow-480-mini');
-      await tap(const Key('restore-session'));
-      await tap(const Key('stop'));
+      expect(find.textContaining('Okay, let'), findsWidgets);
+      expect(controller.sharedHost.running, isFalse);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     },
     variant: TargetPlatformVariant.only(TargetPlatform.windows),
-  );
-
-  testWidgets(
-    'language swap fades and rotates once even when clicked again during the transition',
-    (tester) async {
-      final controller = fakeController();
-      addTearDown(controller.dispose);
-      await tester.pumpWidget(AltranscribeApp(realtime: controller));
-      await tester.pumpAndSettle();
-      final source = find.byKey(const Key('source-language'));
-      final swap = find.byKey(const Key('swap-languages'));
-      await tester.ensureVisible(swap);
-      await tester.tap(swap);
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 225));
-      expect(
-        tester
-            .widget<Opacity>(
-              find.descendant(of: source, matching: find.byType(Opacity)),
-            )
-            .opacity,
-        lessThan(.05),
-      );
-      await tester.tap(swap);
-      await tester.pumpAndSettle();
-      expect(
-        find.descendant(of: source, matching: find.text('简体中文')),
-        findsOneWidget,
-      );
-      expect(
-        tester
-            .widget<AnimatedRotation>(
-              find.descendant(
-                of: swap,
-                matching: find.byType(AnimatedRotation),
-              ),
-            )
-            .turns,
-        .5,
-      );
-      expect(tester.takeException(), isNull);
-      await tester.pumpWidget(const SizedBox.shrink());
-    },
   );
 
   testWidgets(

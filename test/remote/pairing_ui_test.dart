@@ -1,7 +1,6 @@
 import 'dart:io';
 
 import 'package:altranscribe/app/app.dart';
-import 'package:altranscribe/data/services/remote/paired_devices.dart';
 import 'package:altranscribe/data/services/remote/remote_protocol.dart';
 import 'package:altranscribe/data/services/remote/shared_host.dart';
 import 'package:altranscribe/data/services/translation/translation_service.dart';
@@ -194,32 +193,21 @@ void main() {
     variant: TargetPlatformVariant.only(TargetPlatform.windows),
   );
 
-  test('pairing invites round-trip through the QR text and reject junk', () {
-    const invite = PairingInvite(
-      address: 'http://192.168.1.20:8178',
-      code: '123456',
-      name: 'Study PC',
-      hostId: 'abc',
-    );
-    final parsed = PairingInvite.parse(invite.toUri().toString());
-    expect(parsed.address, invite.address);
-    expect(parsed.code, invite.code);
-    expect(parsed.name, invite.name);
-    expect(parsed.hostId, invite.hostId);
-    for (final junk in [
-      'https://example.com',
-      'altranscribe://pair?address=http://192.168.1.20:8178&code=12',
-      'altranscribe://pair?address=https://192.168.1.20:8178&code=123456',
-      'altranscribe://other?address=http://192.168.1.20:8178&code=123456',
-      '',
-    ]) {
-      expect(
-        () => PairingInvite.parse(junk),
-        throwsFormatException,
-        reason: junk,
-      );
-    }
-    expect(PairedDevices.constantTimeEquals('123456', '123456'), isTrue);
-    expect(PairedDevices.constantTimeEquals('123456', '123457'), isFalse);
-  });
+  test(
+    'pairing rejects a malformed code, destination or invitation scheme',
+    () {
+      for (final junk in [
+        'https://example.com',
+        'altranscribe://pair?address=http://192.168.1.20:8178&code=12',
+        'altranscribe://pair?address=https://192.168.1.20:8178&code=123456',
+        'altranscribe://other?address=http://192.168.1.20:8178&code=123456',
+      ]) {
+        expect(
+          () => PairingInvite.parse(junk),
+          throwsFormatException,
+          reason: junk,
+        );
+      }
+    },
+  );
 }

@@ -90,14 +90,87 @@ RealtimeController savingController(SettingsStore store) => testController(
 )..initialized = true;
 
 void main() {
-  test('a forgotten host stays unconfigured after restart without changing destinations', () async {
+  test('after a stale probe the new host alone is refreshed and remembered offline', () async {
+    final slow = await SlowHost.start('a' * 43);
+    addTearDown(() => slow.server.close(force: true));
+    final host = SharedHost(engine: FakeEngine(), translator: FakeTranslator());
+    await startHost(host);
+    addTearDown(() async {
+      await host.stop();
+      host.dispose();
+    });
+    final token = (await host.devices.create('Client')).token;
     final store = SettingsStore();
     final live = savingController(store)..useRemote = true;
     addTearDown(live.dispose);
     live.remoteConnection
-      ..address = 'http://127.0.0.1:8191'
-      ..token = 'a' * 43;
+      ..address = slow.address
+      ..token = slow.token
+      ..name = 'Host A'
+      ..hostId = 'host-a';
+
+    final stale = live.probeHost(discover: false);
+    await slow.asked.future;
+    await live.connectRemote(
+      host.address,
+      token,
+      '',
+      hostId: host.devices.hostId,
+    );
+    slow.release.complete();
+    await stale;
+
+    expect(live.remoteConnection.address, host.address);
+    expect(live.remoteConnection.hostId, host.devices.hostId);
+    expect(live.remoteConnection.name, 'Test host');
+    expect(live.remoteConnection.info!['hostId'], host.devices.hostId);
+    expect(live.hostLlmModel, 'test-llm');
+    expect(store.saved['remoteAddress'], host.address);
+    expect(store.saved['remoteHostId'], host.devices.hostId);
+    expect(store.saved['remoteName'], 'Test host');
+    live.remoteConnection.name = 'Old name';
+    await live.probeHost(discover: false);
+    expect(live.hostStatus, HostStatus.online);
+    expect(live.hostSeen, isNotNull);
+    expect(live.remoteConnection.name, 'Test host');
+    expect(live.remoteConnection.hostId, host.devices.hostId);
+    expect(host.devices.devices.single.lastSeen, isNotNull);
+
+    await host.stop();
+    await live.probeHost(discover: false);
+    expect(live.hostStatus, HostStatus.offline);
+    expect(
+      live.remoteConnection.name,
+      'Test host',
+      reason: 'kept while offline',
+    );
+  });
+
+  test('forgetting during a stale probe survives restart without changing destinations', () async {
+    final slow = await SlowHost.start('a' * 43);
+    addTearDown(() => slow.server.close(force: true));
+    final store = SettingsStore();
+    final live = savingController(store)..useRemote = true;
+    addTearDown(live.dispose);
+    live.remoteConnection
+      ..address = slow.address
+      ..token = slow.token
+      ..name = 'Host A'
+      ..hostId = 'host-a';
+
+    final stale = live.probeHost(discover: false);
+    await slow.asked.future;
     await live.forgetHost();
+    slow.release.complete();
+    await stale;
+
+    expect(live.remoteConnection.address, isEmpty);
+    expect(live.remoteConnection.name, isEmpty);
+    expect(live.remoteConnection.hostId, isEmpty);
+    expect(live.remoteConnection.info, isNull);
+    expect(live.hostStatus, HostStatus.unknown);
+    expect(store.saved['remoteName'], '');
+    expect(store.saved['remoteHostId'], '');
     expect(live.remoteHostMissing, isTrue);
     final reopened = savingController(store)..initialized = false;
     addTearDown(reopened.dispose);
@@ -120,118 +193,6 @@ void main() {
     expect(reopened.phase, SessionPhase.listening);
     await reopened.stop();
   });
-
-  test('probing a host refreshes its status, name and shared model', () async {
-    final host = SharedHost(engine: FakeEngine(), translator: FakeTranslator());
-    await startHost(host);
-    addTearDown(() async {
-      await host.stop();
-      host.dispose();
-    });
-    final live = fakeController()..useRemote = true;
-    addTearDown(live.dispose);
-    live.remoteConnection
-      ..address = host.address
-      ..token = (await host.devices.create('Client')).token
-      ..name = 'Old name';
-    expect(live.hostStatus, HostStatus.unknown);
-    await live.probeHost(discover: false);
-    expect(live.hostStatus, HostStatus.online);
-    expect(live.hostSeen, isNotNull);
-    expect(live.remoteConnection.name, 'Test host');
-    expect(live.remoteConnection.hostId, host.devices.hostId);
-    expect(live.hostLlmModel, 'test-llm');
-    expect(live.sessionLlmModel, 'test-llm');
-    expect(host.devices.devices.single.lastSeen, isNotNull);
-
-    await host.stop();
-    await live.probeHost(discover: false);
-    expect(live.hostStatus, HostStatus.offline);
-    expect(
-      live.remoteConnection.name,
-      'Test host',
-      reason: 'kept while offline',
-    );
-  });
-
-  test(
-    'a probe that answers after the host changed cannot rewrite the new one',
-    () async {
-      final slow = await SlowHost.start('a' * 43);
-      addTearDown(() => slow.server.close(force: true));
-      final host = SharedHost(
-        engine: FakeEngine(),
-        translator: FakeTranslator(),
-      );
-      await startHost(host);
-      addTearDown(() async {
-        await host.stop();
-        host.dispose();
-      });
-      final token = (await host.devices.create('Client')).token;
-      final store = SettingsStore();
-      final live = savingController(store)..useRemote = true;
-      addTearDown(live.dispose);
-      live.remoteConnection
-        ..address = slow.address
-        ..token = slow.token
-        ..name = 'Host A'
-        ..hostId = 'host-a';
-
-      final stale = live.probeHost(discover: false);
-      await slow.asked.future;
-      await live.connectRemote(
-        host.address,
-        token,
-        '',
-        hostId: host.devices.hostId,
-      );
-      slow.release.complete();
-      await stale;
-
-      expect(live.remoteConnection.address, host.address);
-      expect(live.remoteConnection.hostId, host.devices.hostId);
-      expect(live.remoteConnection.name, 'Test host');
-      expect(live.remoteConnection.info!['hostId'], host.devices.hostId);
-      expect(live.hostLlmModel, 'test-llm');
-      expect(store.saved['remoteAddress'], host.address);
-      expect(store.saved['remoteHostId'], host.devices.hostId);
-      expect(store.saved['remoteName'], 'Test host');
-      // The next check still recognises the new host.
-      await live.probeHost(discover: false);
-      expect(live.hostStatus, HostStatus.online);
-    },
-  );
-
-  test(
-    'forgetting the host while a probe is out leaves nothing of it',
-    () async {
-      final slow = await SlowHost.start('a' * 43);
-      addTearDown(() => slow.server.close(force: true));
-      final store = SettingsStore();
-      final live = savingController(store)..useRemote = true;
-      addTearDown(live.dispose);
-      live.remoteConnection
-        ..address = slow.address
-        ..token = slow.token
-        ..name = 'Host A'
-        ..hostId = 'host-a';
-
-      final stale = live.probeHost(discover: false);
-      await slow.asked.future;
-      await live.forgetHost();
-      slow.release.complete();
-      await stale;
-
-      expect(live.remoteConnection.address, isEmpty);
-      expect(live.remoteConnection.name, isEmpty);
-      expect(live.remoteConnection.hostId, isEmpty);
-      expect(live.remoteConnection.info, isNull);
-      expect(live.hostStatus, HostStatus.unknown);
-      expect(store.saved['remoteName'], '');
-      expect(store.saved['remoteHostId'], '');
-    },
-  );
 
   test(
     'a connection that answers after a local session started leaves it alone',

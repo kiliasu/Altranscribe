@@ -1,5 +1,3 @@
-import 'package:altranscribe/data/models/transcript_record.dart';
-
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -146,25 +144,6 @@ void main() {
   });
 
   test(
-    'summary off never prepares LLM; silence never invents a summary',
-    () async {
-      for (final enabled in [false, true]) {
-        final controller = fakeController()..generateSummary = enabled;
-        addTearDown(controller.dispose);
-        await controller.start(microphone: true, system: false, language: 'en');
-        await controller.stop();
-        final translator = controller.translator as FakeTranslator;
-        expect(translator.prepared, enabled ? 1 : 0);
-        expect(translator.summaryCalls, isEmpty);
-        expect(
-          controller.records.single.summaryStatus,
-          enabled ? 'empty' : 'none',
-        );
-      }
-    },
-  );
-
-  test(
     'unavailable LLM blocks summary session before starting audio or Whisper',
     () async {
       final controller = fakeController()..generateSummary = true;
@@ -180,106 +159,69 @@ void main() {
     },
   );
 
-  test('legacy records and interrupted summaries remain readable', () {
-    final json = {
-      'version': 1,
-      'id': 'session-42',
-      'createdAt': DateTime(2026).toIso8601String(),
-      'language': 'en',
-      'sources': ['system'],
-      'lines': [],
-      'status': 'completed',
-    };
-    final legacy = TranscriptRecord.fromJson(json);
-    expect(legacy.summaryStatus, 'none');
-    expect(legacy.title, isNull);
-    expect(legacy.displayTitle, startsWith('2026'));
-    json['summaryStatus'] = 'pending';
-    expect(TranscriptRecord.fromJson(json).summaryStatus, 'interrupted');
-  });
-
-  test('compatible API handles models, translations, long summaries and malformed output', () async {
-    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-    final service = LocalLlmService();
-    addTearDown(() async {
-      service.stop();
-      await server.close(force: true);
-    });
-    final address = 'http://127.0.0.1:${server.port}/v1/';
-    final requests = <Map<String, dynamic>>[];
-    var output = '译文';
-    var finish = 'stop';
-    server.listen((request) async {
-      Object body;
-      if (request.uri.path == '/v1/models') {
-        body = {
-          'data': [
-            {'id': 'local-model'},
-          ],
-        };
-      } else if (request.uri.path == '/v1/chat/completions') {
-        requests.add(
-          jsonDecode(
-            await request.cast<List<int>>().transform(utf8.decoder).join(),
-          ) as Map<String, dynamic>,
-        );
-        body = {
-          'choices': [
-            {
-              'message': {'content': output},
-              'finish_reason': finish,
-            },
-          ],
-        };
-      } else {
-        request.response.statusCode = 404;
-        body = {'error': 'Unexpected endpoint'};
-      }
-      request.response.headers.contentType = ContentType.json;
-      request.response.write(jsonEncode(body));
-      await request.response.close();
-    });
-    expect(
-      await service.models(address, provider: LlmProvider.openAICompatible),
-      ['local-model'],
-    );
-    await service.prepare(
-      address,
-      'local-model',
-      provider: LlmProvider.openAICompatible,
-    );
-    expect(await service.translate('Original', 'en', 'zh'), '译文');
-    expect(requests.single['max_tokens'], 512);
-    expect(requests.single.containsKey('options'), false);
-    finish = 'length';
-    await expectLater(
-      service.translate('Original', 'en', 'zh'),
-      throwsFormatException,
-    );
-    finish = 'stop';
-    output = '```json\n{"title":"标题","summary":"摘要"}\n```';
-    requests.clear();
-    final result = await service.summarize(['前' * 6000, '最后的关键决定'], 'zh');
-    expect(result.title, '标题');
-    expect(requests.length, 3); // Two parts and one final reduction.
-    expect(requests[1]['messages'][1]['content'], contains('最后的关键决定'));
-    expect(
-      requests.last['messages'][0]['content'],
-      contains('Simplified Chinese'),
-    );
-    expect(requests.every((item) => item['max_tokens'] == 768), true);
-    for (final malformed in [
-      'not json',
-      '{"title":"","summary":"摘要"}',
-      '{"title":"标题"}',
-    ]) {
-      output = malformed;
+  test(
+    'long summaries include the tail and reject incomplete results',
+    () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final service = LocalLlmService();
+      addTearDown(() async {
+        service.stop();
+        await server.close(force: true);
+      });
+      final address = 'http://127.0.0.1:${server.port}/v1/';
+      final requests = <Map<String, dynamic>>[];
+      var output = '```json\n{"title":"标题","summary":"摘要"}\n```';
+      server.listen((request) async {
+        Object body;
+        if (request.uri.path == '/v1/models') {
+          body = {
+            'data': [
+              {'id': 'local-model'},
+            ],
+          };
+        } else if (request.uri.path == '/v1/chat/completions') {
+          requests.add(
+            jsonDecode(
+              await request.cast<List<int>>().transform(utf8.decoder).join(),
+            ) as Map<String, dynamic>,
+          );
+          body = {
+            'choices': [
+              {
+                'message': {'content': output},
+                'finish_reason': 'stop',
+              },
+            ],
+          };
+        } else {
+          request.response.statusCode = 404;
+          body = {'error': 'Unexpected endpoint'};
+        }
+        request.response.headers.contentType = ContentType.json;
+        request.response.write(jsonEncode(body));
+        await request.response.close();
+      });
+      await service.prepare(
+        address,
+        'local-model',
+        provider: LlmProvider.openAICompatible,
+      );
+      final result = await service.summarize(['前' * 6000, '最后的关键决定'], 'zh');
+      expect(result.title, '标题');
+      expect(requests.length, 3); // Two parts and one final reduction.
+      expect(requests[1]['messages'][1]['content'], contains('最后的关键决定'));
+      expect(
+        requests.last['messages'][0]['content'],
+        contains('Simplified Chinese'),
+      );
+      expect(requests.every((item) => item['max_tokens'] == 768), true);
+      output = '{"title":"标题"}';
       await expectLater(
         service.summarize(['Text'], 'en'),
         throwsFormatException,
       );
-    }
-    service.stop();
-    await expectLater(service.summarize(['Text'], 'en'), throwsStateError);
-  });
+      service.stop();
+      await expectLater(service.summarize(['Text'], 'en'), throwsStateError);
+    },
+  );
 }

@@ -68,30 +68,18 @@ Future<void> until(bool Function() predicate) async {
 }
 
 void main() {
-  test(
-    'cleanup never romanizes existing kanji names even with a Latin glossary',
-    () {
-      final original = ['日向は明日来ます。日向明天会来。'];
-      final result = CleanupResult.validate(
-        original,
-        const CleanupOptions(names: true, spellings: ['Hinata']),
-        [edit('日向', 'Hinata', category: 'name')],
-      );
-      expect(result.texts, original);
-      expect(result.edits.single, isEmpty);
-    },
-  );
   test('cleanup requires evidence, enabled category, exact boundaries and high confidence', () {
     const options = CleanupOptions(
       names: true,
       corrections: true,
-      spellings: ['Alan', 'CUDA'],
+      spellings: ['Alan', 'CUDA', 'Hinata'],
     );
     final original = [
-      'Alen met Alena. teh model uses Cuda. Receive receive receive. 12 cats.',
+      'Alen met Alena. teh model uses Cuda. Receive receive receive. 12 cats. 日向は明日来ます。',
     ];
     final result = CleanupResult.validate(original, options, [
       edit('Alen', 'Alan', category: 'name'),
+      edit('日向', 'Hinata', category: 'name'), // Keep existing kanji.
       edit('Cuda', 'CUDA', category: 'term'), // Disabled category.
       edit('teh', 'the'), // No authoritative spelling or repeated evidence.
       edit('Receive', 'receive', confidence: 'medium'),
@@ -99,7 +87,7 @@ void main() {
     ]);
     expect(
       result.texts.single,
-      'Alan met Alena. teh model uses Cuda. Receive receive receive. 12 cats.',
+      'Alan met Alena. teh model uses Cuda. Receive receive receive. 12 cats. 日向は明日来ます。',
     );
     expect(result.edits.single.single.evidence, 'glossary');
     expect(original.single, startsWith('Alen'));
@@ -158,6 +146,10 @@ void main() {
     );
     expect(controller.active, isFalse);
     expect(decoder.paths, ['one.wav', 'bad.mp3', 'two.mp4']);
+    expect(controller.fileResult!.failedFiles, 1);
+    expect(controller.fileResult!.completed, 2);
+    expect(controller.fileResult!.successful, isFalse);
+    expect(controller.record!.status, 'completed');
     final records = await store.loadRecords();
     expect(records, hasLength(3));
     expect(
@@ -174,44 +166,16 @@ void main() {
     ); // Raw remains untouched.
     expect(line.revisedText, 'The real result would appear here.');
     expect(translator.calls.first.$1, line.revisedText);
+    expect(translator.contexts.first, isEmpty);
+    expect(translator.contexts[1].single.text, line.revisedText);
+    expect(translator.contexts[2], isEmpty, reason: 'Next file starts fresh');
     expect(line.translation, '测试译文');
     expect(line.revisedTranslation, '试验译文');
     expect(line.translationEdits.single.from, '测试');
-    expect(translator.cleanupCalls, hasLength(4));
     expect(translator.cleanupLanguages, ['en', 'zh', 'en', 'zh']);
     expect((controller.audio as FakeAudio).options, isNull);
     expect((controller.engine as FakeEngine).starts, 1);
-    expect(
-      records.firstWhere((r) => r.inputFile == 'one.wav').displayTitle,
-      'one.wav',
-    );
   });
-
-  test(
-    'cleanup failure keeps original, continues translation and exposes failure',
-    () async {
-      final translator = FileTranslatorFake()..cleanupFailure = true;
-      final controller = RealtimeController(
-        audio: FakeAudio(),
-        engine: FakeEngine(),
-        store: MemoryStore(),
-        translator: translator,
-        fileDecoder: FileDecoderFake(),
-      )..initialized = true;
-      addTearDown(controller.dispose);
-      await controller.startFiles(
-        paths: ['one.wav'],
-        language: 'en',
-        targetLanguage: 'zh',
-        summaryLanguage: 'zh',
-        options: const CleanupOptions(names: true),
-      );
-      expect(controller.record!.cleanupStatus, 'failed');
-      expect(controller.record!.lines.first.text, isNotEmpty);
-      expect(controller.record!.lines.first.translationStatus, 'done');
-      expect(controller.record!.lines.first.revisedText, isNull);
-    },
-  );
 
   test('cancelling during translation keeps ASR and prevents remaining files from starting', () async {
     final translator = FileTranslatorFake()..response = Completer<String>();

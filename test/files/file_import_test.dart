@@ -12,8 +12,6 @@ import 'package:material_ui/material_ui.dart';
 import '../support/fakes.dart';
 import 'file_transcription_test.dart' show FileDecoderFake;
 
-import 'package:altranscribe/shared/ui/controls.dart';
-
 class SelectorFake extends FileSelectorPlatform {
   List<XFile> files = [];
   @override
@@ -26,12 +24,12 @@ class SelectorFake extends FileSelectorPlatform {
 
 void main() {
   testWidgets(
-    'a minimized batch locks the picker, remove button and native drop events',
+    'the shared picker and drop queue rejects duplicates and locks during work',
     (tester) async {
       useWindow(tester, const Size(1186, 813));
       final dir = (await tester.runAsync(() async {
         final folder = await Directory('build').createTemp('queue-test-');
-        for (final name in ['first.wav', 'next.wav']) {
+        for (final name in ['first.wav', '中文录音.MP3']) {
           await File('${folder.path}/$name').writeAsBytes([1, 2]);
         }
         return folder.absolute.path;
@@ -72,18 +70,45 @@ void main() {
       await tester.pumpWidget(AltranscribeApp(realtime: live));
       await tester.pumpAndSettle();
       final choose = find.byKey(const Key('choose-files'));
+      final start = find.byKey(const Key('start'));
+      expect(tester.widget<FilledButton>(start).onPressed, isNull);
       await tester.runAsync(() async {
         await tester.tap(choose);
         await Future<void>.delayed(const Duration(milliseconds: 100));
       });
       await tester.pumpAndSettle();
+      final drop = find.byKey(const Key('file-drop-target'));
+      await tester.runAsync(() async {
+        tester.widget<DropTarget>(drop).onDragDone!(
+          DropDoneDetails(
+            files: [
+              DropItemFile('$dir/first.wav'),
+              DropItemFile('$dir/中文录音.MP3'),
+              DropItemFile('$dir/missing.txt'),
+            ],
+            localPosition: Offset.zero,
+            globalPosition: Offset.zero,
+          ),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+      });
+      await tester.pumpAndSettle();
       expect(find.text('first.wav'), findsOneWidget);
-      await tester.tap(find.byKey(const Key('start')));
+      expect(find.text('中文录音.MP3'), findsOneWidget);
+      expect(find.textContaining('missing.txt'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('nav-3')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('nav-0')));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byKey(const Key('remove-file-1')));
+      await tester.tap(find.byKey(const Key('remove-file-1')));
+      await tester.pumpAndSettle();
+      expect(find.text('中文录音.MP3'), findsNothing);
+      await tester.tap(start);
       await frames();
       expect(live.processingFiles, isTrue);
       await tester.tap(find.byKey(const Key('minimize-session')));
       await frames();
-      final drop = find.byKey(const Key('file-drop-target'));
       final remove = find.ancestor(
         of: find.byKey(const Key('remove-file-0')),
         matching: find.byType(IconButton),
@@ -104,119 +129,20 @@ void main() {
 
       await tester.runAsync(() async {
         await drag('entered', [point.dx, point.dy]);
-        await drag('performOperation', ['$dir/next.wav']);
+        await drag('performOperation', ['$dir/中文录音.MP3']);
         await Future<void>.delayed(const Duration(milliseconds: 80));
       });
       await frames();
-      expect(find.text('next.wav'), findsNothing);
+      expect(find.text('中文录音.MP3'), findsNothing);
       engine.response!.complete('First.');
       await frames();
       await frames();
       expect(live.active, isFalse);
       expect(live.records, hasLength(1));
       expect(decoder.paths, hasLength(1));
-      expect(find.text('next.wav'), findsNothing);
       expect(tester.widget<DropTarget>(drop).enable, isTrue);
       expect(tester.widget<TextButton>(choose).onPressed, isNotNull);
       expect(tester.widget<IconButton>(remove).onPressed, isNotNull);
-    },
-    variant: TargetPlatformVariant.only(TargetPlatform.windows),
-  );
-  testWidgets(
-    'file picker and drops share a queue; duplicates and unsupported files are rejected',
-    (tester) async {
-      useWindow(tester, const Size(1100, 950));
-      final files = (await tester.runAsync(() async {
-        final folder = await Directory('build').createTemp('file-import-test-');
-        final first = await File('${folder.path}/one.wav').writeAsBytes([1, 2]);
-        final second = await File('${folder.path}/中文录音.MP3')
-            .writeAsBytes([3, 4]);
-        return (folder, first, second);
-      }))!;
-      final (folder, first, second) = files;
-      addTearDown(() => tester.runAsync(() => folder.delete(recursive: true)));
-      final selector = SelectorFake()..files = [XFile(first.path)];
-      final originalSelector = FileSelectorPlatform.instance;
-      FileSelectorPlatform.instance = selector;
-      addTearDown(() => FileSelectorPlatform.instance = originalSelector);
-      final controller = fakeController();
-      addTearDown(controller.dispose);
-      await tester.pumpWidget(AltranscribeApp(realtime: controller));
-      await tester.pumpAndSettle();
-      bool translating() => tester
-          .widget<AltSwitch>(find.byKey(const Key('translate-chip')))
-          .value;
-      expect(translating(), true);
-      await tester.tap(find.text('文件').first);
-      await tester.pumpAndSettle();
-      expect(translating(), true);
-      expect(
-        tester.widget<FilledButton>(find.byKey(const Key('start'))).onPressed,
-        isNull,
-      );
-      await tester.runAsync(() async {
-        await tester.tap(find.byKey(const Key('choose-files')));
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-      });
-      await tester.pumpAndSettle();
-      expect(find.text('one.wav'), findsOneWidget);
-      final target = tester.widget<DropTarget>(
-        find.byKey(const Key('file-drop-target')),
-      );
-      await tester.runAsync(() async {
-        target.onDragDone!(
-          DropDoneDetails(
-            files: [
-              DropItemFile(first.path),
-              DropItemFile(second.path),
-              DropItemFile('${folder.path}/missing.txt'),
-            ],
-            localPosition: Offset.zero,
-            globalPosition: Offset.zero,
-          ),
-        );
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-      });
-      await tester.pumpAndSettle();
-      expect(find.text('one.wav'), findsOneWidget);
-      expect(find.text('中文录音.MP3'), findsOneWidget);
-      expect(find.textContaining('missing.txt'), findsOneWidget);
-      expect(
-        tester.widget<FilledButton>(find.byKey(const Key('start'))).onPressed,
-        isNotNull,
-      );
-      // The queue stays as it was after scrolling away and changing pages.
-      await tester.drag(
-        find.byType(SingleChildScrollView).first,
-        const Offset(0, -250),
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('设置').last);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('转录').last);
-      await tester.pumpAndSettle();
-      await tester.ensureVisible(find.byKey(const Key('remove-file-0')));
-      await tester.tap(find.byKey(const Key('remove-file-0')));
-      await tester.pumpAndSettle();
-      expect(find.text('one.wav'), findsNothing);
-      // The refinements show once refinement is turned on.
-      expect(find.byKey(const ValueKey('file-option-0')), findsNothing);
-      await tester.ensureVisible(find.byKey(const Key('refine')));
-      await tester.tap(find.byKey(const Key('refine')));
-      await tester.pumpAndSettle();
-      expect(find.text('区分讲者'), findsNothing);
-      expect(find.text('人名统一'), findsOneWidget);
-      expect(find.text('专业术语统一'), findsOneWidget);
-      expect(find.text('错词修正'), findsOneWidget);
-      for (var i = 0; i < 4; i++) {
-        expect(
-          tester
-              .widget<AltChoice>(find.byKey(ValueKey('file-option-$i')))
-              .selected,
-          i < 3,
-        );
-      }
-      expect(tester.takeException(), isNull);
     },
     variant: TargetPlatformVariant.only(TargetPlatform.windows),
   );

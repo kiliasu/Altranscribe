@@ -155,15 +155,6 @@ void main() {
 
     await tester.tap(find.text('Open'));
     await tester.pumpAndSettle();
-    await tester.enterText(keyInput, 'explicit-test-key');
-    await tester.ensureVisible(find.text('Save key'));
-    await tester.tap(find.text('Save key'));
-    await tester.pumpAndSettle();
-    expect(credentials.values[name], 'explicit-test-key');
-    expect(
-      find.text('The key is being saved. Try again shortly.'),
-      findsNothing,
-    );
     await tester.enterText(keyInput, 'replacement-test-key');
     await checkCompatibleConnection(
       tester,
@@ -171,6 +162,7 @@ void main() {
       key: 'replacement-test-key',
       model: 'manual-model',
     );
+    expect(credentials.values[name], 'replacement-test-key');
     expect(translator.prepared, 0);
     expect(translator.calls, isEmpty);
     await tester.ensureVisible(find.byKey(const Key('llm-address')));

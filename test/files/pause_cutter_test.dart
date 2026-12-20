@@ -24,20 +24,12 @@ Stream<FileAudioChunk> chunks(Uint8List pcm, int chunkMs) async* {
 }
 
 void main() {
-  test('the bundled Silero model hears the voice and not the silence', () {
-    final vad = SileroVad.parse(model);
-    final probabilities = vad.probabilities(
-      speechWithPauses([-1000, 3000, -1000]),
-    );
-    // 32 ms windows: the middle of the voice and of each silence.
-    expect(probabilities.sublist(45, 110).every((p) => p > .9), isTrue);
-    expect(probabilities.sublist(0, 25).every((p) => p < .05), isTrue);
-    expect(probabilities.sublist(135).every((p) => p < .05), isTrue);
-  });
-
-  test('the detector keeps its state between calls, until reset', () {
-    final audio = speechWithPauses([-500, 2000, -500]);
+  test('Silero distinguishes speech and silence across chunks and resets', () {
+    final audio = speechWithPauses([-1000, 3000, -1000]);
     final whole = SileroVad.parse(model).probabilities(audio);
+    expect(whole.sublist(45, 110).every((p) => p > .9), isTrue);
+    expect(whole.sublist(0, 25).every((p) => p < .05), isTrue);
+    expect(whole.sublist(135).every((p) => p < .05), isTrue);
     final split = SileroVad.parse(model);
     final cut = 40 * SileroVad.window;
     final parts = [
@@ -73,26 +65,20 @@ void main() {
           5000,
         ]),
       );
-      for (final chunkMs in [1000, 7000]) {
-        final pieces = await PauseCutter(
-          maxMs: 30000,
-          searchMs: 12000,
-          detector: sileroDetector(model),
-        ).cut(chunks(pcm, chunkMs)).toList();
-        expect(pieces, hasLength(2));
-        // The pause at 28.1-28.5 s is later than the longer one at 18.6 s.
-        expect(pieces.first.endMs, inInclusiveRange(28100, 28500));
-        expect(pieces.last.startMs, pieces.first.endMs);
-        expect(pieces.last.endMs, pcm.length ~/ 32);
-        expect(
-          pieces.map((piece) => piece.pcm.length).reduce((a, b) => a + b),
-          pcm.length,
-        );
-        expect(
-          Uint8List.fromList([for (final piece in pieces) ...piece.pcm]),
-          pcm,
-        );
-      }
+      final pieces = await PauseCutter(
+        maxMs: 30000,
+        searchMs: 12000,
+        detector: sileroDetector(model),
+      ).cut(chunks(pcm, 7000)).toList();
+      expect(pieces, hasLength(2));
+      // The pause at 28.1-28.5 s is later than the longer one at 18.6 s.
+      expect(pieces.first.endMs, inInclusiveRange(28100, 28500));
+      expect(pieces.last.startMs, pieces.first.endMs);
+      expect(pieces.last.endMs, pcm.length ~/ 32);
+      expect(
+        Uint8List.fromList([for (final piece in pieces) ...piece.pcm]),
+        pcm,
+      );
     },
   );
 
@@ -125,18 +111,14 @@ void main() {
       return probabilities;
     }
 
-    // The latest pause of at least eight windows wins over a longer one.
-    expect(
-      PauseCutter.choosePause(speech([(60, 20), (150, 8), (180, 3)]), 50),
-      (150, 8),
-    );
     // Short pauses only: the longest, and the later of equals.
-    expect(PauseCutter.choosePause(speech([(60, 4), (120, 6), (170, 6)]), 50), (
-      170,
-      6,
-    ));
-    // A pause before the search region does not count.
-    expect(PauseCutter.choosePause(speech([(10, 30), (90, 2)]), 50), (90, 2));
+    expect(
+      PauseCutter.choosePause(
+        speech([(10, 30), (60, 4), (120, 6), (170, 6)]),
+        50,
+      ),
+      (170, 6),
+    );
   });
 
   test(

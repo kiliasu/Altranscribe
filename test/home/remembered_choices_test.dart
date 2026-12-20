@@ -91,10 +91,6 @@ void main() {
       Theme.of(tester.element(find.byType(Scaffold))).brightness,
       Brightness.dark,
     );
-    expect(
-      tester.widget<AltSwitch>(find.byKey(const Key('translate-chip'))).value,
-      isFalse,
-    );
     expect(find.text('日本語'), findsOneWidget);
     expect(store.writes, 0);
 
@@ -117,6 +113,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(store.writes, writes);
 
+    // Change the input independently of the app and target languages.
+    await tester.tap(find.byKey(const Key('source-language')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('简体中文').last);
+    await tester.pumpAndSettle();
+    expect((store.saved['interface']! as Map)['source'], 'zh');
+    expect((store.saved['interface']! as Map)['target'], 'en');
+
     // The language and the look are kept as well.
     await tester.tap(find.text('Settings').last);
     await tester.pumpAndSettle();
@@ -134,6 +138,13 @@ void main() {
     await tester.pumpWidget(AltranscribeApp(realtime: next));
     await tester.pump();
     expect(find.text('转录'), findsWidgets);
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('source-language')),
+        matching: find.text('简体中文'),
+      ),
+      findsOneWidget,
+    );
     expect(
       Theme.of(tester.element(find.byType(Scaffold))).brightness,
       Brightness.light,
@@ -163,16 +174,10 @@ void main() {
       await tester.pumpAndSettle();
       final saved = store.saved['interface']! as Map;
       expect(saved['fileOptions'], [true, true, true, false]);
-      final option = find.byKey(const Key('file-option-1'));
+      final option = find.byKey(const Key('file-option-3'));
       await tester.ensureVisible(option);
       await tester.tap(option);
       await tester.pumpAndSettle();
-      expect((store.saved['interface']! as Map)['fileOptions'], [
-        true,
-        false,
-        true,
-        false,
-      ]);
       final spellings = find.byKey(const Key('preferred-spellings'));
       await tester.ensureVisible(spellings);
       await tester.enterText(spellings, 'Neverland');
@@ -181,7 +186,7 @@ void main() {
       addTearDown(next.dispose);
       await tester.pumpWidget(AltranscribeApp(realtime: next));
       await tester.pumpAndSettle();
-      expect(tester.widget<AltChoice>(option).selected, isFalse);
+      expect(tester.widget<AltChoice>(option).selected, isTrue);
       expect(tester.widget<TextFormField>(spellings).initialValue, 'Neverland');
     },
   );
