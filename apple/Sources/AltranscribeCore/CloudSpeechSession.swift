@@ -92,6 +92,7 @@ public actor CloudSpeechSession {
         func close() { reader?.cancel(); ping?.cancel(); socket.cancel() }
     }
 
+    public static let missingTranslation = AppError("The translation service did not confirm the final output. Review the last sentence.")
     private static let renewalFailure = AppError("The cloud speech session could not be renewed before expiry. The received text was retained.")
     private static let connectionLost = AppError("The cloud speech connection was lost. The received text was retained.")
     /// Failures that another attempt can get past. A refused key, a model the key may not use, or a
@@ -315,7 +316,12 @@ public actor CloudSpeechSession {
         }
         catch {
             if Task.isCancelled || cancelled { throw CancellationError() }
-            throw ended(connection.socket, ready: connection.state.ready)
+            let problem = ended(connection.socket, ready: connection.state.ready)
+            // A failed live send may reach the recorder before the
+            // receive loop notices the disconnect. Drain sends are
+            // handled at the same boundary in drain(_:).
+            if id == active && !connection.state.finishing { try await publishTail(of: connection) }
+            throw problem
         }
     }
 
@@ -344,6 +350,20 @@ public actor CloudSpeechSession {
         return ready ? Self.connectionLost : AppError("Could not connect to the cloud speech service. Check the network and try again.")
     }
 
+    /// Transport failure on a retired socket is recoverable. Failure to
+    /// save an update is fatal even when a new socket is already active.
+    private func deliver(_ updates: [CloudSpeechUpdate]) async throws {
+        do {
+            for update in updates { try await onUpdate(update) }
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            let problem = error as? AppError ?? AppError(LocalizedText(error: error))
+            fail(problem)
+            throw problem
+        }
+    }
+
     private func receive(_ data: Data, from id: UUID) async {
         guard !cancelled, let connection = connections[id] else { return }
         connection.delivering += 1
@@ -352,11 +372,14 @@ public actor CloudSpeechSession {
             guard let event = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
                 throw AppError("The API returned an invalid response.")
             }
-            let updates = connection.state.receive(event)
+            var updates = connection.state.receive(event)
+            if connection.state.failure != nil {
+                updates += connection.state.settleDirectOutput()
+            }
             // A final packet can carry both the last usable deltas and an interruption. Deliver
             // its text before stopping capture so the saved interruption includes what arrived.
             if id == active || retiring[id] != nil {
-                for update in updates { try await onUpdate(update) }
+                try await deliver(updates)
             }
             if let error = connection.state.failure { reject(id, with: error); return }
             handleExpiry(id)
@@ -387,7 +410,7 @@ public actor CloudSpeechSession {
         }
     }
 
-    private func disconnected(_ id: UUID) {
+    private func disconnected(_ id: UUID) async {
         guard !cancelled, let connection = connections[id] else { return }
         let state = connection.state
         if state.closed || (state.finishing && (state.direct ? state.directTailConfirmed : state.generationComplete)) { return }
@@ -400,6 +423,12 @@ public actor CloudSpeechSession {
         if id == active, status == nil || status == 101, isIdle(connection, for: tuning.pausedLoss) {
             park(id, alive: false)
             return
+        }
+        if id == active {
+            // The reader may stop before the ordinary stop/drain path.
+            // Persist the last revision without turning a drop into success.
+            do { try await publishTail(of: connection) }
+            catch { return } // deliver reports a write failure to the session.
         }
         reject(id, with: ended(connection.socket, ready: connection.state.ready))
     }
@@ -444,7 +473,10 @@ public actor CloudSpeechSession {
             retiring[id] = Task {
                 defer { close(id) }
                 let state = connection.state
-                if state.direct { return state.directTailConfirmed ? .confirmed : .incomplete }
+                if state.direct {
+                    try await publishTail(of: connection)
+                    return state.directTailConfirmed ? .confirmed : .incomplete
+                }
                 if state.awaitingOutput || state.mayOweText { throw Self.connectionLost }
                 return .confirmed
             }
@@ -545,7 +577,7 @@ public actor CloudSpeechSession {
         if retiring {
             warning = AppError("A renewed cloud connection ended before its final text was confirmed. Review the text around that point.")
         } else if settings.usesDirectSpeechTranslation {
-            warning = AppError("The translation service did not confirm the final output. Review the last sentence.")
+            warning = Self.missingTranslation
         } else {
             warning = AppError("Cloud speech ended before all audio was confirmed. The received text was retained.")
         }
@@ -568,12 +600,36 @@ public actor CloudSpeechSession {
         return allConfirmed
     }
 
+    private func publishTail(of connection: Connection) async throws {
+        guard connection.state.provider == .gemini, connection.state.direct else { return }
+        // A reader, a failed send and a drain can all observe the same
+        // closing socket. Serialize the last save before reporting failure.
+        while connection.delivering > 0 {
+            try check()
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        connection.delivering += 1
+        defer { connection.delivering -= 1 }
+        try await deliver(connection.state.settleDirectOutput())
+    }
+
     private func drain(_ id: UUID) async throws -> DrainResult {
         guard let connection = connections[id] else { throw CancellationError() }
-        connection.state.finishing = true
-        // Direct output is committed per confirmed range while the reader is still running.
-        if !connection.state.direct { connection.state.generationComplete = false }
         defer { close(id) }
+        do {
+            return try await finishConnection(connection)
+        } catch {
+            if !cancelled, failure == nil, !(error is CancellationError) {
+                try await publishTail(of: connection)
+            }
+            throw error
+        }
+    }
+
+    private func finishConnection(_ connection: Connection) async throws -> DrainResult {
+        let id = connection.id
+        connection.state.finishing = true
+        if !connection.state.direct { connection.state.generationComplete = false }
         let sendDeadline = ContinuousClock.now.advanced(by: drainTimeout)
         while connection.sending {
             try check()
@@ -611,15 +667,17 @@ public actor CloudSpeechSession {
                 // translation is missing. Allow a flush plus one settling interval
                 // after it. New one-sided text still gets the entire drain budget.
                 let grace = state.awaitingOutput ? tuning.directFlush + tuning.directSettle : tuning.directFlush
-                let ready = state.directPairAvailable && quiet >= tuning.directSettle && ended.duration(to: now) >= grace
+                let flushed = quiet >= tuning.directSettle && ended.duration(to: now) >= grace
+                // Sound without either transcript is not a missing translation.
+                // A source without a reply still gets the full deadline.
+                if state.lines.isEmpty, flushed || now >= deadline { return .received }
+                let ready = state.directPairAvailable && flushed
                 if ready || now >= deadline {
-                    let updates = connection.state.settleDirectOutput()
-                    // Stop the reader before yielding to the consumer. No older final
-                    // snapshot can overtake a new delta while MainActor saves a row.
-                    close(id)
-                    for update in updates { try await onUpdate(update) }
+                    try await publishTail(of: connection)
                     guard ready else { return .incomplete }
-                    return state.directReceiptIsCurrent ? .confirmed : .received
+                    // Quiet audio after an acknowledged pair does not
+                    // revoke that acknowledgement once the flush is over.
+                    return state.directOutputAcknowledged ? .confirmed : .received
                 }
             } else if !state.awaitingOutput && !state.mayOweText {
                 return .confirmed

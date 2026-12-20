@@ -123,7 +123,7 @@ struct TranscriptScroll<Header: View>: View {
                     SegmentRow(segment: segment, textSize: textSize, stampWidth: stamp,
                                streaming: live != nil && appearsActive && segment.id == record.segments.last?.id,
                                current: following ? segment.id == record.segments.last?.id : nil,
-                               highlight: highlight).equatable()
+                               highlight: highlight, showReview: record.status != .inProgress).equatable()
                 }
                 if record.segments.isEmpty && live == nil {
                     Text(L("No Speech"))
@@ -226,6 +226,7 @@ struct SegmentRow: View, Equatable {
     var streaming = false
     var current: Bool?
     var highlight = ""
+    var showReview = false
 
     /// A line's words: settling in as they arrive, or with the searched words marked.
     @ViewBuilder private func words(_ text: String) -> some View {
@@ -238,12 +239,21 @@ struct SegmentRow: View, Equatable {
     var body: some View {
         let translation = segment.displayedTranslation
         HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text((segment.estimated ? "≈ " : "") + timestamp(segment.start))
-                .font(.system(size: Self.stampSize(textSize)).monospacedDigit())
-                .foregroundStyle(.tertiary)
-                .lineLimit(1)
-                .frame(width: stampWidth, alignment: .leading)
-                .help(segment.estimated ? L("This timestamp is estimated") : L("Audio timestamp"))
+            VStack(alignment: .leading, spacing: 4) {
+                Text((segment.estimated ? "≈ " : "") + timestamp(segment.start))
+                    .font(.system(size: Self.stampSize(textSize)).monospacedDigit())
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+                    .help(segment.estimated ? L("This timestamp is estimated") : L("Audio timestamp"))
+                if showReview, segment.needsAlignmentReview {
+                    Image(systemName: "text.bubble")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .accessibilityLabel(L("Check translation alignment."))
+                        .help(L("Some input and translation boundaries could not be matched."))
+                }
+            }
+            .frame(width: stampWidth, alignment: .leading)
             VStack(alignment: .leading, spacing: textSize * 0.4) {
                 let source = segment.liveParagraphs(segment.text)
                 let target = translation.map { segment.liveParagraphs($0.text) }
@@ -258,9 +268,11 @@ struct SegmentRow: View, Equatable {
                     .font(.system(size: textSize))
                     .lineSpacing(textSize * 0.3)
                 } else {
-                    words(source)
-                        .font(.system(size: textSize))
-                        .lineSpacing(textSize * 0.3)
+                    if !source.isEmpty {
+                        words(source)
+                            .font(.system(size: textSize))
+                            .lineSpacing(textSize * 0.3)
+                    }
                     if let translation, let target {
                         if translation.recovered {
                             Label(L("Unconfirmed translation (not exported)"), systemImage: "exclamationmark.circle")
@@ -458,19 +470,15 @@ struct RecordHeader: View {
                 }
                 .font(.callout)
             }
-            if let line = record.translationToReview, let tail = line.endingForReview {
-                VStack(alignment: .leading, spacing: 6) {
-                    Label(L("Check whether the translation includes the last sentence."), systemImage: "text.bubble")
-                    Text(tail).lineLimit(2).foregroundStyle(.secondary).help(tail)
-                    HStack {
-                        Button(L("Already Included")) {
-                            model.reviewTranslation(record.id, lineID: line.id, translate: false)
-                        }
-                        Button(L("Translate Last Sentence")) {
-                            model.reviewTranslation(record.id, lineID: line.id, translate: true)
-                        }
+            if record.needsAlignmentReview {
+                HStack {
+                    Label(L("Check translation alignment."), systemImage: "text.bubble")
+                        .foregroundStyle(.secondary)
+                        .help(L("Some input and translation boundaries could not be matched."))
+                    if let row = record.combinedParagraphForReview {
+                        Button(L("Mark Reviewed")) { model.markTranslationReviewed(record.id, lineID: row.id) }
+                            .disabled(model.busy)
                     }
-                    .disabled(model.busy)
                 }
                 .font(.callout)
             }

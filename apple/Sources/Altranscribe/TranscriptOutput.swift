@@ -22,16 +22,13 @@ extension TranscriptSegment {
     var hasUnconfirmedTranslation: Bool {
         translationIsProvisional == true || recoveredTranslation != nil
     }
-    /// A combined translation is usable as-is. An optional review prompt
-    /// must never put a translated paragraph in the automatic retry queue.
-    var endingForReview: String? {
-        guard let tail = translationTailForReview, hasTranslation, !hasUnconfirmedTranslation,
-              text.hasSuffix(tail), text.count > tail.count else { return nil }
-        let trimmed = tail.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
+    /// Earlier builds inferred a missing last sentence from punctuation.
+    /// Keep that uncertainty visible without appending to an existing translation.
+    var needsAlignmentReview: Bool {
+        translationNeedsReview == true || (translationTailForReview != nil && hasTranslation)
     }
     var needsTranslation: Bool {
-        text.contains { !$0.isWhitespace } && (!hasTranslation || translationIsProvisional == true || translationError != nil)
+        !needsAlignmentReview && text.contains { !$0.isWhitespace } && (!hasTranslation || translationIsProvisional == true || translationError != nil)
     }
 }
 
@@ -43,7 +40,11 @@ extension TranscriptRecord {
     /// Reopening a failed live session must not submit its entire draft or
     /// request a summary of incomplete audio. Offer only genuine omissions.
     func canRetryTranslation(of line: TranscriptSegment) -> Bool {
-        line.needsTranslation && (!interruptedDirect || (!line.hasTranslation && !line.hasUnconfirmedTranslation))
+        guard line.needsTranslation else { return false }
+        if preservesTranslationRanges == true, source != .file {
+            return !line.hasTranslation && !line.hasUnconfirmedTranslation
+        }
+        return true
     }
 
     var retryableTextGaps: TextGaps {
@@ -60,15 +61,31 @@ extension TranscriptRecord {
         return gaps.message
     }
 
-    var translationToReview: TranscriptSegment? {
-        guard status == .completed || interruptedDirect, targetLanguage != nil else { return nil }
-        return segments.last { $0.endingForReview != nil }
+    var needsAlignmentReview: Bool {
+        (status == .completed || interruptedDirect) && targetLanguage != nil &&
+            segments.contains(where: \.needsAlignmentReview)
+    }
+
+    /// Only a single, readable paragraph can be acknowledged as a unit.
+    /// A source-only track must not become retryable just by being reviewed.
+    var combinedParagraphForReview: TranscriptSegment? {
+        guard needsAlignmentReview, let row = segments.first(where: \.needsAlignmentReview),
+              row.hasTranslation, !row.hasUnconfirmedTranslation, row.text.contains(where: { !$0.isWhitespace }),
+              segments.last(where: \.needsAlignmentReview)?.id == row.id else { return nil }
+        return row
+    }
+
+    mutating func clearResolvedTranslationWarning() {
+        guard status == .completed, preservesTranslationRanges == true,
+              error == CloudSpeechSession.missingTranslation.message,
+              !textGaps.contains(.translation) else { return }
+        error = nil
     }
 
     var textGaps: TextGaps {
         guard !segments.isEmpty else { return [] }
         var gaps: TextGaps = []
-        if targetLanguage != nil, segments.contains(where: \.needsTranslation) { gaps.insert(.translation) }
+        if targetLanguage != nil, segments.contains(where: canRetryTranslation) { gaps.insert(.translation) }
         if (summaryRequested == true || error?.context == "Summary failed: "),
            summary?.contains(where: { !$0.isWhitespace }) != true { gaps.insert(.summary) }
         return gaps
@@ -82,7 +99,7 @@ struct ExportNotes: OptionSet {
     static let summary = ExportNotes(rawValue: 2)
     static let unconfirmed = ExportNotes(rawValue: 4)
     static let estimated = ExportNotes(rawValue: 8)
-    static let reviewEnding = ExportNotes(rawValue: 16)
+    static let alignment = ExportNotes(rawValue: 16)
 
     init(rawValue: Int) { self.rawValue = rawValue }
     init(_ record: TranscriptRecord) {
@@ -92,7 +109,7 @@ struct ExportNotes: OptionSet {
             insert(.translation)
         }
         if gaps.contains(.summary) { insert(.summary) }
-        if record.translationToReview != nil { insert(.reviewEnding) }
+        if record.needsAlignmentReview { insert(.alignment) }
         if record.segments.contains(where: \.hasUnconfirmedTranslation) { insert(.unconfirmed) }
         if record.segments.contains(where: \.estimated) { insert(.estimated) }
     }
@@ -101,7 +118,7 @@ struct ExportNotes: OptionSet {
         let subtitles = format == .subtitles || format == .webVTT
         if contains(.unconfirmed) { notes.append(L("Unconfirmed translations are omitted.")) }
         if contains(.translation) { notes.append(L("Some lines have no translation.")) }
-        if contains(.reviewEnding) { notes.append(L("Check whether the translation includes the last sentence.")) }
+        if contains(.alignment) { notes.append(L("Check translation alignment.")) }
         if contains(.summary) && !subtitles { notes.append(L("A requested summary is missing.")) }
         if contains(.estimated) && subtitles { notes.append(L("Some subtitle times are estimated.")) }
         return notes.isEmpty ? nil : notes.joined(separator: " ")

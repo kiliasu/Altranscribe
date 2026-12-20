@@ -20,7 +20,7 @@ extension TranscriptExport {
             let end = max(start + 0.001, min(knownEnd, next))
             let passage = Passage(source: segment.text, translation: segment.translation ?? "")
             let bilingual = segment.hasTranslation && segment.text.contains { !$0.isWhitespace }
-            guard segment.estimated, !(preserveRanges && bilingual), passage.width > 64 else {
+            guard segment.estimated, !(preserveRanges && (bilingual || segment.translationNeedsReview == true)), passage.width > 64 else {
                 let lines = passage.lines
                 if !lines.isEmpty { result.append((start, end, lines)) }
                 continue

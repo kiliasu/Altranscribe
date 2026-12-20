@@ -819,7 +819,12 @@ private actor RecordWriter {
             if let cloudSpeech {
                 _ = try await cloudSpeech.finish()
                 if let warning = await cloudSpeech.warning, let index = records.firstIndex(where: { $0.id == id }) {
-                    records[index].error = warning.message
+                    // A genuine gap already has a live, retryable status. Do not
+                    // persist a second last-sentence warning after it is filled.
+                    if warning != CloudSpeechSession.missingTranslation ||
+                        !records[index].textGaps.contains(.translation) {
+                        records[index].error = warning.message
+                    }
                 }
             }
             try await finishRecord(id, configuration: configuration, textKey: keys.textKey,
@@ -878,7 +883,8 @@ private actor RecordWriter {
     }
 
     func saveSpeechUpdate(_ update: CloudSpeechUpdate, recordID: UUID, configuration: AppSettings, textKey: String) async throws {
-        try await saveSegments(update.finalized ? [update.segment] : [], partial: update.finalized ? nil : update.segment,
+        try await saveSegments(update.preceding + (update.finalized ? [update.segment] : []),
+                               partial: update.finalized ? nil : update.segment,
                                recordID: recordID, configuration: configuration, textKey: textKey,
                                directLine: update.directLine, supersededIDs: update.supersededIDs)
     }
@@ -916,7 +922,7 @@ private actor RecordWriter {
             previousDraft = partialID
             if let partial { partialID = partial.id }
         }
-        var changed = false, needsSort = false
+        var changed = !supersededIDs.isEmpty, needsSort = false
         let direct = configuration.usesDirectSpeechTranslation && records[index].source != .file
         if direct, let partial, let previous = previousDraft, previous != partial.id,
            let line = records[index].segments.lastIndex(where: { $0.id == previous }),
@@ -953,7 +959,9 @@ private actor RecordWriter {
                     // The speech service supplies a complete revision. A repeated final acknowledgment
                     // for an already settled line should not force a full transcript rewrite.
                     let old = records[index].segments[line]
-                    if segment.translation == nil { segment.recoveredTranslation = old.recoveredTranslation }
+                    if segment.translation == nil, configuration.speechProvider != .gemini {
+                        segment.recoveredTranslation = old.recoveredTranslation
+                    }
                     if segment != old {
                         needsSort = needsSort || old.start != segment.start
                         records[index].segments[line] = segment
@@ -1141,8 +1149,10 @@ private actor RecordWriter {
             edited.translationSource = nil
             var updated = self.records[index]
             updated.segments[current] = edited
+            if reporting { updated.clearResolvedTranslationWarning() }
             try await self.writeSnapshot(updated)
             self.records[index].segments[current] = edited
+            if reporting { self.records[index].clearResolvedTranslationWarning() }
             completed += 1
             if reporting { self.status = LocalizedText("Translating %@/%@", String(completed), String(indices.count)) }
             if case .failure(let error as AppError) = result, error.affectsService { throw error }
@@ -1726,33 +1736,23 @@ private actor RecordWriter {
         startTextTasks(record, tasks: summary ? .summary : .translation, language: language, mode: .replace)
     }
 
-    func reviewTranslation(_ recordID: UUID, lineID: UUID, translate: Bool) {
-        guard !busy, let record = records.first(where: { $0.id == recordID }),
-              let line = record.translationToReview, line.id == lineID else { return }
-        if translate {
-            startTextTasks(record, tasks: .translation, language: record.targetLanguage, mode: .ending(line))
-        } else {
-            do { try resolveEnding(of: recordID, original: line, adding: nil) }
-            catch { self.error = LocalizedText(error: error) }
-        }
-    }
-
-    /// The user decides whether the combined translation covers the ending.
-    /// Preserve the provider's whole paragraph and timing.
-    private func resolveEnding(of recordID: UUID, original: TranscriptSegment, adding result: String?) throws {
-        guard let index = records.firstIndex(where: { $0.id == recordID }),
-              let line = records[index].segments.firstIndex(of: original),
-              let existing = original.translation else { return }
+    /// Acknowledging a combined translation is a local metadata edit.
+    /// It must never call a service or append a second translation.
+    func markTranslationReviewed(_ id: UUID, lineID: UUID) {
+        guard !busy, let index = records.firstIndex(where: { $0.id == id }),
+              records[index].combinedParagraphForReview?.id == lineID,
+              let line = records[index].segments.firstIndex(where: { $0.id == lineID }) else { return }
         var updated = records[index]
-        if let result { updated.segments[line].translation = existing + "\n" + result }
+        updated.segments[line].translationNeedsReview = nil
         updated.segments[line].translationTailForReview = nil
-        try store.save(updated)
-        records[index] = updated
+        updated.clearResolvedTranslationWarning()
+        do {
+            try store.save(updated)
+            records[index] = updated
+        } catch { self.error = LocalizedText(error: error) }
     }
 
-    private enum TextTaskMode {
-        case replace, fillGaps, ending(TranscriptSegment)
-    }
+    private enum TextTaskMode { case replace, fillGaps }
 
     private func startTextTasks(_ record: TranscriptRecord, tasks: TextGaps, language: String?, mode: TextTaskMode) {
         guard !busy, !record.segments.isEmpty, !tasks.isEmpty else { return }
@@ -1778,13 +1778,7 @@ private actor RecordWriter {
                     throw AppError("Save an API key for the text service.")
                 }
                 var missed: LocalizedText?
-                if case .ending(let line) = mode {
-                    guard let tail = line.endingForReview else { return }
-                    let result = try await api.translate(tail, sourceLanguage: record.language,
-                                                         context: "", settings: configuration, key: key)
-                    try Task.checkCancellation()
-                    try resolveEnding(of: record.id, original: line, adding: result)
-                } else if case .fillGaps = mode, tasks.contains(.translation) {
+                if case .fillGaps = mode, tasks.contains(.translation) {
                     let indices = record.segments.indices.filter { record.canRetryTranslation(of: record.segments[$0]) }
                     missed = try await fillTranslations(record, indices: indices, configuration: configuration, key: key, reporting: true)
                 } else if tasks.contains(.translation) {
@@ -1801,6 +1795,7 @@ private actor RecordWriter {
                     try await translateBatch(record, indices: indices, configuration: configuration, key: key) { line, result in
                         lines[line].translation = try result.get()
                         lines[line].translationTailForReview = nil
+                        lines[line].translationNeedsReview = nil
                         lines[line].translationError = nil
                         lines[line].translationIsProvisional = nil
                         lines[line].translationSource = nil
@@ -1813,6 +1808,7 @@ private actor RecordWriter {
                         var updated = records[index]
                         updated.segments = lines
                         updated.targetLanguage = configuration.targetLanguage
+                        updated.clearResolvedTranslationWarning()
                         try store.save(updated)
                         records[index] = updated
                     }
