@@ -136,6 +136,24 @@ void main() {
       await tester.pumpAndSettle();
       expect(position(tester, scroll).pixels, greaterThan(0));
       final end = position(tester, scroll);
+      // Scroll straight to text that hasn't been built yet. The next
+      // mouse wheel event on the words must keep scrolling the record.
+      end.jumpTo(end.viewportDimension * 5);
+      await tester.pump();
+      final words = find.descendant(
+        of: scroll,
+        matching: find.byType(SelectableText),
+      ).hitTestable().first;
+      final before = end.pixels;
+      await tester.sendEventToBinding(
+        PointerScrollEvent(
+          position: tester.getCenter(words),
+          scrollDelta: const Offset(0, 90),
+        ),
+      );
+      await tester.pump();
+      expect(end.pixels, greaterThan(before));
+
       for (var i = 0; i < 4; i++) {
         end.jumpTo(end.maxScrollExtent);
         await tester.pumpAndSettle();

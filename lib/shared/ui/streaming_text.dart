@@ -40,6 +40,10 @@ class StreamingText extends StatefulWidget {
 }
 
 class _StreamingTextState extends State<StreamingText> {
+  // SelectableText owns a scroll position, even for a single line. Its
+  // offset must not be restored from, or written to, the transcript page.
+  final _selection = PageStorageBucket();
+
   /// A live line changes about once a second. Its fade takes a handful of
   /// steps on the shared slow clock rather than a ticker's frame at the
   /// display's rate: an opacity looks the same either way, and a long
@@ -90,7 +94,10 @@ class _StreamingTextState extends State<StreamingText> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      PageStorage(bucket: _selection, child: _text(context));
+
+  Widget _text(BuildContext context) {
     final text = widget.text;
     if (_amount >= 1 || _settled >= text.length) {
       return SelectableText(text, style: widget.style);
