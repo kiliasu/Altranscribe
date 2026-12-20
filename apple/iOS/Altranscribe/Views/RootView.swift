@@ -7,64 +7,127 @@ enum AppSheet: String, Identifiable {
     var id: String { rawValue }
 }
 
-/// The library and the transcript it leads to: a stack on a narrow screen, two columns on a wide one.
+/// The library and the transcript it leads to — a stack on a narrow screen, the system's split view on a wide one —
+/// and the running session in front of them: a full-screen page on a narrow screen, the whole window on a wide one.
 struct RootView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.scenePhase) private var scenePhase
     @SceneStorage("selection") private var storedSelection = ""
     @SceneStorage("libraryHidden") private var libraryHidden = false
     @State private var selection: UUID?
     @State private var columns = NavigationSplitViewVisibility.doubleColumn
+    @State private var columnsBeforeSession: NavigationSplitViewVisibility?
+    /// Whether the session screen is what the person is looking at.
+    @State private var sessionInFront = false
+    /// The transcript a session just saved, opened once the session has ended and the library lists it.
+    @State private var landing: UUID?
+    /// The last saved transcript already landed on, so each is opened once.
+    @State private var landed: UUID?
+    /// What the detail showed before a session took the window on a wide screen, to show again if nothing was saved.
+    @State private var selectionBeforeSession: UUID?
     @State private var sheet: AppSheet?
+    @State private var optionsHeight: CGFloat = Size.target * 8
     @State private var restored = false
+    @Namespace private var namespace
+
+    private var regular: Bool { sizeClass == .regular }
+    /// A session that has begun listening and isn't over yet.
+    private var running: Bool { model.isCapturing || model.phase == .finishing }
 
     var body: some View {
-        splitView
-            .sheet(item: $sheet, content: sheetContent)
-            .modifier(AlertPresenter(model: model, active: sheet == nil))
-            .onChange(of: selection) { _, id in storedSelection = id?.uuidString ?? "" }
-            .onChange(of: columns) { _, columns in libraryHidden = columns == .detailOnly }
-            .onChange(of: model.activeRecordID) { _, id in activeChanged(id) }
-            .onChange(of: model.phase) { _, phase in if phase != .idle, sheet == .options { sheet = nil } }
-            .onChange(of: model.recordIDs) { _, ids in if let selection, !ids.contains(selection) { self.selection = nil } }
-            .onAppear(perform: restore)
-            .task {
-                await model.refreshKeys()
-                await model.refreshAppleSpeech()
-                #if DEBUG
-                if UserDefaults.standard.bool(forKey: "AltranscribeDemoAutostart") { start() }
-                #endif
-            }
-            .sensoryFeedback(trigger: model.phase, phaseFeedback)
-            .sensoryFeedback(.success, trigger: model.savedSessions)
-    }
-
-    private var splitView: some View {
+        // The split view is the system's own: default style and column widths, a sidebar list, no backgrounds. On
+        // iPadOS 27.0 that draws the sidebar as a full-height material column.
         NavigationSplitView(columnVisibility: $columns) {
-            LibraryView(regular: sizeClass == .regular, selection: $selection, sheet: $sheet, start: start, openActive: openActive)
-                .navigationSplitViewColumnWidth(min: 300, ideal: 340, max: 400)
+            LibraryView(regular: regular, selection: $selection, sheet: $sheet, bottomControl: libraryBottom,
+                        start: start, options: showOptions, openSession: showSession, namespace: namespace)
+                .readsLayoutMetrics()
         } detail: {
             NavigationStack { detail }
+                .readsLayoutMetrics()
         }
-        .navigationSplitViewStyle(.balanced)
+        .fullScreenCover(isPresented: coverShown, onDismiss: land) {
+            NavigationStack {
+                SessionView(collapse: { sessionInFront = false })
+            }
+            .readsLayoutMetrics()
+            .navigationTransition(.zoom(sourceID: SessionTransition.id, in: namespace))
+            .environment(model)
+        }
+        .sheet(item: $sheet, content: sheetContent)
+        .modifier(AlertPresenter(model: model, active: sheet == nil))
+        .onChange(of: selection) { _, id in
+            storedSelection = id?.uuidString ?? ""
+            // Picking a transcript on a wide screen puts the running session in its bar.
+            if id != nil, regular, sessionInFront { sessionInFront = false }
+        }
+        .onChange(of: columns) { _, columns in if !running { libraryHidden = columns == .detailOnly } }
+        .onChange(of: model.phase) { old, new in phaseChanged(from: old, to: new) }
+        .onChange(of: model.recordIDs) { _, ids in if let selection, !ids.contains(selection) { self.selection = nil } }
+        .onChange(of: scenePhase) { _, phase in if phase == .active { model.retryGaps() } }
+        .onAppear(perform: restore)
+        .task {
+            await model.refreshKeys()
+            await model.refreshAppleSpeech()
+            model.retryGaps()
+            #if DEBUG
+            if UserDefaults.standard.bool(forKey: "AltranscribeDemoAutostart") { start() }
+            #endif
+        }
+        .sensoryFeedback(trigger: model.phase, phaseFeedback)
+        .sensoryFeedback(.success, trigger: model.savedSessions)
     }
 
+    // MARK: What shows where
+
     @ViewBuilder private var detail: some View {
-        if let selection, model.recordIDs.contains(selection) {
-            TranscriptView(id: selection, libraryVisible: libraryVisible, start: start, openActive: openActive,
-                           close: { self.selection = nil })
+        if regular && sessionInFront && running {
+            SessionView(collapse: nil)
+        } else if let selection, model.recordIDs.contains(selection) {
+            TranscriptView(id: selection, bottom: pageBottom, start: start, openSession: showSession,
+                           close: { self.selection = nil }, namespace: namespace)
                 .id(selection)
         } else {
             Image(systemName: "waveform")
-                .font(.system(size: 56))
+                .font(.system(size: Size.emptyGlyph))
                 .foregroundStyle(.quaternary)
                 .accessibilityHidden(true)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .safeAreaBar(edge: .bottom) {
+                    if pageBottom == .record { SmallRecord(model: model, start: start) }
+                    else if pageBottom == .sessionBar { SessionBar(model: model, open: showSession, namespace: namespace) }
+                }
         }
+    }
+
+    /// The session screen as a full-screen page, on a narrow screen while it is in front.
+    private var coverShown: Binding<Bool> {
+        Binding { !regular && sessionInFront && running } set: { if !$0 { sessionInFront = false } }
+    }
+
+    /// The library's bottom: the dock, or the session's bar once its screen has been put away. On a narrow screen
+    /// the dock stays under the session page, so the page closes back onto it.
+    private var libraryBottom: LibraryBottom {
+        guard running else { return .dock }
+        if !sessionInFront { return .sessionBar }
+        return regular ? .none : .dock
+    }
+
+    /// A page the library isn't beside carries Record, or the bar of a session that runs out of sight.
+    private var pageBottom: PageBottom {
+        let libraryBeside = regular && columns != .detailOnly
+        guard !libraryBeside else { return .none }
+        if running { return sessionInFront ? .none : .sessionBar }
+        return .record
     }
 
     @ViewBuilder private func sheetContent(_ sheet: AppSheet) -> some View {
         switch sheet {
-        case .options: SessionOptionsView(regular: sizeClass == .regular)
+        case .options:
+            SessionOptionsView(contentHeight: $optionsHeight)
+                .presentationDetents(regular ? [.large] : [.height(optionsHeight), .large])
+                .presentationDragIndicator(.visible)
+                .presentationSizing(.form.fitted(horizontal: false, vertical: true))
         case .settings: SettingsView()
         case .apiKey:
             APIKeySheet {
@@ -74,41 +137,82 @@ struct RootView: View {
         }
     }
 
-    /// A session felt as it starts, pauses and resumes.
-    private func phaseFeedback(_ old: AppModel.Phase, _ new: AppModel.Phase) -> SensoryFeedback? {
-        switch (old, new) {
-        case (.preparing, .recording): .impact(weight: .medium)
-        case (.recording, .paused), (.paused, .recording): .impact(weight: .light)
-        default: nil
-        }
-    }
-
-    /// Whether the library is on screen beside the transcript.
-    private var libraryVisible: Bool { sizeClass == .regular && columns != .detailOnly }
+    // MARK: Moving between them
 
     /// Starts a session, or asks for the key the chosen engine needs first.
     private func start() {
         if model.needsKey { sheet = .apiKey } else { model.start() }
     }
 
-    private func openActive() {
-        if let id = model.activeRecordID { selection = id }
+    private func showOptions() { sheet = .options }
+
+    private func showSession() {
+        guard running else { return }
+        if regular { selection = nil }
+        sessionInFront = true
     }
 
-    /// A session that starts opens its transcript.
-    private func activeChanged(_ id: UUID?) {
-        if let id { selection = id }
+    private func phaseChanged(from old: AppModel.Phase, to new: AppModel.Phase) {
+        if new != .idle, sheet == .options { sheet = nil }
+        if old == .preparing && new == .recording {
+            // Recording takes the screen, over any sheet; on a wide one the sidebar steps aside.
+            sheet = nil
+            if regular {
+                columnsBeforeSession = columns
+                selectionBeforeSession = selection
+                selection = nil
+                withAnimation { columns = .detailOnly }
+            }
+            sessionInFront = true
+        }
+        guard new == .idle else { return }
+        // A session stopped from its own screen lands on its transcript; one stopped from the bar, discarded, or that
+        // never began just ends.
+        if sessionInFront, let saved = model.lastSavedID, saved != landed {
+            landing = saved
+            landed = saved
+        }
+        endSession()
+        // On a wide screen the transcript opens in the detail at once; on a narrow one once the session page is gone.
+        if regular {
+            if landing == nil, selection == nil { selection = selectionBeforeSession }
+            land()
+        }
+        selectionBeforeSession = nil
+    }
+
+    /// Opens the transcript the session saved.
+    private func land() {
+        guard let landing else { return }
+        self.landing = nil
+        selection = landing
+    }
+
+    private func endSession() {
+        sessionInFront = false
+        if let before = columnsBeforeSession {
+            withAnimation { columns = before }
+            columnsBeforeSession = nil
+        }
+    }
+
+    /// A session felt as it starts, pauses and resumes.
+    private func phaseFeedback(_ old: AppModel.Phase, _ new: AppModel.Phase) -> SensoryFeedback? {
+        switch (old, new) {
+        case (.preparing, .recording), (.recording, .finishing), (.paused, .finishing): .impact(weight: .medium)
+        case (.recording, .paused), (.paused, .recording): .impact(weight: .light)
+        default: nil
+        }
     }
 
     /// The transcript open when the app was last left; on a wide screen, the newest one when none was.
     private func restore() {
         guard !restored else { return }
         restored = true
-        // The library stays beside the transcript in either orientation, unless it was hidden.
         columns = libraryHidden ? .detailOnly : .doubleColumn
         if let id = UUID(uuidString: storedSelection), model.recordIDs.contains(id) {
             selection = id
-        } else if sizeClass == .regular {
+        } else if regular {
             selection = model.records.first?.id
         }
     }

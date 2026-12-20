@@ -24,3 +24,10 @@
 "Free up space or turn off Save Recording, then try again." = "请腾出空间或关闭“保存录音”后重试。";
 "No microphone is available." = "请连接麦克风后重试。";
 "Remove the API key?" = "移除 API 密钥？";
+"Collapse" = "收起";
+"Timestamps" = "时间戳";
+"Offline" = "离线";
+"Auto" = "自动";
+"Display" = "显示";
+"Original" = "原文";
+"Original and Translation" = "原文和译文";

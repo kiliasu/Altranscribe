@@ -1,111 +1,103 @@
 import SwiftUI
 import AltranscribeCore
 
-/// A transcript, finished or still being written: the same page. While the session runs it follows the newest words
-/// until the reader scrolls away; Jump to Latest brings it back.
+/// What sits at the bottom of a page the library isn't beside.
+enum PageBottom: Equatable { case none, record, sessionBar }
+
+/// A finished transcript, for reading and sharing: its title and date, then paragraphs; times only when asked for.
 struct TranscriptView: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.horizontalSizeClass) private var sizeClass
-    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.layoutMetrics) private var metrics
     let id: UUID
-    /// Whether the library is on screen beside this page, carrying the capture controls.
-    let libraryVisible: Bool
+    let bottom: PageBottom
     let start: () -> Void
-    let openActive: () -> Void
+    let openSession: () -> Void
     let close: () -> Void
+    let namespace: Namespace.ID
 
-    @State private var position = ScrollPosition(edge: .top)
-    @State private var following = true
-    @State private var userScrolling = false
+    @AppStorage("display") private var display = DisplayMode.both
+    @AppStorage("timestamps") private var timestamps = false
     @State private var headerHidden = false
     @State private var renaming = false
     @State private var renameText = ""
     @State private var deleting = false
-    @State private var discarding = false
+    @State private var barHeight: CGFloat = .zero
+    private var s = Scaled()
+
+    init(id: UUID, bottom: PageBottom, start: @escaping () -> Void, openSession: @escaping () -> Void,
+         close: @escaping () -> Void, namespace: Namespace.ID) {
+        self.id = id; self.bottom = bottom; self.start = start; self.openSession = openSession
+        self.close = close; self.namespace = namespace
+    }
 
     private var record: TranscriptRecord? { model.records.first { $0.id == id } }
-    private var live: Bool { id == model.activeRecordID }
 
     var body: some View {
-        if let record {
-            content(record)
-        }
+        if let record { content(record) }
     }
 
     private func content(_ record: TranscriptRecord) -> some View {
-        let gutter = sizeClass == .regular && !typeSize.isAccessibilitySize
+        let translated = record.segments.contains { $0.translation?.isEmpty == false }
+        let paragraphs = Paragraphs.make(record.segments, translated: translated)
+        let blocks = Paragraphs.blocks(paragraphs, gaps: model.gapStates[id] ?? [])
         return ScrollView {
-            LazyVStack(alignment: .leading, spacing: 20) {
+            LazyVStack(alignment: .leading, spacing: s.x24) {
                 header(record)
-                ForEach(record.segments) { segment in
-                    SentenceRow(segment: segment, gutter: gutter)
-                        .transition(.opacity.combined(with: .offset(y: 8)))
+                ForEach(blocks) { block in
+                    switch block {
+                    case .paragraph(let paragraph):
+                        ParagraphView(paragraph: paragraph, emphasis: .reading, display: translated ? display : .original,
+                                      showsTime: timestamps)
+                    case .gap(let gap):
+                        GapRow(gap: gap) { Task { await model.transcribeGaps(of: id) } }
+                    }
                 }
-                if let error = record.error, !live {
+                if let error = record.error {
                     ProblemRow(text: T(error))
                 }
             }
-            .frame(maxWidth: 680, alignment: .leading)
+            .frame(maxWidth: metrics.textWidth(s.measure), alignment: .leading)
             .frame(maxWidth: .infinity)
-            .padding(.horizontal, 20)
-            .padding(.top, 8)
-            .padding(.bottom, 24)
-            .animation(.smooth(duration: 0.25), value: record.segments.count)
+            .padding(.horizontal, metrics.margin)
+            .padding(.top, s.x8)
+            .padding(.bottom, s.x24)
         }
-        .scrollPosition($position)
-        .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
-        .onScrollPhaseChange { _, phase in userScrolling = phase == .interacting || phase == .decelerating }
-        .onScrollGeometryChange(for: Bool.self) { geometry in
-            geometry.contentOffset.y + geometry.containerSize.height - geometry.contentInsets.bottom >= geometry.contentSize.height - 32
-        } action: { _, atBottom in
-            if atBottom { following = true } else if userScrolling { following = false }
-        }
-        .onScrollGeometryChange(for: Bool.self) { geometry in
-            geometry.contentOffset.y + geometry.contentInsets.top > 56
-        } action: { _, hidden in headerHidden = hidden }
-        .onChange(of: record.segments.last?.text) {
-            if live && following { withAnimation(.smooth(duration: 0.25)) { position.scrollTo(edge: .bottom) } }
-        }
-        .onAppear { if live { position.scrollTo(edge: .bottom) } }
-        .overlay {
-            if record.segments.isEmpty { emptyText(record).allowsHitTesting(false) }
-        }
-        .overlay(alignment: .bottomTrailing) {
-            if live && !following && !record.segments.isEmpty {
-                Button {
-                    following = true
-                    withAnimation(.smooth) { position.scrollTo(edge: .bottom) }
-                } label: {
-                    Label(L("Jump to Latest"), systemImage: "arrow.down")
-                        .labelStyle(.iconOnly)
-                        .font(.body.weight(.semibold))
-                        .frame(width: 44, height: 44)
+        .fadesUnderBottomBar(bottom == .none ? .zero : barHeight)
+        .safeAreaBar(edge: .bottom) {
+            Group {
+                switch bottom {
+                case .record: SmallRecord(model: model, start: start)
+                case .sessionBar: SessionBar(model: model, open: openSession, namespace: namespace)
+                case .none: EmptyView()
                 }
-                .buttonStyle(.glass)
-                .buttonBorderShape(.circle)
-                .padding(.trailing, 16)
-                .padding(.bottom, 12)
-                .transition(.opacity.combined(with: .scale(scale: 0.85)))
+            }
+            .modifier(BarHeightReader(height: $barHeight))
+        }
+        .onScrollGeometryChange(for: Bool.self) { geometry in
+            geometry.contentOffset.y + geometry.contentInsets.top > Space.x44
+        } action: { _, hidden in headerHidden = hidden }
+        .overlay {
+            if blocks.isEmpty && record.error == nil {
+                Text(L("No Speech"))
+                    .font(.title3)
+                    .foregroundStyle(.tertiary)
+                    .allowsHitTesting(false)
             }
         }
-        .animation(.smooth(duration: 0.2), value: following)
         .navigationTitle(headerHidden ? record.title : "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if !live {
-                ToolbarItem(placement: .topBarTrailing) { ShareMenu(record: record) }
-            }
+            ToolbarItem(placement: .topBarTrailing) { ShareMenu(record: record) }
             ToolbarOverflowMenu {
-                if live {
-                    Button(L("Discard Recording…"), systemImage: "trash", role: .destructive) { discarding = true }
-                } else {
-                    Button(L("Rename…")) { renameText = record.title; renaming = true }
-                    Button(L("Delete Transcript…"), systemImage: "trash", role: .destructive) { deleting = true }
+                if translated {
+                    Picker(T("Display"), selection: $display) {
+                        ForEach(DisplayMode.allCases) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.inline)
                 }
-            }
-            // A running session's controls are within reach on every page the library isn't beside.
-            if model.busy && !libraryVisible {
-                CaptureToolbar(model: model, start: start, open: openActive)
+                Toggle(T("Timestamps"), isOn: $timestamps)
+                Button(L("Rename…")) { renameText = record.title; renaming = true }
+                Button(L("Delete Transcript…"), systemImage: "trash", role: .destructive) { deleting = true }
             }
         }
         .alert(T("Rename"), isPresented: $renaming) {
@@ -123,78 +115,23 @@ struct TranscriptView: View {
         } message: {
             Text(record.hasRecording == true ? L("This deletes the transcript and its saved audio.") : L("This deletes the transcript."))
         }
-        .alert(T("Discard this recording?"), isPresented: $discarding) {
-            Button(T("Discard"), role: .destructive) { model.discard() }
-            Button(L("Cancel"), role: .cancel) {}
-        }
     }
 
     private func header(_ record: TranscriptRecord) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: s.x4) {
             Text(record.title)
                 .font(.title2.bold())
                 .textSelection(.enabled)
-            Text(fullDate(record.createdAt))
+            Text(meta(record))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
         }
-        .padding(.bottom, 4)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
     }
 
-    @ViewBuilder private func emptyText(_ record: TranscriptRecord) -> some View {
-        let text = !live ? L("No Speech") : model.phase == .preparing ? T("Starting…") : L("Listening")
-        Text(text)
-            .font(.title3)
-            .foregroundStyle(.tertiary)
-            .contentTransition(.opacity)
-            .accessibilityAddTraits(.updatesFrequently)
-    }
-}
-
-/// One sentence: its time, then the words. On a wide page the time stands in a column of its own.
-struct SentenceRow: View {
-    let segment: TranscriptSegment
-    let gutter: Bool
-
-    var body: some View {
-        Group {
-            if gutter {
-                HStack(alignment: .firstTextBaseline, spacing: 0) {
-                    time.frame(width: 64, alignment: .leading)
-                    words
-                }
-            } else {
-                VStack(alignment: .leading, spacing: 4) {
-                    time
-                    words
-                }
-            }
-        }
-        .accessibilityElement(children: .combine)
-    }
-
-    private var time: some View {
-        Text(clock(segment.start))
-            .font(.caption.monospacedDigit())
-            .foregroundStyle(.tertiary)
-    }
-
-    private var words: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(segment.text)
-                .font(.body)
-                .lineSpacing(2)
-            if let translation = segment.translation, !translation.isEmpty {
-                Text(translation)
-                    .font(.body)
-                    .lineSpacing(2)
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .textSelection(.enabled)
-        .frame(maxWidth: .infinity, alignment: .leading)
+    private func meta(_ record: TranscriptRecord) -> String {
+        record.duration >= 1 ? fullDate(record.createdAt) + " · " + clock(record.duration) : fullDate(record.createdAt)
     }
 }
 
@@ -208,9 +145,9 @@ struct ProblemRow: View {
         } icon: {
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
         }
-        .padding(16)
+        .padding(Space.x16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: 20, style: .continuous))
+        .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: Radius.card, style: .continuous))
     }
 }
 

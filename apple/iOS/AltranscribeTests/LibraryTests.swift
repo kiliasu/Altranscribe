@@ -23,12 +23,10 @@ struct LibraryTests {
         #expect(sections.map { $0.rows.count } == [1, 1, 1, 1, 1, 1])
     }
 
-    @Test func runningSessionLeadsTheList() {
+    @Test func theRunningSessionIsNotARowUntilItIsSaved() {
         let records = [record("new", daysAgo: 0), record("old", daysAgo: 0)]
         let sections = LibrarySection.make(records, query: "", active: records[0].id, now: now)
-        #expect(sections.first?.id == "progress")
-        #expect(sections.first?.rows.map(\.title) == ["new"])
-        #expect(sections.last?.rows.map(\.title) == ["old"])
+        #expect(sections.flatMap(\.rows).map(\.title) == ["old"])
     }
 
     @Test func searchFindsTitlesAndWords() {

@@ -1,62 +1,6 @@
 import SwiftUI
 import UIKit
 
-/// The red dot of a session being recorded. Core Animation pulses it, so it costs the app nothing per frame; with
-/// Reduce Motion it stays still.
-struct RecordingDot: UIViewRepresentable {
-    var diameter: CGFloat = 8
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.appearsActive) private var appearsActive
-
-    func makeUIView(context: Context) -> DotView { DotView() }
-    func updateUIView(_ view: DotView, context: Context) {
-        view.update(pulsing: !reduceMotion && appearsActive)
-        view.alpha = appearsActive ? 1 : 0.5
-    }
-    func sizeThatFits(_ proposal: ProposedViewSize, uiView: DotView, context: Context) -> CGSize? {
-        CGSize(width: diameter, height: diameter)
-    }
-
-    final class DotView: UIView {
-        private var pulsing = false
-        override init(frame: CGRect) {
-            super.init(frame: frame)
-            backgroundColor = .systemRed
-            isAccessibilityElement = false
-            // The system takes a layer's animations away while the app is in the background.
-            NotificationCenter.default.addObserver(self, selector: #selector(returned),
-                                                   name: UIApplication.willEnterForegroundNotification, object: nil)
-        }
-        @objc private func returned() {
-            if pulsing { pulsing = false; update(pulsing: true) }
-        }
-        required init?(coder: NSCoder) { fatalError() }
-        override func layoutSubviews() {
-            super.layoutSubviews()
-            layer.cornerRadius = bounds.width / 2
-        }
-        override func didMoveToWindow() {
-            super.didMoveToWindow()
-            // A view taken off screen loses its animations; put the pulse back when it returns.
-            if window != nil, pulsing { pulsing = false; update(pulsing: true) }
-        }
-        func update(pulsing: Bool) {
-            guard pulsing != self.pulsing else { return }
-            self.pulsing = pulsing
-            layer.removeAnimation(forKey: "pulse")
-            guard pulsing else { return }
-            let pulse = CAKeyframeAnimation(keyPath: "opacity")
-            pulse.values = [1, 0.35, 1]
-            pulse.keyTimes = [0, 0.5, 1]
-            pulse.duration = 1.6
-            pulse.repeatCount = .infinity
-            pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            pulse.isRemovedOnCompletion = false
-            layer.add(pulse, forKey: "pulse")
-        }
-    }
-}
-
 /// The input level as four bars, read from the recorder twenty times a second by the view itself.
 struct LevelBars: UIViewRepresentable {
     let levels: LevelMonitor
@@ -65,7 +9,7 @@ struct LevelBars: UIViewRepresentable {
     func makeUIView(context: Context) -> BarsView { BarsView(levels: levels) }
     func updateUIView(_ view: BarsView, context: Context) { view.alpha = appearsActive ? 1 : 0.5 }
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: BarsView, context: Context) -> CGSize? {
-        CGSize(width: 19, height: 14)
+        CGSize(width: proposal.width ?? Size.levelBar, height: proposal.height ?? Size.levelBar)
     }
 
     final class BarsView: UIView {

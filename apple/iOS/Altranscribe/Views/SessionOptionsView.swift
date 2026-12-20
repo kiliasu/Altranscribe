@@ -1,49 +1,53 @@
 import SwiftUI
 import AltranscribeCore
 
-/// The engine a session runs on, as the Speech Model picker offers it.
-enum SpeechChoice: Hashable {
-    case gemini(String)
-    case appleSpeech
-}
-
-/// The section of engines that run on this device, named after it.
-var onThisDevice: String { UIDevice.current.userInterfaceIdiom == .pad ? T("On This iPad") : T("On This iPhone") }
-
-/// What the next session uses. Changes apply as they are made.
+/// What the next session hears, gives and runs on. Changes apply as they are made.
 struct SessionOptionsView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    /// On a wide screen the options are a form sheet; on a narrow one a sheet that opens at half height.
-    var regular = false
+    /// The height of the rows, so the sheet or popover is as tall as its content.
+    @Binding var contentHeight: CGFloat
 
     var body: some View {
         @Bindable var model = model
         NavigationStack {
             Form {
-                Picker(L("Language"), selection: $model.spokenLanguage) {
-                    ForEach(model.languageChoices, id: \.0) { Text($0.1).tag($0.0) }
-                }
-                .pickerStyle(.navigationLink)
-                Picker(L("Speech Model"), selection: speechChoice) {
-                    Section(L("Online")) {
-                        ForEach(GeminiSpeechModels.liveTranscription, id: \.self) { id in
-                            Text(modelName(id)).tag(SpeechChoice.gemini(id))
-                        }
+                Section {
+                    Picker(L("Translate To"), selection: translation) {
+                        Text(L("Off")).tag(String?.none)
+                        ForEach(model.translationChoices, id: \.0) { Text($0.1).tag(String?.some($0.0)) }
                     }
-                    if model.offersAppleSpeech {
-                        Section(onThisDevice) {
-                            Text(L("Apple Speech")).tag(SpeechChoice.appleSpeech)
+                    .pickerStyle(.menu)
+                    if model.choosesSpokenLanguage {
+                        Picker(L("Language"), selection: $model.spokenLanguage) {
+                            ForEach(model.languageChoices, id: \.0) { Text($0.1).tag($0.0) }
                         }
+                        .pickerStyle(.menu)
                     }
                 }
-                .pickerStyle(.navigationLink)
+                if model.choosesSpokenLanguage {
+                    Section {
+                        Picker(L("Speech Model"), selection: speechChoice) {
+                            if model.offersAppleSpeech { Text(L("Apple Speech")).tag(SpeechChoice.appleSpeech) }
+                            ForEach(GeminiSpeechModels.liveTranscription, id: \.self) { id in
+                                Text(modelName(id)).tag(SpeechChoice.gemini(id))
+                            }
+                        }
+                        .pickerStyle(.menu)
+                    }
+                }
                 Section {
                     Toggle(L("Save Recording"), isOn: saveRecording)
                     Toggle(L("Reduce Background Noise"), isOn: reduceNoise)
                 }
                 .tint(Color("ControlOn"))
             }
+            .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                geometry.contentSize.height + geometry.contentInsets.top + geometry.contentInsets.bottom
+            } action: { _, height in
+                if height > .zero { contentHeight = height }
+            }
+            .animation(.smooth(duration: 0.25), value: model.choosesSpokenLanguage)
             .navigationTitle(L("Options"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -52,7 +56,11 @@ struct SessionOptionsView: View {
                 }
             }
         }
-        .modifier(SheetDetents(regular: regular))
+    }
+
+    /// Choosing a language to translate into picks Gemini's live translation; Off goes back to the engine before it.
+    private var translation: Binding<String?> {
+        Binding { model.translationTarget } set: { model.translate(to: $0) }
     }
 
     private var speechChoice: Binding<SpeechChoice> {
@@ -75,14 +83,8 @@ struct SessionOptionsView: View {
     }
 }
 
-/// A sheet opens at half height and can be pulled up; on a wide screen it is a form.
-private struct SheetDetents: ViewModifier {
-    let regular: Bool
-    func body(content: Content) -> some View {
-        if regular {
-            content.presentationSizing(.form)
-        } else {
-            content.presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
-        }
-    }
+/// The engine a session runs on, as the Speech Model picker offers it.
+enum SpeechChoice: Hashable {
+    case gemini(String)
+    case appleSpeech
 }

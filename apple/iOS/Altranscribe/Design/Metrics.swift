@@ -1,0 +1,61 @@
+import SwiftUI
+
+/// The one spacing scale. Nothing else is passed to `spacing:` or `padding` in the app's views.
+enum Space {
+    static let x4: CGFloat = 4, x8: CGFloat = 8, x12: CGFloat = 12, x16: CGFloat = 16
+    static let x20: CGFloat = 20, x24: CGFloat = 24, x32: CGFloat = 32, x44: CGFloat = 44
+}
+
+/// Sizes of drawn things, not gaps.
+enum Size {
+    /// The smallest thing that can be tapped.
+    static let target: CGFloat = 44
+    /// What goes inside a 44 pt glass button: the system's glass style adds about 8 pt around its label.
+    static let glassLabel: CGFloat = target - Space.x16
+    /// The red disc of Record; with the ring around it the button is 72 across.
+    static let recordDisc: CGFloat = 56
+    /// The disc of the small Record on a page without the library; 44 across with its ring.
+    static let smallRecordDisc: CGFloat = 28
+    /// The tallest of the level bars.
+    static let levelBar: CGFloat = 16
+    /// The empty-detail glyph on a wide screen.
+    static let emptyGlyph: CGFloat = 56
+    /// The longest line of text, about seventy characters of body text. On iPadOS 27 the system's readable width is the
+    /// whole column less its margins, so text on a wide window is held to this as well.
+    static let measure: CGFloat = 640
+}
+
+/// Corner radii that are not capsules, circles or the system's.
+enum Radius {
+    /// Content cards: the problem row, the summary later.
+    static let card: CGFloat = 20
+    /// The large Stop square; the small one is half of it.
+    static let stopSquare: CGFloat = 8
+}
+
+/// Optical corrections, measured on screen. Zero until a measurement says otherwise.
+enum Optical {
+    static let playNudge: CGFloat = 0
+    /// The red dot set in a smaller size than the clock beside it sits low on the shared baseline; this lifts it to
+    /// the digits' middle, as measured on screen.
+    static let dotLift: CGFloat = 2.5
+}
+
+/// The scale as it grows with Dynamic Type, for the gaps inside text.
+struct Scaled: DynamicProperty {
+    @ScaledMetric(relativeTo: .body) var x4 = Space.x4
+    @ScaledMetric(relativeTo: .body) var x8 = Space.x8
+    @ScaledMetric(relativeTo: .body) var x12 = Space.x12
+    @ScaledMetric(relativeTo: .body) var x24 = Space.x24
+    @ScaledMetric(relativeTo: .body) var x32 = Space.x32
+    @ScaledMetric(relativeTo: .title2) var recordDisc = Size.recordDisc
+    @ScaledMetric(relativeTo: .body) var smallRecordDisc = Size.smallRecordDisc
+    @ScaledMetric(relativeTo: .body) var levelBar = Size.levelBar
+    @ScaledMetric(relativeTo: .body) var measure = Size.measure
+    @ScaledMetric(relativeTo: .title3) var sessionMeasure = Size.measure
+}
+
+extension LayoutMetrics {
+    /// The width a column of text takes: the system's readable width, no longer than the measure.
+    func textWidth(_ measure: CGFloat) -> CGFloat { min(readableWidth, measure) }
+}

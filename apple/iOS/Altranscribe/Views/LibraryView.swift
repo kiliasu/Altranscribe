@@ -15,7 +15,7 @@ struct RowInfo: Identifiable, Equatable {
     }
 }
 
-/// The library's groups: the running session, then days and months, newest first.
+/// The library's groups: days, then months, then years, newest first. The running session isn't one of them.
 struct LibrarySection: Identifiable {
     let id: String
     let title: String
@@ -23,16 +23,13 @@ struct LibrarySection: Identifiable {
 
     static func make(_ records: [TranscriptRecord], query: String, active: UUID?, now: Date = .now) -> [LibrarySection] {
         let calendar = Calendar.current
-        let locale = InterfaceLanguage.current.locale
+        let locale = displayLocale
         let today = calendar.startOfDay(for: now)
         var sections: [LibrarySection] = []
         func add(_ id: String, _ title: @autoclosure () -> String, _ row: RowInfo) {
             if sections.last?.id == id { sections[sections.count - 1].rows.append(row) }
             else if let index = sections.firstIndex(where: { $0.id == id }) { sections[index].rows.append(row) }
             else { sections.append(LibrarySection(id: id, title: title(), rows: [row])) }
-        }
-        if let active, let record = records.first(where: { $0.id == active }) {
-            add("progress", L("In Progress"), RowInfo(record))
         }
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         for record in records where record.id != active && (trimmed.isEmpty || record.matches(trimmed)) {
@@ -58,61 +55,79 @@ struct LibrarySection: Identifiable {
     }
 }
 
-/// Every transcript, grouped by when it was made, with the capture controls at the bottom.
+/// What sits at the bottom of the library.
+enum LibraryBottom: Equatable { case dock, sessionBar, none }
+
+/// Every finished transcript, grouped by when it was made; at the bottom the dock, or the running session's bar.
 struct LibraryView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.scenePhase) private var scenePhase
     /// Whether the library is a sidebar beside the transcript. The column itself always reports a compact width, so the
     /// window's width class is handed in.
     let regular: Bool
     @Binding var selection: UUID?
     @Binding var sheet: AppSheet?
+    let bottomControl: LibraryBottom
     let start: () -> Void
-    let openActive: () -> Void
+    let options: () -> Void
+    let openSession: () -> Void
+    let namespace: Namespace.ID
     @State private var query = ""
     @State private var sections: [LibrarySection] = []
     @State private var renaming: UUID?
     @State private var renameText = ""
     @State private var deleting: UUID?
-    @Environment(\.scenePhase) private var scenePhase
+    @State private var barHeight: CGFloat = .zero
 
     var body: some View {
-        list(sections)
-        .modifier(LibraryListStyle(sidebar: regular))
-        .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
-        .overlay {
-            if model.recordIDs.isEmpty {
-                ContentUnavailableView(L("No Transcripts"), systemImage: "waveform")
-            } else if sections.isEmpty {
-                ContentUnavailableView(L("No Results"), systemImage: "magnifyingglass")
+        list
+            .overlay {
+                if sections.isEmpty {
+                    if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        ContentUnavailableView(L("No Transcripts"), systemImage: "waveform")
+                    } else {
+                        ContentUnavailableView(L("No Results"), systemImage: "magnifyingglass")
+                    }
+                }
             }
-        }
-        .navigationTitle(L("Transcripts"))
-        .navigationBarTitleDisplayMode(regular ? .inline : .large)
-        .searchable(text: $query, placement: regular ? .sidebar : .automatic, prompt: L("Search"))
-        .searchToolbarBehavior(.minimize)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button { sheet = .settings } label: { Label(T("Settings"), systemImage: "gearshape") }
+            .navigationTitle(L("Transcripts"))
+            .modifier(SidebarTitle(regular: regular))
+            .modifier(LibrarySearch(regular: regular, query: $query))
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    PairButton(model: model, action: options)
+                        .disabled(model.phase != .idle)
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { sheet = .settings } label: { Label(T("Settings"), systemImage: "gearshape") }
+                        .keyboardShortcut(",", modifiers: .command)
+                }
             }
-            CaptureToolbar(model: model, showsSearch: !regular, start: start, open: openActive, options: { sheet = .options })
-        }
-        // Rebuilt when the library changes, not each time a running transcript grows.
-        .onChange(of: model.libraryRevision, initial: true) { rebuild() }
-        .onChange(of: query) { rebuild() }
-        // Today and Yesterday move on at midnight, and while the app was away.
-        .onChange(of: scenePhase) { _, phase in if phase == .active { rebuild() } }
-        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)) { _ in rebuild() }
-        .alert(T("Rename"), isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
-            TextField(L("Title"), text: $renameText)
-            Button(L("Cancel"), role: .cancel) { renaming = nil }
-            Button(L("Done")) {
-                if let id = renaming { model.rename(id, title: renameText) }
-                renaming = nil
+            .alert(T("Rename"), isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+                TextField(L("Title"), text: $renameText)
+                Button(L("Cancel"), role: .cancel) { renaming = nil }
+                Button(L("Done")) {
+                    if let id = renaming { model.rename(id, title: renameText) }
+                    renaming = nil
+                }
             }
+            // Rebuilt when the library changes, not each time a running transcript grows.
+            .onChange(of: model.libraryRevision, initial: true) { rebuild() }
+            .onChange(of: model.activeRecordID) { rebuild() }
+            .onChange(of: query) { rebuild() }
+            .onChange(of: scenePhase) { _, phase in if phase == .active { rebuild() } }
+            .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)) { _ in rebuild() }
+    }
+
+    @ViewBuilder private var bottom: some View {
+        switch bottomControl {
+        case .dock: CaptureDock(model: model, start: start, namespace: namespace)
+        case .sessionBar: SessionBar(model: model, open: openSession, namespace: namespace, inset: false)
+        case .none: EmptyView()
         }
     }
 
-    private func list(_ sections: [LibrarySection]) -> some View {
+    private var list: some View {
         List(selection: $selection) {
             ForEach(sections) { section in
                 Section(section.title) {
@@ -120,15 +135,24 @@ struct LibraryView: View {
                 }
             }
         }
+        .modifier(LibraryListStyle(sidebar: regular))
+        .fadesUnderBottomBar(barHeight)
+        // Where the rows fade, the page shows the colour the grouped list itself stands on.
+        .background { if !regular { Color(.systemGroupedBackground).ignoresSafeArea() } }
+        // On a narrow screen the dock steps back while a sheet covers it, so its red doesn't show through the glass.
+        .safeAreaBar(edge: .bottom) {
+            bottom
+                .modifier(BarHeightReader(height: $barHeight))
+                .opacity(sheet == nil || regular ? 1 : .zero)
+                .animation(.smooth(duration: 0.2), value: sheet)
+        }
     }
 
     private func item(_ row: RowInfo) -> some View {
-        LibraryRow(row: row, running: row.id == model.activeRecordID, model: model)
+        LibraryRow(row: row, missingStretch: model.gapRecords.contains(row.id))
             .tag(row.id)
             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                if row.id != model.activeRecordID {
-                    Button(L("Delete"), systemImage: "trash", role: .destructive) { deleting = row.id }
-                }
+                Button(L("Delete"), systemImage: "trash", role: .destructive) { deleting = row.id }
             }
             .contextMenu { menu(for: row) }
             .confirmationDialog(L("Delete this transcript?"), isPresented: deletingBinding(row.id), titleVisibility: .visible) {
@@ -144,14 +168,12 @@ struct LibraryView: View {
     }
 
     @ViewBuilder private func menu(for row: RowInfo) -> some View {
-        if row.id != model.activeRecordID {
-            ShareLink(item: export(row), preview: SharePreview(row.title)) {
-                Label(T("Share"), systemImage: "square.and.arrow.up")
-            }
-            Button(L("Rename…")) { renameText = row.title; renaming = row.id }
-            Divider()
-            Button(L("Delete"), systemImage: "trash", role: .destructive) { deleting = row.id }
+        ShareLink(item: export(row), preview: SharePreview(row.title)) {
+            Label(T("Share"), systemImage: "square.and.arrow.up")
         }
+        Button(L("Rename…")) { renameText = row.title; renaming = row.id }
+        Divider()
+        Button(L("Delete"), systemImage: "trash", role: .destructive) { deleting = row.id }
     }
 
     /// The transcript as a text file, read from the library only when it is shared.
@@ -171,51 +193,44 @@ struct LibraryView: View {
     }
 }
 
-/// One transcript in the list: its title, when it was made and how long it runs; a running session shows its clock.
+/// One transcript in the list: its title; when it was made and how long it runs; a glyph only when it needs looking at.
 struct LibraryRow: View {
     let row: RowInfo
-    let running: Bool
-    let model: AppModel
+    let missingStretch: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
+        VStack(alignment: .leading, spacing: Space.x4) {
+            HStack(alignment: .firstTextBaseline, spacing: Space.x8) {
                 Text(row.title)
                     .font(.headline)
                     .lineLimit(2)
-                Spacer(minLength: 0)
-                if !running, row.status == .interrupted || row.status == .failed {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.subheadline)
-                        .foregroundStyle(row.status == .failed ? Color.red : Color.orange)
+                Spacer(minLength: .zero)
+                if missingStretch {
+                    Image(systemName: "wifi.slash").font(.subheadline).foregroundStyle(.secondary)
+                } else if row.status == .interrupted || row.status == .failed {
+                    Image(systemName: "exclamationmark.triangle.fill").font(.subheadline).foregroundStyle(.orange)
                 }
             }
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(rowDate(row.createdAt))
-                Spacer(minLength: 0)
-                if running {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        // A still dot here: the one in the bar already pulses.
-                        Text(Image(systemName: model.phase == .paused ? "pause.fill" : "circle.fill"))
-                            .font(.system(size: model.phase == .paused ? 11 : 8))
-                            .foregroundStyle(model.phase == .paused ? Color.secondary : Color.red)
-                            .baselineOffset(model.phase == .paused ? 0 : 1.5)
-                        SessionClock(model: model)
-                    }
-                } else if row.duration >= 1 {
-                    Text(clock(row.duration)).monospacedDigit()
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: Space.x8) {
+                    Text(rowDate(row.createdAt))
+                    Spacer(minLength: .zero)
+                    if row.duration >= 1 { Text(clock(row.duration)).monospacedDigit() }
+                }
+                VStack(alignment: .leading, spacing: Space.x4) {
+                    Text(rowDate(row.createdAt))
+                    if row.duration >= 1 { Text(clock(row.duration)).monospacedDigit() }
                 }
             }
             .font(.subheadline)
             .foregroundStyle(.secondary)
         }
-        .padding(.vertical, 2)
         .accessibilityElement(children: .combine)
         .accessibilityValue(statusValue)
     }
 
     private var statusValue: String {
-        if running { return L("In Progress") }
+        if missingStretch { return T("Offline") }
         switch row.status {
         case .interrupted: return L("Interrupted")
         case .failed: return T("Failed")
@@ -224,10 +239,33 @@ struct LibraryRow: View {
     }
 }
 
-/// A sidebar beside the transcript; on a narrow screen, rows from edge to edge.
+/// A sidebar beside the transcript; on a narrow screen, days as grouped cards, as Notes shows its notes, so a day's name
+/// never floats over the rows beneath it.
 private struct LibraryListStyle: ViewModifier {
     let sidebar: Bool
     func body(content: Content) -> some View {
-        if sidebar { content.listStyle(.sidebar) } else { content.listStyle(.plain) }
+        if sidebar { content.listStyle(.sidebar) } else { content.listStyle(.insetGrouped) }
+    }
+}
+
+/// Search under the large title on a narrow screen, where the bottom belongs to Record; in the sidebar on a wide one.
+private struct LibrarySearch: ViewModifier {
+    let regular: Bool
+    @Binding var query: String
+    func body(content: Content) -> some View {
+        if regular {
+            content.searchable(text: $query, placement: .sidebar, prompt: L("Search"))
+        } else {
+            content.searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: L("Search"))
+        }
+    }
+}
+
+/// In the sidebar the language pair takes the title's place in the bar: the search field and the list already say what
+/// the column is, and the title would be squeezed to a letter.
+private struct SidebarTitle: ViewModifier {
+    let regular: Bool
+    func body(content: Content) -> some View {
+        if regular { content.toolbar(removing: .title) } else { content }
     }
 }

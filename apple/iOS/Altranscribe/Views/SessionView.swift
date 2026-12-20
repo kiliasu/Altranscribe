@@ -1,0 +1,230 @@
+import SwiftUI
+import AltranscribeCore
+
+/// What a transcript with a translation shows.
+enum DisplayMode: String, CaseIterable, Identifiable {
+    case both, original, translation
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .both: T("Original and Translation")
+        case .original: T("Original")
+        case .translation: L("Translation")
+        }
+    }
+}
+
+/// The running session, focused: its words large enough to read at a glance, and below them the time, Stop where
+/// Record was, and Pause. It follows the newest words until the reader scrolls away.
+struct SessionView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.layoutMetrics) private var metrics
+    /// Collapses the screen into the session bar; nil where the session fills the detail of a wide window.
+    let collapse: (() -> Void)?
+    @AppStorage("display") private var display = DisplayMode.both
+    @State private var position = ScrollPosition(edge: .bottom)
+    @State private var following = true
+    @State private var userScrolling = false
+    @State private var discarding = false
+    @State private var barHeight: CGFloat = .zero
+    private var s = Scaled()
+
+    init(collapse: (() -> Void)?) { self.collapse = collapse }
+
+    var body: some View {
+        let record = model.activeRecord
+        let translated = record?.targetLanguage != nil
+        let paragraphs = Paragraphs.make(record?.segments ?? [], translated: translated)
+        let blocks = Paragraphs.blocks(paragraphs, gaps: record.flatMap { model.gapStates[$0.id] } ?? [])
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: s.x32) {
+                ForEach(blocks) { block in
+                    switch block {
+                    case .paragraph(let paragraph):
+                        ParagraphView(paragraph: paragraph, emphasis: .session, display: translated ? display : .original,
+                                      showsTime: false)
+                            .transition(.opacity.combined(with: .offset(y: Space.x8)))
+                    case .gap(let gap):
+                        GapRow(gap: gap, retry: nil)
+                    }
+                }
+            }
+            .frame(maxWidth: metrics.textWidth(s.sessionMeasure), alignment: .leading)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, metrics.margin)
+            .padding(.top, s.x8)
+            .padding(.bottom, s.x24)
+            .animation(.smooth(duration: 0.25), value: blocks.count)
+        }
+        .scrollPosition($position)
+        .fadesUnderBottomBar(barHeight)
+        .safeAreaBar(edge: .bottom) { SessionDeck(model: model).modifier(BarHeightReader(height: $barHeight)) }
+        .onScrollPhaseChange { _, phase in userScrolling = phase == .interacting || phase == .decelerating }
+        .onScrollGeometryChange(for: Bool.self) { geometry in
+            geometry.contentOffset.y + geometry.containerSize.height - geometry.contentInsets.bottom >= geometry.contentSize.height - Space.x32
+        } action: { _, atBottom in
+            if atBottom { following = true } else if userScrolling { following = false }
+        }
+        .onChange(of: record?.segments.last?.text) {
+            if following { withAnimation(.smooth(duration: 0.25)) { position.scrollTo(edge: .bottom) } }
+        }
+        .onChange(of: record?.segments.last?.translation) {
+            if following { withAnimation(.smooth(duration: 0.25)) { position.scrollTo(edge: .bottom) } }
+        }
+        .overlay {
+            if blocks.isEmpty {
+                Text(L("Listening"))
+                    .font(.title3)
+                    .foregroundStyle(.tertiary)
+                    .allowsHitTesting(false)
+            }
+        }
+        .overlay(alignment: .bottomTrailing) { jumpToLatest(visible: !following && !blocks.isEmpty) }
+        .animation(.smooth(duration: 0.2), value: following)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if let collapse {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(action: collapse) { Label(T("Collapse"), systemImage: "chevron.down") }
+                }
+            }
+            ToolbarOverflowMenu {
+                if translated {
+                    Picker(T("Display"), selection: $display) {
+                        ForEach(DisplayMode.allCases) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.inline)
+                }
+                Button(L("Discard Recording…"), systemImage: "trash", role: .destructive) { discarding = true }
+            }
+        }
+        .alert(T("Discard this recording?"), isPresented: $discarding) {
+            Button(T("Discard"), role: .destructive) { model.discard() }
+            Button(L("Cancel"), role: .cancel) {}
+        }
+        .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
+        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
+    }
+
+    @ViewBuilder private func jumpToLatest(visible: Bool) -> some View {
+        if visible {
+            Button {
+                following = true
+                withAnimation(.smooth) { position.scrollTo(edge: .bottom) }
+            } label: {
+                Label(L("Jump to Latest"), systemImage: "arrow.down")
+                    .labelStyle(.iconOnly)
+                    .font(.body.weight(.semibold))
+                    .frame(width: Size.glassLabel, height: Size.glassLabel)
+            }
+            .buttonStyle(.glass)
+            .buttonBorderShape(.circle)
+            .frame(minWidth: Size.target, minHeight: Size.target)
+            .padding(.trailing, metrics.margin)
+            .padding(.bottom, Space.x12)
+            .transition(.opacity.combined(with: .scale(scale: 0.85)))
+        }
+    }
+}
+
+/// The bottom of the session screen: the time leading, Stop in the middle where Record was, Pause trailing.
+struct SessionDeck: View {
+    let model: AppModel
+    @Environment(\.layoutMetrics) private var metrics
+    private var s = Scaled()
+
+    init(model: AppModel) { self.model = model }
+
+    var body: some View {
+        HStack(spacing: Space.x12) {
+            SessionStatus(model: model)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            RecordButton(kind: .large, model: model)
+            PauseButton(model: model)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+        .frame(maxWidth: metrics.textWidth(s.sessionMeasure))
+        .padding(.horizontal, metrics.margin)
+        .padding(.top, Space.x12)
+        .padding(.bottom, Space.x8)
+        .frame(maxWidth: .infinity)
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+    }
+}
+
+/// One paragraph: on the session screen the translation leads in large type; on a transcript page the original
+/// leads and the translation follows in grey.
+struct ParagraphView: View {
+    enum Emphasis { case session, reading }
+    let paragraph: Paragraph
+    let emphasis: Emphasis
+    let display: DisplayMode
+    let showsTime: Bool
+    private var s = Scaled()
+
+    init(paragraph: Paragraph, emphasis: Emphasis, display: DisplayMode, showsTime: Bool) {
+        self.paragraph = paragraph; self.emphasis = emphasis; self.display = display; self.showsTime = showsTime
+    }
+
+    var body: some View {
+        let font: Font = emphasis == .session ? .title3 : .body
+        let translationLeads = emphasis == .session
+        VStack(alignment: .leading, spacing: emphasis == .session ? s.x12 : s.x8) {
+            VStack(alignment: .leading, spacing: s.x4) {
+                if showsTime {
+                    Text(clock(paragraph.start))
+                        .font(.footnote.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+                if display != .translation || paragraph.translation == nil {
+                    Text(paragraph.original)
+                        .foregroundStyle(display == .both && translationLeads && paragraph.translation != nil ? .secondary : .primary)
+                }
+            }
+            if display != .original {
+                if let translation = paragraph.translation {
+                    Text(translation)
+                        .foregroundStyle(display == .both && !translationLeads ? .secondary : .primary)
+                } else if paragraph.awaitingTranslation && emphasis == .session {
+                    Image(systemName: "ellipsis")
+                        .foregroundStyle(.tertiary)
+                        .symbolEffect(.variableColor.iterative, options: .repeat(.continuous))
+                        .accessibilityHidden(true)
+                }
+            }
+        }
+        .font(font)
+        .textSelection(.enabled)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// A stretch heard without a connection, at its place in the text: its time range, and how its text is coming.
+struct GapRow: View {
+    let gap: AppModel.GapState
+    let retry: (() -> Void)?
+
+    var body: some View {
+        HStack(spacing: Space.x8) {
+            Image(systemName: "wifi.slash")
+            Text(range).monospacedDigit()
+            if gap.filling {
+                ProgressView().controlSize(.small)
+            } else if gap.failed, let retry {
+                Button(action: retry) { Label(L("Retry"), systemImage: "arrow.clockwise").labelStyle(.iconOnly) }
+                    .buttonStyle(.borderless)
+                    .frame(minWidth: Size.target, minHeight: Size.target)
+            }
+        }
+        .font(.footnote)
+        .foregroundStyle(.secondary)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(T("Offline"))
+        .accessibilityValue(range)
+    }
+
+    private var range: String {
+        gap.end.map { clock(gap.start) + " – " + clock($0) } ?? clock(gap.start) + " –"
+    }
+}

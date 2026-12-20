@@ -48,7 +48,7 @@ struct APIKeyField: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: Space.x12) {
             SecureField(L("API Key"), text: $key, prompt: Text(model.hasGeminiKey == true ? "••••••••••••••••" : L("API Key")))
                 .textContentType(.password)
                 .autocorrectionDisabled()
@@ -91,7 +91,7 @@ struct APIKeySheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                HStack(spacing: 12) {
+                HStack(spacing: Space.x12) {
                     SecureField(L("API Key"), text: $key)
                         .textContentType(.password)
                         .autocorrectionDisabled()
