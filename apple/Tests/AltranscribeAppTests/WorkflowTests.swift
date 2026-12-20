@@ -260,11 +260,14 @@ private final class ResponseGate: @unchecked Sendable {
         }
         let sources = ["开门。", "关灯。", "穿好外套。", "拿好雨伞。", "上车。", "出发。"]
         let targets = ["Open the door!", "Turn off the lights!", "Put on your coat!", "Take the umbrella!", "Board!", "Leave!"]
+        // Each response follows the *next* sentence by half a second.
+        // Variable speech makes the wrong offset look much more regular.
+        let ends = [14, 25, 48, 60, 84, 95]
         for i in sources.indices {
-            state.accept(AudioChunk(samples: samples, start: 2 * Double(i) + 0.9))
+            state.accept(AudioChunk(samples: samples, start: Double(ends[i] - 1) / 10))
             try await save(state.receive(["serverContent": ["inputTranscription": ["text": sources[i]]]]))
             guard i > 0 else { continue }
-            state.accept(AudioChunk(samples: samples, start: 2 * Double(i) + 1.2))
+            state.accept(AudioChunk(samples: samples, start: Double(ends[i] + 4) / 10))
             try await save(state.receive(["serverContent": ["outputTranscription": ["text": targets[i - 1]]]]))
             if i == 1 {
                 // The first output ends after the second input. Neither
@@ -293,13 +296,13 @@ private final class ResponseGate: @unchecked Sendable {
         XCTAssertFalse(saved.needsAlignmentReview)
         XCTAssertEqual(saved.segments.map(\.text), sources)
         XCTAssertEqual(saved.segments.compactMap(\.translation), targets)
-        XCTAssertEqual(saved.segments.map { Int($0.end.rounded()) }, [1, 3, 5, 7, 9, 11])
+        XCTAssertEqual(saved.segments.map { Int(($0.end * 10).rounded()) }, ends)
         let result = await reopened.export([record.id], format: .subtitles, into: root)
         let srt = try String(contentsOf: XCTUnwrap(result.files.first), encoding: .utf8)
         let blocks = srt.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: "\n\n")
         XCTAssertEqual(blocks.map { $0.components(separatedBy: "\n").dropFirst(2).joined(separator: "\n") },
                        sources.indices.map { sources[$0] + "\n" + targets[$0] })
-        XCTAssertTrue(blocks.last?.contains("00:00:09,000 --> 00:00:11,000") == true)
+        XCTAssertTrue(blocks.last?.contains("00:00:08,400 --> 00:00:09,500") == true)
     }
 
     func testRetryFillsOnlyAnActualOmissionAndCannotAppendToAMergedTranslation() async throws {

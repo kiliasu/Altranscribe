@@ -432,7 +432,7 @@ final class CloudSessionTests: XCTestCase {
         state.directKeysInOrder.compactMap { state.lines[$0] }
     }
 
-    func testConversationResumesAfterAnOutputFirstAnswerAndAMergedExchange() {
+    func testConversationResumesAfterOutputFirstMergedAndUntranslatedSpeech() {
         var state = CloudSpeechState(provider: .gemini, direct: true)
         hear(&state, 5, nil, "Welcome!")
         _ = state.receive(directEvent(end: "generationComplete"))
@@ -452,11 +452,27 @@ final class CloudSessionTests: XCTestCase {
         hear(&state, 132, nil, "The station!")
         hear(&state, 147, "坐车吗？")
         hear(&state, 152, nil, "By bus?")
+        // A backchannel receives no translation. Timing alone perfectly
+        // fits a one-position shift: every reply is 2.8 s after its neighbour.
+        hear(&state, 162, "嗯。")
+        hear(&state, 182, "坐地铁。")
+        hear(&state, 190, nil, "Take the subway!")
+        hear(&state, 196, "买票了吗？")
+        hear(&state, 210, nil, "Did you buy tickets?")
+        hear(&state, 220, "刚买的。")
+        hear(&state, 224, nil, "Just now!")
+        hear(&state, 233, "哪一站？")
+        hear(&state, 248, nil, "Which stop?")
+        hear(&state, 256, "北门。")
+        hear(&state, 261, nil, "North gate!")
         let live = rows(state)
-        XCTAssertEqual(live.map(\.text), ["欢迎。", "关门了吗？", "关了。", "钥匙呢？带了。", "去哪儿？", "火车站。", "坐车吗？"])
+        XCTAssertEqual(live.map(\.text), ["欢迎。", "关门了吗？", "关了。", "钥匙呢？带了。", "去哪儿？", "火车站。", "坐车吗？",
+                                         "嗯。坐地铁。", "买票了吗？", "刚买的。", "哪一站？", "北门。"])
         XCTAssertEqual(live.compactMap(\.translation),
-                       ["Welcome!", "Is the door shut?", "Yes!", "The keys? I have them!", "Where to?", "The station!", "By bus?"])
-        XCTAssertEqual(live.map { Int(($0.end * 10).rounded()) }, [10, 25, 47, 87, 107, 127, 147])
+                       ["Welcome!", "Is the door shut?", "Yes!", "The keys? I have them!", "Where to?", "The station!", "By bus?",
+                        "Take the subway!", "Did you buy tickets?", "Just now!", "Which stop?", "North gate!"])
+        XCTAssertEqual(live.map { Int(($0.end * 10).rounded()) }, [10, 25, 47, 87, 107, 127, 147, 182, 196, 220, 233, 256])
+        XCTAssertEqual(live.filter { $0.translationNeedsReview == true }.map(\.text), ["钥匙呢？带了。", "嗯。坐地铁。"])
         _ = state.settleDirectOutput()
         XCTAssertEqual(rows(state), live)
         XCTAssertFalse(state.directTailConfirmed)

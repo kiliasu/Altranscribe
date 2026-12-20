@@ -12,6 +12,11 @@ struct DirectSpeechCadence {
         var end: Double
         var observed: Double
         var question: Bool { text.contains { "?？؟".contains($0) } }
+        var numbers = ""
+
+        func agrees(with other: Phrase) -> Bool {
+            question == other.question && (numbers.isEmpty || other.numbers.isEmpty || numbers == other.numbers)
+        }
     }
 
     private struct Track {
@@ -27,8 +32,14 @@ struct DirectSpeechCadence {
         }
         var isEmpty: Bool { draft == nil && closed.isEmpty }
 
+        private mutating func seal(_ phrase: Phrase) {
+            var phrase = phrase
+            phrase.numbers = phrase.text.split(whereSeparator: { !$0.isNumber }).joined(separator: " ")
+            closed.append(phrase)
+        }
+
         mutating func close() {
-            if let draft { closed.append(draft); self.draft = nil }
+            if let draft { seal(draft); self.draft = nil }
         }
 
         /// Several sentences in one packet have only one observed time.
@@ -63,7 +74,7 @@ struct DirectSpeechCadence {
             if rest.contains(where: CloudSpeechState.isWord) {
                 let suffix = String(rest)
                 phrase.text = String(phrase.text[..<rest.startIndex])
-                closed.append(phrase)
+                seal(phrase)
                 draft = Phrase(text: suffix, firstPacket: packet, lastPacket: packet, end: end, observed: observed)
             } else {
                 close()
@@ -133,7 +144,7 @@ struct DirectSpeechCadence {
         packet += 1
         if start == nil { start = origin }
         if hasInput, !source.closed.isEmpty, source.draft == nil, let fragment = reply.draft,
-           !CloudSpeechState.pendingNumber(in: fragment.text), (paused && resumed) || (outputEnded && hasOutput) {
+           !CloudSpeechState.pendingNumber(in: fragment.text), paused && resumed {
             reply.close()
         }
         if hasOutput { outputEnded = false }
@@ -151,153 +162,108 @@ struct DirectSpeechCadence {
         return result
     }
 
-    /// Match *intervals* observed in each track. For example, both
-    /// (AB → a, C → b) and (A → a, B → b) can have a perfectly regular
-    /// cadence. Do not choose the former just because B was already spoken.
+    /// A reply that regularly arrives after the following phrase can look
+    /// just like a merge. Use elapsed times for progress and local splits.
     private struct Cut {
         let inputs: Int
         let outputs: Int
         let lag: Double
         var review = false
+        var followingPairs = 0
     }
 
     private static let clockJitter = 0.21 // two 100 ms frames, allowing for rounding
 
-    /// Both clocks must advance independently. A network slowdown can
-    /// be exactly one sentence long, even with a stable previous delay.
-    private struct Rhythm {
-        let lag: Double
-        let spread: Double
-        let count: Int
-        let tolerance: Double
-        let contrasted: Bool
-
-        init?(_ inputs: ArraySlice<Phrase>, _ outputs: ArraySlice<Phrase>) {
-            var lags: [Double] = []
-            var spacing = Double.infinity
-            var questions = Set<Bool>()
-            var agrees = true
-            var previous: (Double, Double)?
-            // Keep a bounded sample at each end. A change of pace can
-            // resolve the ambiguity of an arbitrarily long uniform opening.
-            let n = min(inputs.count, outputs.count)
-            for index in 0..<min(8, n) {
-                let offset = index < 4 ? index : max(0, n - 8) + index
-                let input = inputs[inputs.startIndex + offset], output = outputs[outputs.startIndex + offset]
-                guard input.lastPacket <= output.lastPacket else { break }
-                if let (s, t) = previous {
-                    guard input.observed > s, output.observed > t else { break }
-                    spacing = min(spacing, input.observed - s, output.observed - t)
-                }
-                lags.append(output.observed - input.observed)
-                previous = (input.observed, output.observed)
-                // The first response might cover more than one input.
-                // Only compare punctuation in the following exchanges.
-                if index > 0 {
-                    questions.insert(input.question)
-                    agrees = agrees && input.question == output.question
+    /// A sequence of turns can locate a boundary on *both* tracks. Neither
+    /// an isolated question mark nor a repeated number is a unique marker.
+    /// Keep the disputed prefix together. If a later run establishes more
+    /// than one possible offset, leave the two timelines independent.
+    private func supportedBoundary() -> Cut? {
+        let a = source.closed, b = reply.closed
+        guard a.count >= 4, b.count >= 4 else { return nil }
+        // Compare a few complete exchanges on each side of the open span.
+        // Work per packet stays bounded even if an ambiguous run is long.
+        func boundaries(_ count: Int) -> [Int] {
+            let last = count - 3
+            return Array(1...min(4, last)) + (last > 4 ? Array(max(5, last - 3)...last) : [])
+        }
+        let inputs = boundaries(a.count), outputs = boundaries(b.count)
+        let surplus = a.count - b.count
+        let offsets = min(0, surplus)...max(0, surplus)
+        var match: Cut?
+        for i in inputs {
+            for j in outputs {
+                let offset = i - j, run = min(6, a.count - i, b.count - j)
+                guard offsets.contains(offset),
+                      a[i - 1].lastPacket <= b[j - 1].lastPacket,
+                      b[j - 1].lastPacket < b[j].firstPacket,
+                      distinctiveRun(input: i, output: j, count: run) else { continue }
+                if let match {
+                    if match.inputs - match.outputs != offset { return nil }
+                } else {
+                    match = Cut(inputs: i, outputs: j, lag: b[j].observed - a[i].observed,
+                                review: i > 1 || j > 1 || !a[0].agrees(with: b[0]), followingPairs: run - 1)
                 }
             }
-            guard lags.count >= 2 else { return nil }
-            // The audio clock advances in 100 ms steps. Allow two frames
-            // of jitter, with more room for widely spaced observations.
-            let tolerance = max(DirectSpeechCadence.clockJitter, min(0.6, spacing / 3))
-            let center = lags.sorted()[lags.count / 2]
-            let deviations = lags.map { abs($0 - center) }
-            // A single slow reply must not eliminate the correct phase
-            // while a shifted interpretation happens to look regular.
-            let matches = deviations.filter { $0 <= tolerance }.count
-            guard matches == lags.count || (lags.count >= 3 && matches == lags.count - 1) else { return nil }
-            self.tolerance = tolerance
-            contrasted = lags.count >= 4 && agrees && questions.count > 1
-            lag = center
-            // Discard the worst deviation in the ranking as well as
-            // the admission check. One slow packet cannot nominate a
-            // different neighbour simply by moving the average.
-            let typical = deviations.sorted().dropLast()
-            spread = typical.reduce(0, +) / Double(typical.count)
-            count = lags.count
         }
+        return match
     }
 
-    private func nextCut() -> Cut? {
+    private func distinctiveRun(input i: Int, output j: Int, count: Int) -> Bool {
+        let a = source.closed, b = reply.closed
+        var transitions = 0, literals = Set<String>()
+        if i == 1, j == 1, a[0].question == b[0].question, a[0].question != a[1].question { transitions = 1 }
+        for k in 0..<count {
+            let left = a[i + k], right = b[j + k]
+            guard left.lastPacket <= right.lastPacket, left.agrees(with: right) else { return false }
+            if k > 0, left.question != a[i + k - 1].question { transitions += 1 }
+            if !left.numbers.isEmpty, left.numbers == right.numbers { literals.insert(left.numbers) }
+        }
+        return transitions >= 2 || literals.count >= 2
+    }
+
+    private func nextCut(witnessed: Bool) -> Cut? {
         let a = source.closed, b = reply.closed
         guard let first = a.first, let response = b.first,
               let next = a.dropFirst().first ?? source.draft,
               let following = b.dropFirst().first ?? reply.draft else { return nil }
-        if first.firstPacket <= response.firstPacket, response.lastPacket < next.firstPacket,
-           next.firstPacket <= following.firstPacket, next.end > first.end {
-            return Cut(inputs: 1, outputs: 1, lag: response.observed - first.observed)
+        let ordinary = Cut(inputs: 1, outputs: 1, lag: response.observed - first.observed)
+        if witnessed { return ordinary }
+        // Independent exchanges. An input transcript can trail its own
+        // output, so do not require both halves in any fixed wire order.
+        if response.lastPacket < next.firstPacket, next.firstPacket <= following.firstPacket,
+           first.lastPacket < following.firstPacket, next.end > first.end {
+            return ordinary
         }
         guard a.count >= 2, b.count >= 2 else { return nil }
 
-        // Two exchanges with no overlap. Multiple output phrases before
-        // the next exchange belong together. An output can precede its
-        // input transcription; require a subsequent exchange to agree.
-        let j = max(0, b.prefix { $0.lastPacket < a[1].firstPacket }.count - 1)
-        guard j + 1 < b.count else { return nil }
-        let between = b[j].lastPacket < a[1].firstPacket && a[1].lastPacket <= b[j + 1].firstPacket
-        if between && a[0].lastPacket <= b[0].firstPacket {
-            return Cut(inputs: 1, outputs: j + 1, lag: b[j].observed - a[0].observed)
+        // Extra target fragments before the next exchange stay together.
+        let split = b.prefix { $0.lastPacket < next.firstPacket }.count
+        if split > 1, split < b.count, first.lastPacket <= response.firstPacket,
+           next.lastPacket <= b[split].firstPacket {
+            return Cut(inputs: 1, outputs: split, lag: b[split - 1].observed - first.observed)
         }
 
-        // FIFO and an opening merge are competing explanations. A late
-        // catch-up can rule out an offset, even after many identical beats.
-        let caughtUp = b[b.count - 2].observed >= a.last!.observed && b.last!.observed > b[b.count - 2].observed
-        let contested = a[1].lastPacket <= b[j].lastPacket
-        var candidates: [(cut: Cut, rhythm: Rhythm)] = []
-        for i in 0..<min(6, a.count - 1) {
-            guard a[i].lastPacket <= b[j].lastPacket else { break }
-            if i + b.count - j > a.count && caughtUp { continue }
-            guard let rhythm = Rhythm(a.dropFirst(i), b.dropFirst(j)) else { continue }
-            candidates.append((Cut(inputs: i + 1, outputs: j + 1, lag: rhythm.lag), rhythm))
+        // The following input may have *started* while this reply was
+        // arriving. Its last words are still in flight at the end of the
+        // first reply, and then a distinct second exchange follows.
+        if first.lastPacket <= response.lastPacket, response.lastPacket < next.lastPacket,
+           next.lastPacket <= following.lastPacket, response.observed < following.observed {
+            return ordinary
         }
-        if candidates.count == 1, let only = candidates.first {
-            // An overlapping opening needs at least three *following*
-            // observations, or a distinct catch-up on the output side.
-            if !contested || only.rhythm.count >= 4 || (caughtUp && only.cut.inputs == 1) {
-                return only.cut
-            }
-        } else if candidates.count > 1 {
-            // If the source intervals vary, the delay that tracks those
-            // changes can resolve the phase. A uniform rhythm cannot.
-            let best = candidates.sorted { $0.rhythm.spread < $1.rhythm.spread }
-            if best[0].rhythm.count >= 4, best[0].rhythm.spread + 0.1 < best[1].rhythm.spread,
-               best[0].rhythm.spread < best[0].rhythm.tolerance / 2 {
-                return best[0].cut
-            }
-            // When timings are indistinguishable, a repeated alternation
-            // of questions and answers can also discriminate the phases.
-            let contrasted = candidates.filter(\.rhythm.contrasted)
-            if contrasted.count == 1 { return contrasted[0].cut }
-        }
-        return resynchronize(contested: contested)
-    }
 
-    /// A fragment, a split reply or output-first transcription can defeat
-    /// the first comparison forever. Find a fresh run, independently of
-    /// the unresolved prefix. Keep the preceding exchange intact.
-    private func resynchronize(contested: Bool) -> Cut? {
-        let a = source.closed, b = reply.closed
-        guard a.count >= 3, b.count >= 3 else { return nil }
-        for i in max(1, a.count - 6)..<(a.count - 1) {
-            let matches = (max(1, b.count - 6)..<(b.count - 1)).compactMap { j -> Cut? in
-                guard let rhythm = Rhythm(a.dropFirst(i), b.dropFirst(j)) else { return nil }
-                let separate = b[j - 1].lastPacket < a[i].firstPacket &&
-                    b[j].lastPacket < a[i + 1].firstPacket && a[i + 1].lastPacket <= b[j + 1].firstPacket
-                let recurring = delay.map { abs(rhythm.lag - $0) <= rhythm.tolerance } == true
-                if contested {
-                    // A regular train of late replies also fits every
-                    // apparent pause. Wait for a change in both clocks.
-                    guard rhythm.count >= 3, separate || recurring,
-                          abs(a[i].observed - a[i - 1].observed - (b[j].observed - b[j - 1].observed)) <= rhythm.tolerance,
-                          abs(a[i].observed - a[i - 1].observed - (a[i + 1].observed - a[i].observed)) > rhythm.tolerance else { return nil }
-                } else if !separate && !(recurring && rhythm.count >= 3) { return nil }
-                return Cut(inputs: i, outputs: j, lag: rhythm.lag, review: i > 1 || j > 1)
-            }
-            if matches.count == 1 { return matches[0] }
+        // A backlog can drain during a pause or after stop. Use two distinct
+        // outputs beyond the last source observation, plus in-order progress
+        // on each side, before accepting FIFO. Never create an offset just
+        // because one would make the measured lags more uniform.
+        if a.count == b.count, source.draft == nil, reply.draft == nil,
+           b[b.count - 2].observed >= a.last!.observed, b.last!.observed > b[b.count - 2].observed,
+           first.lastPacket <= response.lastPacket, next.lastPacket <= following.lastPacket,
+           first.end < next.end, response.observed < following.observed,
+           first.agrees(with: response), next.agrees(with: following) {
+            return ordinary
         }
-        return nil
+        return supportedBoundary()
     }
 
     // A split can become apparent only after a newer input has arrived.
@@ -328,7 +294,12 @@ struct DirectSpeechCadence {
 
     private mutating func revision(finishing: Bool) -> Revision {
         var result = Revision()
-        while let cut = nextCut() {
+        // Apply a boundary together with the run that established it.
+        // Re-evaluating that shrinking run could lose its last contrast and
+        // strand it beside the next unrelated omission. Keep its tail open.
+        var witnessed = 0
+        while let cut = nextCut(witnessed: witnessed > 0) {
+            witnessed = max(witnessed - 1, cut.followingPairs)
             let a = source.closed.prefix(cut.inputs), b = reply.closed.prefix(cut.outputs)
             if max(cut.inputs, cut.outputs) > 4 {
                 // A late anchor need not imply any pairing in the old,
@@ -348,7 +319,7 @@ struct DirectSpeechCadence {
                 result.committed.append(row)
             }
             start = result.committed.last?.end
-            if cut.lag > 0 {
+            if !cut.review, cut.lag > 0 {
                 delays.append(cut.lag)
                 if delays.count > 7 { delays.removeFirst() }
             }
