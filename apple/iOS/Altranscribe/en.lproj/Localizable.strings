@@ -1,0 +1,26 @@
+/* Strings of the iPhone and iPad app. The shared core supplies the rest; a key here replaces the core's wording. */
+"Settings" = "Settings";
+"Share" = "Share";
+"Version" = "Version";
+"Live Model" = "Live Model";
+"File Model" = "File Model";
+"Starting…" = "Starting…";
+"Finishing…" = "Finishing…";
+"Rename" = "Rename";
+"Failed" = "Failed";
+"Discard this recording?" = "Discard this recording?";
+"Discard" = "Discard";
+"On This iPhone" = "On This iPhone";
+"On This iPad" = "On This iPad";
+"Allow microphone access in Settings." = "Allow microphone access in Settings.";
+"Open Settings" = "Open Settings";
+"Apple SpeechTranscriber is unavailable on this Mac." = "Choose another engine; Apple Speech isn't available on this device.";
+"This Mac is not connected to the internet. Check the network and try again." = "Connect to the internet and try again.";
+"This Mac went offline. The received text was retained." = "Reconnect and start a new session; this device went offline.";
+"Transcription could not keep up. Capture stopped and text was retained. Try a smaller model." = "Choose a smaller model; this device couldn't keep up and the session stopped.";
+"No API key is saved for %@. Add one in Settings." = "Add an API key for %@.";
+"New Recording" = "New Recording";
+"Turn off Reduce Background Noise and try again." = "Turn off Reduce Background Noise and try again.";
+"Free up space or turn off Save Recording, then try again." = "Free up space or turn off Save Recording, then try again.";
+"No microphone is available." = "Connect a microphone and try again.";
+"Remove the API key?" = "Remove the API key?";

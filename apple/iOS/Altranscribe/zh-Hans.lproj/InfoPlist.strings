@@ -1,0 +1,2 @@
+"NSMicrophoneUsageDescription" = "Altranscribe 会转写麦克风收到的声音。";
+"NSSpeechRecognitionUsageDescription" = "Altranscribe 使用 Apple 语音在本机转写。";

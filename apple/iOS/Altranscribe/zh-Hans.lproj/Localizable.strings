@@ -1,0 +1,26 @@
+/* Strings of the iPhone and iPad app. The shared core supplies the rest; a key here replaces the core's wording. */
+"Settings" = "设置";
+"Share" = "共享";
+"Version" = "版本";
+"Live Model" = "实时模型";
+"File Model" = "文件模型";
+"Starting…" = "正在启动…";
+"Finishing…" = "正在收尾…";
+"Rename" = "重新命名";
+"Failed" = "失败";
+"Discard this recording?" = "丢弃本次转写？";
+"Discard" = "丢弃";
+"On This iPhone" = "本机";
+"On This iPad" = "本机";
+"Allow microphone access in Settings." = "请在“设置”中允许使用麦克风。";
+"Open Settings" = "打开设置";
+"Apple SpeechTranscriber is unavailable on this Mac." = "此设备无法使用 Apple 语音，请换用其他引擎。";
+"This Mac is not connected to the internet. Check the network and try again." = "请连接互联网后重试。";
+"This Mac went offline. The received text was retained." = "此设备已断网，请恢复网络后重新开始。";
+"Transcription could not keep up. Capture stopped and text was retained. Try a smaller model." = "此设备处理不过来，会话已停止，请换用较小的模型。";
+"No API key is saved for %@. Add one in Settings." = "请添加 %@ 的 API 密钥。";
+"New Recording" = "新录音";
+"Turn off Reduce Background Noise and try again." = "请关闭“降低背景噪音”后重试。";
+"Free up space or turn off Save Recording, then try again." = "请腾出空间或关闭“保存录音”后重试。";
+"No microphone is available." = "请连接麦克风后重试。";
+"Remove the API key?" = "移除 API 密钥？";

@@ -1,0 +1,93 @@
+import Foundation
+import Testing
+@testable import Altranscribe
+import AltranscribeCore
+
+/// How the library groups and names transcripts.
+struct LibraryTests {
+    private let now = Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 20, hour: 15))!
+
+    private func record(_ title: String, daysAgo: Int, text: String = "") -> TranscriptRecord {
+        var record = TranscriptRecord(title: title, source: .microphone, language: "en", speechModel: "gemini-transcribe-live-1")
+        record.createdAt = Calendar.current.date(byAdding: .day, value: -daysAgo, to: now)!
+        record.status = .completed
+        if !text.isEmpty { record.segments = [TranscriptSegment(start: 0, end: 2, text: text)] }
+        return record
+    }
+
+    @Test func groupsByDayThenMonthThenYear() {
+        let records = [record("a", daysAgo: 0), record("b", daysAgo: 1), record("c", daysAgo: 3), record("d", daysAgo: 20),
+                       record("e", daysAgo: 60), record("f", daysAgo: 400)]
+        let sections = LibrarySection.make(records, query: "", active: nil, now: now)
+        #expect(sections.map(\.id) == ["today", "yesterday", "week", "month", "m10", "y2025"])
+        #expect(sections.map { $0.rows.count } == [1, 1, 1, 1, 1, 1])
+    }
+
+    @Test func runningSessionLeadsTheList() {
+        let records = [record("new", daysAgo: 0), record("old", daysAgo: 0)]
+        let sections = LibrarySection.make(records, query: "", active: records[0].id, now: now)
+        #expect(sections.first?.id == "progress")
+        #expect(sections.first?.rows.map(\.title) == ["new"])
+        #expect(sections.last?.rows.map(\.title) == ["old"])
+    }
+
+    @Test func searchFindsTitlesAndWords() {
+        let records = [record("Weekly sync", daysAgo: 0), record("Lecture", daysAgo: 1, text: "solar panels"), record("Other", daysAgo: 2)]
+        #expect(LibrarySection.make(records, query: "weekly", active: nil, now: now).flatMap(\.rows).map(\.title) == ["Weekly sync"])
+        #expect(LibrarySection.make(records, query: "Solar", active: nil, now: now).flatMap(\.rows).map(\.title) == ["Lecture"])
+        #expect(LibrarySection.make(records, query: "  ", active: nil, now: now).flatMap(\.rows).count == 3)
+        #expect(LibrarySection.make(records, query: "nothing", active: nil, now: now).isEmpty)
+    }
+}
+
+/// How times and models are written.
+struct FormattingTests {
+    @Test func clocks() {
+        #expect(clock(0) == "0:00")
+        #expect(clock(65.9) == "1:05")
+        #expect(clock(3_725) == "1:02:05")
+        #expect(clock(.nan) == "0:00")
+    }
+
+    @Test func modelNames() {
+        #expect(modelName("gemini-transcribe-live-1") == "Gemini Transcribe Live 1")
+        #expect(modelName("gemini-3.5-transcribe-live") == "Gemini 3.5 Transcribe Live")
+    }
+}
+
+/// Apple Speech is told a locale; Detect Automatically means the device's language.
+@MainActor struct AppleSpeechLanguageTests {
+    @Test func languagesMapToLocales() {
+        var settings = AppSettings()
+        settings.sourceLanguage = "zh"
+        #expect(AppModel.appleLocale(for: settings) == "zh-CN")
+        settings.sourceLanguage = "ja"
+        #expect(AppModel.appleLocale(for: settings) == "ja-JP")
+        settings.sourceLanguage = "auto"
+        #expect(AppModel.appleLocale(for: settings).isEmpty == false)
+    }
+}
+
+/// Where a transcript's recording is found.
+@MainActor struct StorageTests {
+    @Test func aRecordingIsFoundByNameAfterTheAppsFolderMoves() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let paths = AppPaths(root: root, recordings: root.appendingPathComponent("Recordings", isDirectory: true))
+        try paths.prepare()
+        var record = TranscriptRecord(title: "Lecture", source: .microphone, language: "en", speechModel: "gemini-transcribe-live-1")
+        record.status = .completed
+        record.hasRecording = true
+        record.recordingFilename = "Lecture.m4a"
+        // An earlier build kept the folder's full path, which an update or a restore changes.
+        record.recordingDirectory = "/private/var/mobile/Containers/Data/Application/OLD/Documents/Recordings"
+        try RecordStore(paths: paths).save(record)
+
+        let model = AppModel(paths: paths)
+        let loaded = try #require(model.records.first)
+        #expect(loaded.recordingDirectory == nil)
+        #expect(paths.recording(loaded) == paths.recordings.appendingPathComponent("Lecture.m4a"))
+        let reloaded = try #require(try RecordStore(paths: paths).load().records.first)
+        #expect(reloaded.recordingDirectory == nil)
+    }
+}
