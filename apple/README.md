@@ -4,7 +4,7 @@
 
 ## 界面预览
 
-> `devMacAstra` 开发版 1.4.3 使用下图所示的 Mac 界面。当前可下载的 1.0.0 仍使用旧版界面。
+> `devMacAstra` 开发版 1.4.4 使用下图所示的 Mac 界面。当前可下载的 1.0.0 仍使用旧版界面。
 
 在「实时转写」页选择音源、识别引擎和翻译语言。点按「最近」中的卡片可以继续阅读已有文稿。
 
@@ -26,7 +26,7 @@
 
 最低系统 macOS 26；本机使用 Xcode 27、Swift 6.4、macOS 27.0.1 / Apple Silicon 开发。界面按 macOS 26 设计规范实现：侧栏按日期列出全部记录并可搜索，工具栏、表单、菜单、浮窗、对话框和文件选择器均为系统控件；页面底部的控制栏、录音与文件进度控制条以及悬浮字幕使用系统 Liquid Glass。动效遵循同一套规则：新内容由下方升起，原位状态交叉淡化，页面之间淡化并轻微模糊、保持原尺寸（页面上的文本框、分段控件、开关和进度指示由 AppKit 绘制，缩放会每帧改变它们的尺寸），控制栏和录音控制条在各阶段之间交替淡化，完成的任务以绘制的对勾收尾；开启「减弱动态效果」后只保留淡入淡出。Intel Mac 未验证。
 
-当前版本 1.4.3。窗口只有侧栏和内容两栏。侧栏默认 240 pt（可在 200–270 pt 之间拖动），窗口最小 860×560 pt；侧栏取任何宽度，窗口都能缩到最小尺寸，底部控制栏在最窄时也保持一行（选项依次只留图标）。工具栏和控制栏没有自己的底色，正文和文件队列滚到它们下面时逐渐淡出。侧栏的选中项是浅灰色底，悬停时更浅，不用强调色；颜色只表示状态：录音为红色（闪烁的圆点和录音中的「停止」），需要处理为橙色，完成为绿色；「开始」是深色（深色模式下为浅色）的实心按钮，开关和进度条为石墨色。转写失败的记录在侧栏里整行带浅红底和警告三角，中断的记录带橙色警告三角。
+当前版本 1.4.4。窗口只有侧栏和内容两栏。侧栏默认 240 pt（可在 200–270 pt 之间拖动），窗口最小 860×560 pt；侧栏取任何宽度，窗口都能缩到最小尺寸，底部控制栏在最窄时也保持一行（选项依次只留图标）。工具栏和控制栏没有自己的底色，正文和文件队列滚到它们下面时逐渐淡出。侧栏的选中项是浅灰色底，悬停时更浅，不用强调色；颜色只表示状态：录音为红色（闪烁的圆点和录音中的「停止」），需要处理为橙色，完成为绿色；「开始」是深色（深色模式下为浅色）的实心按钮，开关和进度条为石墨色。转写失败的记录在侧栏里整行带浅红底和警告三角，中断的记录带橙色警告三角。
 
 主界面与悬浮字幕的流式原文、译文使用原生 [TextRenderer](https://developer.apple.com/documentation/swiftui/textrenderer)：新增或改写的后半部分在 0.18 秒内淡入并上移 2 pt，已有前文保持稳定。每次收到的完整内容立即显示，不用逐字播放队列增加延迟；保留原生换行和文字选择。悬浮字幕复用主界面的片段进出、状态切换和自动滚动过渡；「减少动态效果」下文字直接更新，滚动不做位移动画。
 
@@ -143,6 +143,8 @@ Gemini Live API 连续 120 秒收不到音频会直接断开，没有预告，We
 Gemini 直译停止时先发送约 3 秒尾静音，再发送 `audioStreamEnd`。已收到结束信号且双语段已定稿时，通常再等约 2 秒。双语文字齐全但没有结束信号时，应用会留约 5 秒接收后续片段。文字之后还有声音时，等待窗口约为 7 秒。收到新文字后会尽量再等约 2 秒，发出结束请求后的总等待时间上限为 20 秒。只有尾音不会触发缺译警告。若只有原文，应用会继续等候译文，到达上限后保留原文并提示核对。可在文稿中重试缺失的翻译。
 
 正常停录或连接意外断开后，已保存的译文都可以复制和导出。断线记录仍标为失败或已中断。若有明确缺译的原文，可以点「重试翻译或摘要」只补缺译的段落。文本服务会收到待译原文和最多三段上文，不会重传音频。旧记录里的「未确认的译文」仍只供核对，既有段落也不会自动重排。
+
+Gemini 的原文和译文可以分别到达。程序会保留两边的顺序和原文时间。译文慢了一句、收到结束回执或两边句数相同，都不足以单独决定配对。若后续问答结构、不同的共同数字或分开到达的末尾译句能排除错位，应用会更新对应部分。无法判断的插话、合译或拆译会留在需要核对的段落内，较长的未对齐部分分别保留两侧文字。
 
 译句少于原句时，服务可能已经合译。文稿中标有「请核对译文对应关系」的部分保留了收到的内容，逐句对应关系仍不确定。重试不会对这些内容再次发起翻译，也不会自动在末尾追加一句。如果只有一个双语段落需要核对，确认内容齐全后可点「已核对」。这只会清除标记，不会请求文本服务。
 
@@ -263,3 +265,16 @@ ALTRANSCRIBE_TEST_COHERE_ROOT=/path/to/data ALTRANSCRIBE_TEST_COHERE_AUDIO=/path
 ```
 
 设计与接口依据：[Apple SwiftUI 新设计](https://developer.apple.com/videos/play/wwdc2025/323/)、[Core Audio 进程音频捕获](https://developer.apple.com/documentation/coreaudio/capturing-system-audio-with-core-audio-taps)、[whisper.cpp](https://github.com/ggml-org/whisper.cpp)、[Cohere Transcribe 2.0](https://huggingface.co/CohereLabs/cohere-transcribe-2.0)、[mlx-audio-swift](https://github.com/Blaizzy/mlx-audio-swift)、[Nemotron / sherpa-onnx](https://k2-fsa.github.io/sherpa/onnx/nemo/nemotron-streaming.html)、[OpenAI 音频 API](https://developers.openai.com/api/reference/resources/audio/subresources/transcriptions/methods/create)、[Gemini 音频](https://ai.google.dev/gemini-api/docs/audio)、[Anthropic Messages](https://platform.claude.com/docs/en/api/messages/create)。应用内附带 Whisper、sherpa-onnx、ONNX Runtime、FluidAudio、MLX 及其 Swift 依赖的许可证及相关第三方声明；模型许可见设置中的对应模型卡。
+
+### 开发时采集与离线回放 Gemini 直译
+
+仅 Debug 构建支持采集，默认关闭。在本地 Git 工作树外新建一个仅当前用户可访问的目录（权限 `0700`），在启动 Debug 进程时用 `ALTRANSCRIBE_GEMINI_SERVER_TRACE` 指向其中尚不存在的绝对路径，例如 `$TRACE_DIR/session.jsonl`。这个进程只采集下一场 Gemini 直译，停止或取消后关闭文件。再次采集须重新启动并指定新文件。请只在单次调试进程中设置，避免写入长期环境或用户偏好。
+
+每行对应一条入站消息，`seq` 是接收序号，`elapsedUs` 是单调相对时间，`audioMs` 是采集进度，`connection` 区分连接，`payloadBase64` 保存服务端原始消息字节。采集不写出站请求、认证头或连接地址。文件以 `0600` 创建，路径不安全、文件已存在或写入失败时录制仍可继续。原始消息可能含音频、文本和会话恢复凭据。**原始文件只留本机，不要提交、上传或转发。** 共享时只用合成语音，按字段白名单清理恢复凭据、标识和音频数据，保留消息的顺序、相对时间和空占位，用 `payload` 存脱敏后的 JSON 对象。
+
+在仓库根目录运行下列命令即可单独回放。`TRACE_DIR` 需指向存放回放文件的专用目录。回放按相对时间驱动同一套消息解包和分段逻辑，不连接云服务。它会在文件旁新建 `replay-…` 私有目录，写入记录，重新读取并导出 `Replay.srt`。请结合合成语音清单核对原译文、分段与时间。回放无法测量真实网络或停录耗时。
+
+```sh
+ALTRANSCRIBE_GEMINI_REPLAY="$TRACE_DIR/session.jsonl" \
+  swift test --package-path apple --filter GeminiReplayTests/testReplayGeminiServerTrace
+```
