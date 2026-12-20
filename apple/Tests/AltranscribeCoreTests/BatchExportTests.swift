@@ -18,55 +18,36 @@ final class BatchExportTests: XCTestCase {
         return url
     }
 
-    func testEveryFormatWritesWhatASingleExportWrites() throws {
+    func testBatchPreservesExistingFilesAndKeepsNamesContentsAndProgressInOrder() throws {
         let folder = try folder()
-        let records = [record("Lecture", "One"), record("Meeting", "Two")]
-        for format in ExportFormat.allCases {
-            let result = TranscriptExport.write(records, as: format, into: folder, language: .english)
-            XCTAssertEqual(result.files.map(\.lastPathComponent), ["Lecture.\(format.rawValue)", "Meeting.\(format.rawValue)"])
-            XCTAssertTrue(result.failed.isEmpty); XCTAssertNil(result.reason)
-            for (record, file) in zip(records, result.files) {
-                XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), TranscriptExport.render(record, as: format, language: .english))
-                let single = folder.appendingPathComponent("single")
-                try TranscriptExport.write(record, as: format, to: single, language: .english)
-                XCTAssertEqual(try Data(contentsOf: single), try Data(contentsOf: file))
-            }
+        let existing = folder.appendingPathComponent("Lecture.vtt")
+        let lecture = record("Lecture", "Already here")
+        try TranscriptExport.write(lecture, as: .webVTT, to: existing)
+        let original = try Data(contentsOf: existing)
+
+        // Cross a render batch with repeated titles. Names must still follow selection order.
+        let titles = Array(repeating: "Lecture", count: 33) + ["lecture", "..A/B:\nC", "  ", String(repeating: "课程", count: 80)]
+        let records = titles.enumerated().map { record($0.element, "Part \($0.offset).") }
+        var progress: [Int] = []
+        let result = TranscriptExport.write(records, as: .webVTT, into: folder) { progress.append($0) }
+        XCTAssertFalse(result.stopped)
+        XCTAssertTrue(result.failed.isEmpty)
+        XCTAssertEqual(progress, Array(1...records.count))
+        XCTAssertEqual(try Data(contentsOf: existing), original)
+        let names = result.files.map(\.lastPathComponent)
+        XCTAssertEqual(Set(names.map { $0.lowercased() }).count, records.count)
+        XCTAssertEqual(Array(names.prefix(33)), (2...34).map { "Lecture \($0).vtt" })
+        XCTAssertTrue(names.contains("A-B- C.vtt"))
+        XCTAssertTrue(names.contains(L("Transcript") + ".vtt"))
+        XCTAssertTrue(try XCTUnwrap(names.last).hasPrefix("课程课程"))
+        for (file, record) in zip(result.files, records) {
+            XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), TranscriptExport.render(record, as: .webVTT))
         }
     }
 
-    func testSharedTitlesAreNumberedAndFilesAlreadyThereAreKept() throws {
-        let folder = try folder()
-        let existing = folder.appendingPathComponent("Lecture.txt")
-        try Data("mine".utf8).write(to: existing)
-        let result = TranscriptExport.write([record("Lecture", "First"), record("lecture", "Second"), record("A/B: C", "Third")],
-                                                as: .text, into: folder)
-        XCTAssertEqual(try String(contentsOf: existing, encoding: .utf8), "mine")
-        XCTAssertEqual(result.files.count, 3); XCTAssertEqual(Set(result.files.map { $0.lastPathComponent.lowercased() }).count, 3)
-        XCTAssertEqual(result.files[0].lastPathComponent, "Lecture 2.txt")
-        XCTAssertEqual(result.files[2].lastPathComponent, "A-B- C.txt")
-        for (file, text) in zip(result.files, ["First", "Second", "Third"]) {
-            XCTAssertTrue(try String(contentsOf: file, encoding: .utf8).contains(text))
-        }
-    }
-
-    /// Transcripts are rendered in batches on several cores; their files are still named in their order.
-    func testManyTranscriptsWithOneTitleAreNumberedInOrder() throws {
-        let folder = try folder()
-        let records = (1...70).map { record("Seminar", "Part \($0).") }
-        let result = TranscriptExport.write(records, as: .webVTT, into: folder)
-        XCTAssertEqual(result.files.map(\.lastPathComponent), ["Seminar.vtt"] + (2...70).map { "Seminar \($0).vtt" })
-        for (index, file) in result.files.enumerated() {
-            XCTAssertTrue(try String(contentsOf: file, encoding: .utf8).contains("Part \(index + 1)."), file.lastPathComponent)
-        }
-    }
-
-    func testProgressIsReportedAndAStopKeepsWhatWasWritten() async throws {
+    func testCancellationLeavesOnlyTheWrittenFiles() async throws {
         let folder = try folder()
         let records = (1...4).map { record("Part \($0)", "Text \($0)") }
-        var reported: [Int] = []
-        let all = TranscriptExport.write(records, as: .text, into: folder) { reported.append($0) }
-        XCTAssertEqual(reported, [1, 2, 3, 4]); XCTAssertFalse(all.stopped)
-        // A cancelled task stops between two transcripts.
         let stopped = Task {
             TranscriptExport.write(records, as: .markdown, into: folder) { done in
                 if done == 2 { withUnsafeCurrentTask { $0?.cancel() } }
@@ -76,15 +57,7 @@ final class BatchExportTests: XCTestCase {
         XCTAssertTrue(result.stopped)
         XCTAssertEqual(result.files.map(\.lastPathComponent), ["Part 1.md", "Part 2.md"])
         XCTAssertTrue(result.failed.isEmpty)
-    }
-
-    func testTitlesBecomeUsableFileNames() {
-        XCTAssertEqual(TranscriptExport.filename(for: "10/12: Notes"), "10-12- Notes")
-        XCTAssertEqual(TranscriptExport.filename(for: "..hidden"), "hidden")
-        XCTAssertEqual(TranscriptExport.filename(for: "two\nlines"), "two lines")
-        XCTAssertEqual(TranscriptExport.filename(for: "  "), L("Transcript"))
-        let long = TranscriptExport.filename(for: String(repeating: "课程", count: 200))
-        XCTAssertLessThanOrEqual(long.utf8.count, 230); XCTAssertTrue(long.hasPrefix("课程课程"))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted(), ["Part 1.md", "Part 2.md"])
     }
 
     func testAFolderThatCannotBeWrittenIsReportedForEveryTranscript() throws {

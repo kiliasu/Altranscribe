@@ -6,33 +6,31 @@ import AudioToolbox
 import AltranscribeCore
 
 @MainActor final class MicrophoneSelectionTests: XCTestCase {
-    func testSelectionPersistsAndTheSourceMenuWritesIt() throws {
-        var settings = AppSettings()
-        let legacy = try JSONEncoder().encode(settings)
-        XCTAssertNil(try JSONDecoder().decode(AppSettings.self, from: legacy).microphoneDeviceUID)
-        settings.microphoneDeviceUID = "disconnected-test-microphone"
-        XCTAssertEqual(try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(settings)).microphoneDeviceUID,
-                       settings.microphoneDeviceUID)
-        XCTAssertThrowsError(try MicrophoneDevice.resolve(settings.microphoneDeviceUID), "A missing selection must never fall back to the default microphone")
-
-        // The source menu writes the source and the microphone in one choice.
-        let model = AppModel(paths: AppPaths(root: temporaryRoot()))
-        XCTAssertEqual(model.sourceChoice, .microphone(nil))
-        model.sourceChoice = .microphone(settings.microphoneDeviceUID)
-        XCTAssertEqual(model.source, .microphone)
-        XCTAssertEqual(model.settings.microphoneDeviceUID, settings.microphoneDeviceUID)
-        model.sourceChoice = .system
-        XCTAssertEqual(model.source, .system)
-        XCTAssertEqual(model.settings.microphoneDeviceUID, settings.microphoneDeviceUID, "Listening to the Mac keeps the microphone for next time")
-        XCTAssertEqual(model.sourceChoice, .system)
-        // Either source, with a microphone that is there or one that is not, fits the narrowest page.
-        let view = NSHostingController(rootView: CaptureBar(model: model, live: true).docked())
-        for choice in [SourceChoice.microphone(nil), .microphone(settings.microphoneDeviceUID), .system] {
-            model.sourceChoice = choice
-            XCTAssertLessThanOrEqual(view.sizeThatFits(in: CGSize(width: 590, height: 400)).width, 590)
+    func testSourceMenuPersistsAnUnavailableMicrophoneWithoutChangingTheDefault() throws {
+        let root = temporaryRoot()
+        func open() -> AppModel {
+            AppModel(paths: AppPaths(root: root), serviceKeys: ServiceKeys(read: { _ in "" }, contains: { _ in false }))
         }
-        model.sourceChoice = .microphone(nil)
-        XCTAssertNil(model.settings.microphoneDeviceUID)
+        let model = open(), uid = "offline-USB"
+        XCTAssertEqual(model.sourceChoice, .microphone(nil))
+        model.sourceChoice = .microphone(uid)
+        model.saveSettings()
+        XCTAssertEqual(open().sourceChoice, .microphone(uid))
+        XCTAssertThrowsError(try MicrophoneDevice.resolve(uid), "Never fall back silently to the default microphone")
+        let view = NSHostingController(rootView: CaptureBar(model: model, live: true).docked())
+        XCTAssertLessThanOrEqual(view.sizeThatFits(in: CGSize(width: 590, height: 400)).width, 590)
+        model.sourceChoice = .system
+        model.saveSettings()
+        let loaded = open()
+        XCTAssertEqual(loaded.sourceChoice, .system)
+        XCTAssertEqual(loaded.settings.microphoneDeviceUID, uid)
+        loaded.settings.liveSource = nil
+        loaded.saveSettings()
+        XCTAssertEqual(open().sourceChoice, .microphone(uid))
+        loaded.settings.liveSource = .file
+        XCTAssertEqual(loaded.source, .microphone)
+        loaded.sourceChoice = .microphone(nil)
+        XCTAssertNil(loaded.settings.microphoneDeviceUID)
     }
 
     func testSelectedAudioUnitKeepsSystemDefaultUnchanged() throws {

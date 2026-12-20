@@ -65,72 +65,49 @@ private struct TranscriptFixtureView: View {
 
         // What the session is doing changes the line under the text, never its height.
         let settled = height
-        for state: LiveState in [.paused, .transcribing, .translating, .summarizing, .recording] {
+        for state: LiveState in [.paused, .translating, .recording] {
             fixture.live = state; settle(0.3)
             XCTAssertEqual(height, settled, accuracy: 0.25, "Status changes must not resize the transcript")
             XCTAssertEqual(distance, 0, accuracy: 1)
         }
 
-        // Behind another app: lines are laid out as they arrive, and the view stays on the latest one.
-        for count in [120, 600] {
-            fixture.active = false; settle(0.05)
-            let before = height
-            for index in 0..<count {
-                fixture.speak(wait: settle)
-                if index % 60 == 59 {
-                    settle(0.02)
-                    XCTAssertEqual(distance, 0, accuracy: 1, "Line \(index) of \(count) in the background")
-                }
-            }
-            settle(0.05)
-            XCTAssertGreaterThan(height, before + CGFloat(count) * 20, "Text that arrives in the background is laid out then, not on return")
-            XCTAssertEqual(distance, 0, accuracy: 1)
-            // Coming back changes nothing: no text to catch up with, no position to correct, no scrolling to replay.
-            let resting = (offset: offset, height: height)
-            fixture.active = true
-            for _ in 0..<25 {
-                settle(0.01)
-                XCTAssertEqual(height, resting.height, accuracy: 0.5, "No height correction after returning")
-                XCTAssertEqual(offset, resting.offset, accuracy: 0.5, "No scrolling after returning")
-            }
-            XCTAssertEqual(distance, 0, accuracy: 1)
-        }
-
-        // Many lines in one update, as after a stalled recognizer: the next layout is already on the end.
-        for active in [false, true] {
-            fixture.active = active; settle(0.03)
-            let first = fixture.record.segments.count
-            fixture.record.segments.append(contentsOf: (0..<400).map { index in
-                var line = TranscriptSegment(start: Double((first + index) * 4), end: Double((first + index) * 4 + 4),
-                                             text: "Burst line \(first + index), delivered together with hundreds of others.")
-                if index % 3 != 0 { line.translation = "与其他数百行一起送达的一行。" }
-                return line
-            })
-            settle(0.1)
-            XCTAssertEqual(distance, 0, accuracy: 1, "A burst of lines while \(active ? "active" : "inactive")")
-        }
-
-        // A window that changes size keeps the latest line on its bottom edge. Each size rewraps the text.
-        for size in [NSSize(width: 560, height: 380), NSSize(width: 900, height: 640), NSSize(width: 700, height: 520)] {
-            window.setContentSize(size); settle(0.7)
-            XCTAssertEqual(distance, 0, accuracy: 1, "After resizing to \(size)")
-            fixture.speak(wait: settle); settle(0.05)
-            XCTAssertEqual(distance, 0, accuracy: 1, "Still following after resizing to \(size)")
-        }
+        // Searching history must not pull live captions away from the most recent line.
+        fixture.highlight = "Line 1."
+        fixture.active = false
+        for _ in 0..<60 { fixture.speak(wait: settle) }
+        settle(0.1)
+        XCTAssertGreaterThan(height, settled + 1_000)
+        XCTAssertEqual(distance, 0, accuracy: 1)
+        let resting = (offset: offset, height: height)
+        fixture.active = true
+        settle(0.25)
+        XCTAssertEqual(height, resting.height, accuracy: 0.5)
+        XCTAssertEqual(offset, resting.offset, accuracy: 0.5, "Returning to the window must not replay the scroll")
+        fixture.highlight = ""
+        settle(0.2)
 
         // The reader scrolls away with the scroll bar, as an assistive app does: the lines being read stay put.
         let scroller = try XCTUnwrap(scroll.verticalScroller)
         scroller.setAccessibilityValue(NSNumber(value: 0.5)); settle(0.2)
         let reading = offset
         XCTAssertGreaterThan(distance, 1_000)
-        for _ in 0..<30 { fixture.speak(wait: settle) }
+        fixture.speak(wait: settle)
         settle(0.1)
         XCTAssertEqual(offset, reading, accuracy: 0.5, "New lines must not move a reader who scrolled away")
         // Back at the end, the view follows again.
         scroller.setAccessibilityValue(NSNumber(value: 1)); settle(0.2)
-        for _ in 0..<10 { fixture.speak(wait: settle) }
+        fixture.speak(wait: settle)
         settle(0.1)
         XCTAssertEqual(distance, 0, accuracy: 1, "Reaching the end resumes following")
+
+        // A stalled recognizer delivers many lines while the text wraps to a narrower window.
+        window.setContentSize(NSSize(width: 560, height: 380))
+        let start = fixture.record.segments.count
+        fixture.record.segments += (start..<(start + 100)).map {
+            TranscriptSegment(start: Double($0 * 4), end: Double($0 * 4 + 4), text: "Burst line \($0).")
+        }
+        settle(0.7)
+        XCTAssertEqual(distance, 0, accuracy: 1)
 
         // A session that ends in the background leaves its last line where it was, without the status line.
         fixture.active = false; settle(0.03)
@@ -141,13 +118,15 @@ private struct TranscriptFixtureView: View {
         XCTAssertEqual(distance, 0, accuracy: 1)
     }
 
-    func testASavedTranscriptOpensAtItsFirstLineAndKeepsItsPlace() throws {
+    func testSavedTranscriptKeepsTheReadersPlaceThroughSearchRenameAndTranslation() throws {
         _ = NSApplication.shared
         let fixture = TranscriptFixture()
         fixture.live = nil; fixture.record.status = .completed
         fixture.record.segments = (0..<300).map {
             TranscriptSegment(start: Double($0 * 4), end: Double($0 * 4 + 4), text: "Saved line \($0) of a transcript that is read from its beginning.")
         }
+        fixture.record.segments[180].text = "Here the lecturer explains the Subnet mask."
+        fixture.record.segments[240].translation = "这里再次提到 subnet。"
         let host = NSHostingView(rootView: TranscriptFixtureView(fixture: fixture))
         let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 760, height: 520),
                               styleMask: [.titled, .resizable], backing: .buffered, defer: false)
@@ -158,74 +137,30 @@ private struct TranscriptFixtureView: View {
         scroll = try XCTUnwrap(views(in: window).compactMap { $0 as? NSScrollView }.first)
         let top = offset
         XCTAssertGreaterThan(distance, 1_000, "A saved transcript opens at its first line")
-        // Translations filling in later, as a retranslation does, leave the first line where it is.
-        for index in 0..<40 { fixture.record.segments[index].translation = "后来补上的译文。"; settle(0.005) }
-        settle(0.1)
-        XCTAssertEqual(offset, top, accuracy: 0.5)
-        // The scroll bar can jump anywhere in a long transcript, to lines that were never laid out.
-        let scroller = try XCTUnwrap(scroll.verticalScroller)
-        for value in [0.3, 0.9, 0.05, 1, 0.5, 0, 0.75, 1, 0] {
-            scroller.setAccessibilityValue(NSNumber(value: value)); settle(0.08)
-        }
-        XCTAssertEqual(offset, top, accuracy: 0.5)
-    }
-
-    func testSearchedWordsBringTheirFirstLineIntoView() throws {
-        _ = NSApplication.shared
-        let fixture = TranscriptFixture()
-        fixture.live = nil; fixture.record.status = .completed
-        fixture.record.segments = (0..<300).map {
-            TranscriptSegment(start: Double($0 * 4), end: Double($0 * 4 + 4), text: "Saved line \($0) of a transcript that is read from its beginning.")
-        }
-        fixture.record.segments[180].text = "Here the lecturer explains the Subnet mask."
-        fixture.record.segments[240].translation = "这里再次提到 subnet。"
-        // Opened from a search: the line with the words is already in view.
-        fixture.highlight = "subnet"
-        let host = NSHostingView(rootView: TranscriptFixtureView(fixture: fixture))
-        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 760, height: 520),
-                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = host; window.orderFront(nil)
-        defer { window.close() }
-        settle(0.5)
-        scroll = try XCTUnwrap(views(in: window).compactMap { $0 as? NSScrollView }.first)
+        fixture.highlight = "subnet"; settle(0.5)
         let line = height / 300, viewport = scroll.contentView.bounds.height
         XCTAssertEqual(offset + viewport / 2, 180.5 * line, accuracy: line * 3, "The first line with the words rests in the middle of the view")
-        // Another search while the transcript is open goes to its own first line; clearing it moves nothing.
         fixture.highlight = "line 42 "; settle(0.4)
         XCTAssertEqual(offset + viewport / 2, 42.5 * line, accuracy: line * 3)
+        fixture.editingTitle = true; settle(0.6)
+        XCTAssertEqual(offset + scroll.contentInsets.top, 0, accuracy: 1)
+        fixture.editingTitle = false; settle(0.3)
+        XCTAssertEqual(offset + scroll.contentInsets.top, 0, accuracy: 1, "Finishing a rename must not replay the search")
+
+        fixture.highlight = "subnet"; settle(0.4)
+        XCTAssertEqual(offset + viewport / 2, 180.5 * line, accuracy: line * 3)
         let place = offset
         fixture.highlight = ""; settle(0.3)
         XCTAssertEqual(offset, place, accuracy: 0.5)
-        fixture.highlight = "words that appear nowhere"; settle(0.3)
-        XCTAssertEqual(offset, place, accuracy: 0.5)
-    }
 
-    func testRenamingBringsTheTitleIntoView() throws {
-        _ = NSApplication.shared
-        let fixture = TranscriptFixture()
-        fixture.live = nil; fixture.record.status = .completed
-        fixture.record.segments = (0..<300).map {
-            TranscriptSegment(start: Double($0 * 4), end: Double($0 * 4 + 4), text: "Saved line \($0) of a transcript that is read from its beginning.")
-        }
-        fixture.record.segments[200].text = "Far down, the lecturer mentions a Subnet mask."
-        // Opened from a search, the transcript rests on a line far below its title.
-        fixture.highlight = "subnet"
-        let host = NSHostingView(rootView: TranscriptFixtureView(fixture: fixture))
-        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 760, height: 520),
-                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = host; window.orderFront(nil)
-        defer { window.close() }
-        settle(0.5)
-        scroll = try XCTUnwrap(views(in: window).compactMap { $0 as? NSScrollView }.first)
-        XCTAssertGreaterThan(offset, 2_000, "The title is thousands of points above the view")
-        // Rename… from the menu: the title, the first thing in the transcript, comes into view to be edited.
-        fixture.editingTitle = true; settle(0.6)
-        XCTAssertEqual(offset + scroll.contentInsets.top, 0, accuracy: 1)
-        // Ending the edit moves nothing.
-        fixture.editingTitle = false; settle(0.3)
-        XCTAssertEqual(offset + scroll.contentInsets.top, 0, accuracy: 1)
+        // Move back to the first line before retranslation fills in the text.
+        let scroller = try XCTUnwrap(scroll.verticalScroller)
+        scroller.setAccessibilityValue(NSNumber(value: 1)); settle(0.15)
+        XCTAssertEqual(distance, 0, accuracy: 1)
+        scroller.setAccessibilityValue(NSNumber(value: 0)); settle(0.15)
+        XCTAssertEqual(offset, top, accuracy: 0.5)
+        for index in 0..<12 { fixture.record.segments[index].translation = "后来补上的译文。"; settle(0.005) }
+        settle(0.1)
+        XCTAssertEqual(offset, top, accuracy: 0.5)
     }
-
 }

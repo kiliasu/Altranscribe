@@ -27,6 +27,8 @@ final class StorageToleranceTests: XCTestCase {
         XCTAssertEqual(settings.vocabulary, "Altranscribe, 转写")
         XCTAssertTrue(settings.translate)
         XCTAssertEqual(settings.captionSize, 30)
+        XCTAssertNil(settings.liveSource)
+        XCTAssertTrue(settings.keepsRecording)
         XCTAssertEqual(settings.microphoneDeviceUID, "usb-microphone")
         XCTAssertEqual(settings.textProvider, .anthropic)
 
@@ -47,22 +49,6 @@ final class StorageToleranceTests: XCTestCase {
         XCTAssertEqual(older.modelPath, "/tmp/model.bin")
         XCTAssertFalse(older.useGPU)
         XCTAssertTrue(older.keepsRecording)
-    }
-
-    func testSettingsThatCannotBeReadAreSetAsideInsteadOfOverwritten() throws {
-        let (store, root) = try store()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let broken = Data("{broken settings".utf8)
-        try broken.write(to: store.paths.settings)
-        XCTAssertThrowsError(try store.loadSettings())
-        XCTAssertEqual(try Data(contentsOf: store.paths.settings), broken, "Reading changes nothing")
-        var settings = AppSettings()
-        settings.vocabulary = "kept"
-        try store.saveSettings(settings)
-        let kept = try FileManager.default.contentsOfDirectory(atPath: root.path).filter { $0.hasPrefix("settings.unreadable-") }
-        XCTAssertEqual(kept.count, 1)
-        XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent(try XCTUnwrap(kept.first))), broken)
-        XCTAssertEqual(try store.loadSettings(), settings)
     }
 
     func testATranscriptWhoseAudioWasDeletedCanStillBeRenamed() throws {

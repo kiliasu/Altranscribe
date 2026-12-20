@@ -8,25 +8,6 @@ import AltranscribeCore
         AppModel(paths: AppPaths(root: root), serviceKeys: ServiceKeys(read: { _ in "" }, contains: { _ in false }))
     }
 
-    func testInputAndDeviceIdentitySurviveRestartAndLegacySettings() throws {
-        let root = temporaryRoot()
-        let app = model(root)
-        XCTAssertEqual(app.sourceChoice, .microphone(nil))
-        app.sourceChoice = .microphone("offline-USB")
-        app.saveSettings()
-        XCTAssertEqual(model(root).sourceChoice, .microphone("offline-USB"))
-        app.sourceChoice = .system
-        app.saveSettings()
-        let loaded = model(root)
-        XCTAssertEqual(loaded.sourceChoice, .system)
-        XCTAssertEqual(loaded.settings.microphoneDeviceUID, "offline-USB")
-        loaded.settings.liveSource = nil
-        loaded.saveSettings()
-        XCTAssertEqual(model(root).sourceChoice, .microphone("offline-USB"))
-        loaded.settings.liveSource = .file
-        XCTAssertEqual(loaded.source, .microphone)
-    }
-
     func testStartCommandOnlyRoutesToTheActivePageWhenReady() {
         let app = model(temporaryRoot())
         app.settings.speechProvider = .whisper
@@ -40,13 +21,6 @@ import AltranscribeCore
         XCTAssertFalse(app.busy)
         app.addFiles([app.paths.root.appendingPathComponent("short.wav")])
         XCTAssertEqual(app.startAction, .files)
-        app.chooseBatchExport()
-        XCTAssertNil(app.startAction)
-        app.batchExport = nil
-        app.pendingDeletion = UUID()
-        XCTAssertNil(app.startAction)
-        app.pendingDeletion = nil
-        XCTAssertEqual(app.startAction, .files)
         app.phase = .preparing
         XCTAssertNil(app.startAction)
         app.phase = .idle
@@ -57,30 +31,6 @@ import AltranscribeCore
         app.destination = .live
         app.settings.speechProvider = .cohere
         XCTAssertNil(app.startAction)
-    }
-
-    func testLaunchServicesDeliversWholeBatchesBeforeAndAfterTheWindowAppears() throws {
-        let app = model(temporaryRoot())
-        let urls = ["a.wav", "b.mp4", "c.mov"].map { app.paths.root.appendingPathComponent($0) }
-        let delegate = AppDelegate()
-        delegate.application(NSApplication.shared, open: [urls[0], urls[0]])
-        XCTAssertTrue(app.queue.isEmpty)
-        var reopened = 0
-        delegate.connect(app) { reopened += 1 }
-        delegate.application(NSApplication.shared, open: [urls[1], urls[0]])
-        XCTAssertTrue(app.queue.isEmpty)
-        settle()
-        XCTAssertEqual(app.queue.map(\.url), Array(urls.prefix(2)))
-        XCTAssertEqual(app.destination, .files)
-        XCTAssertEqual(reopened, 0)
-        app.destination = .live
-        delegate.application(NSApplication.shared, open: [urls[1], urls[2]])
-        XCTAssertEqual(reopened, 1)
-        XCTAssertEqual(app.queue.map(\.url), urls)
-        XCTAssertEqual(app.destination, .files)
-        delegate.application(NSApplication.shared, open: urls)
-        XCTAssertEqual(reopened, 2)
-        XCTAssertEqual(app.queue.count, 3)
     }
 
     func testReaddingAndRetryingAnAliasKeepOnePendingJobAndTheSavedTranscript() throws {
@@ -133,6 +83,9 @@ import AltranscribeCore
         XCTAssertEqual(app.currentCaption?.translation, "上一句")
         app.settings.captionSentenceCount = 2
         XCTAssertEqual(app.captionSegments.map(\.text), ["Line 0", "Line 1"])
+        app.phase = .paused
+        XCTAssertEqual(app.currentCaption?.translation, "上一句")
+        app.phase = .finishing
         app.settings.captionTranslationOnly = false
         XCTAssertEqual(app.captionSegments.map(\.text), ["Line 2", "Line 3"])
         app.settings.captionTranslationOnly = true
@@ -141,31 +94,9 @@ import AltranscribeCore
         app.phase = .idle
         XCTAssertTrue(app.captionSegments.isEmpty)
         XCTAssertNil(app.captionPlaceholder)
-    }
-
-    func testSearchExportStartsWithMatchesAndChangesOfSelectionDoNotReorderIt() throws {
-        let app = model(temporaryRoot())
-        app.records = (0..<20).map { index in
-            var item = TranscriptRecord(title: "Document \(index)", source: .file, language: "en", speechModel: "test")
-            item.segments = [TranscriptSegment(start: 0, end: 10, text: index == 19 ? "marker" : "body", estimated: index == 19)]
-            return item
-        }
-        app.search = "marker"
-        app.chooseBatchExport()
-        let request = try XCTUnwrap(app.batchExport)
-        let last = app.records[19].id
-        XCTAssertEqual(request.selection, [last])
-        XCTAssertEqual(request.items.map(\.id), [last] + app.records.dropLast().map(\.id))
-        XCTAssertNotNil(request.notes(for: [last], format: .webVTT))
-        XCTAssertNil(request.notes(for: [last], format: .markdown))
-        XCTAssertNil(request.notes(for: [], format: .webVTT))
-        app.search = "no match"
-        app.chooseBatchExport()
-        XCTAssertEqual(app.batchExport?.selection, [])
-        XCTAssertEqual(app.batchExport?.items.map(\.id), app.records.map(\.id))
-        let chosen = app.exportRecords([last])
-        app.records[19].segments[0].text = "Later edit"
-        XCTAssertEqual(chosen[0].segments[0].text, "marker")
+        app.records[0].source = .file
+        app.phase = .finishing
+        XCTAssertNil(app.currentCaption, "A file being finished must not appear over a live meeting")
     }
 
     func testExportNotesDistinguishOmittedDraftsFromOtherMissingResults() throws {
@@ -181,6 +112,7 @@ import AltranscribeCore
         XCTAssertEqual(ExportNotes(b), [.translation, .summary])
         let selection: Set<UUID> = [a.id, b.id]
         let request = BatchExportRequest(records: [a, b], selection: selection)
+        XCTAssertNil(request.notes(for: [], format: .webVTT))
         let subtitle = try XCTUnwrap(request.notes(for: selection, format: .subtitles))
         let document = try XCTUnwrap(request.notes(for: selection, format: .markdown))
         for notice in [subtitle, document] {

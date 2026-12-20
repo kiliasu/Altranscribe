@@ -53,19 +53,15 @@ final class MediaTrackSelectionTests: XCTestCase {
 
     func testSilentDefaultIsNotReplacedOrMixedWithAnAlternate() async throws {
         let url = try await movie([(true, 0), (false, 0.35)])
-        let level = try await peak(url)
+        let level = try await peak(url, boost: true)
         XCTAssertEqual(level, 0)
     }
 
-    func testOnlyDecodableTrackCanBeReadWithoutAnEnabledFlag() async throws {
-        let url = try await movie([(false, 0.2)])
-        let level = try await peak(url)
-        XCTAssertEqual(level, 0.2, accuracy: 0.001)
-    }
-
-    func testAmbiguousTracksRequireAnExplicitChoice() async throws {
+    func testAmbiguousTracksCannotLeakAudioFromAPreviousSingleTrackFile() async throws {
         let decoder = MediaDecoder()
-        let previous = try await movie([(true, 0.1)])
+        let previous = try await movie([(false, 0.2)])
+        let level = try await peak(previous)
+        XCTAssertEqual(level, 0.2, accuracy: 0.001)
         for enabled in [true, false] {
             let url = try await movie([(enabled, 0.1), (enabled, 0.2)])
             _ = try await decoder.open(previous)

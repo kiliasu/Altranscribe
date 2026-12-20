@@ -38,19 +38,27 @@ final class LocalizationTests: XCTestCase {
         XCTAssertEqual(status.rendered(language: .simplifiedChinese), "正在翻译 1/3")
         XCTAssertEqual(LocalizedText(verbatim: "Ready").rendered(language: .simplifiedChinese), "Ready")
 
-        var record = TranscriptRecord(title: "English source", source: .file, language: "en", speechModel: "nemotron-en-0.6b")
+        var record = TranscriptRecord(title: "English source", source: .file, language: "en", speechModel: "Apple SpeechTranscriber · en-US")
+        XCTAssertEqual(record.titleOrigin, .generated)
         var line = TranscriptSegment(start: 0, end: 1, text: "Hello <world>")
         line.translation = "你好"
         record.segments = [line]; record.summary = "A summary"; record.summaryLanguage = "en"; record.targetLanguage = "zh"
         var old = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(record)) as? [String: Any])
         old["version"] = 1
         old.removeValue(forKey: "summaryLanguage")
+        old.removeValue(forKey: "titleOrigin")
+        old.removeValue(forKey: "summaryRequested")
         old["error"] = "The API returned an invalid response."
         var oldLines = old["segments"] as! [[String: Any]]
         oldLines[0]["translationError"] = "请在设置中检查模型名称。"
         old["segments"] = oldLines
         let restored = try JSONDecoder().decode(TranscriptRecord.self, from: JSONSerialization.data(withJSONObject: old))
         XCTAssertNil(restored.summaryLanguage)
+        XCTAssertNil(restored.summaryRequested)
+        XCTAssertNil(restored.titleOrigin)
+        XCTAssertEqual(restored.title, record.title)
+        XCTAssertEqual(AppSettings.speechModelDisplayName(restored.speechModel), SpeechProvider.appleSpeech.title)
+        XCTAssertEqual(AppSettings.appleSpeechLocale(of: restored.speechModel), "en-US")
         XCTAssertEqual(restored.error?.rendered(language: .simplifiedChinese), "无法读取服务的回复，请检查服务器地址。")
         XCTAssertEqual(restored.segments[0].translationError?.rendered(language: .english), "Check the model name in Settings.")
         XCTAssertEqual(try JSONDecoder().decode(TranscriptRecord.self, from: JSONEncoder().encode(restored)), restored)

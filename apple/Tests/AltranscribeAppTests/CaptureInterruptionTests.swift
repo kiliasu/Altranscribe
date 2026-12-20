@@ -38,10 +38,10 @@ final class CaptureInterruptionTests: XCTestCase, @unchecked Sendable {
                        LocalizedText("The microphone changed or disconnected. Select a microphone and start a new recording."))
     }
 
-    func testInterruptedTapFlushesTheResamplerLikeANormalStop() async throws {
+    func testInterruptedTapFlushesResampledAudioEvenBeforeTheFirstAutomaticCut() async throws {
         let input = tone(2.5, rate: 48_000)
-        let reference = CaptureSink(chunkSeconds: 0.32) { _, _ in }
-        let tap = CaptureSink(chunkSeconds: 0.32) { _, _ in }
+        let reference = CaptureSink(chunkSeconds: 4, automaticChunks: true) { _, _ in }
+        let tap = CaptureSink(chunkSeconds: 4, automaticChunks: true) { _, _ in }
         reference.queue.sync { reference.system(input) }
         tap.queue.sync { tap.system(input) }
         let cause = AppError("System audio capture stopped. Start a new session to continue.")
@@ -51,22 +51,11 @@ final class CaptureInterruptionTests: XCTestCase, @unchecked Sendable {
         let expected = await output(reference)
         let result = await output(tap)
         XCTAssertNil(expected.error)
+        XCTAssertEqual(result.chunks.count, 1)
+        XCTAssertEqual(result.chunks.first?.containsSpeech, true)
         XCTAssertEqual(result.chunks.map(\.start), expected.chunks.map(\.start))
         XCTAssertEqual(result.chunks.map(\.samples.count), expected.chunks.map(\.samples.count))
         XCTAssertEqual(result.chunks.reduce(0.0) { $0 + $1.duration }, 2.5, accuracy: 0.01)
-        XCTAssertEqual((result.error as? CaptureSourceInterruption)?.cause.message, cause.message)
-    }
-
-    func testInterruptedTapDeliversThePartialAutomaticChunk() async {
-        let tap = CaptureSink(chunkSeconds: 4, automaticChunks: true) { _, _ in }
-        let cause = AppError("System audio capture stopped. Start a new session to continue.")
-        let input = tone(2.5)
-        tap.queue.sync { tap.system(input) }
-        tap.interrupted(cause)
-        await tap.finish()
-        let result = await output(tap)
-        XCTAssertEqual(result.chunks.map(\.samples.count), [40_000])
-        XCTAssertEqual(result.chunks.first?.containsSpeech, true)
         XCTAssertEqual((result.error as? CaptureSourceInterruption)?.cause.message, cause.message)
     }
 
@@ -87,17 +76,6 @@ final class CaptureInterruptionTests: XCTestCase, @unchecked Sendable {
         let file = try AVAudioFile(forReading: recording)
         defer { file.close() }
         XCTAssertEqual(Double(file.length) / file.processingFormat.sampleRate, 2.5, accuracy: 0.1)
-    }
-
-    func testStopTakesPrecedenceOverALateDeviceChange() async {
-        let sink = CaptureSink(chunkSeconds: 4, automaticChunks: true) { _, _ in }
-        sink.microphone(tone(2.5))
-        await sink.finish()
-        sink.microphoneChanged()
-        await sink.finish()
-        let result = await output(sink)
-        XCTAssertNil(result.error)
-        XCTAssertEqual(result.chunks.map(\.samples.count), [40_000])
     }
 
     func testFullStreamDuringTailDeliveryReportsBackpressure() async throws {

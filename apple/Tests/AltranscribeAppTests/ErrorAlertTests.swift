@@ -38,7 +38,10 @@ import AltranscribeCore
             second.close()
         }
         settle()
-        app.postProcess(record, summary: true)
+        let target = app.settings.targetLanguage
+        app.postProcess(record, summary: false, into: "ja")
+        XCTAssertEqual(app.settings.targetLanguage, target)
+        XCTAssertFalse(app.busy)
         settle()
         let expected = LocalizedText("Translation or summary needs a text model.")
         XCTAssertEqual(app.error, expected)
@@ -64,6 +67,12 @@ import AltranscribeCore
         XCTAssertNil(first.attachedSheet)
         XCTAssertNil(app.error)
         XCTAssertNil(app.presentedError)
+        app.settings.textModel = "test-model"
+        var empty = record
+        empty.segments = []
+        app.postProcess(empty, summary: true)
+        XCTAssertFalse(app.busy)
+        XCTAssertNil(app.error)
         app.error = LocalizedText("Save an API key for the text service.")
         settle(0.35)
         XCTAssertNotNil(second.attachedSheet)
@@ -89,22 +98,14 @@ import AltranscribeCore
         app.dismissError(first.id)
         XCTAssertEqual(app.presentedError?.id, next.id)
         XCTAssertEqual(CapturePermission.named(by: app.error), .systemAudio)
+        // A second error arrives while the first one is still presented.
+        let newer = LocalizedText(verbatim: "second")
+        app.error = newer
+        XCTAssertEqual(app.presentedError?.message, next.message)
         app.dismissError(next.id)
-        XCTAssertNil(app.error)
-    }
-
-    func testAcknowledgementDoesNotDiscardANewerError() throws {
-        let app = model()
-        let window = UUID()
-        app.error = LocalizedText(verbatim: "first")
-        app.presentError(in: window)
-        let shown = try XCTUnwrap(app.presentedError)
-        app.error = LocalizedText(verbatim: "second")
-        XCTAssertEqual(app.presentedError?.message, LocalizedText(verbatim: "first"))
-        app.dismissError(shown.id)
         XCTAssertTrue(app.canPresentError)
-        app.presentError(in: window)
-        XCTAssertEqual(app.presentedError?.message, LocalizedText(verbatim: "second"))
+        app.presentError(in: settings)
+        XCTAssertEqual(app.presentedError?.message, newer)
         app.error = nil
         XCTAssertNil(app.presentedError)
         XCTAssertFalse(app.canPresentError)
@@ -117,6 +118,7 @@ import AltranscribeCore
         XCTAssertEqual(app.startAction, .live)
         let window = UUID()
         app.chooseBatchExport()
+        XCTAssertNil(app.startAction)
         app.error = LocalizedText(verbatim: "failure")
         app.presentError(in: window)
         XCTAssertNil(app.presentedError)

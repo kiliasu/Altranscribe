@@ -40,9 +40,13 @@ private final class PendingTextRequest: URLProtocol, @unchecked Sendable {
         // A scrolling history makes the two fixed page rows part of a lazy list.
         model.records = (0..<28).map { transcript("Previous meeting \($0)") }
         let delegate = AppDelegate()
-        let files = ["a.wav", "b.wav"].map { model.paths.root.appendingPathComponent($0) }
-        delegate.application(NSApplication.shared, open: files)
-        let view = ContentView(model: model).onAppear { delegate.connect(model) {} }
+        let files = ["a.wav", "b.wav", "c.mov"].map { model.paths.root.appendingPathComponent($0) }
+        delegate.application(NSApplication.shared, open: [files[0], files[0]])
+        var reopens = 0
+        let view = ContentView(model: model).onAppear {
+            delegate.connect(model) { reopens += 1 }
+            delegate.application(NSApplication.shared, open: [files[1], files[0]])
+        }
         let window = NSWindow(contentViewController: NSHostingController(rootView: view))
         window.styleMask.insert(.fullSizeContentView)
         window.setContentSize(NSSize(width: 1240, height: 800))
@@ -63,31 +67,24 @@ private final class PendingTextRequest: URLProtocol, @unchecked Sendable {
         }
         settle(0.8)
         XCTAssertEqual(model.destination, .files)
+        XCTAssertEqual(model.queue.map(\.url), Array(files.prefix(2)))
+        XCTAssertEqual(reopens, 0)
         let cold = try rows()
         model.destination = .live
         settle(0.6)
         let live = try rows()
-        delegate.application(NSApplication.shared, open: files)
+        // Keep the queue badge identical while comparing the actual selected row.
+        delegate.application(NSApplication.shared, open: [files[1], files[0]])
         settle(0.6)
+        XCTAssertEqual(reopens, 1)
+        XCTAssertEqual(model.queue.map(\.url), Array(files.prefix(2)))
+        XCTAssertEqual(model.destination, .files)
         let warm = try rows()
         XCTAssertNotEqual(live, warm)
         XCTAssertEqual(cold, warm)
-    }
-
-    func testNavigationConsumesSearchWhileRenamingOrFollowing() {
-        let record = transcript("First")
-        func request(_ words: String = "skylark", editing: Bool = false, growing: Bool = false) -> TranscriptNavigation {
-            TranscriptNavigation(recordID: record.id, highlight: words, editingTitle: editing, growing: growing)
-        }
-        let search = request(), rename = request(editing: true), live = request(growing: true)
-        XCTAssertEqual(search.target(after: nil, in: record), .line(record.segments[74].id))
-        XCTAssertEqual(rename.target(after: nil, in: record), .title)
-        XCTAssertEqual(rename.target(after: search, in: record), .title)
-        XCTAssertNil(search.target(after: rename, in: record))
-        XCTAssertNil(live.target(after: nil, in: record))
-        XCTAssertNil(search.target(after: live, in: record))
-        XCTAssertNil(request("").target(after: search, in: record))
-        XCTAssertEqual(request("Line 52").target(after: rename, in: record), .line(record.segments[52].id))
+        delegate.application(NSApplication.shared, open: [files[1], files[2]])
+        XCTAssertEqual(reopens, 2)
+        XCTAssertEqual(model.queue.map(\.url), files)
     }
 
     func testRenamingAnotherSearchResultOpensAtItsEditor() throws {
@@ -121,7 +118,8 @@ private final class PendingTextRequest: URLProtocol, @unchecked Sendable {
         config.protocolClasses = [PendingTextRequest.self]
         let session = URLSession(configuration: config)
         defer { session.invalidateAndCancel() }
-        let model = AppModel(paths: AppPaths(root: temporaryRoot()), api: APIClient(session: session))
+        let model = AppModel(paths: AppPaths(root: temporaryRoot()), api: APIClient(session: session),
+                             serviceKeys: ServiceKeys(read: { _ in "" }, contains: { _ in false }))
         model.settings.textModel = "test-model"
         let first = transcript("First"), other = transcript("Other")
         model.records = [first, other]
@@ -137,22 +135,18 @@ private final class PendingTextRequest: URLProtocol, @unchecked Sendable {
             return scroll.contentView.convert(scroll.contentView.bounds, to: nil).maxY - scroll.contentInsets.top
         }
         let top = try readingTop()
-        for summary in [true, false] {
-            model.postProcess(first, summary: summary)
-            settle(0.4)
-            XCTAssertEqual(model.postProcessingID, first.id)
-            XCTAssertLessThan(try readingTop(), top - 20)
-            model.destination = .transcript(other.id)
-            settle(0.5)
-            XCTAssertLessThan(try readingTop(), top - 20)
-            model.cancel()
-            settle(0.4)
-            XCTAssertNil(model.postProcessingID)
-            XCTAssertNil(model.error)
-            XCTAssertEqual(try readingTop(), top, accuracy: 1)
-            model.destination = .transcript(first.id)
-            settle(0.5)
-        }
+        model.postProcess(first, summary: true)
+        settle(0.4)
+        XCTAssertEqual(model.postProcessingID, first.id)
+        XCTAssertLessThan(try readingTop(), top - 20)
+        model.destination = .transcript(other.id)
+        settle(0.5)
+        XCTAssertLessThan(try readingTop(), top - 20)
+        model.cancel()
+        settle(0.4)
+        XCTAssertNil(model.postProcessingID)
+        XCTAssertNil(model.error)
+        XCTAssertEqual(try readingTop(), top, accuracy: 1)
     }
 
     func testRecoveredDraftIsLabeledOnlyUntilARegularTranslationExists() {

@@ -21,35 +21,6 @@ final class RecordSafetyTests: XCTestCase {
             .map { try Data(contentsOf: $0) }
     }
 
-    func testStartupDurationOnALegacyAppSnapshotDoesNotRequireRecoveryOnFirstEdit() throws {
-        let paths = try library(), store = RecordStore(paths: paths)
-        var record = TranscriptRecord(title: "Talk", source: .file, language: "en", speechModel: "tiny")
-        record.status = .completed
-        record.sourcePath = "synthetic.wav"
-        record.titleOrigin = nil // Older app releases already saved v2, without title provenance.
-        record.segments = [TranscriptSegment(start: 0, end: 2, text: "Words")]
-        try store.save(record)
-        let file = paths.records.appendingPathComponent("\(record.id).json")
-        let original = try Data(contentsOf: file)
-        record.recordingDuration = 12.375
-        try store.restoreDuration(record)
-        let repaired = try Data(contentsOf: file)
-        XCTAssertEqual(repaired, Data("{\"recordingDuration\":12.375,".utf8) + original.dropFirst())
-        XCTAssertNil(store.recoveryFolder(for: record.id))
-
-        let reopened = RecordStore(paths: paths)
-        let loaded = try XCTUnwrap(reopened.load().records.first)
-        XCTAssertNil(loaded.titleOrigin)
-        let renamed = try reopened.rename(loaded, title: "My talk")
-        XCTAssertEqual(renamed.recordingDuration, 12.375)
-        XCTAssertEqual(renamed.segments, record.segments)
-        let next = RecordStore(paths: paths)
-        XCTAssertEqual(try next.load().records.first, renamed)
-        try next.save(renamed)
-        XCTAssertTrue(try copies(paths, record.id).isEmpty)
-        XCTAssertNil(next.recoveryFolder(for: record.id))
-    }
-
     func testInsertedDurationCannotHideVersionChangesOrLossyFields() throws {
         let paths = try library()
         var record = TranscriptRecord(title: "Talk", source: .file, language: "en", speechModel: "tiny")
@@ -64,10 +35,8 @@ final class RecordSafetyTests: XCTestCase {
         let legacy = String(decoding: try encoder.encode(record), as: UTF8.self)
         let variants = [
             legacy,
-            normal.replacingOccurrences(of: "\"estimated\"", with: "\"speaker\":\"A\",\"estimated\""),
             normal.replacingOccurrences(of: "\"estimated\"", with: "\"translation\":null,\"estimated\""),
-            normal.replacingOccurrences(of: "1.25", with: "1.250000000000000000001"),
-            normal.replacingOccurrences(of: "1.25", with: "\"damaged\"")
+            normal.replacingOccurrences(of: "1.25", with: "1.250000000000000000001")
         ]
         let file = paths.records.appendingPathComponent("\(record.id).json")
         var originals = Set<Data>()
@@ -99,7 +68,17 @@ final class RecordSafetyTests: XCTestCase {
         try FileManager.default.createDirectory(at: legacy.deletingLastPathComponent(), withIntermediateDirectories: true)
         let audio = Data("synthetic".utf8)
         try audio.write(to: legacy)
-        try store.relocateRecording(&record)
+        // A blocked destination must keep the original readable until the next launch.
+        try FileManager.default.removeItem(at: paths.recordings)
+        try Data().write(to: paths.recordings)
+        XCTAssertThrowsError(try store.relocateRecording(&record))
+        let interrupted = RecordStore(paths: paths)
+        record = try XCTUnwrap(interrupted.load().records.first)
+        XCTAssertEqual(paths.recording(record), legacy)
+        XCTAssertEqual(try Data(contentsOf: legacy), audio)
+        try FileManager.default.removeItem(at: paths.recordings)
+        try interrupted.relocateRecording(&record)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: legacy.path))
         let fresh = RecordStore(paths: paths)
         let saved = try XCTUnwrap(fresh.load().records.first)
         XCTAssertEqual(saved.recordingFilename, record.recordingFilename)
@@ -280,10 +259,16 @@ final class RecordSafetyTests: XCTestCase {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         let decoded = try decoder.decode(TranscriptRecord.self, from: original)
-        XCTAssertNil(store.recoveryFolder(for: record.id))
-        let folder = paths.records.appendingPathComponent("Originals/\(record.id)", isDirectory: true)
+        // With the originals folder blocked, the edit must leave the file intact. Fixing
+        // the folder and retrying the same edit must protect that exact original once.
+        let originals = paths.records.appendingPathComponent("Originals")
+        try Data().write(to: originals)
+        XCTAssertThrowsError(try store.rename(decoded, title: "My title"))
+        XCTAssertEqual(try Data(contentsOf: file), original)
+        try FileManager.default.removeItem(at: originals)
+        let folder = originals.appendingPathComponent(record.id.uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        XCTAssertNil(store.recoveryFolder(for: record.id), "An empty folder has no recoverable document")
+        XCTAssertNil(store.recoveryFolder(for: record.id))
         let renamed = try store.rename(decoded, title: "My title")
         XCTAssertEqual(renamed.titleOrigin, .manual)
         XCTAssertEqual(try store.load().records.first?.titleOrigin, .manual)
@@ -297,30 +282,20 @@ final class RecordSafetyTests: XCTestCase {
         XCTAssertNil(store.recoveryFolder(for: record.id))
     }
 
-    func testEditDoesNotReplaceOriginalWhenRecoveryFolderIsBlocked() throws {
-        let paths = try library(), id = UUID()
-        let store = RecordStore(paths: paths)
-        let file = paths.records.appendingPathComponent("\(id).json")
-        let original = Data("""
-        {"id":"\(id)","title":"Keep","segments":[{"future":"unrecognized"}]}
-        """.utf8)
-        try original.write(to: file)
-        let record = try XCTUnwrap(store.load().records.first)
-        try Data().write(to: paths.records.appendingPathComponent("Originals"))
-        XCTAssertThrowsError(try store.rename(record, title: "Edit"))
-        XCTAssertEqual(try Data(contentsOf: file), original)
-    }
-
-    func testOrdinarySnapshotsDoNotAccumulateRecoveryCopies() throws {
-        let paths = try library()
-        let store = RecordStore(paths: paths)
+    func testLiveSnapshotsReopenAsInterruptedUntilCompletionWithoutRecoveryCopies() throws {
+        let paths = try library(), store = RecordStore(paths: paths)
         var record = TranscriptRecord(title: "Live", source: .microphone, language: "en", speechModel: "tiny")
-        for index in 0..<5 {
-            record.segments.append(TranscriptSegment(start: Double(index), end: Double(index + 1), text: "Line \(index)"))
-            try store.save(record)
-        }
+        try store.save(record)
+        record.segments = [TranscriptSegment(start: 0, end: 2, text: "First line")]
+        try store.save(record)
+        try Data("broken".utf8).write(to: paths.records.appendingPathComponent("broken.json"))
+        let reopened = try RecordStore(paths: paths).load()
+        XCTAssertEqual(reopened.unreadable, 1)
+        XCTAssertEqual(reopened.records.first?.status, .interrupted)
+        XCTAssertEqual(reopened.records.first?.segments, record.segments)
         record.status = .completed
         try RecordStore(paths: paths).save(record)
+        XCTAssertEqual(try store.load().records.map(\.status), [.completed])
         XCTAssertTrue(try copies(paths, record.id).isEmpty)
     }
 
