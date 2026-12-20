@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import AltranscribeCore
 
 /// What the app shows as a sheet; one at a time.
@@ -29,6 +30,7 @@ struct RootView: View {
     @State private var sheet: AppSheet?
     /// What saving the key the sheet asks for leads to: a session when Record asked, a summary when Summarize did.
     @State private var afterKey = AppModel.KeyFollowUp.start
+    @State private var importing = false
     @State private var restored = false
     @Namespace private var namespace
 
@@ -41,7 +43,8 @@ struct RootView: View {
         // iPadOS 27.0 that draws the sidebar as a full-height material column.
         NavigationSplitView(columnVisibility: $columns) {
             LibraryView(regular: regular, selection: $selection, sheet: $sheet, bottomControl: libraryBottom,
-                        start: start, vocabulary: showVocabulary, openSession: showSession, namespace: namespace)
+                        start: start, vocabulary: showVocabulary, pickFiles: pickFiles, openSession: showSession,
+                        namespace: namespace)
                 .readsLayoutMetrics()
         } detail: {
             NavigationStack { detail }
@@ -56,6 +59,9 @@ struct RootView: View {
             .environment(model)
         }
         .sheet(item: $sheet, content: sheetContent)
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.audio, .movie], allowsMultipleSelection: true) { result in
+            if case .success(let urls) = result { Task { await model.importFiles(urls) } }
+        }
         .modifier(AlertPresenter(model: model, active: sheet == nil))
         .onChange(of: selection) { _, id in
             storedSelection = id?.uuidString ?? ""
@@ -65,9 +71,21 @@ struct RootView: View {
         .onChange(of: columns) { _, columns in if !running { libraryHidden = columns == .detailOnly } }
         .onChange(of: model.phase) { old, new in phaseChanged(from: old, to: new) }
         .onChange(of: model.keyRequest) { _, request in if request != nil { askForKey() } }
-        .onOpenURL { url in if url == SessionLink.url { showSession() } }
+        .onOpenURL { url in
+            if url == SessionLink.url {
+                showSession()
+            } else if url.isFileURL {
+                // Opened in Altranscribe from Files or a share sheet.
+                model.offerFiles([url])
+            }
+        }
         .onChange(of: model.recordIDs) { _, ids in if let selection, !ids.contains(selection) { self.selection = nil } }
-        .onChange(of: scenePhase) { _, phase in if phase == .active { model.retryGaps() } }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                model.retryGaps()
+                model.resumeFiles()
+            }
+        }
         .onAppear(perform: restore)
         .task {
             await model.refreshKeys()
@@ -144,6 +162,8 @@ struct RootView: View {
                 case .start: model.start()
                 case .summarize(let id): Task { await model.summarize(id) }
                 case .translate(let id): Task { await model.completeTranslation(id) }
+                case .pickFiles: Task { try? await Task.sleep(for: .milliseconds(500)); importing = true }
+                case .importFiles(let urls): Task { await model.importFiles(urls) }
                 case .none: break
                 }
             }
@@ -170,6 +190,16 @@ struct RootView: View {
     }
 
     private func showVocabulary() { sheet = .vocabulary }
+
+    /// Opens the file picker, or the key sheet first when the files would need it.
+    private func pickFiles() {
+        if model.needsFileKey {
+            afterKey = .pickFiles
+            sheet = .apiKey
+        } else {
+            importing = true
+        }
+    }
 
     private func showSession() {
         guard running else { return }
@@ -240,6 +270,10 @@ struct RootView: View {
         } else if regular {
             selection = model.records.first?.id
         }
+        #if DEBUG
+        // Screenshots of a file on its way open the one being transcribed.
+        if UserDefaults.standard.bool(forKey: "AltranscribeDemoOpenFile"), let first = model.fileOrder.first { selection = first }
+        #endif
     }
 }
 

@@ -81,10 +81,15 @@ struct TranscriptView: View {
         } action: { _, hidden in headerHidden = hidden }
         .overlay {
             if blocks.isEmpty && record.error == nil {
-                Text(L("No Speech"))
-                    .font(.title3)
-                    .foregroundStyle(.tertiary)
-                    .allowsHitTesting(false)
+                if model.fileJobs[id] != nil {
+                    // A file on its way: its first text comes with the first part transcribed.
+                    ProgressView()
+                } else {
+                    Text(L("No Speech"))
+                        .font(.title3)
+                        .foregroundStyle(.tertiary)
+                        .allowsHitTesting(false)
+                }
             }
         }
         .navigationTitle(headerHidden ? record.shownTitle : "")
@@ -99,11 +104,18 @@ struct TranscriptView: View {
                     .pickerStyle(.inline)
                 }
                 Toggle(T("Timestamps"), isOn: $timestamps)
-                Button(record.summary?.isEmpty == false ? L("Summarize Again") : L("Summarize")) { summarize(record) }
-                    .disabled(record.segments.isEmpty || model.summarizing.contains(id) || model.activeRecordID == id)
-                if model.missesTranslations(record) && model.activeRecordID != id {
-                    Button(T("Complete Translation")) { completeTranslation(record) }
-                        .disabled(model.translating.contains(id))
+                if model.fileJobs[id] != nil {
+                    Button(L("Cancel"), systemImage: "xmark", role: .destructive) { model.cancelFile(id) }
+                } else {
+                    Button(record.summary?.isEmpty == false ? L("Summarize Again") : L("Summarize")) { summarize(record) }
+                        .disabled(record.segments.isEmpty || model.summarizing.contains(id) || model.activeRecordID == id)
+                    if model.missesTranslations(record) && model.activeRecordID != id {
+                        Button(T("Complete Translation")) { completeTranslation(record) }
+                            .disabled(model.translating.contains(id))
+                    }
+                    if model.canTranscribeAgain(record) {
+                        Button(T("Transcribe Again")) { model.transcribeAgain(id) }
+                    }
                 }
                 Button(L("Rename…")) { renameText = record.shownTitle; renaming = true }
                 Button(L("Delete Transcript…"), systemImage: "trash", role: .destructive) { deleting = true }
@@ -144,7 +156,12 @@ struct TranscriptView: View {
             HStack(alignment: .firstTextBaseline, spacing: Space.x8) {
                 Text(fullDate(record.createdAt))
                 Spacer(minLength: .zero)
-                if record.duration >= 1 { Text(clock(record.duration)).monospacedDigit() }
+                if let job = model.fileJobs[id] {
+                    ProgressRing(value: job.progress, active: job.running,
+                                 indeterminate: job.copying || (job.running && job.indeterminate))
+                } else if record.duration >= 1 {
+                    Text(clock(record.duration)).monospacedDigit()
+                }
             }
             .font(.subheadline)
             .foregroundStyle(.secondary)

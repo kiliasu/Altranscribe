@@ -20,6 +20,9 @@ enum Size {
     static let levelBar: CGFloat = 16
     /// The empty-detail glyph on a wide screen.
     static let emptyGlyph: CGFloat = 56
+    /// The ring of a file being transcribed, beside a line of small text, and its stroke.
+    static let progressRing: CGFloat = 16
+    static let ringLine: CGFloat = 2
     /// The longest line of text, about seventy characters of body text. On iPadOS 27 the system's readable width is the
     /// whole column less its margins, so text on a wide window is held to this as well.
     static let measure: CGFloat = 640
@@ -39,6 +42,8 @@ enum Optical {
     /// The red dot set in a smaller size than the clock beside it sits low on the shared baseline; this lifts it to
     /// the digits' middle, as measured on screen.
     static let dotLift: CGFloat = 2.5
+    /// How far the progress ring sits below the text's baseline so it centres on the digits beside it.
+    static let ringDrop: CGFloat = 3
 }
 
 /// The scale as it grows with Dynamic Type, for the gaps inside text.

@@ -11,6 +11,7 @@
 - 下滑录音页收起成底部的一条录音条（红点、计时、最新一句、小号停止键），一行放不下时句首渐隐、最新的词留在右侧；可以继续翻看列表或读别的文稿，点它回到录音页。
 - 锁屏和灵动岛上的实时活动只显示红点、时长、暂停 / 继续和停止，不显示转写内容；点它回到录音页，停止后立即消失。「开始转写」快捷指令可以放在操作按钮、Siri、聚焦搜索和快捷指令里，不需要填写或授权时直接在后台开始，否则打开应用继续。
 - 停止后落到这份文稿的阅读页：标题，日期在左、时长在右，然后是段落；时间戳默认不显示，可在「更多」里打开。打开「摘要」时，结束后用文本模型写出要点摘要，并把默认标题换成生成的标题（手动改过的标题不动）；「更多」里也可以「生成摘要」或「重新生成摘要」。默认标题「新录音」随当前界面语言显示。分享菜单可拷贝全文，或导出 TXT、Markdown、HTML、SRT、WebVTT。
+- 右上角的加号导入音频或视频（可多选），也可以在「文件」App 里用 Altranscribe 打开，或在 iPad 上拖进列表。文件先复制进应用，马上作为一行出现在列表顶部的「进行中」，右侧的细圆环显示进度；按选择的先后逐个转写，用 Gemini 的文件模型（设置里可选）或本机的 Apple 语音，之后按当时的选择逐句翻译、生成摘要。点开就能看到已转好的部分；左滑或长按可以取消。断网时自动隔一会儿重试，应用被关掉或被系统停下后，下次打开从断点接着转；失败的文件可以「重新转写」。系统允许时，切到后台也会继续，并显示系统自己的进度。
 - 用 Apple 语音时也能翻译：每句说完后经文本模型逐句翻译，所有句子译完才算结束。Gemini 则在听的同时直接翻译。
 - iPad 用系统分栏：左边列表，右边阅读；开始录音时侧栏让开，录音页占满窗口，停止后回来。侧栏收起时，详情页底部有一个小号录音键。正文宽度限制在约七十个字符以内，宽窗口里居中。
 - 断网不会停止录音：计时旁出现断网图标，恢复后自动接着转写；断网那段在文中标出时间范围，用录下的音频补转（翻译会话同时补上译文），失败时可以重试。
@@ -40,4 +41,4 @@ xcodebuild -project Altranscribe.xcodeproj -scheme AltranscribeApp -destination 
 ./Scripts/check-metrics.sh
 ```
 
-模拟器没有 Apple 语音，调试版本提供只在本机使用的示例数据，便于检查界面而不用真实密钥：`-AltranscribeSampleLibrary YES` 写入一组示例记录，`-AltranscribeDemo YES` 用太阳能讲座示例文本模拟实时会话，`-AltranscribeDemoAutostart YES` 启动后直接开始，`-AltranscribeDemoTranslate zh` 模拟译成中文的直译，`-AltranscribeDemoOffline YES` 在第四句时模拟断网，`-AltranscribeDemoSummary YES` 打开摘要并在结束后写入示例摘要和标题。正式版本不包含这些代码。
+模拟器没有 Apple 语音，调试版本提供只在本机使用的示例数据，便于检查界面而不用真实密钥：`-AltranscribeSampleLibrary YES` 写入一组示例记录，`-AltranscribeDemo YES` 用太阳能讲座示例文本模拟实时会话，`-AltranscribeDemoAutostart YES` 启动后直接开始，`-AltranscribeDemoTranslate zh` 模拟译成中文的直译，`-AltranscribeDemoOffline YES` 在第四句时模拟断网，`-AltranscribeDemoSummary YES` 打开摘要并在结束后写入示例摘要和标题，`-AltranscribeDemoFiles YES` 放入两个排队的示例文件、几秒内逐段转完，`-AltranscribeDemoStopAfter 37` 配合自动开始在 37 秒后停止。正式版本不包含这些代码。

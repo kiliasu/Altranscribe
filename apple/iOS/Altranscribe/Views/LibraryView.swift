@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import AltranscribeCore
 
 /// A transcript as a row shows it, small enough to compare cheaply while a session writes to its record.
@@ -21,7 +22,10 @@ struct LibrarySection: Identifiable {
     let title: String
     var rows: [RowInfo]
 
-    static func make(_ records: [TranscriptRecord], query: String, active: UUID?, now: Date = .now) -> [LibrarySection] {
+    /// `files` are the transcripts of files still being transcribed, in the order they were picked: they make the In
+    /// Progress group at the top, and join their day once done.
+    static func make(_ records: [TranscriptRecord], query: String, active: UUID?, files: [UUID] = [],
+                     now: Date = .now) -> [LibrarySection] {
         let calendar = Calendar.current
         let locale = displayLocale
         let today = calendar.startOfDay(for: now)
@@ -33,8 +37,14 @@ struct LibrarySection: Identifiable {
         }
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         // A default title is found under the name it shows, in either language.
-        for record in records where record.id != active
-            && (trimmed.isEmpty || record.matches(trimmed) || record.shownTitle.localizedStandardContains(trimmed)) {
+        func found(_ record: TranscriptRecord) -> Bool {
+            trimmed.isEmpty || record.matches(trimmed) || record.shownTitle.localizedStandardContains(trimmed)
+        }
+        let running = Set(files)
+        let byID = Dictionary(records.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let inProgress = files.compactMap { byID[$0] }.filter(found).map(RowInfo.init)
+        if !inProgress.isEmpty { sections.append(LibrarySection(id: "inProgress", title: L("In Progress"), rows: inProgress)) }
+        for record in records where record.id != active && !running.contains(record.id) && found(record) {
             let row = RowInfo(record)
             let day = calendar.startOfDay(for: record.createdAt)
             let days = calendar.dateComponents([.day], from: day, to: today).day ?? 0
@@ -72,6 +82,7 @@ struct LibraryView: View {
     let bottomControl: LibraryBottom
     let start: () -> Void
     let vocabulary: () -> Void
+    let pickFiles: () -> Void
     let openSession: () -> Void
     let namespace: Namespace.ID
     @State private var query = ""
@@ -100,7 +111,9 @@ struct LibraryView: View {
                     PairMenu(vocabulary: vocabulary)
                         .disabled(model.phase != .idle)
                 }
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button(action: pickFiles) { Label(L("Import"), systemImage: "plus") }
+                        .keyboardShortcut("o", modifiers: .command)
                     Button { sheet = .settings } label: { Label(T("Settings"), systemImage: "gearshape") }
                         .keyboardShortcut(",", modifiers: .command)
                 }
@@ -116,6 +129,7 @@ struct LibraryView: View {
             // Rebuilt when the library changes, not each time a running transcript grows.
             .onChange(of: model.libraryRevision, initial: true) { rebuild() }
             .onChange(of: model.activeRecordID) { rebuild() }
+            .onChange(of: model.fileOrder) { withAnimation(.smooth(duration: 0.3)) { rebuild() } }
             .onChange(of: query) { rebuild() }
             .onChange(of: scenePhase) { _, phase in if phase == .active { rebuild() } }
             .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)) { _ in rebuild() }
@@ -138,6 +152,11 @@ struct LibraryView: View {
             }
         }
         .modifier(LibraryListStyle(sidebar: regular))
+        // Sound and video dropped on the library are transcribed like picked ones.
+        .dropDestination(for: DroppedMedia.self) { items, _ in
+            model.offerFiles(items.map(\.url))
+            return !items.isEmpty
+        }
         .fadesUnderBottomBar(barHeight)
         // Where the rows fade, the page shows the colour the grouped list itself stands on.
         .background { if !regular { Color(.systemGroupedBackground).ignoresSafeArea() } }
@@ -150,7 +169,23 @@ struct LibraryView: View {
         }
     }
 
-    private func item(_ row: RowInfo) -> some View {
+    @ViewBuilder private func item(_ row: RowInfo) -> some View {
+        if let job = model.fileJobs[row.id] {
+            LibraryRow(row: row, missingStretch: false, progress: job.progress, running: job.running,
+                       indeterminate: job.copying || (job.running && job.indeterminate))
+                .tag(row.id)
+                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                    Button(L("Cancel"), systemImage: "xmark", role: .destructive) { model.cancelFile(row.id) }
+                }
+                .contextMenu {
+                    Button(L("Cancel"), systemImage: "xmark", role: .destructive) { model.cancelFile(row.id) }
+                }
+        } else {
+            finished(row)
+        }
+    }
+
+    private func finished(_ row: RowInfo) -> some View {
         LibraryRow(row: row, missingStretch: model.gapRecords.contains(row.id))
             .tag(row.id)
             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
@@ -166,7 +201,7 @@ struct LibraryView: View {
     }
 
     private func rebuild() {
-        sections = LibrarySection.make(model.records, query: query, active: model.activeRecordID)
+        sections = LibrarySection.make(model.records, query: query, active: model.activeRecordID, files: model.fileOrder)
     }
 
     @ViewBuilder private func menu(for row: RowInfo) -> some View {
@@ -174,6 +209,9 @@ struct LibraryView: View {
             Label(T("Share"), systemImage: "square.and.arrow.up")
         }
         Button(L("Rename…")) { renameText = row.title; renaming = row.id }
+        if let record = model.records.first(where: { $0.id == row.id }), model.canTranscribeAgain(record) {
+            Button(T("Transcribe Again"), systemImage: "arrow.clockwise") { model.transcribeAgain(row.id) }
+        }
         Divider()
         Button(L("Delete"), systemImage: "trash", role: .destructive) { deleting = row.id }
     }
@@ -199,6 +237,11 @@ struct LibraryView: View {
 struct LibraryRow: View {
     let row: RowInfo
     let missingStretch: Bool
+    /// A file still being transcribed: how far it got, whether it is the one running now, and whether how far can't
+    /// be told (it is being copied in, or its length is unknown).
+    var progress: Double?
+    var running = false
+    var indeterminate = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.x4) {
@@ -217,7 +260,11 @@ struct LibraryRow: View {
                 HStack(alignment: .firstTextBaseline, spacing: Space.x8) {
                     Text(rowDate(row.createdAt))
                     Spacer(minLength: .zero)
-                    if row.duration >= 1 { Text(clock(row.duration)).monospacedDigit() }
+                    if let progress {
+                        ProgressRing(value: progress, active: running, indeterminate: indeterminate)
+                    } else if row.duration >= 1 {
+                        Text(clock(row.duration)).monospacedDigit()
+                    }
                 }
                 VStack(alignment: .leading, spacing: Space.x4) {
                     Text(rowDate(row.createdAt))
@@ -232,6 +279,7 @@ struct LibraryRow: View {
     }
 
     private var statusValue: String {
+        if let progress { return L("In Progress") + ", " + progress.formatted(.percent.precision(.fractionLength(0))) }
         if missingStretch { return T("Offline") }
         switch row.status {
         case .interrupted: return L("Interrupted")
@@ -269,5 +317,58 @@ private struct SidebarTitle: ViewModifier {
     let regular: Bool
     func body(content: Content) -> some View {
         if regular { content.toolbar(removing: .title) } else { content }
+    }
+}
+
+/// How far a file is: a thin grey ring that fills, quieter while the file waits its turn.
+struct ProgressRing: View {
+    let value: Double
+    var active = true
+    var indeterminate = false
+    @ScaledMetric(relativeTo: .subheadline) private var side = Size.progressRing
+
+    var body: some View {
+        if indeterminate {
+            ProgressView()
+                .controlSize(.mini)
+                .frame(width: side, height: side)
+                .alignmentGuide(.firstTextBaseline) { $0[.bottom] - Optical.ringDrop }
+                .accessibilityHidden(true)
+        } else {
+            ring
+        }
+    }
+
+    private var ring: some View {
+        ZStack {
+            Circle().stroke(.quaternary, lineWidth: Size.ringLine)
+            Circle()
+                .trim(from: .zero, to: min(1, max(.zero, value)))
+                .stroke(active ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tertiary),
+                        style: StrokeStyle(lineWidth: Size.ringLine, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+                .animation(.smooth(duration: 0.3), value: value)
+        }
+        .frame(width: side, height: side)
+        .alignmentGuide(.firstTextBaseline) { $0[.bottom] - Optical.ringDrop }
+        .accessibilityHidden(true)
+    }
+}
+
+/// A sound or video file dropped on the library, copied while the drop still lends it, into a folder of its own so it
+/// keeps its name.
+struct DroppedMedia: Transferable {
+    let url: URL
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(importedContentType: .audiovisualContent) { received in
+            let folder = FileManager.default.temporaryDirectory
+                .appendingPathComponent("Dropped", isDirectory: true)
+                .appendingPathComponent(UUID().uuidString, isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let copy = folder.appendingPathComponent(received.file.lastPathComponent)
+            try FileManager.default.copyItem(at: received.file, to: copy)
+            return DroppedMedia(url: copy)
+        }
     }
 }

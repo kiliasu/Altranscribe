@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import Testing
 @testable import Altranscribe
@@ -27,6 +28,16 @@ struct LibraryTests {
         let records = [record("new", daysAgo: 0), record("old", daysAgo: 0)]
         let sections = LibrarySection.make(records, query: "", active: records[0].id, now: now)
         #expect(sections.flatMap(\.rows).map(\.title) == ["old"])
+    }
+
+    @Test func filesOnTheirWayAreInProgressInThePickedOrder() {
+        let records = [record("second", daysAgo: 0), record("first", daysAgo: 0), record("done", daysAgo: 1)]
+        let sections = LibrarySection.make(records, query: "", active: nil, files: [records[1].id, records[0].id], now: now)
+        #expect(sections.map(\.id) == ["inProgress", "yesterday"])
+        #expect(sections.first?.rows.map(\.title) == ["first", "second"])
+        // Searching finds a file on its way too, still in its group.
+        let found = LibrarySection.make(records, query: "first", active: nil, files: [records[1].id], now: now)
+        #expect(found.map(\.id) == ["inProgress"])
     }
 
     @Test func searchFindsTitlesAndWords() {
@@ -143,5 +154,65 @@ struct FormattingTests {
         let start = Date.now.addingTimeInterval(-3_600)
         #expect(SessionActivityAttributes.ContentState(clockStart: start, pausedAt: nil).runsPastTheHour)
         #expect(!SessionActivityAttributes.ContentState(clockStart: start, pausedAt: start.addingTimeInterval(600)).runsPastTheHour)
+    }
+}
+
+@MainActor struct FileImportTests {
+    /// A second of a quiet tone as an AAC file, made where the test runs.
+    private func sampleFile(in folder: URL) throws -> URL {
+        let url = folder.appendingPathComponent("Sample lecture.m4a")
+        let format = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1)!
+        let file = try AVAudioFile(forWriting: url, settings: [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 16_000,
+                                                              AVNumberOfChannelsKey: 1])
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 16_000)!
+        buffer.frameLength = 16_000
+        for frame in 0..<16_000 { buffer.floatChannelData![0][frame] = 0.1 * sin(Float(frame) * 0.2) }
+        try file.write(from: buffer)
+        return url
+    }
+
+    @Test func aPickedFileIsCopiedInAndKeptUntilItIsDone() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let paths = AppPaths(root: root, recordings: root.appendingPathComponent("Recordings", isDirectory: true))
+        try paths.prepare()
+        // Picked from a folder of the person's own, not one the app is lent.
+        let own = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: own, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: own) }
+        let picked = try sampleFile(in: own)
+        let model = AppModel(paths: paths)
+        // Apple Speech, which the simulator lacks: the file is copied, queued, and stops before anything is heard or
+        // sent — whatever key the simulator may keep.
+        model.settings.speechProvider = .appleSpeech
+        await model.importFiles([picked])
+        let record = try #require(model.records.first { $0.source == .file })
+        #expect(record.title == "Sample lecture")
+        for _ in 0..<200 where !model.fileOrder.isEmpty { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(model.fileOrder.isEmpty)
+        let done = try #require(model.records.first { $0.id == record.id })
+        #expect(done.status == .failed)
+        #expect(done.error != nil)
+        let copy = model.imports.appendingPathComponent(try #require(done.sourcePath))
+        #expect(FileManager.default.fileExists(atPath: copy.path))
+        #expect(model.canTranscribeAgain(done))
+        // The original stays where it was picked from.
+        #expect(FileManager.default.fileExists(atPath: picked.path))
+        model.delete(record.id)
+        #expect(!FileManager.default.fileExists(atPath: copy.path))
+    }
+
+    @Test func somethingThatIsNotSoundOrVideoIsTurnedAway() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let paths = AppPaths(root: root, recordings: root.appendingPathComponent("Recordings", isDirectory: true))
+        try paths.prepare()
+        let text = root.appendingPathComponent("notes.txt")
+        try Data("hello".utf8).write(to: text)
+        let model = AppModel(paths: paths)
+        await model.importFiles([text])
+        #expect(!model.records.contains { $0.source == .file })
+        #expect(model.alert != nil)
     }
 }

@@ -13,6 +13,10 @@ struct SettingsView: View {
             Form {
                 Section("Gemini") {
                     APIKeyField()
+                    Picker(T("File Model"), selection: fileModel) {
+                        ForEach(GeminiSpeechModels.file, id: \.self) { Text(modelName($0)).tag($0) }
+                    }
+                    .pickerStyle(.menu)
                     if model.hasGeminiKey == true {
                         Button(L("Remove"), role: .destructive) { removing = true }
                             .confirmationDialog(T("Remove the API key?"), isPresented: $removing, titleVisibility: .visible) {
@@ -41,6 +45,13 @@ struct SettingsView: View {
         }
         .presentationSizing(.form)
         .modifier(AlertPresenter(model: model))
+    }
+
+    /// The model files are transcribed with; the first is the default and is not written down.
+    private var fileModel: Binding<String> {
+        Binding { model.settings.effectiveGeminiSpeechModel } set: { id in
+            model.settings.geminiFileModel = id == GeminiSpeechModels.file[0] ? nil : id
+        }
     }
 }
 

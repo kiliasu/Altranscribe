@@ -42,3 +42,9 @@
 "This Mac does not support Apple Intelligence." = "此设备不支持 Apple 智能，请在设置中选择 Gemini 文本模型。";
 "Enable Apple Intelligence in System Settings to use the on-device text model." = "请在“设置”中打开 Apple 智能。";
 "Apple's on-device model is not ready. Check Apple Intelligence in System Settings and use the same language for Mac and Siri." = "Apple 智能尚未就绪，请在“设置”中查看。";
+
+/* Files */
+"Transcribe Again" = "重新转写";
+"Choose another file; this one couldn't be opened." = "无法打开此文件，请换一个。";
+"Connect to the internet and try again." = "请连接互联网后重试。";
+"Free up space, then try again." = "请释放存储空间后重试。";
