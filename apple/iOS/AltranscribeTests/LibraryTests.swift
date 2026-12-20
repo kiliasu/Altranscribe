@@ -24,8 +24,8 @@ struct LibraryTests {
         #expect(sections.map { $0.rows.count } == [1, 1, 1, 1, 1, 1])
     }
 
-    @Test func anImportedFileGoesUnderTheDayItWasMade() {
-        // Picked today, recorded three days ago: newest first by when each was made, whatever the order picked.
+    @Test func newestFirstByWhenEachWasAdded() {
+        // Whatever order they come in, by the day each was added; a file's own recording date is in its Info.
         let records = [record("old file", daysAgo: 3), record("today", daysAgo: 0), record("yesterday", daysAgo: 1)]
         let sections = LibrarySection.make(records, query: "", active: nil, now: now)
         #expect(sections.map(\.id) == ["today", "yesterday", "week"])
@@ -99,9 +99,9 @@ struct FormattingTests {
         #expect(clock(.nan) == "0:00")
     }
 
-    @Test func modelNames() {
-        #expect(modelName("gemini-transcribe-live-1") == "Gemini Transcribe Live 1")
-        #expect(modelName("gemini-3.5-transcribe-live") == "Gemini 3.5 Transcribe Live")
+    @Test func modelsGoByTheirOwnNames() {
+        #expect(modelName("gemini-transcribe-live-1") == "gemini-transcribe-live-1")
+        #expect(modelName("gpt-live-transcribe") == "gpt-live-transcribe")
     }
 }
 
@@ -150,23 +150,17 @@ struct FormattingTests {
         return (AppModel(paths: paths), root)
     }
 
-    @Test func onlyAnEarlierUserKeepsTheirTextModelWithoutChoosing() throws {
-        let defaults = UserDefaults.standard
-        let before = defaults.object(forKey: AppModel.textModelChosenKey)
-        defer { defaults.set(before, forKey: AppModel.textModelChosenKey) }
-        defaults.removeObject(forKey: AppModel.textModelChosenKey)
-        // A first launch: nothing on disk, nothing chosen.
-        let (_, first) = try model()
-        defer { try? FileManager.default.removeItem(at: first) }
-        #expect(!defaults.bool(forKey: AppModel.textModelChosenKey))
-        // Settings already on disk: the person used the app before.
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let paths = AppPaths(root: root, recordings: root.appendingPathComponent("Recordings", isDirectory: true))
-        try paths.prepare()
-        try RecordStore(paths: paths).saveSettings(AppSettings())
-        _ = AppModel(paths: paths)
-        #expect(defaults.bool(forKey: AppModel.textModelChosenKey))
+    @Test func theTextModelFollowsTheKeysSavedAndNeverPicksAppleIntelligence() {
+        // No key anywhere: the speech engine's service, or Gemini — not Apple Intelligence (nil current).
+        #expect(KeyService.defaultText(saved: [], speech: .appleSpeech, current: nil) == .gemini)
+        #expect(KeyService.defaultText(saved: [], speech: .compatible, current: nil) == .openAI)
+        // A service with a key in use stays.
+        #expect(KeyService.defaultText(saved: [.anthropic], speech: .gemini, current: .anthropic) == nil)
+        // One without a key gives way to one with: the speech engine's first.
+        #expect(KeyService.defaultText(saved: [.openAI, .gemini], speech: .gemini, current: .anthropic) == .gemini)
+        #expect(KeyService.defaultText(saved: [.anthropic], speech: .appleSpeech, current: .gemini) == .anthropic)
+        // No key for any: what is set stays.
+        #expect(KeyService.defaultText(saved: [], speech: .gemini, current: .openAI) == nil)
     }
 
     @Test func aKeyRequestWaitsUntilTheScreenTakesIt() throws {

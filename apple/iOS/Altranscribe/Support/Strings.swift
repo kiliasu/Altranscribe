@@ -42,12 +42,8 @@ func spokenLength(_ seconds: Double) -> String {
         .formatted(.units(allowed: [.hours, .minutes, .seconds], width: .wide).locale(InterfaceLanguage.current.locale))
 }
 
-/// A Gemini model as the pickers name it: gemini-transcribe-live-1 is Gemini Transcribe Live 1.
-func modelName(_ id: String) -> String {
-    id.split(separator: "-").map { word in
-        word.first.map { $0.isLetter ? $0.uppercased() + word.dropFirst() : String(word) } ?? ""
-    }.joined(separator: " ")
-}
+/// A model by its own name, as its maker writes it.
+func modelName(_ id: String) -> String { id }
 
 /// The locale dates and times are written in: the person's own region and clock when it speaks the interface's
 /// language, otherwise the interface language's.

@@ -19,6 +19,9 @@ struct TranscriptInfo: View {
                 if let record = model.records.first(where: { $0.id == id }) {
                     Section {
                         LabeledContent(L("Created"), value: fullDate(record.createdAt))
+                        if let recorded = record.recordedAt {
+                            LabeledContent(T("Recorded"), value: fullDate(recorded))
+                        }
                         if record.duration >= 1 { LabeledContent(L("Duration"), value: clock(record.duration)) }
                         LabeledContent(T("Words")) {
                             if let words { Text(words.formatted()) } else { ProgressView().controlSize(.small) }
@@ -35,8 +38,9 @@ struct TranscriptInfo: View {
                     }
                 }
             }
+            // The rows and the bar above them; the sheet adds the screen's bottom edge itself.
             .onScrollGeometryChange(for: CGFloat.self) { geometry in
-                geometry.contentSize.height + geometry.contentInsets.top + geometry.contentInsets.bottom
+                geometry.contentSize.height + geometry.contentInsets.top
             } action: { _, content in
                 if content > .zero { height = content }
             }
@@ -56,11 +60,19 @@ struct TranscriptInfo: View {
         }
     }
 
+    /// On a narrow screen a sheet as tall as the rows, standing on the grouped rows' own colour rather than glass:
+    /// the page behind would show through between them.
     private struct CompactDetents: ViewModifier {
         let height: CGFloat
         let compact: Bool
         func body(content: Content) -> some View {
-            if compact { content.presentationDetents([.height(height), .large]) } else { content }
+            if compact {
+                content
+                    .presentationDetents([.height(height), .large])
+                    .presentationBackground(Color(.systemGroupedBackground))
+            } else {
+                content
+            }
         }
     }
 

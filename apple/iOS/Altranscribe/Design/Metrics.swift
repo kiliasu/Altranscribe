@@ -20,6 +20,8 @@ enum Size {
     static let levelBar: CGFloat = 16
     /// The empty-detail glyph on a wide screen.
     static let emptyGlyph: CGFloat = 56
+    /// Captions' text before it is pinched: the large title, half as large again.
+    static let captionText: CGFloat = 48
     /// The ring of a file being transcribed, beside a line of small text, and its stroke.
     static let progressRing: CGFloat = 16
     static let ringLine: CGFloat = 2
@@ -59,4 +61,14 @@ struct Scaled: DynamicProperty {
     @ScaledMetric(relativeTo: .body) var levelBar = Size.levelBar
     @ScaledMetric(relativeTo: .body) var measure = Size.measure
     @ScaledMetric(relativeTo: .title3) var sessionMeasure = Size.measure
+}
+
+/// How far things step back that are there but not the point.
+enum Emphasis {
+    /// Behind words found by a search, while they are marked.
+    static let mark = 0.4
+    /// Earlier captions, behind the newest.
+    static let older: Double = 0.55
+    /// The time on the captions screen while its controls are away.
+    static let quiet: Double = 0.4
 }

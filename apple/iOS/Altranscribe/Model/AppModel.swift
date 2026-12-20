@@ -77,8 +77,11 @@ enum AppAlert: Equatable {
     /// Counts sessions saved, for the feedback a saved one gives.
     private(set) var savedSessions = 0
     var alert: AppAlert?
-    /// Whether a Gemini key is saved; nil until the first look.
-    private(set) var hasGeminiKey: Bool?
+    /// The services with a key saved, once the Keychain has been looked at.
+    private(set) var savedKeys: Set<KeyService> = []
+    private(set) var keysLooked = false
+    /// Whether the server of one's own has a key saved: it may not want one.
+    private(set) var customKeySaved = false
     private(set) var appleSpeechStatus: AppleSpeechStatus = .checking
     /// The languages Apple Speech hears on this device, once known.
     private(set) var appleSpeechLanguages: Set<String>?
@@ -159,11 +162,6 @@ enum AppAlert: Equatable {
         self.paths = paths
         store = RecordStore(paths: paths)
         writer = RecordWriter(store: store)
-        // Someone who used the app before — their settings are on disk — keeps the text model they had: the Apple
-        // Intelligence default is for a first launch only.
-        if FileManager.default.fileExists(atPath: paths.settings.path), !UserDefaults.standard.bool(forKey: Self.textModelChosenKey) {
-            UserDefaults.standard.set(true, forKey: Self.textModelChosenKey)
-        }
         settings = Self.adapted((try? store.loadSettings()) ?? AppSettings())
         try? paths.prepare()
         records = (try? store.load().records) ?? []
@@ -206,30 +204,26 @@ enum AppAlert: Equatable {
         return AppPaths(recordings: documents.appendingPathComponent("Recordings", isDirectory: true))
     }
 
-    /// Set once the person picks a text model, after which the default no longer moves.
-    static let textModelChosenKey = "textModelChosen"
+    /// Set once the person picks a text model, after which it no longer follows the keys saved.
+    static let textModelChosenKey = "textModelPicked"
 
-    /// The engines a phone or tablet has: Gemini in the cloud, and Apple's speech recognition on the device.
-    static let engines: [SpeechProvider] = [.gemini, .appleSpeech]
+    /// The engines a phone or tablet has: OpenAI and Gemini online, and Apple's speech recognition on the device.
+    static let engines: [SpeechProvider] = [.compatible, .gemini, .appleSpeech]
 
     /// Settings made on another platform or by an earlier version, brought to what this app offers. A first launch
     /// uses Apple Speech, which works without a key, where the device has it.
     private static func adapted(_ saved: AppSettings) -> AppSettings {
         var settings = saved
         if !engines.contains(settings.speechProvider) { settings.speechProvider = .appleSpeech }
-        if settings.textProvider != .gemini && settings.textProvider != .apple {
-            settings.textProvider = .gemini
-            settings.textModel = TextModelPresets.gemini.first ?? ""
-            settings.textModelOverride = nil
-        }
+        // OpenAI is the one server speech goes to besides Gemini.
+        settings.speechBaseURL = TextService.openAIAddress
+        if settings.textService == .ollama { settings.switchTextService(to: .gemini) }
         if settings.textProvider == .apple, SystemLanguageModel.default.availability == .unavailable(.deviceNotEligible) {
-            settings.textProvider = .gemini
+            settings.switchTextService(to: .gemini)
         }
-        // Until a text model is chosen, a device with Apple Intelligence uses it: on the device, and no key.
-        if !UserDefaults.standard.bool(forKey: textModelChosenKey), SystemLanguageModel.default.availability == .available {
-            settings.textProvider = .apple
+        if settings.textProvider != .apple && settings.textService != .custom && settings.effectiveTextModel.isEmpty {
+            settings.textModel = settings.textModelPresets.first ?? ""
         }
-        if settings.textProvider == .gemini && settings.effectiveTextModel.isEmpty { settings.textModel = TextModelPresets.gemini.first ?? "" }
         settings.recordingDirectory = nil
         settings.liveSource = .microphone
         settings.appleSpeechLocaleID = appleLocale(for: settings)
@@ -307,24 +301,34 @@ enum AppAlert: Equatable {
         AppSettings.languages.first { $0.0 == code }?.1 ?? code
     }
 
-    /// Turns translation on into a language, or off. Gemini translates as it listens; Apple Speech's lines are
-    /// translated one by one through the text service.
+    /// Turns translation on into a language, or off. OpenAI and Gemini translate as they listen; Apple Speech's lines
+    /// are translated one by one through the text model.
     func translate(to target: String?) { translationTarget = target }
 
-    /// Whether this session translates as it listens, with Gemini's live translation model.
-    var translatesDirectly: Bool { translationTarget != nil && settings.speechProvider == .gemini }
+    /// Whether this session translates as it listens, with OpenAI's or Gemini's live translation model.
+    var translatesDirectly: Bool { translationTarget != nil && settings.usesCloudLive }
 
-    /// The engines and models the Speech Model menu offers for the next session.
+    /// The engines and models the Speech Model menu offers for the next session: the online ones, then Apple Speech.
     var speechChoices: [SpeechChoice] {
+        var openAI = settings
+        openAI.speechProvider = .compatible
         let gemini = translatesDirectly ? GeminiSpeechModels.liveTranslation : GeminiSpeechModels.liveTranscription
-        return (offersAppleSpeech ? [.appleSpeech] : []) + gemini.map(SpeechChoice.gemini)
+        return [.openAI(openAI.liveSpeechModel(direct: translatesDirectly))] + gemini.map(SpeechChoice.gemini)
+            + (offersAppleSpeech ? [.appleSpeech] : [])
     }
 
     var speechChoice: SpeechChoice {
-        get { settings.speechProvider == .appleSpeech ? .appleSpeech : .gemini(settings.liveSpeechModel(direct: translatesDirectly)) }
+        get {
+            switch settings.speechProvider {
+            case .appleSpeech: .appleSpeech
+            case .compatible: .openAI(settings.liveSpeechModel(direct: translatesDirectly))
+            default: .gemini(settings.liveSpeechModel(direct: translatesDirectly))
+            }
+        }
         set {
             switch newValue {
             case .appleSpeech: chooseEngine(.appleSpeech)
+            case .openAI: chooseEngine(.compatible)
             case .gemini(let id):
                 UserDefaults.standard.set(true, forKey: Self.engineChosenKey)
                 settings.speechProvider = .gemini
@@ -367,20 +371,48 @@ enum AppAlert: Equatable {
     // MARK: Keys and engines
 
     private static let engineChosenKey = "speechEngineChosen"
-    var geminiEndpoint: String { settings.speechEndpoint(for: .gemini) }
 
-    func refreshKeys() async {
-        hasGeminiKey = try? await KeychainStore.contains(endpoint: geminiEndpoint)
+    /// Where a server of one's own is, kept while another text model is in use.
+    var customAddress: String {
+        (settings.textService == .custom ? settings.textBaseURL : settings.customTextBaseURL ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// Saves the Gemini key. The first key also makes Gemini the engine, unless one was chosen before.
-    func saveGeminiKey(_ key: String) async -> Bool {
+    func hasKey(_ service: KeyService) -> Bool { savedKeys.contains(service) }
+
+    func refreshKeys() async {
+        var saved = Set<KeyService>()
+        for service in KeyService.allCases where (try? await KeychainStore.contains(endpoint: service.endpoint)) == true {
+            saved.insert(service)
+        }
+        let custom = customAddress
+        let customSaved = custom.isEmpty ? false : (try? await KeychainStore.contains(endpoint: custom)) == true
+        customKeySaved = customSaved
+        savedKeys = saved
+        keysLooked = true
+        followKeys()
+    }
+
+    /// Until a text model is picked it follows the keys: one of a service whose key is saved, never Apple Intelligence.
+    private func followKeys() {
+        guard !UserDefaults.standard.bool(forKey: Self.textModelChosenKey),
+              let service = KeyService.defaultText(saved: savedKeys, speech: settings.speechProvider,
+                                                   current: KeyService.of(text: settings)) else { return }
+        settings.switchTextService(to: service.textService)
+    }
+
+    /// Saves a service's key. The first key of a service that hears speech also makes it the engine, while none was
+    /// chosen and the engine in use has no key.
+    func saveKey(_ key: String, for service: KeyService, makesEngine: Bool = true) async -> Bool {
         let key = key.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty else { return false }
         do {
-            try await KeychainStore.save(key, endpoint: geminiEndpoint)
+            try await KeychainStore.save(key, endpoint: service.endpoint)
+            let engineKeyed = KeyService.of(speech: settings.speechProvider).map(savedKeys.contains) ?? false
+            if makesEngine, !UserDefaults.standard.bool(forKey: Self.engineChosenKey), !engineKeyed, let engine = service.speechProvider {
+                settings.speechProvider = engine
+            }
             await refreshKeys()
-            if !UserDefaults.standard.bool(forKey: Self.engineChosenKey) { settings.speechProvider = .gemini }
             return true
         } catch {
             alert = .problem(LocalizedText(error: error))
@@ -388,16 +420,55 @@ enum AppAlert: Equatable {
         }
     }
 
-    func removeGeminiKey() async {
-        do { try await KeychainStore.save("", endpoint: geminiEndpoint) } catch { alert = .problem(LocalizedText(error: error)) }
+    func removeKey(for service: KeyService) async {
+        do { try await KeychainStore.save("", endpoint: service.endpoint) } catch { alert = .problem(LocalizedText(error: error)) }
         await refreshKeys()
+    }
+
+    /// The key of a server of one's own, for one that asks for it; an empty one removes it.
+    func saveCustomKey(_ key: String) async {
+        let address = customAddress
+        guard !address.isEmpty else { return }
+        do { try await KeychainStore.save(key.trimmingCharacters(in: .whitespacesAndNewlines), endpoint: address) } catch {
+            alert = .problem(LocalizedText(error: error))
+        }
+        await refreshKeys()
+    }
+
+    /// The settings a session starts with: OpenAI and Gemini translate as they listen; Apple Speech's lines go
+    /// through the text model.
+    var sessionSettings: AppSettings {
+        var configuration = settings
+        configuration.cloudDirectTranslation = configuration.usesCloudLive ? nil : false
+        return configuration
+    }
+
+    /// The services a session or a file would call that have no key saved, the speech engine's first.
+    func missingKeys(_ configuration: AppSettings, live: Bool) -> [KeyService] {
+        var needed: [KeyService] = []
+        if let speech = KeyService.of(speech: configuration.speechProvider) { needed.append(speech) }
+        if configuration.needsTextModel(live: live), let text = KeyService.of(text: configuration), !needed.contains(text) {
+            needed.append(text)
+        }
+        return needed.filter { !savedKeys.contains($0) }
+    }
+
+    /// The key the key sheet asks for, for what is to follow it.
+    func keyToAsk(for followUp: KeyFollowUp) -> KeyService {
+        switch followUp {
+        case .summarize, .translate: return KeyService.of(text: settings) ?? .gemini
+        case .pickFiles, .pickPhotos, .importFiles: return missingKeys(pickSettings, live: false).first ?? .gemini
+        case .none, .start: return missingKeys(sessionSettings, live: true).first ?? KeyService.of(text: settings) ?? .gemini
+        }
     }
 
     func refreshAppleSpeech() async {
         appleSpeechStatus = await NativeAppleSpeech.status(locale: settings.appleSpeechLocale)
         if appleSpeechStatus == .unavailable {
-            // A device without Apple Speech transcribes online.
-            if settings.speechProvider == .appleSpeech { settings.speechProvider = .gemini }
+            // A device without Apple Speech transcribes online, with a service whose key is saved.
+            if settings.speechProvider == .appleSpeech {
+                settings.speechProvider = KeyService.allCases.first { savedKeys.contains($0) && $0.speechProvider != nil }?.speechProvider ?? .gemini
+            }
         } else if appleSpeechLanguages == nil {
             appleSpeechLanguages = Set(await NativeAppleSpeech.supportedLocales())
         }
@@ -413,22 +484,21 @@ enum AppAlert: Equatable {
         if provider == .gemini { settings.geminiLiveModel = geminiModel == GeminiSpeechModels.liveTranscription[0] ? nil : geminiModel }
     }
 
-    /// Whether the chosen engine needs a key that isn't saved.
+    /// Whether a session would need a key that isn't saved: for its engine, or for the text model that translates
+    /// its lines and writes its summary.
     var needsKey: Bool {
         #if DEBUG
         if Self.demo { return false }
         #endif
-        guard hasGeminiKey == false else { return false }
-        // Gemini hears the session, or translates its lines and writes its summary as the text service.
-        return settings.speechProvider == .gemini || (usesTextService && settings.textProvider == .gemini)
+        return keysLooked && !missingKeys(sessionSettings, live: true).isEmpty
     }
 
-    /// Whether the text service is Gemini and has no key to call it with.
+    /// Whether the text model is a service's with no key saved to call it with.
     var needsTextKey: Bool {
         #if DEBUG
         if Self.demo { return false }
         #endif
-        return settings.textProvider == .gemini && hasGeminiKey != true
+        return KeyService.of(text: settings).map { !savedKeys.contains($0) } ?? false
     }
 
     /// What to do once the Gemini key asked for is saved.
@@ -446,8 +516,7 @@ enum AppAlert: Equatable {
     /// Whether a session can start with the app out of sight: nothing to type, allow or download first. Keys and
     /// Apple Speech must have been looked at.
     var canStartUnseen: Bool {
-        let gemini = settings.speechProvider == .gemini || (usesTextService && settings.textProvider == .gemini)
-        if gemini && hasGeminiKey != true { return false }
+        if !keysLooked || !missingKeys(sessionSettings, live: true).isEmpty { return false }
         if settings.speechProvider == .appleSpeech && appleSpeechStatus != .installed { return false }
         return AVAudioApplication.shared.recordPermission == .granted
     }
@@ -484,11 +553,9 @@ enum AppAlert: Equatable {
 
     func start() {
         guard !busy else { return }
-        var configuration = settings
-        // Gemini translates as it listens; Apple Speech's lines go through the text service.
-        configuration.cloudDirectTranslation = configuration.speechProvider == .gemini ? nil : false
-        // Listening and translating at once, Gemini hears any language: the Language choice, hidden then, doesn't apply
-        // to the session, nor to the stretches transcribed after a lost connection.
+        var configuration = sessionSettings
+        // Listening and translating at once, OpenAI and Gemini hear any language: the Language choice, hidden then,
+        // doesn't apply to the session, nor to the stretches transcribed after a lost connection.
         if configuration.usesDirectSpeechTranslation { configuration.sourceLanguage = "auto" }
         phase = .preparing
         discarding = false
@@ -515,7 +582,7 @@ enum AppAlert: Equatable {
                 phase = .idle; work = nil
                 return
             }
-            let key = configuration.speechProvider == .gemini ? try await KeychainStore.read(endpoint: geminiEndpoint) : ""
+            let key = configuration.usesCloudLive ? try await KeychainStore.read(endpoint: configuration.speechEndpoint) : ""
             if configuration.speechProvider == .appleSpeech { try await prepareAppleSpeech(configuration.appleSpeechLocale) }
             if configuration.translate && !configuration.usesDirectSpeechTranslation {
                 // The model that translates the lines has to answer before the session starts. A summary alone doesn't
@@ -523,13 +590,13 @@ enum AppAlert: Equatable {
                 try await checkTextService(configuration)
             }
             if configuration.translate && !configuration.usesDirectSpeechTranslation {
-                let textKey = configuration.textProvider == .gemini ? try await KeychainStore.read(endpoint: configuration.textEndpoint) : ""
+                let textKey = try await Self.textKey(configuration)
                 translator = LineTranslator(configuration: configuration, key: textKey)
             }
             try Task.checkCancellation()
             let id = try createRecord(configuration: configuration)
             recordID = id
-            if configuration.speechProvider == .gemini {
+            if configuration.usesCloudLive {
                 sessionKey = key
                 sessionConfiguration = configuration
                 gaps = gapStore(id)
@@ -555,7 +622,7 @@ enum AppAlert: Equatable {
             clockStart = .now; clockPausedAt = nil
             phase = .recording
             for try await chunk in chunks {
-                if configuration.speechProvider == .gemini { try await feedCloud(chunk, id: id) } else { try await appleSpeech.acceptLive(chunk) }
+                if configuration.usesCloudLive { try await feedCloud(chunk, id: id) } else { try await appleSpeech.acceptLive(chunk) }
             }
             phase = .finishing
             reconnecting?.cancel(); reconnecting = nil
@@ -571,7 +638,7 @@ enum AppAlert: Equatable {
                 try await appleSpeech.finishLive()
             }
             try Task.checkCancellation()
-            if let translator {
+            if let translator, !waitsForScreen(translator.configuration) {
                 await awaitTranslations(of: id, using: translator)
                 try Task.checkCancellation()
             }
@@ -580,7 +647,7 @@ enum AppAlert: Equatable {
             if configuration.summarize {
                 let hold = BackgroundHold("Summary")
                 Task {
-                    await self.summarize(id, settings: configuration)
+                    await self.summarize(id, settings: configuration, automatic: true)
                     hold.end()
                 }
             }
@@ -632,8 +699,9 @@ enum AppAlert: Equatable {
     // MARK: Losing the connection
 
     private func cloudSession(_ configuration: AppSettings, key: String, id: UUID) -> CloudSpeechSession {
-        CloudSpeechSession(settings: configuration, key: key, onUpdate: { [weak self] update in
-            await self?.apply(update, to: id, provider: .gemini)
+        let provider = configuration.speechProvider
+        return CloudSpeechSession(settings: configuration, key: key, onUpdate: { [weak self] update in
+            await self?.apply(update, to: id, provider: provider)
         }, onFailure: { [weak self] error in
             Task { @MainActor in self?.cloudFailed(error, id: id) }
         })
@@ -733,13 +801,19 @@ enum AppAlert: Equatable {
         defer { fillingGaps.remove(id) }
         let store = given ?? gapStore(id)
         guard recordIDs.contains(id) else { await store.discard(); gapStores[id] = nil; return }
-        var configuration = sessionConfiguration ?? settings
-        configuration.speechProvider = .gemini
+        guard let at = index(of: id) else { return }
+        // With the transcript's own engine's file model, in its own language — the session's settings are gone once
+        // it ends — and translated after, line by line, into its own target.
+        var configuration = fileConfiguration(for: records[at])
+        configuration.translate = false
+        configuration.summarize = false
         // A stretch that closes while another is being filled is taken on the next pass.
         while true {
             let pending = await store.gaps
             guard !pending.isEmpty else { break }
-            guard let key = try? await KeychainStore.read(endpoint: geminiEndpoint), !key.isEmpty else { markGaps(id, failed: pending); return }
+            guard let key = try? await KeychainStore.read(endpoint: configuration.speechEndpoint), !key.isEmpty else {
+                markGaps(id, failed: pending); return
+            }
             for gap in pending {
                 setGap(id, start: gap.start, end: gap.end, filling: true, failed: false)
                 do {
@@ -921,8 +995,8 @@ enum AppAlert: Equatable {
     /// A new session's transcript, named the way Voice Memos names a new recording; its date is beside it everywhere.
     private func createRecord(configuration: AppSettings) throws -> UUID {
         let source = AudioSource.microphone
-        let model = configuration.speechProvider == .gemini ? configuration.liveSpeechModel
-                                                          : AppSettings.appleSpeechModelPrefix + " · " + configuration.appleSpeechLocale
+        let model = configuration.usesCloudLive ? configuration.liveSpeechModel
+                                                : AppSettings.appleSpeechModelPrefix + " · " + configuration.appleSpeechLocale
         let language = configuration.speechProvider == .appleSpeech ? Self.appleLanguage(for: configuration) : configuration.recognitionLanguage
         var record = TranscriptRecord(title: newTitle(), source: source, language: language, speechModel: model)
         if configuration.usesDirectSpeechTranslation { record.preservesTranslationRanges = true }
@@ -959,10 +1033,26 @@ enum AppAlert: Equatable {
         guard let index = index(of: id) else { return }
         let save = transcript.apply(segments, partial: partial, to: &records[index], provider: provider)
         await store(save, at: index)
-        if let translator, id == activeRecordID { queueTranslations(in: id, using: translator) }
+        if let translator, id == activeRecordID, !waitsForScreen(translator.configuration) {
+            queueTranslations(in: id, using: translator)
+        }
     }
 
     // MARK: Translating lines and writing summaries
+
+    /// Out of sight the system holds Apple Intelligence to a few requests and then refuses: what it would do waits
+    /// for the app to be in front again.
+    private func waitsForScreen(_ configuration: AppSettings) -> Bool {
+        configuration.textProvider == .apple && UIApplication.shared.applicationState == .background
+    }
+
+    /// The app is in front again: the running session's lines that waited for it go out, and every transcript's
+    /// missing translations and summaries are tried.
+    private func catchUpText() {
+        if let translator, let id = activeRecordID { queueTranslations(in: id, using: translator) }
+        retryFailedTranslations()
+        resumeSummaries()
+    }
 
     @MainActor private final class Flag { var isSet = false }
 
@@ -1019,6 +1109,8 @@ enum AppAlert: Equatable {
 
     private func translateLine(_ segmentID: UUID, in id: UUID, using translator: LineTranslator) async {
         defer { queuedLines.remove(segmentID) }
+        // Left as it is, without a failure: it goes out when the app is in front.
+        guard !waitsForScreen(translator.configuration) else { return }
         guard !Task.isCancelled, !abandonedTranslations.contains(id), let index = index(of: id),
               let line = records[index].segments.firstIndex(where: { $0.id == segmentID }) else { return }
         let text = records[index].segments[line].text
@@ -1046,6 +1138,8 @@ enum AppAlert: Equatable {
         }
         records[index].segments[line].translationSource = text
         await persist(index)
+        // A line coming in after its session, outside a batch: the library's triangle follows it.
+        if id != activeRecordID, !translating.contains(id) { libraryChanged() }
     }
 
     /// Translates the lines of a translated transcript that have none: lines filled in after the connection came back,
@@ -1063,20 +1157,32 @@ enum AppAlert: Equatable {
     private func checkTextService(_ configuration: AppSettings) async throws {
         if configuration.textProvider == .apple {
             if let issue = NativeAppleText.availabilityIssue { throw AppError(issue) }
+            let source = configuration.speechProvider == .appleSpeech ? Self.appleLanguage(for: configuration)
+                                                                      : configuration.recognitionLanguage
+            for code in [source, configuration.targetLanguage] where code != "auto" {
+                guard SystemLanguageModel.default.supportsLocale(Locale(identifier: code)) else {
+                    throw AppError("Apple Intelligence doesn't support %@; choose another language or text model.",
+                                   Self.languageName(code))
+                }
+            }
             return
         }
-        let key = try await KeychainStore.read(endpoint: configuration.textEndpoint)
-        guard !key.isEmpty else { throw AppError("Save an API key for the speech service.") }
-        guard key != acceptedTextKey else { return }
+        if configuration.effectiveTextModel.isEmpty { throw AppError("Enter a text model name in Settings.") }
+        let key = try await Self.textKey(configuration)
+        if KeyService.of(text: configuration) != nil, key.isEmpty { throw AppError("Save an API key for the text service.") }
+        guard key + configuration.textEndpoint != acceptedTextKey else { return }
         let api = self.api
         do {
             _ = try await withThrowingTaskGroup(of: [String].self) { group in
-                group.addTask { try await api.models(endpoint: configuration.textEndpoint, provider: .gemini, key: key) }
+                group.addTask {
+                    try await api.models(endpoint: configuration.textEndpoint, provider: configuration.textProvider, key: key,
+                                         workspace: configuration.anthropicWorkspaceID)
+                }
                 group.addTask { try await Task.sleep(for: .seconds(3)); throw CancellationError() }
                 defer { group.cancelAll() }
                 return try await group.next() ?? []
             }
-            acceptedTextKey = key
+            acceptedTextKey = key + configuration.textEndpoint
         } catch is CancellationError {
             // Too slow to tell: the session goes ahead.
         } catch {
@@ -1101,11 +1207,12 @@ enum AppAlert: Equatable {
             defer { self?.retryingTranslations.remove(id) }
             for wait in [5, 15, 30, 60, 120, 300] {
                 try? await Task.sleep(for: .seconds(wait))
-                guard let self, self.online, let index = self.index(of: id), let target = self.records[index].targetLanguage else { return }
+                guard let self, self.online || self.settings.textProvider == .apple, !self.waitsForScreen(self.settings),
+                      let index = self.index(of: id), let target = self.records[index].targetLanguage else { return }
                 let lines = self.untranslatedLines(id)
                 guard !lines.isEmpty else { return }
                 guard self.fileJobs[id] == nil else { return }
-                await self.translate(lines, in: id, target: target, stopOnRefusal: true)
+                await self.inTurn { await self.translate(lines, in: id, target: target, stopOnRefusal: true) }
                 guard let index = self.index(of: id) else { return }
                 // A failure no retry can mend — a refused key, a missing model — is left for Complete Translation.
                 let failures = self.records[index].segments.compactMap(\.translationError)
@@ -1114,23 +1221,41 @@ enum AppAlert: Equatable {
         }
     }
 
+    /// Runs work after the retries before it, one at a time.
+    private func inTurn(_ work: @escaping @MainActor () async -> Void) async {
+        let previous = retryTurn
+        let turn = Task { @MainActor in
+            await previous?.value
+            await work()
+        }
+        retryTurn = turn
+        await turn.value
+    }
+
     /// The connection came back: what waited for it goes on — lines to translate, stretches heard offline, files.
     private func connectionChanged(_ online: Bool) {
         let returned = online && !self.online
         self.online = online
         guard returned else { return }
         retryFailedTranslations()
+        resumeSummaries()
         retryGaps()
         requeueOfflineFiles()
     }
 
-    /// Every transcript with lines still untranslated is tried again: when the connection comes back, and when the app
-    /// becomes active.
+    /// Every transcript with lines still untranslated is tried again — lines that failed for a while, and lines that
+    /// waited for the app to be in front: when the connection comes back, and when the app becomes active.
     func retryFailedTranslations() {
+        guard !needsTextKey else { return }
         for record in records where record.id != activeRecordID && fileJobs[record.id] == nil && record.targetLanguage != nil {
-            let failures = record.segments.filter { $0.translation == nil }.compactMap(\.translationError)
-            // A refused key or model isn't asked again by itself; Complete Translation does that when the person wants.
-            guard !failures.isEmpty, !failures.contains(where: { Self.passes(AppError($0)) == nil }) else { continue }
+            let missing = record.segments.filter { $0.translation?.isEmpty != false && $0.text.contains { !$0.isWhitespace } }
+            let failures = missing.compactMap(\.translationError)
+            // Lines never sent — they waited for the app, or the session ended first — go out for a whole transcript
+            // translated line by line; one cut short, or translated as it was heard, sends again only what failed for a
+            // while. Lines stopped by hand, or refused by a key or a model, wait for Complete Translation.
+            let neverSent = record.status == .completed && record.preservesTranslationRanges != true
+            guard !missing.isEmpty, neverSent || !failures.isEmpty,
+                  !failures.contains(where: { Self.passes(AppError($0)) == nil }) else { continue }
             retryTranslations(of: record.id)
         }
     }
@@ -1149,14 +1274,14 @@ enum AppAlert: Equatable {
                            stopOnRefusal: Bool = false, progress: ((Int, Int) -> Void)? = nil) async {
         guard !lines.isEmpty, !translating.contains(id) else { return }
         translating.insert(id)
-        defer { translating.remove(id) }
+        // The library's triangle follows what is still missing.
+        defer { translating.remove(id); libraryChanged() }
         let hold = BackgroundHold("Translation")
         defer { hold.end() }
         var configuration = base ?? settings
         configuration.targetLanguage = target
         configuration.translate = true
-        guard let key = configuration.textProvider == .gemini ? try? await KeychainStore.read(endpoint: configuration.textEndpoint) : "",
-              configuration.textProvider != .gemini || !key.isEmpty else { return }
+        guard let key = try? await Self.textKey(configuration), KeyService.of(text: configuration) == nil || !key.isEmpty else { return }
         let translator = LineTranslator(configuration: configuration, key: key)
         for (done, line) in lines.enumerated() {
             if Task.isCancelled { return }
@@ -1171,8 +1296,11 @@ enum AppAlert: Equatable {
         }
     }
 
-    /// Writes a transcript's summary and, unless its title was chosen by hand, a title from it.
-    func summarize(_ id: UUID, settings given: AppSettings? = nil) async {
+    /// Writes a transcript's summary and, unless its title was chosen by hand, a title from it. One the app asks for by
+    /// itself waits for a better moment rather than failing: out of sight with Apple Intelligence, or when the
+    /// connection or a busy model lets it down, it is written when the app is in front or the connection is back.
+    func summarize(_ id: UUID, settings given: AppSettings? = nil, automatic: Bool = false) async {
+        if automatic, waitsForScreen(given ?? settings) { return }
         guard let index = index(of: id), !records[index].segments.isEmpty, !summarizing.contains(id) else { return }
         summarizing.insert(id)
         defer { summarizing.remove(id) }
@@ -1185,7 +1313,7 @@ enum AppAlert: Equatable {
         let language = InterfaceLanguage.current.speechCode
         let failed = "Summary failed: "
         do {
-            let key = configuration.textProvider == .gemini ? try await KeychainStore.read(endpoint: configuration.textEndpoint) : ""
+            let key = try await Self.textKey(configuration)
             let result = try await api.summarize(records[index].fullText, language: language, settings: configuration, key: key)
             guard let index = self.index(of: id) else { return }
             var updated = records[index]
@@ -1198,13 +1326,28 @@ enum AppAlert: Equatable {
                 updated = renamed(updated, to: title, origin: .generated) ?? updated
             }
             records[index] = updated
+            summaryTries[id] = nil
             // Through the writer, after anything it already holds for this transcript, so the newest one wins.
             await persist(index)
             libraryChanged()
         } catch is CancellationError {
         } catch {
             guard let index = self.index(of: id) else { return }
+            // Asked for by the app itself, a connection or a busy model gets three tries — the next one soon while
+            // the app is in front, or when it comes back — before the summary is shown as failed.
+            if automatic, waitsForScreen(configuration) { return }
+            if automatic, Self.passes(error) != nil {
+                let tries = (summaryTries[id] ?? 0) + 1
+                summaryTries[id] = tries
+                if tries < 3 {
+                    if UIApplication.shared.applicationState == .active { resumeSummary(id, after: .seconds(30 * tries)) }
+                    return
+                }
+            }
+            summaryTries[id] = nil
             let problem = LocalizedText(error: error, context: failed)
+            // Given up on, it no longer waits: Summarize in More writes it when the person wants.
+            if automatic { records[index].summaryRequested = nil }
             if records[index].error == nil || records[index].error?.context == failed {
                 records[index].error = problem
                 await persist(index)
@@ -1281,6 +1424,11 @@ enum AppAlert: Equatable {
     @ObservationIgnored private var copies: [UUID: Task<Void, Never>] = [:]
     /// The newest copy in line: files come in one at a time.
     @ObservationIgnored private var copyChain: Task<Void, Never>?
+    /// How many times the app tried by itself to write each summary, this time the app is open.
+    @ObservationIgnored private var summaryTries: [UUID: Int] = [:]
+    /// The retries' turns: one transcript's lines at a time, so a library coming back online doesn't send everything at
+    /// once.
+    @ObservationIgnored private var retryTurn: Task<Void, Never>?
     @ObservationIgnored private let fileSpeech = NativeAppleSpeech()
     @ObservationIgnored private let fileProcessing = FileProcessing()
     /// How far each job got, so one stopped by a lost connection or by the system carries on from there.
@@ -1299,15 +1447,27 @@ enum AppAlert: Equatable {
     /// Where picked files are kept while they are transcribed, out of the Files app's sight.
     var imports: URL { paths.root.appendingPathComponent("Imports", isDirectory: true) }
 
-    /// Whether importing needs the Gemini key first: files go to Gemini's file model, or their lines and summary to
-    /// Gemini as the text service.
+    /// Whether importing needs a key first: for the engine's file model, or for the text model that translates the
+    /// files' lines and writes their summaries.
     var needsFileKey: Bool {
         #if DEBUG
         if Self.demo { return false }
         #endif
-        guard hasGeminiKey == false else { return false }
-        let textService = translationTarget != nil || settings.summarize
-        return settings.speechProvider == .gemini || (textService && settings.textProvider == .gemini)
+        return keysLooked && !missingKeys(pickSettings, live: false).isEmpty
+    }
+
+    /// The settings files are picked with: transcribed by the file model, then translated line by line. While an
+    /// online engine translates, the Language choice is hidden and a file is heard in whatever language it is in.
+    var pickSettings: AppSettings {
+        var configuration = settings
+        if configuration.usesCloudLive && configuration.translate { configuration.sourceLanguage = "auto" }
+        configuration.cloudDirectTranslation = false
+        return configuration
+    }
+
+    /// The key of a configuration's text model: none for Apple Intelligence, perhaps none for a server of one's own.
+    private static func textKey(_ configuration: AppSettings) async throws -> String {
+        configuration.textProvider == .apple ? "" : try await KeychainStore.read(endpoint: configuration.textEndpoint)
     }
 
     /// Files handed over from outside — opened in the app, dropped on it: the key sheet first when they'd need it.
@@ -1330,11 +1490,7 @@ enum AppAlert: Equatable {
     }
 
     func importFiles(_ sources: [ImportSource]) async {
-        var configuration = settings
-        // A file is transcribed by the file model, then translated line by line. While Gemini is set to translate, the
-        // Language choice is hidden and the file is heard in whatever language it is in.
-        if configuration.speechProvider == .gemini && configuration.translate { configuration.sourceLanguage = "auto" }
-        configuration.cloudDirectTranslation = false
+        let configuration = pickSettings
         #if DEBUG
         let checks = !Self.demo
         #else
@@ -1418,7 +1574,7 @@ enum AppAlert: Equatable {
                 case .success(let file):
                     if let index = self.index(of: id) {
                         self.records[index].sourcePath = file.name
-                        if let made = file.made { self.records[index].createdAt = made }
+                        self.records[index].recordedAt = file.made
                         await self.persist(index)
                     }
                     self.fileJobs[id]?.copying = false
@@ -1463,8 +1619,11 @@ enum AppAlert: Equatable {
     }
 
     private static func fileModel(_ configuration: AppSettings) -> String {
-        configuration.speechProvider == .gemini ? configuration.effectiveGeminiSpeechModel
-                                                : AppSettings.appleSpeechModelPrefix + " · " + configuration.appleSpeechLocale
+        switch configuration.speechProvider {
+        case .gemini: configuration.effectiveGeminiSpeechModel
+        case .compatible: configuration.speechModel
+        default: AppSettings.appleSpeechModelPrefix + " · " + configuration.appleSpeechLocale
+        }
     }
 
     /// The choices a transcript's file was picked with, read back from the transcript: its engine and model, its
@@ -1477,11 +1636,16 @@ enum AppAlert: Equatable {
             if let locale = record.speechModel.components(separatedBy: " · ").last, locale != record.speechModel {
                 configuration.appleSpeechLocaleID = locale
             }
-        } else {
+        } else if record.speechModel.hasPrefix("gemini") {
             configuration.speechProvider = .gemini
             if GeminiSpeechModels.file.contains(record.speechModel) {
                 configuration.geminiFileModel = record.speechModel == GeminiSpeechModels.file[0] ? nil : record.speechModel
             }
+        } else {
+            // OpenAI's: a file with the model it was transcribed with, a live session's stretches with the file model.
+            configuration.speechProvider = .compatible
+            configuration.speechBaseURL = TextService.openAIAddress
+            if OpenAITranscriptionModel(rawValue: record.speechModel) != nil { configuration.speechModel = record.speechModel }
         }
         configuration.sourceLanguage = record.language
         configuration.translate = record.targetLanguage != nil
@@ -1642,7 +1806,13 @@ enum AppAlert: Equatable {
         fileProcessing.expired = { [weak self] in self?.filesExpired() }
         fileProcessing.begin(title: T("Transcribing"), subtitle: records[index].shownTitle)
         fileWork = Task { [weak self] in
-            while let self, !self.filesHeld, let id = self.nextFile() {
+            while let self, !self.filesHeld {
+                guard let id = self.nextFile() else {
+                    // The next file is still coming in: the run, and the time the system gave it, wait for it.
+                    guard self.fileOrder.contains(where: { self.fileJobs[$0]?.copying == true }) else { break }
+                    try? await Task.sleep(for: .milliseconds(300))
+                    continue
+                }
                 let job = Task { await self.transcribeFile(id) }
                 self.currentFile = (id, job)
                 let outcome = await job.value
@@ -1703,17 +1873,37 @@ enum AppAlert: Equatable {
         filesHeld = false
         requeueOfflineFiles()
         runFiles()
-        retryFailedTranslations()
-        resumeSummaries()
+        catchUpText()
     }
 
     /// Summaries a session asked for and didn't get — it was stopped out of sight and the background time ran out — are
     /// written once the app is open again.
     private func resumeSummaries() {
-        for record in records where record.summaryRequested == true && record.summary == nil && record.status == .completed
-            && record.error == nil && record.id != activeRecordID && !summarizing.contains(record.id) && fileJobs[record.id] == nil {
-            Task { await summarize(record.id) }
+        for record in records where summaryWaits(record) { resumeSummary(record.id) }
+    }
+
+    /// A summary the app was asked for and hasn't written, with nothing in its way now.
+    private func summaryWaits(_ record: TranscriptRecord) -> Bool {
+        record.summaryRequested == true && record.summary == nil && record.status == .completed
+            && Self.summaryMayResume(record.error) && record.id != activeRecordID && !summarizing.contains(record.id)
+            && fileJobs[record.id] == nil
+    }
+
+    /// Writes a waiting summary in its turn, one at a time, so many waiting don't go out at once.
+    private func resumeSummary(_ id: UUID, after wait: Duration = .zero) {
+        Task { [weak self] in
+            try? await Task.sleep(for: wait)
+            await self?.inTurn { [weak self] in
+                guard let self, let record = self.records.first(where: { $0.id == id }), self.summaryWaits(record) else { return }
+                await self.summarize(id, automatic: true)
+            }
         }
+    }
+
+    /// No problem shown, or only a summary that failed for want of a connection or a free model.
+    private static func summaryMayResume(_ error: LocalizedText?) -> Bool {
+        guard let error else { return true }
+        return error.context == "Summary failed: " && passes(AppError(error)) != nil
     }
 
     /// Stops a file. What was transcribed stays, as a transcript cut short; a file with no text yet leaves with its row.
@@ -1778,6 +1968,9 @@ enum AppAlert: Equatable {
             return true
         case "HTTP %@. The request did not complete. It was not retried.":
             return (Int(problem.message.arguments.first ?? "") ?? 0) >= 500 ? true : nil
+        case "Apple's on-device model could not finish this request. Try again or choose another text service.":
+            // Busy with other requests, held back for a while, or its assets not ready: worth another try later.
+            return true
         default:
             return nil
         }
@@ -1802,10 +1995,12 @@ enum AppAlert: Equatable {
                                                                    : SilenceCutter(seconds: 300, leeway: 30)
         var ticker: Task<Void, Never>?
         defer { ticker?.cancel() }
+        // Every part heard: what is left is translating its lines.
+        var heard = false
         do {
             guard let file = importedFile(id) else { throw AppError("Choose another file; this one couldn't be opened.") }
-            let key = configuration.speechProvider == .gemini ? try await KeychainStore.read(endpoint: geminiEndpoint) : ""
-            if configuration.speechProvider == .gemini && key.isEmpty { throw AppError("Save an API key for the speech service.") }
+            let key = configuration.speechProvider == .appleSpeech ? "" : try await KeychainStore.read(endpoint: configuration.speechEndpoint)
+            if configuration.speechProvider != .appleSpeech && key.isEmpty { throw AppError("Save an API key for the speech service.") }
             if configuration.speechProvider == .appleSpeech {
                 try await Self.prepareFileSpeech(configuration.appleSpeechLocale)
                 try await fileSpeech.load(locale: configuration.appleSpeechLocale)
@@ -1855,6 +2050,7 @@ enum AppAlert: Equatable {
             }
             await decoder.cancel()
             await fileSpeech.unload()
+            heard = true
             if translates, let index = self.index(of: id), let target = records[index].targetLanguage {
                 let lines = records[index].segments.filter { $0.translation?.isEmpty != false && $0.text.contains { !$0.isWhitespace } }
                 await translate(lines.map(\.id), in: id, target: target, using: configuration) { [weak self] done, total in
@@ -1871,7 +2067,7 @@ enum AppAlert: Equatable {
             if wantsSummary && hasText {
                 let hold = BackgroundHold("Summary")
                 Task {
-                    await self.summarize(id, settings: configuration)
+                    await self.summarize(id, settings: configuration, automatic: true)
                     hold.end()
                 }
             }
@@ -1882,12 +2078,21 @@ enum AppAlert: Equatable {
             await fileSpeech.unload()
             guard let index = self.index(of: id) else { return .done }
             if cancelledFiles.contains(id) {
-                // Stopped by hand: what was heard stays, and the rest of the file is let go.
+                // Stopped by hand: what was heard stays, and the rest of the file is let go. Stopped while translating,
+                // the transcript is whole; its lines without a translation wait for Complete Translation.
                 if let file = importedFile(id) { try? FileManager.default.removeItem(at: file) }
                 if records[index].segments.isEmpty {
                     await remove(id)
                 } else {
-                    records[index].status = .interrupted
+                    records[index].status = heard ? .completed : .interrupted
+                    if heard {
+                        records[index].error = nil
+                        for line in records[index].segments.indices where records[index].segments[line].translation?.isEmpty != false
+                            && records[index].segments[line].translationError == nil
+                            && records[index].segments[line].text.contains(where: { !$0.isWhitespace }) {
+                            records[index].segments[line].translationError = LocalizedText("Translation stopped")
+                        }
+                    }
                     await persist(index)
                 }
                 return .done
@@ -2118,7 +2323,7 @@ extension AppModel {
             await remove(id)
         } else {
             await finish(id, duration: elapsedNow)
-            if configuration.summarize { Task { await self.summarize(id, settings: configuration) } }
+            if configuration.summarize { Task { await self.summarize(id, settings: configuration, automatic: true) } }
         }
         activeRecordID = nil
         phase = .idle; levels.set(0); clockStart = nil; clockPausedAt = nil; work = nil

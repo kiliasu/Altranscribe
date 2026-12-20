@@ -38,7 +38,7 @@
 
 /* Translation after the session, and Apple Intelligence on iPhone and iPad */
 "Complete Translation" = "Complete Translation";
-"This Mac does not support Apple Intelligence." = "Choose a Gemini text model in Settings; this device doesn't have Apple Intelligence.";
+"This Mac does not support Apple Intelligence." = "Choose another text model in Settings; this device doesn't have Apple Intelligence.";
 "Enable Apple Intelligence in System Settings to use the on-device text model." = "Turn on Apple Intelligence in Settings.";
 "Apple's on-device model is not ready. Check Apple Intelligence in System Settings and use the same language for Mac and Siri." = "Apple Intelligence isn't ready yet; check it in Settings.";
 
@@ -58,7 +58,6 @@
 
 /* Translation that failed */
 "Not translated" = "Not translated";
-"Some lines weren't translated; choose Complete Translation in More." = "Some lines weren't translated; choose Complete Translation in More.";
 
 /* Import */
 "Photos" = "Photos";
@@ -68,3 +67,21 @@
 "Start or Stop Transcription" = "Start or Stop Transcription";
 "Transcribe" = "Transcribe";
 "Video" = "Video";
+
+/* Captions */
+"Captions" = "Captions";
+"Caption Options" = "Caption Options";
+"Size" = "Size";
+"Bigger" = "Bigger";
+"Smaller" = "Smaller";
+"Sentences" = "Sentences";
+"Translation Only" = "Translation Only";
+
+/* 0.6 */
+"Some lines weren't translated" = "Some lines weren't translated";
+"Recorded" = "Recorded";
+"Apple Intelligence doesn't support %@; choose another language or text model." = "Apple Intelligence doesn't support %@; choose another language or text model.";
+"Experimental" = "Experimental";
+"Server Address" = "Server Address";
+"Close" = "Close";
+"Translation stopped" = "Translation stopped";

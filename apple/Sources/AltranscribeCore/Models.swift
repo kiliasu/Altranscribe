@@ -401,6 +401,8 @@ public struct TranscriptRecord: Codable, Equatable, Identifiable, Sendable {
     /// Missing on historical records. Their titles may have been chosen by the user.
     public var titleOrigin: TitleOrigin?
     public var createdAt = Date()
+    /// When an imported file was recorded, from its own date; a session's recording begins at `createdAt`.
+    public var recordedAt: Date?
     public var source: AudioSource
     public var sourcePath: String?
     public var hasRecording: Bool?

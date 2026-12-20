@@ -21,6 +21,8 @@ struct SessionView: View {
     @Environment(\.layoutMetrics) private var metrics
     /// Collapses the screen into the session bar; nil where the session fills the detail of a wide window.
     let collapse: (() -> Void)?
+    /// Shows the session as captions, presented by the root so they outlast a turn of the phone.
+    let openCaptions: () -> Void
     @AppStorage("display") private var display = DisplayMode.both
     @State private var position = ScrollPosition(edge: .bottom)
     @State private var following = true
@@ -29,7 +31,10 @@ struct SessionView: View {
     @State private var barHeight: CGFloat = .zero
     private var s = Scaled()
 
-    init(collapse: (() -> Void)?) { self.collapse = collapse }
+    init(collapse: (() -> Void)?, openCaptions: @escaping () -> Void) {
+        self.collapse = collapse
+        self.openCaptions = openCaptions
+    }
 
     var body: some View {
         let record = model.activeRecord
@@ -88,6 +93,9 @@ struct SessionView: View {
                     Button(action: collapse) { Label(T("Collapse"), systemImage: "chevron.down") }
                 }
             }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button(action: openCaptions) { Label(T("Captions"), systemImage: "captions.bubble") }
+            }
             ToolbarOverflowMenu {
                 if translated {
                     Picker(T("Display"), selection: $display) {
@@ -102,8 +110,7 @@ struct SessionView: View {
             Button(T("Discard"), role: .destructive) { model.discard() }
             Button(L("Cancel"), role: .cancel) {}
         }
-        .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
-        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
+
     }
 
     @ViewBuilder private func jumpToLatest(visible: Bool) -> some View {
@@ -136,12 +143,10 @@ struct SessionDeck: View {
     init(model: AppModel) { self.model = model }
 
     var body: some View {
-        HStack(spacing: Space.x12) {
+        DeckLayout(spacing: Space.x12) {
             SessionStatus(model: model)
-                .frame(maxWidth: .infinity, alignment: .leading)
             RecordButton(kind: .large, model: model)
             PauseButton(model: model)
-                .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .frame(maxWidth: metrics.textWidth(s.sessionMeasure))
         .padding(.horizontal, metrics.margin)
@@ -152,6 +157,35 @@ struct SessionDeck: View {
     }
 }
 
+/// The status, Record and Pause on one line: Record in the middle while the status fits beside it, moved along
+/// when large type or an hour-long clock needs the room, so the time never breaks over two lines.
+private struct DeckLayout: Layout {
+    let spacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let natural = sizes.reduce(.zero) { $0 + $1.width } + spacing * CGFloat(max(0, sizes.count - 1))
+        return CGSize(width: proposal.width ?? natural, height: sizes.map(\.height).max() ?? .zero)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count == 3 else { return }
+        let status = subviews[0].sizeThatFits(.unspecified)
+        let record = subviews[1].sizeThatFits(.unspecified)
+        let pause = subviews[2].sizeThatFits(.unspecified)
+        let centred = bounds.midX - record.width / 2
+        let furthest = bounds.maxX - pause.width - spacing - record.width
+        let recordX = max(centred, min(bounds.minX + status.width + spacing, furthest))
+        subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading,
+                          proposal: ProposedViewSize(width: max(.zero, recordX - spacing - bounds.minX), height: nil))
+        subviews[1].place(at: CGPoint(x: recordX, y: bounds.midY), anchor: .leading, proposal: .unspecified)
+        subviews[2].place(at: CGPoint(x: bounds.maxX, y: bounds.midY), anchor: .trailing, proposal: .unspecified)
+    }
+}
+
+/// Behind words found by a search, while they are marked.
+private let markStrength = Emphasis.mark
+
 /// One paragraph: on the session screen the translation leads in large type; on a transcript page the original
 /// leads and the translation follows in grey.
 struct ParagraphView: View {
@@ -160,10 +194,25 @@ struct ParagraphView: View {
     let emphasis: Emphasis
     let display: DisplayMode
     let showsTime: Bool
+    /// Words to mark for a moment: the page was opened from a search for them.
+    var marked: String?
     private var s = Scaled()
 
-    init(paragraph: Paragraph, emphasis: Emphasis, display: DisplayMode, showsTime: Bool) {
+    init(paragraph: Paragraph, emphasis: Emphasis, display: DisplayMode, showsTime: Bool, marked: String? = nil) {
         self.paragraph = paragraph; self.emphasis = emphasis; self.display = display; self.showsTime = showsTime
+        self.marked = marked
+    }
+
+    /// The text with every place the marked words are found highlighted, as Find on a page does.
+    private func text(_ string: String) -> Text {
+        guard let marked, !marked.isEmpty else { return Text(string) }
+        var attributed = AttributedString(string)
+        var rest = string.startIndex..<string.endIndex
+        while let found = string.range(of: marked, options: RowInfo.searchOptions, range: rest) {
+            if let range = Range(found, in: attributed) { attributed[range].backgroundColor = Color.yellow.opacity(markStrength) }
+            rest = found.upperBound..<string.endIndex
+        }
+        return Text(attributed)
     }
 
     var body: some View {
@@ -178,13 +227,13 @@ struct ParagraphView: View {
                         .foregroundStyle(.secondary)
                 }
                 if display != .translation || paragraph.translation == nil {
-                    Text(paragraph.original)
+                    text(paragraph.original)
                         .foregroundStyle(display == .both && translationLeads && paragraph.translation != nil ? .secondary : .primary)
                 }
             }
             if display != .original {
                 if let translation = paragraph.translation {
-                    Text(translation)
+                    text(translation)
                         .foregroundStyle(display == .both && !translationLeads ? .secondary : .primary)
                 } else if paragraph.awaitingTranslation && emphasis == .session {
                     Image(systemName: "ellipsis")

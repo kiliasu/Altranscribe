@@ -18,6 +18,9 @@ struct TranscriptView: View {
     var showInfo: () -> Void = {}
     /// A sheet covers the page, so its bottom control steps back rather than show through the glass.
     var covered = false
+    /// Opened from search results: where the words are, to go to and mark for a moment; then handed back.
+    var reveal: SearchReveal?
+    var revealed: () -> Void = {}
 
     @AppStorage("display") private var display = DisplayMode.both
     @AppStorage("timestamps") private var timestamps = false
@@ -26,12 +29,16 @@ struct TranscriptView: View {
     @State private var renameText = ""
     @State private var deleting = false
     @State private var barHeight: CGFloat = .zero
+    /// The paragraph holding the words searched for, and the words, while they are marked.
+    @State private var marked: (block: String, words: String)?
     private var s = Scaled()
 
     init(id: UUID, bottom: PageBottom, start: @escaping () -> Void, openSession: @escaping () -> Void,
-         close: @escaping () -> Void, namespace: Namespace.ID, showInfo: @escaping () -> Void = {}, covered: Bool = false) {
+         close: @escaping () -> Void, namespace: Namespace.ID, showInfo: @escaping () -> Void = {}, covered: Bool = false,
+         reveal: SearchReveal? = nil, revealed: @escaping () -> Void = {}) {
         self.id = id; self.bottom = bottom; self.start = start; self.openSession = openSession
         self.close = close; self.namespace = namespace; self.showInfo = showInfo; self.covered = covered
+        self.reveal = reveal; self.revealed = revealed
     }
 
     private var record: TranscriptRecord? { model.records.first { $0.id == id } }
@@ -44,7 +51,7 @@ struct TranscriptView: View {
         let translated = record.segments.contains { $0.translation?.isEmpty == false }
         let paragraphs = Paragraphs.make(record.segments, translated: translated)
         let blocks = Paragraphs.blocks(paragraphs, gaps: model.gapStates[id] ?? [])
-        return ScrollView {
+        return ScrollViewReader { proxy in ScrollView {
             LazyVStack(alignment: .leading, spacing: s.x24) {
                 header(record)
                 if model.summarizing.contains(id) || record.summary?.isEmpty == false {
@@ -54,7 +61,8 @@ struct TranscriptView: View {
                     switch block {
                     case .paragraph(let paragraph):
                         ParagraphView(paragraph: paragraph, emphasis: .reading, display: translated ? display : .original,
-                                      showsTime: timestamps)
+                                      showsTime: timestamps,
+                                      marked: marked?.block == block.id ? marked?.words : nil)
                     case .gap(let gap):
                         GapRow(gap: gap) { Task { await model.transcribeGaps(of: id) } }
                     }
@@ -62,8 +70,9 @@ struct TranscriptView: View {
                 if let error = record.error {
                     ProblemRow(text: T(error))
                 }
-                if AppModel.failedTranslation(record), model.activeRecordID != id, !model.translating.contains(id) {
-                    ProblemRow(text: T("Some lines weren't translated; choose Complete Translation in More."))
+                if model.missesTranslations(record), model.activeRecordID != id, !model.translating.contains(id),
+                   model.fileJobs[id] == nil {
+                    ProblemRow(text: T("Some lines weren't translated"), action: (T("Complete Translation"), { completeTranslation(record) }))
                 }
             }
             .frame(maxWidth: metrics.textWidth(s.measure), alignment: .leading)
@@ -89,6 +98,25 @@ struct TranscriptView: View {
         .onScrollGeometryChange(for: Bool.self) { geometry in
             geometry.contentOffset.y + geometry.contentInsets.top > Space.x44
         } action: { _, hidden in headerHidden = hidden }
+        .task(id: reveal) {
+            guard let reveal, reveal.record == id else { return }
+            // The paragraph that holds the line; the page's top when the title or the summary held the words.
+            guard let segment = reveal.segment, let at = record.segments.firstIndex(where: { $0.id == segment }) else { return }
+            let starts = Dictionary(record.segments.indices.map { (record.segments[$0].id, $0) }, uniquingKeysWith: { a, _ in a })
+            guard let block = blocks.last(where: { block in
+                if case .paragraph(let paragraph) = block, let first = starts[paragraph.id] { return first <= at }
+                return false
+            }) else { return }
+            try? await Task.sleep(for: .milliseconds(300))
+            withAnimation(.smooth(duration: 0.35)) { proxy.scrollTo(block.id, anchor: .center) }
+            marked = (block.id, reveal.query)
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+            withAnimation(.smooth(duration: 0.4)) { marked = nil }
+            // Handed back once marked. A page that goes before keeps it; the library's next pick replaces it.
+            revealed()
+        }
+        }
         .overlay {
             if blocks.isEmpty && record.error == nil {
                 if let job = model.fileJobs[id] {
@@ -258,16 +286,45 @@ enum SummaryLine: Equatable {
 /// A problem at the point it happened, in one sentence.
 struct ProblemRow: View {
     let text: String
+    /// What mends it, beside it — under it when there is no room.
+    var action: (title: String, run: () -> Void)?
 
     var body: some View {
+        Group {
+            if let action {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: Space.x12) {
+                        label
+                        Spacer(minLength: .zero)
+                        button(action)
+                    }
+                    VStack(alignment: .leading, spacing: Space.x12) {
+                        label
+                        button(action)
+                    }
+                }
+            } else {
+                label
+            }
+        }
+        .padding(Space.x16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: Radius.card, style: .continuous))
+    }
+
+    private var label: some View {
         Label {
             Text(text).font(.subheadline)
         } icon: {
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
         }
-        .padding(Space.x16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: Radius.card, style: .continuous))
+    }
+
+    private func button(_ action: (title: String, run: () -> Void)) -> some View {
+        Button(action.title, action: action.run)
+            .font(.subheadline.weight(.semibold))
+            .buttonStyle(.bordered)
+            .buttonBorderShape(.capsule)
     }
 }
 

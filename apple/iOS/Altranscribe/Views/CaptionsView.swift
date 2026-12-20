@@ -1,0 +1,249 @@
+import SwiftUI
+import AltranscribeCore
+
+/// The running session as captions: its newest sentences large on black, for a phone propped in front of a speaker or
+/// turned toward someone. A touch brings the controls and they go after a few seconds; the time stays, quietly. Shown
+/// by the root in the one full-screen cover, so turning the phone or resizing the window keeps them up.
+struct CaptionsView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.layoutMetrics) private var metrics
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @Environment(\.accessibilitySwitchControlEnabled) private var switchControl
+    let close: () -> Void
+    @AppStorage("captionScale") private var scale = 1.0
+    @AppStorage("captionSentences") private var sentences = 3
+    @AppStorage("captionTranslationOnly") private var translationOnly = false
+    @State private var controls = true
+    /// Pause and Stop answer only once they have faded in, so a double tap can't reveal Stop and press it.
+    @State private var controlsReady = true
+    @State private var hiding: Task<Void, Never>?
+    @GestureState private var pinch = 1.0
+    @ScaledMetric(relativeTo: .largeTitle) private var base = Size.captionText
+    private var s = Scaled()
+
+    private static let smallest = 0.6, largest = 3.0
+    /// One press of Bigger or Smaller, and how large the original stands beside its translation.
+    private static let step = 1.2, originalScale = 0.55
+
+    init(close: @escaping () -> Void) { self.close = close }
+
+    /// What a sentence is on screen: the one that leads, an earlier one, or one still waiting for its translation.
+    private enum Role { case lead, older, waiting }
+
+    var body: some View {
+        let record = model.activeRecord
+        let translated = record?.targetLanguage != nil
+        let lines = Self.lines(record?.segments ?? [], translated: translated, offline: model.translationOffline,
+                               count: sentences, translationOnly: translationOnly)
+        let size = base * min(Self.largest, max(Self.smallest, scale * pinch))
+        ZStack {
+            Color.black.ignoresSafeArea()
+            captions(lines, translated: translated, size: size)
+                .allowsHitTesting(false)
+        }
+        .safeAreaBar(edge: .top) { topBar(translated: translated) }
+        .safeAreaBar(edge: .bottom) { bottomBar }
+        // The whole screen, bars and all, takes the touch that brings the controls and the pinch that sizes the text;
+        // a control that shows answers its own touch first.
+        .contentShape(.rect)
+        .onTapGesture(perform: showControls)
+        .gesture(
+            MagnifyGesture()
+                .updating($pinch) { value, state, _ in state = value.magnification }
+                .onEnded { value in scale = min(Self.largest, max(Self.smallest, scale * value.magnification)) }
+        )
+        .onChange(of: sentences) { showControls() }
+        .onChange(of: translationOnly) { showControls() }
+        .animation(.smooth(duration: 0.25), value: controls)
+        .statusBarHidden(!controls)
+        .persistentSystemOverlays(controls ? .automatic : .hidden)
+        .onAppear(perform: showControls)
+        .onChange(of: voiceOver || switchControl) { _, assisted in if assisted { showControls() } }
+        .accessibilityAction(.escape, close)
+    }
+
+    // MARK: The sentences
+
+    /// The sentences to show and how. With a translation, the newest translated one leads — or one whose translation
+    /// failed, shown as spoken — with those still waiting below it, small, unless only translations show; the count
+    /// is up to and with the lead.
+    private static func lines(_ segments: [TranscriptSegment], translated: Bool, offline: Bool, count: Int,
+                              translationOnly: Bool) -> [(segment: TranscriptSegment, role: Role)] {
+        let visible = segments.filter { $0.text.contains { !$0.isWhitespace } || hasTranslation($0) }
+        guard translated else {
+            let shown = visible.suffix(count)
+            return shown.enumerated().map { ($0.element, $0.offset == shown.count - 1 ? .lead : .older) }
+        }
+        func settled(_ segment: TranscriptSegment) -> Bool {
+            hasTranslation(segment) || segment.translationError != nil || (offline && segment.id != visible.last?.id)
+        }
+        guard let lead = visible.lastIndex(where: settled) else {
+            return translationOnly ? [] : visible.suffix(2).map { ($0, .waiting) }
+        }
+        let leading = visible[...lead].suffix(count)
+        let waiting = translationOnly ? [] : visible[(lead + 1)...].suffix(2)
+        return leading.enumerated().map { ($0.element, $0.offset == leading.count - 1 ? .lead : .older) }
+            + waiting.map { ($0, .waiting) }
+    }
+
+    private static func hasTranslation(_ segment: TranscriptSegment) -> Bool {
+        segment.translation?.contains { !$0.isWhitespace } == true
+    }
+
+    @ViewBuilder private func captions(_ lines: [(segment: TranscriptSegment, role: Role)], translated: Bool,
+                                       size: CGFloat) -> some View {
+        if lines.isEmpty {
+            Text(L("Listening"))
+                .font(.system(size: size * Self.originalScale, weight: .medium))
+                .foregroundStyle(.white.opacity(Emphasis.quiet))
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                .padding(.horizontal, metrics.margin)
+                .padding(.bottom, s.x24)
+        } else {
+            // Settled sentences are never cut short: what doesn't fit fades out at the top.
+            VStack(alignment: .leading, spacing: s.x24) {
+                ForEach(lines, id: \.segment.id) { line in
+                    caption(line.segment, role: line.role, translated: translated, size: size)
+                        .opacity(line.role == .older ? Emphasis.older : 1)
+                        .transition(.opacity.combined(with: .offset(y: Space.x16)))
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, minHeight: .zero, maxHeight: .infinity, alignment: .bottomLeading)
+            .mask {
+                VStack(spacing: .zero) {
+                    LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: Space.x44)
+                    Rectangle()
+                }
+            }
+            .padding(.horizontal, metrics.margin)
+            .padding(.bottom, s.x24)
+            .animation(.smooth(duration: 0.3), value: lines.map(\.segment.id))
+        }
+    }
+
+    /// A sentence as a caption: with a translation, the original small above it, or the translation alone; as spoken
+    /// when it has none; small, and only its latest words, while its translation is on its way.
+    @ViewBuilder private func caption(_ segment: TranscriptSegment, role: Role, translated: Bool, size: CGFloat) -> some View {
+        let translation = Self.hasTranslation(segment) ? segment.translation : nil
+        VStack(alignment: .leading, spacing: s.x8) {
+            if role == .waiting {
+                // Its latest words: it gives way to the sentences that are settled.
+                Text(segment.text)
+                    .font(.system(size: size * Self.originalScale, weight: .medium))
+                    .foregroundStyle(.white.opacity(Emphasis.older))
+                    .lineLimit(2)
+                    .truncationMode(.head)
+            } else if let translation {
+                if !translationOnly && segment.text.contains(where: { !$0.isWhitespace }) {
+                    Text(segment.text)
+                        .font(.system(size: size * Self.originalScale, weight: .medium))
+                        // Dimmed once, by the caption's own strength when it is an older one.
+                        .foregroundStyle(.white.opacity(role == .lead ? Emphasis.older : 1))
+                }
+                Text(translation)
+                    .font(.system(size: size, weight: .semibold))
+                    .foregroundStyle(.white)
+            } else {
+                Text(segment.text)
+                    .font(.system(size: size, weight: .semibold))
+                    .foregroundStyle(.white)
+            }
+        }
+        .lineSpacing(Space.x4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    // MARK: Controls
+
+    private func topBar(translated: Bool) -> some View {
+        GlassEffectContainer {
+            HStack(spacing: Space.x12) {
+                Button(action: close) {
+                    Image(systemName: "xmark")
+                        .frame(width: Size.glassLabel, height: Size.glassLabel)
+                }
+                .buttonStyle(.glass)
+                .buttonBorderShape(.circle)
+                .accessibilityLabel(T("Close"))
+                Spacer(minLength: .zero)
+                Menu {
+                    Section(T("Size")) {
+                        // The menu stays open for the next press, and the controls behind it with it.
+                        Button(T("Bigger"), systemImage: "plus.magnifyingglass") {
+                            scale = min(Self.largest, scale * Self.step)
+                            showControls(for: .seconds(10))
+                        }
+                        Button(T("Smaller"), systemImage: "minus.magnifyingglass") {
+                            scale = max(Self.smallest, scale / Self.step)
+                            showControls(for: .seconds(10))
+                        }
+                    }
+                    .menuActionDismissBehavior(.disabled)
+                    Picker(T("Sentences"), selection: $sentences) {
+                        ForEach([1, 2, 3, 5], id: \.self) { Text($0.formatted()).tag($0) }
+                    }
+                    .pickerStyle(.menu)
+                    if translated { Toggle(T("Translation Only"), isOn: $translationOnly) }
+                } label: {
+                    Label(T("Caption Options"), systemImage: "textformat.size")
+                        .labelStyle(.iconOnly)
+                        .frame(width: Size.glassLabel, height: Size.glassLabel)
+                }
+                .buttonStyle(.glass)
+                .buttonBorderShape(.circle)
+                // Its menu stays open a while: the controls behind it stay too.
+                .simultaneousGesture(TapGesture().onEnded { showControls(for: .seconds(10)) })
+            }
+        }
+        .padding(.horizontal, metrics.margin)
+        // Faded rather than taken away, so a menu open from it is never torn down.
+        .opacity(controls ? 1 : .zero)
+        .allowsHitTesting(controls)
+        .accessibilityHidden(!controls)
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+    }
+
+    /// The time, always there but quiet; Pause and Stop beside it while the controls show. They fade rather than leave,
+    /// so the captions above never move.
+    private var bottomBar: some View {
+        HStack(spacing: Space.x16) {
+            PauseButton(model: model)
+                .opacity(controls ? 1 : .zero)
+                .allowsHitTesting(controls && controlsReady)
+                .accessibilityHidden(!controls)
+            Spacer(minLength: .zero)
+            SessionStatus(model: model)
+                .opacity(controls ? 1 : Emphasis.quiet)
+            Spacer(minLength: .zero)
+            RecordButton(kind: .small, model: model)
+                .opacity(controls ? 1 : .zero)
+                .allowsHitTesting(controls && controlsReady)
+                .accessibilityHidden(!controls)
+        }
+        .padding(.horizontal, metrics.margin)
+        .padding(.bottom, s.x8)
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+    }
+
+    /// Brings the controls and takes them away again after three seconds without a touch — never while VoiceOver or
+    /// Switch Control is on, which have to reach them.
+    private func showControls() { showControls(for: .seconds(3)) }
+
+    private func showControls(for time: Duration) {
+        if !controls {
+            controlsReady = false
+            Task {
+                try? await Task.sleep(for: .milliseconds(300))
+                controlsReady = true
+            }
+        }
+        controls = true
+        hiding?.cancel()
+        hiding = Task {
+            guard !voiceOver, !switchControl else { return }
+            try? await Task.sleep(for: time)
+            if !Task.isCancelled { controls = false }
+        }
+    }
+}

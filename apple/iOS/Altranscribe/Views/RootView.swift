@@ -44,6 +44,12 @@ struct RootView: View {
     @State private var pickingPhotos = false
     @State private var photoItems: [PhotosPickerItem] = []
     @State private var restored = false
+    /// The words a search found, for the transcript opened from its results.
+    @State private var reveal: SearchReveal?
+    /// The session shown as captions, over everything, in the one cover: it stays through a change of width.
+    @State private var captions = false
+    /// The system's appearance, outside the cover: what the cover goes back to when its captions close.
+    @Environment(\.colorScheme) private var colorScheme
     @Namespace private var namespace
 
     private var regular: Bool { sizeClass == .regular }
@@ -54,7 +60,7 @@ struct RootView: View {
         // The split view is the system's own: default style and column widths, a sidebar list, no backgrounds. On
         // iPadOS 27.0 that draws the sidebar as a full-height material column.
         NavigationSplitView(columnVisibility: $columns) {
-            LibraryView(regular: regular, selection: $selection, sheet: $sheet, bottomControl: libraryBottom,
+            LibraryView(regular: regular, selection: $selection, reveal: $reveal, sheet: $sheet, bottomControl: libraryBottom,
                         start: start, vocabulary: showVocabulary, pickFiles: pickFiles, pickPhotos: pickPhotos,
                         openSession: showSession,
                         namespace: namespace)
@@ -64,12 +70,27 @@ struct RootView: View {
                 .readsLayoutMetrics()
         }
         .fullScreenCover(isPresented: coverShown, onDismiss: land) {
-            NavigationStack {
-                SessionView(collapse: { sessionInFront = false })
+            Group {
+                if captions {
+                    CaptionsView(close: closeCaptions)
+                        .transition(.opacity)
+                } else {
+                    NavigationStack {
+                        SessionView(collapse: { sessionInFront = false }, openCaptions: openCaptions)
+                    }
+                    .navigationTransition(.zoom(sourceID: SessionTransition.id, in: namespace))
+                }
             }
+            .animation(.smooth(duration: 0.3), value: captions)
+            // Captions are light on black in either appearance, status bar and menus too. Named both ways: a
+            // preference that is only taken away doesn't come undone.
+            .preferredColorScheme(captions ? .dark : colorScheme)
             .readsLayoutMetrics()
-            .navigationTransition(.zoom(sourceID: SessionTransition.id, in: namespace))
             .environment(model)
+        }
+        // The screen stays on while the session or its captions are in front.
+        .onChange(of: running && (sessionInFront || captions), initial: true) { _, awake in
+            UIApplication.shared.isIdleTimerDisabled = awake
         }
         .sheet(item: $sheet, content: sheetContent)
         .fileImporter(isPresented: $importing, allowedContentTypes: [.audio, .movie], allowsMultipleSelection: true) { result in
@@ -141,11 +162,12 @@ struct RootView: View {
 
     @ViewBuilder private var detail: some View {
         if regular && sessionInFront && running {
-            SessionView(collapse: nil)
+            SessionView(collapse: nil, openCaptions: openCaptions)
         } else if let selection, model.recordIDs.contains(selection) {
             TranscriptView(id: selection, bottom: pageBottom, start: start, openSession: showSession,
                            close: { self.selection = nil }, namespace: namespace,
-                           showInfo: { sheet = .info(selection) }, covered: sheet != nil)
+                           showInfo: { sheet = .info(selection) }, covered: sheet != nil,
+                           reveal: reveal?.record == selection ? reveal : nil, revealed: { reveal = nil })
                 .id(selection)
         } else {
             Image(systemName: "waveform")
@@ -162,8 +184,18 @@ struct RootView: View {
 
     /// The session screen as a full-screen page, on a narrow screen while it is in front.
     private var coverShown: Binding<Bool> {
-        Binding { !regular && sessionInFront && running } set: { if !$0 { sessionInFront = false } }
+        Binding { running && (captions || (!regular && sessionInFront)) } set: { shown in
+            // Put away by the system: the session goes to its bar, captions and all.
+            guard !shown else { return }
+            captions = false
+            if !regular { sessionInFront = false }
+        }
     }
+
+    private func openCaptions() { captions = true }
+
+    /// Back to the session screen: in the same cover on a narrow screen, in the detail on a wide one.
+    private func closeCaptions() { captions = false }
 
     /// The library's bottom: the dock, or the session's bar once its screen has been put away. On a narrow screen
     /// the dock stays under the session page, so the page closes back onto it.
@@ -188,18 +220,21 @@ struct RootView: View {
         case .settings: SettingsView()
         case .info(let id): TranscriptInfo(id: id, compact: !regular)
         case .apiKey:
-            APIKeySheet {
+            // One service's key at a time: what follows asks for the next one if it still needs it.
+            let service = model.keyToAsk(for: afterKey)
+            APIKeySheet(service: service) {
                 self.sheet = nil
                 switch afterKey {
-                case .start: model.start()
+                case .start: start()
                 case .summarize(let id): Task { await model.summarize(id) }
                 case .translate(let id): Task { await model.completeTranslation(id) }
-                case .pickFiles: Task { try? await Task.sleep(for: .milliseconds(500)); importing = true }
-                case .pickPhotos: Task { try? await Task.sleep(for: .milliseconds(500)); pickingPhotos = true }
-                case .importFiles(let urls): Task { await model.importFiles(urls) }
+                case .pickFiles: Task { try? await Task.sleep(for: .milliseconds(500)); pickFiles() }
+                case .pickPhotos: Task { try? await Task.sleep(for: .milliseconds(500)); pickPhotos() }
+                case .importFiles(let urls): model.offerFiles(urls)
                 case .none: break
                 }
             }
+            .id(service)
         }
     }
 
@@ -252,6 +287,7 @@ struct RootView: View {
 
     private func phaseChanged(from old: AppModel.Phase, to new: AppModel.Phase) {
         if new != .idle, sheet == .vocabulary { sheet = nil }
+        if new == .idle { captions = false }
         if old == .preparing && new == .recording {
             // Recording takes the screen, over any sheet; on a wide one the sidebar steps aside.
             sheet = nil
@@ -324,6 +360,19 @@ struct RootView: View {
             Task {
                 try? await Task.sleep(for: .seconds(1))
                 sheet = .info(selection)
+            }
+        }
+        // Screenshots: Settings open, or a session's captions once it has a few lines.
+        if UserDefaults.standard.bool(forKey: "AltranscribeDemoSettings") {
+            Task {
+                try? await Task.sleep(for: .seconds(1))
+                sheet = .settings
+            }
+        }
+        if UserDefaults.standard.bool(forKey: "AltranscribeDemoCaptions") {
+            Task {
+                try? await Task.sleep(for: .seconds(9))
+                if running { captions = true }
             }
         }
         #endif

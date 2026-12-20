@@ -143,11 +143,12 @@ struct PairMenu: View {
 
 /// The engine a session runs on, as the Speech Model menu offers it.
 enum SpeechChoice: Hashable {
+    case openAI(String)
     case gemini(String)
     case appleSpeech
     var name: String {
         switch self {
-        case .gemini(let id): modelName(id)
+        case .openAI(let id), .gemini(let id): modelName(id)
         case .appleSpeech: L("Apple Speech")
         }
     }
@@ -157,17 +158,51 @@ enum SpeechChoice: Hashable {
 struct CaptureDock: View {
     let model: AppModel
     let start: () -> Void
+    let vocabulary: () -> Void
     let namespace: Namespace.ID
     @Environment(\.isSearching) private var searching
+    @Environment(\.layoutMetrics) private var metrics
 
     var body: some View {
         if !searching {
-            RecordButton(kind: .large, model: model, start: start)
-                .matchedTransitionSource(id: SessionTransition.id, in: namespace)
-                .padding(.top, Space.x12)
-                .padding(.bottom, Space.x8)
-                .frame(maxWidth: .infinity)
+            // Record in the middle, and beside it what it will listen for and translate into — where a translator
+            // keeps its languages.
+            DockLayout(spacing: Space.x12) {
+                PairMenu(vocabulary: vocabulary)
+                    .buttonStyle(.glass)
+                    .disabled(model.phase != .idle)
+                RecordButton(kind: .large, model: model, start: start)
+                    .matchedTransitionSource(id: SessionTransition.id, in: namespace)
+            }
+            .padding(.horizontal, metrics.margin)
+            .padding(.top, Space.x12)
+            .padding(.bottom, Space.x8)
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         }
+    }
+}
+
+/// The language capsule at the leading edge and Record in the middle — moved along when the capsule would reach it,
+/// and the capsule cut short before it would cover Record.
+private struct DockLayout: Layout {
+    let spacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let natural = sizes.reduce(.zero) { $0 + $1.width } + spacing
+        return CGSize(width: proposal.width ?? natural, height: sizes.map(\.height).max() ?? .zero)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count == 2 else { return }
+        let record = subviews[1].sizeThatFits(.unspecified)
+        let room = max(.zero, bounds.width - record.width - spacing)
+        let pair = subviews[0].sizeThatFits(ProposedViewSize(width: room, height: nil))
+        let recordX = min(max(bounds.midX - record.width / 2, bounds.minX + min(pair.width, room) + spacing),
+                          bounds.maxX - record.width)
+        subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading,
+                          proposal: ProposedViewSize(width: min(pair.width, room), height: nil))
+        subviews[1].place(at: CGPoint(x: recordX, y: bounds.midY), anchor: .leading, proposal: .unspecified)
     }
 }
 
@@ -297,6 +332,7 @@ struct SessionStatus: View {
             }
         }
         .font(compact ? .subheadline.weight(.semibold) : .title3.weight(.semibold))
+        .lineLimit(1)
         .accessibilityElement(children: .combine)
         .accessibilityLabel { label in
             switch model.phase {

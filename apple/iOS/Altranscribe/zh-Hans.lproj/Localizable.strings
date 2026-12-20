@@ -38,7 +38,7 @@
 
 /* Translation after the session, and Apple Intelligence on iPhone and iPad */
 "Complete Translation" = "补全译文";
-"This Mac does not support Apple Intelligence." = "此设备不支持 Apple 智能，请在设置中选择 Gemini 文本模型。";
+"This Mac does not support Apple Intelligence." = "此设备不支持 Apple 智能，请在设置中选择其他文本模型。";
 "Enable Apple Intelligence in System Settings to use the on-device text model." = "请在“设置”中打开 Apple 智能。";
 "Apple's on-device model is not ready. Check Apple Intelligence in System Settings and use the same language for Mac and Siri." = "Apple 智能尚未就绪，请在“设置”中查看。";
 
@@ -58,7 +58,6 @@
 
 /* Translation that failed */
 "Not translated" = "未翻译";
-"Some lines weren't translated; choose Complete Translation in More." = "部分句子未翻译，可在「更多」中选择「补全译文」。";
 
 /* Import */
 "Photos" = "照片";
@@ -68,3 +67,21 @@
 "Start or Stop Transcription" = "开始或停止转写";
 "Transcribe" = "转写";
 "Video" = "视频";
+
+/* Captions */
+"Captions" = "字幕";
+"Caption Options" = "字幕选项";
+"Size" = "字号";
+"Bigger" = "放大";
+"Smaller" = "缩小";
+"Sentences" = "句数";
+"Translation Only" = "只显示译文";
+
+/* 0.6 */
+"Some lines weren't translated" = "部分句子未翻译";
+"Recorded" = "录制时间";
+"Apple Intelligence doesn't support %@; choose another language or text model." = "Apple 智能不支持%@，请换一种语言或文本模型。";
+"Experimental" = "实验性";
+"Server Address" = "服务器地址";
+"Close" = "关闭";
+"Translation stopped" = "已停止翻译";

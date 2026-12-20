@@ -12,12 +12,15 @@ struct RowInfo: Identifiable, Equatable {
     let hasRecording: Bool
     /// While searching, the line that holds the words looked for, when the title doesn't.
     var snippet: AttributedString?
+    /// The line the words were found in, for the page to open at.
+    var found: UUID?
     /// Something needs looking at: the session or file was cut short, or lines failed to translate.
     let attention: Bool
-    init(_ record: TranscriptRecord, snippet: AttributedString? = nil) {
+    init(_ record: TranscriptRecord, snippet: AttributedString? = nil, found: UUID? = nil) {
         id = record.id; title = record.shownTitle; createdAt = record.createdAt
         duration = record.duration; status = record.status; hasRecording = record.hasRecording == true
         self.snippet = snippet
+        self.found = found
         attention = record.status == .interrupted || record.status == .failed || AppModel.failedTranslation(record)
     }
 
@@ -31,17 +34,34 @@ struct RowInfo: Identifiable, Equatable {
         for segment in record.segments {
             for text in [segment.text, segment.translation].compactMap({ $0 }) where !text.isEmpty {
                 if let found = text.range(of: query, options: Self.searchOptions) {
-                    return RowInfo(record, snippet: Self.line(text, around: found))
+                    return RowInfo(record, snippet: Self.line(text, around: found), found: segment.id)
                 }
             }
         }
-        if let summary = record.summary, let found = summary.range(of: query, options: Self.searchOptions) {
+        let summary = plain(record.summary ?? "")
+        if let found = summary.range(of: query, options: Self.searchOptions) {
             return RowInfo(record, snippet: Self.line(summary, around: found))
         }
         return nil
     }
 
-    private static let searchOptions: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive, .widthInsensitive]
+    static let searchOptions: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive, .widthInsensitive]
+
+    /// The line around the words in a text, when they are there.
+    static func snippet(_ text: String, query: String) -> AttributedString? {
+        text.range(of: query, options: searchOptions).map { line(text, around: $0) }
+    }
+
+    /// A summary's words without its Markdown: no heading or list marks, no stars or backticks; lines run on.
+    static func plain(_ markdown: String) -> String {
+        markdown.split(whereSeparator: \.isNewline).map { line -> String in
+            let text = String(line).trimmingCharacters(in: .whitespaces).replacing(/^(#{1,6}|[-*+•]|\d+[.)]|>)\s+/, with: "")
+            let inline = try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
+            return inline.map { String($0.characters) } ?? text
+        }
+        .filter { !$0.isEmpty }
+        .joined(separator: " ")
+    }
 
     /// The words found, from a word or so before them and about two lines long, the words themselves in the text
     /// colour and bolder.
@@ -70,7 +90,7 @@ struct LibrarySection: Identifiable {
     /// `files` are the transcripts of files still being transcribed, in the order they were picked: they make the In
     /// Progress group at the top, and join their day once done.
     static func make(_ records: [TranscriptRecord], query: String, active: UUID?, files: [UUID] = [],
-                     now: Date = .now) -> [LibrarySection] {
+                     now: Date = .now, row: ((TranscriptRecord) -> RowInfo?)? = nil) -> [LibrarySection] {
         let calendar = Calendar.current
         let locale = displayLocale
         let today = calendar.startOfDay(for: now)
@@ -82,13 +102,14 @@ struct LibrarySection: Identifiable {
         }
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         // A default title is found under the name it shows, in either language.
+        let match = row ?? { RowInfo.match($0, query: trimmed) }
         let running = Set(files)
         let byID = Dictionary(records.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let inProgress = files.compactMap { byID[$0] }.compactMap { RowInfo.match($0, query: trimmed) }
+        let inProgress = files.compactMap { byID[$0] }.compactMap(match)
         if !inProgress.isEmpty { sections.append(LibrarySection(id: "inProgress", title: L("In Progress"), rows: inProgress)) }
-        // Newest first by when each was made — an imported file by its own date, not by when it was picked.
+        // Newest first by when each was added; a file's own recording date is in its Info.
         for record in records.sorted(by: { $0.createdAt > $1.createdAt }) where record.id != active && !running.contains(record.id) {
-            guard let row = RowInfo.match(record, query: trimmed) else { continue }
+            guard let row = match(record) else { continue }
             let day = calendar.startOfDay(for: record.createdAt)
             let days = calendar.dateComponents([.day], from: day, to: today).day ?? 0
             switch days {
@@ -121,6 +142,8 @@ struct LibraryView: View {
     /// window's width class is handed in.
     let regular: Bool
     @Binding var selection: UUID?
+    /// Where the words searched for are in the transcript opened from the results.
+    @Binding var reveal: SearchReveal?
     @Binding var sheet: AppSheet?
     let bottomControl: LibraryBottom
     let start: () -> Void
@@ -131,6 +154,15 @@ struct LibraryView: View {
     let namespace: Namespace.ID
     @State private var query = ""
     @State private var sections: [LibrarySection] = []
+    @State private var index = SearchIndex()
+    @State private var searching: Task<Void, Never>?
+    /// Counts the rebuilds, so a search that took longer than a newer rebuild doesn't replace it.
+    @State private var generation = 0
+    /// Whether the rows have been built once. Until then they are made as the list is drawn, so it never opens on an
+    /// empty library for a moment.
+    @State private var built = false
+    /// Whether the search field is in use.
+    @State private var searchShown = false
     @State private var renaming: UUID?
     @State private var renameText = ""
     @State private var deleting: UUID?
@@ -143,7 +175,7 @@ struct LibraryView: View {
     var body: some View {
         list
             .overlay {
-                if sections.isEmpty {
+                if shown.isEmpty {
                     if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         ContentUnavailableView(L("No Transcripts"), systemImage: "waveform")
                     } else {
@@ -151,12 +183,9 @@ struct LibraryView: View {
                     }
                 }
             }
-            .navigationTitle(selecting ? pickedTitle : L("Transcripts"))
-            // Inline in the bar between the language and the actions: the list starts high, and the title stays put
-            // while choosing several.
-            .navigationBarTitleDisplayMode(.inline)
-            .modifier(SidebarTitle(regular: regular))
-            .modifier(LibrarySearch(regular: regular, query: $query))
+            .navigationTitle(L("Transcripts"))
+            .navigationBarTitleDisplayMode(.large)
+            .modifier(LibrarySearch(regular: regular, query: $query, shown: $searchShown))
             .toolbar { if selecting { selectionBar } else { libraryBar } }
             .background {
                 // ⌘, and ⌘O reach Settings and the file picker without their menus having been opened first.
@@ -185,11 +214,18 @@ struct LibraryView: View {
             // Screenshots: a search already typed, or several picked.
             .task {
                 let defaults = UserDefaults.standard
-                if let search = defaults.string(forKey: "AltranscribeDemoSearch") { query = search }
+                if let search = defaults.string(forKey: "AltranscribeDemoSearch") {
+                    query = search
+                    // As if typed: the field in view, with its words.
+                    try? await Task.sleep(for: .seconds(1))
+                    searchShown = true
+                }
                 let count = defaults.integer(forKey: "AltranscribeDemoSelect")
                 if count > 0 {
-                    try? await Task.sleep(for: .milliseconds(500))
-                    selecting = true
+                    // As if chosen from "⋯", then tapped: the list settles into choosing before rows are picked.
+                    try? await Task.sleep(for: .milliseconds(1500))
+                    beginSelecting()
+                    try? await Task.sleep(for: .milliseconds(600))
                     picked = Set(sections.flatMap(\.rows).dropFirst().prefix(count).map(\.id))
                 }
             }
@@ -207,7 +243,7 @@ struct LibraryView: View {
 
     @ViewBuilder private var bottom: some View {
         switch bottomControl {
-        case .dock: CaptureDock(model: model, start: start, namespace: namespace)
+        case .dock: CaptureDock(model: model, start: start, vocabulary: vocabulary, namespace: namespace)
         case .sessionBar: SessionBar(model: model, open: openSession, namespace: namespace, inset: false)
         case .none: EmptyView()
         }
@@ -243,12 +279,18 @@ struct LibraryView: View {
             selecting ? picked : selection.map { [$0] } ?? []
         } set: { ids in
             // A ⌘- or shift-click hands over several: the one just clicked is the one to show.
-            if selecting { picked = ids } else { selection = ids.subtracting(selection.map { [$0] } ?? []).first ?? ids.first }
+            if selecting { picked = ids; return }
+            let chosen = ids.subtracting(selection.map { [$0] } ?? []).first ?? ids.first
+            // Opened from search results, the page goes to the words.
+            let words = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            let row = sections.lazy.flatMap(\.rows).first { $0.id == chosen }
+            reveal = words.isEmpty ? nil : row.map { SearchReveal(record: $0.id, segment: $0.found, query: words) }
+            selection = chosen
         }
     }
 
     @ViewBuilder private var rows: some View {
-        ForEach(sections) { section in
+        ForEach(shown) { section in
             Section(section.title) {
                 ForEach(section.rows) { row in item(row) }
             }
@@ -258,10 +300,6 @@ struct LibraryView: View {
     // MARK: The top and bottom bars
 
     @ToolbarContentBuilder private var libraryBar: some ToolbarContent {
-        ToolbarItem(placement: .topBarLeading) {
-            PairMenu(vocabulary: vocabulary)
-                .disabled(model.phase != .idle)
-        }
         ToolbarItemGroup(placement: .topBarTrailing) {
             Menu {
                 Button(T("Photos"), systemImage: "photo.on.rectangle", action: pickPhotos)
@@ -292,7 +330,7 @@ struct LibraryView: View {
         ToolbarItem(placement: .bottomBar) {
             Menu {
                 ForEach(ExportFormat.allCases) { format in
-                    ShareLink(items: pickedRecords.map { ExportedTranscript(record: $0, format: format) }) { item in
+                    ShareLink(items: pickedRows.map { export($0, as: format) }) { item in
                         SharePreview(item.title, icon: Image(systemName: "doc.text"))
                     } label: {
                         Text(format.title)
@@ -304,15 +342,13 @@ struct LibraryView: View {
             .disabled(picked.isEmpty)
         }
         ToolbarSpacer(.flexible, placement: .bottomBar)
-        if regular {
-            // The sidebar's top bar has no room for a title: the count sits between the two actions, as in Mail.
-            ToolbarItem(placement: .bottomBar) {
-                Text(pickedTitle).font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
-            }
-            // A count, not a control: no glass behind it.
-            .sharedBackgroundVisibility(.hidden)
-            ToolbarSpacer(.flexible, placement: .bottomBar)
+        // The title stays; the count sits between the two actions, as in Mail.
+        ToolbarItem(placement: .bottomBar) {
+            Text(pickedTitle).font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
         }
+        // A count, not a control: no glass behind it.
+        .sharedBackgroundVisibility(.hidden)
+        ToolbarSpacer(.flexible, placement: .bottomBar)
         ToolbarItem(placement: .bottomBar) {
             Button(L("Delete"), systemImage: "trash", role: .destructive) { deletingPicked = true }
                 .disabled(picked.isEmpty)
@@ -320,7 +356,7 @@ struct LibraryView: View {
                     Button(L("Delete"), role: .destructive) { deletePicked() }
                     Button(L("Cancel"), role: .cancel) {}
                 } message: {
-                    let audio = pickedRecords.contains { $0.hasRecording == true }
+                    let audio = pickedRows.contains(where: \.hasRecording)
                     if picked.count == 1 {
                         Text(audio ? L("This deletes the transcript and its saved audio.") : L("This deletes the transcript."))
                     } else {
@@ -335,7 +371,9 @@ struct LibraryView: View {
         return !all.isEmpty && all.isSubset(of: picked)
     }
 
-    private var pickedRecords: [TranscriptRecord] { model.records.filter { picked.contains($0.id) } }
+    /// The rows picked, in the library's order: read from the rows, so the bars don't follow every word of a running
+    /// session.
+    private var pickedRows: [RowInfo] { sections.flatMap(\.rows).filter { picked.contains($0.id) } }
 
     private var pickedTitle: String { picked.isEmpty ? T("Select") : T("%@ Selected", picked.count.formatted()) }
 
@@ -393,7 +431,31 @@ struct LibraryView: View {
     }
 
     private func rebuild() {
-        sections = LibrarySection.make(model.records, query: query, active: model.activeRecordID, files: model.fileOrder)
+        generation += 1
+        searching?.cancel()
+        let words = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !words.isEmpty else {
+            show(LibrarySection.make(model.records, query: "", active: model.activeRecordID, files: model.fileOrder))
+            return
+        }
+        // Searching reads every transcript's words: away from the typing, and given up when the words change.
+        let records = model.records, active = model.activeRecordID, files = model.fileOrder
+        let index = index, mine = generation
+        searching = Task {
+            guard let found = await index.sections(records, query: words, active: active, files: files),
+                  !Task.isCancelled, mine == generation else { return }
+            show(found)
+        }
+    }
+
+    /// The rows as the list draws them.
+    private var shown: [LibrarySection] {
+        built ? sections : LibrarySection.make(model.records, query: "", active: model.activeRecordID, files: model.fileOrder)
+    }
+
+    private func show(_ made: [LibrarySection]) {
+        sections = made
+        built = true
         // Only what can be seen stays picked: a search that hides a row lets it go.
         if selecting { picked.formIntersection(sections.flatMap(\.rows).map(\.id)) }
     }
@@ -503,25 +565,32 @@ private struct LibraryListStyle: ViewModifier {
     }
 }
 
-/// Search under the large title on a narrow screen, where the bottom belongs to Record; in the sidebar on a wide one.
+/// Search under the large title. On a narrow screen, where the bottom belongs to Record, it is pulled down into view,
+/// as in Mail. In the sidebar of a wide one it always shows, and joins once the list has its large title: a field
+/// there from the first moment opens the list folded past the title.
 private struct LibrarySearch: ViewModifier {
     let regular: Bool
     @Binding var query: String
-    func body(content: Content) -> some View {
-        if regular {
-            content.searchable(text: $query, placement: .sidebar, prompt: L("Search"))
-        } else {
-            content.searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: L("Search"))
-        }
-    }
-}
+    @Binding var shown: Bool
+    @State private var ready = false
 
-/// In the sidebar the language pair takes the title's place in the bar: the search field and the list already say what
-/// the column is, and the title would be squeezed to a letter.
-private struct SidebarTitle: ViewModifier {
-    let regular: Bool
     func body(content: Content) -> some View {
-        content.toolbar(removing: regular ? .title : nil)
+        if !regular {
+            content.searchable(text: $query, isPresented: $shown, placement: .navigationBarDrawer(displayMode: .automatic),
+                               prompt: L("Search"))
+        } else {
+            Group {
+                if ready {
+                    content.searchable(text: $query, isPresented: $shown, placement: .sidebar, prompt: L("Search"))
+                } else {
+                    content
+                }
+            }
+            .task {
+                try? await Task.sleep(for: .milliseconds(300))
+                ready = true
+            }
+        }
     }
 }
 
