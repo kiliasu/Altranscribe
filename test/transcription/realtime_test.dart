@@ -183,6 +183,12 @@ void main() {
       ]);
       expect(controller.records.single.status, 'completed');
       expect(controller.pending, 0);
+
+      // A new capture must not inherit the previous microphone selection.
+      await controller.start(microphone: false, system: true, language: 'en');
+      expect(audio.options!['microphone'], isFalse);
+      expect(audio.options!['system'], isTrue);
+      await controller.stop();
     },
   );
 

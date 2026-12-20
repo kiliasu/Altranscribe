@@ -115,6 +115,19 @@ void main() {
       expect(live.programMissing, isTrue);
       expect(find.text('尚未安装 Cohere 的运行程序'), findsOneWidget);
 
+      // An uninstalled engine can be configured, but an explicit path
+      // must actually point to its executable.
+      await tap(find.byKey(const Key('choose-program')));
+      await tap(find.byKey(const Key('program-custom')));
+      await tester.enterText(
+        find.byKey(const Key('program-path')),
+        '${root.path}/missing.exe',
+      );
+      await tap(find.text('保存'));
+      expect(find.textContaining('找不到 crispasr.exe'), findsOneWidget);
+      expect(live.cohereExecutable, isEmpty);
+      await tap(find.text('取消'));
+
       // A downloaded program is used at once where there was none.
       await tap(find.byKey(const Key('choose-program')));
       await tap(find.byKey(const Key('download-$vulkan')));

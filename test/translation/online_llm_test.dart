@@ -1,8 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:altranscribe/data/services/cloud/cloud_api.dart';
 import 'package:altranscribe/app/l10n/localized_issue.dart';
+import 'package:altranscribe/data/services/cloud/cloud_api.dart';
+import 'package:altranscribe/data/services/cloud/cloud_provider.dart';
 import 'package:altranscribe/data/services/cloud/credential_store.dart';
 import 'package:altranscribe/data/services/translation/translation_service.dart';
 import 'package:altranscribe/data/services/translation/translation_context.dart';
@@ -80,8 +81,14 @@ void main() {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       addTearDown(() => server.close(force: true));
       const status = 502;
+      var recovered = false;
       server.listen((request) async {
         await request.drain<void>();
+        if (recovered) {
+          request.response.write('{"data":[{"id":"gpt-test"}]}');
+          await request.response.close();
+          return;
+        }
         final socket = await request.response.detachSocket(writeHeaders: false);
         socket.write(
           'HTTP/1.1 $status Error\r\nContent-Length: 1024\r\n'
@@ -89,12 +96,12 @@ void main() {
         );
         await socket.close();
       });
-      final service = LocalLlmService(
-        cloudApi: CloudApi(
-          MemoryCredentials(),
-          clientFactory: () => FixtureHttpClient(server, []),
-        ),
+      final session = CloudApi(
+        MemoryCredentials(),
+        clientFactory: () => FixtureHttpClient(server, []),
       );
+      await session.prepare(CloudProvider.openAI);
+      final service = LocalLlmService(cloudApi: session);
       addTearDown(service.stop);
       await expectLater(
         service.models('http://127.0.0.1:${server.port}'),
@@ -114,6 +121,12 @@ void main() {
           ),
         ),
       );
+      // A failed listing and its retry must leave an active session usable.
+      recovered = true;
+      expect(await service.models('', provider: LlmProvider.openAI), ['gpt-test']);
+      final response = await session.send('GET', '/v1/models');
+      expect(response.statusCode, 200);
+      await response.drain<void>();
       final issue = localizedIssue('Bad state: cloudHttp502', false);
       expect(issue, contains('HTTP 502'));
       expect(issue, contains('云端'));
@@ -511,7 +524,17 @@ void main() {
       (rejection, message, rejectObject) = failure;
       await prepare();
       formats.clear();
-      await expectLater(cleanup(), throwsA(isA<LlmHttpException>()));
+      // A complete refusal can carry details for format negotiation.
+      // Neither the UI nor diagnostics should receive that response body.
+      await expectLater(
+        cleanup(),
+        throwsA(
+          isA<LlmHttpException>()
+              .having((e) => e.statusCode, 'status', rejection)
+              .having((e) => e.message, 'message', isNot(contains(message)))
+              .having((e) => e.toString(), 'diagnostic', isNot(contains(message))),
+        ),
+      );
       expect(
         formats,
         rejectObject ? ['json_schema', 'json_object'] : ['json_schema'],

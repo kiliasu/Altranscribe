@@ -83,15 +83,11 @@ void main() {
       await tester.tap(find.byKey(const Key('llm-source-host')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('provider-openAICompatible')), findsNothing);
-      final preferred = find.byKey(const ValueKey('host-model-other-model'));
-      final selection = find.ancestor(
-        of: preferred,
-        matching: find.byType(RadioGroup<String>),
-      );
-      expect(
-        tester.widget<RadioGroup<String>>(selection.first).groupValue,
-        'other-model',
-      );
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+      expect(live.remoteLlm, isTrue);
+      expect(live.sessionLlmModel, 'other-model');
+      await openTranslation(tester);
       // Explicitly following the default removes the override.
       await tester.tap(find.byKey(const ValueKey('host-model-gemma-test')));
       await tester.pumpAndSettle();
@@ -107,7 +103,7 @@ void main() {
     variant: TargetPlatformVariant.only(TargetPlatform.windows),
   );
 
-  testWidgets('a connected host reports when it shares no text model', (
+  testWidgets('a host without a shared model still offers a choice until unpaired', (
     tester,
   ) async {
     useWindow(tester, const Size(1200, 900));
@@ -120,9 +116,23 @@ void main() {
     await tester.pumpWidget(AltranscribeApp(realtime: live));
     await tester.pumpAndSettle();
     await openTranslation(tester);
-    expect(find.textContaining('主机未共享文字模型'), findsOneWidget);
-    expect(find.byKey(const Key('llm-source-host')), findsNothing);
-    expect(find.byKey(const Key('provider-openAICompatible')), findsOneWidget);
+    final host = find.byKey(const Key('llm-source-host'));
+    final own = find.byKey(const Key('provider-openAICompatible'));
+    expect(find.descendant(of: host, matching: find.textContaining('主机未共享文字模型')), findsOneWidget);
+    expect(own, findsNothing);
+    await tester.tap(find.byKey(const Key('llm-source-own')));
+    await tester.pumpAndSettle();
+    expect(own, findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+
+    live.useRemote = false;
+    live.remoteConnection
+      ..address = ''
+      ..info = null;
+    await openTranslation(tester);
+    expect(host, findsNothing);
+    expect(own, findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
