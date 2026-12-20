@@ -278,3 +278,5 @@ ALTRANSCRIBE_TEST_COHERE_ROOT=/path/to/data ALTRANSCRIBE_TEST_COHERE_AUDIO=/path
 ALTRANSCRIBE_GEMINI_REPLAY="$TRACE_DIR/session.jsonl" \
   swift test --package-path apple --filter GeminiReplayTests/testReplayGeminiServerTrace
 ```
+
+若为一段合成录音核对过每条双语字幕，可在回放文件旁放置同名的 `session.expected.tsv`。每行按顺序写入原文结束时间（整数毫秒）、原文关键词、译文关键词，三列用制表符分隔，不写表头。同一栏内用 `|` 分隔必须按顺序出现的词。回放时会逐条检查重开记录和字幕的两侧文字与连续时间范围。此参照只用于已人工确认每段范围的样本，不能用句数推断其他录音的配对。没有参照文件时仍可回放，应用不会自动创建参照文件。

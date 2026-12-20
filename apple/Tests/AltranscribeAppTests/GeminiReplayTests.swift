@@ -122,7 +122,49 @@ import XCTest
                 XCTAssertTrue(block.components(separatedBy: "\n").dropFirst().first == time, "Review subtitle timing")
             }
         }
+        try checkReference(beside: file, rows: saved.segments, blocks: blocks)
         print("Gemini replay: \(count) messages, \(saved.segments.count) rows. Output: \(root.lastPathComponent)")
+    }
+
+    /// Only use explicit, human-checked cue boundaries. Arbitrary streams
+    /// can merge, omit or split phrases, even with identical sentence counts.
+    private func checkReference(beside file: URL, rows: [TranscriptSegment], blocks: [String]) throws {
+        let reference = file.deletingPathExtension().appendingPathExtension("expected.tsv")
+        guard FileManager.default.fileExists(atPath: reference.path) else { return }
+        let properties = try reference.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+        guard properties.isRegularFile == true, properties.isSymbolicLink != true else {
+            return XCTFail("A regular reference file is required.")
+        }
+        let cues = try String(contentsOf: reference, encoding: .utf8).split(whereSeparator: \.isNewline)
+        guard rows.count == cues.count, blocks.count == cues.count else {
+            return XCTFail("Expected \(cues.count) reference spans, found \(rows.count) saved rows and \(blocks.count) cues")
+        }
+        func containsTerms(_ terms: Substring, in value: String) -> Bool {
+            var rest = value.lowercased()[...]
+            for term in terms.lowercased().split(separator: "|", omittingEmptySubsequences: false) {
+                guard !term.isEmpty, let match = rest.range(of: term) else { return false }
+                rest = rest[match.upperBound...]
+            }
+            return true
+        }
+        var start = 0
+        for i in cues.indices {
+            let fields = cues[i].split(separator: "\t", omittingEmptySubsequences: false)
+            guard fields.count == 3, let end = Int(fields[0]), end > start else {
+                return XCTFail("Invalid reference at cue \(i + 1)")
+            }
+            let row = rows[i]
+            let lines = blocks[i].components(separatedBy: "\n")
+            let time = "\(TranscriptExport.cueTime(row.start)) --> \(TranscriptExport.cueTime(row.end))"
+            guard Int((row.start * 1000).rounded()) == start, Int((row.end * 1000).rounded()) == end,
+                  containsTerms(fields[1], in: row.text), containsTerms(fields[2], in: row.translation ?? ""),
+                  lines.count == 4, lines[1] == time,
+                  containsTerms(fields[1], in: lines[2]), containsTerms(fields[2], in: lines[3]) else {
+                return XCTFail("Review source, translation or timing at cue \(i + 1)")
+            }
+            start = end
+        }
+        print("Verified \(cues.count) reference spans in the reopened record and SRT.")
     }
 }
 #endif
