@@ -69,9 +69,24 @@ class TranscriptTile extends StatelessWidget {
         !translated &&
         (line.translationStatus == 'pending' ||
             (awaitingTranslation && line.translationStatus == 'none'));
+    final review = line.translationStatus == 'unaligned';
+    // 'streamed' retains the absence of a provider receipt on disk.
+    // It is not an outstanding job once both texts have been saved.
+    final received = line.continuous && translated && !line.timingEstimated;
+    // Also keep the guidance on older continuous streams and the
+    // untimed fallback. There is no need for a paragraph on every row.
+    final detail = !received || review
+        ? null
+        : switch (status) {
+            'streamed' => t('cloudStreamSaved'),
+            'done' => t('cloudContinuous'),
+            _ => null,
+          };
     final tag = status == 'partial'
         ? t('tagRecognizing')
-        : status == 'streamed'
+        : review
+        ? t('tagReview')
+        : status == 'streamed' && !received
         ? t('tagUnconfirmed')
         : translating
         ? t(
@@ -116,6 +131,30 @@ class TranscriptTile extends StatelessWidget {
             color: fade(colors.onSurface.withValues(alpha: .07)),
             label: t('translating'),
           );
+    final header = Text.rich(
+      TextSpan(
+        children: [
+          // Without its icon, the line names its source.
+          if (compact) ...[
+            TextSpan(text: origin),
+            const WidgetSpan(child: SizedBox(width: 10)),
+          ],
+          TextSpan(text: time),
+          if (tag != null) ...[
+            const WidgetSpan(child: SizedBox(width: 10)),
+            TextSpan(
+              text: tag,
+              style: TextStyle(color: fade(colors.onSurface)),
+            ),
+          ],
+        ],
+      ),
+      key: const Key('transcript-status'),
+      semanticsLabel: [origin, time, ?tag].join(' '),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: label,
+    );
     return AnimatedContainer(
       duration: motion == Duration.zero ? Duration.zero : AltMotion.content,
       curve: AltMotion.contentCurve,
@@ -146,41 +185,20 @@ class TranscriptTile extends StatelessWidget {
                 const SizedBox(width: 6),
               ],
               Expanded(
-                child: Text.rich(
-                  TextSpan(
-                    children: [
-                      // Without its icon, the line names its source.
-                      if (compact) ...[
-                        TextSpan(text: origin),
-                        const WidgetSpan(child: SizedBox(width: 10)),
-                      ],
-                      TextSpan(text: time),
-                      if (tag != null) ...[
-                        const WidgetSpan(child: SizedBox(width: 10)),
-                        TextSpan(
-                          text: tag,
-                          style: TextStyle(color: fade(colors.onSurface)),
-                        ),
-                      ],
-                    ],
-                  ),
-                  key: const Key('transcript-status'),
-                  semanticsLabel: [origin, time, ?tag].join(' '),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: label,
-                ),
+                child: detail == null
+                    ? header
+                    : Tooltip(message: detail, child: header),
               ),
+              if (review && status != 'partial')
+                Tooltip(
+                  message: t('cloudAlignmentReview'),
+                  child: Icon(AltIcons.info, size: 16, color: label?.color),
+                ),
             ],
           ),
           SizedBox(height: compact ? 4 : 8),
-          if (line.translationStatus == 'unaligned')
-            pageHint(context, t('cloudAlignmentReview'))
-          else if (line.continuous)
-            pageHint(
-              context,
-              t(line.timingEstimated ? 'cloudTimedGroups' : 'cloudContinuous'),
-            ),
+          if (line.timingEstimated && line.continuous)
+            pageHint(context, t('cloudTimedGroups')),
           if (status != 'done' && !settling)
             pageHint(context, t('cloudPartialSaved')),
           StreamingText(

@@ -8,6 +8,7 @@ import 'dart:typed_data';
 import 'package:altranscribe/data/services/audio/speech_detector.dart';
 import 'package:altranscribe/data/services/cloud/cloud_provider.dart';
 import 'package:altranscribe/data/services/cloud/credential_store.dart';
+import 'package:altranscribe/data/services/cloud/gemini_transcript.dart';
 import 'package:altranscribe/data/services/cloud/gemini_translation_progress.dart';
 
 class CloudLiveText {
@@ -116,26 +117,18 @@ class CloudLive {
   bool _unansweredAudio = false;
   Future<void>? _pendingUpdate;
 
-  /// Gemini sends independent source and translation streams. A receipt
-  /// and an audio pause are enough to close a pair in any writing system.
-  /// Without a receipt, keep the existing length bounds for continuous text.
-  int _rows = 0, _rowStartMs = -1, _rowClosedMs = -1, _lastTextMs = -1;
-
-  /// The row closed last, which a translation that is still coming in joins
-  /// until the next row has speech of its own.
-  String _closedId = '', _closedInput = '', _closedOutput = '';
-  (int, int) _closedRange = (0, 0);
-  static const _rowMinMs = 30000, _rowMaxMs = 120000, _rowPauseMs = 1000;
-  static final _sentenceEnd = RegExp(r'''[.!?。！？…][\s"'”’」』）)\]]*$''');
-  static final _firstEnd = RegExp(r'''(?:[!?。！？…]+|\.+(?!\d))["'”’」』）)\]]*''');
-  int _sourceEndMs = -1, _resumedMs = -1;
-  bool _closedUncertain = false, _targetInPause = false;
-
-  // One tentative source boundary. Until we know which side a target
-  // belongs to, keep both texts and their times rather than moving a
-  // fragment to a specific sentence just because it lacks punctuation.
-  ({String input, String output, int end, int next, bool overlapping})? _prior;
-  DateTime? _lastTranscriptAt;
+  late final _transcript = GeminiTranscript(
+    (cue) => _emit(
+      cue.id,
+      cue.input,
+      translation: cue.output,
+      continuous: true,
+      finalized: cue.finalized,
+      serverConfirmed: cue.confirmed,
+      alignmentUncertain: cue.review,
+      range: (cue.start, cue.end),
+    ),
+  );
   bool _transcriptionCompleted = false, _streamEnded = false;
 
   bool get _cleanClose =>
@@ -154,7 +147,7 @@ class CloudLive {
   bool get _normalEnd {
     if (!directTranslation) return _transcriptionCompleted;
     return _cleanClose &&
-        (_streamEnded || (_progress.confirmed && !_progress.hasAudio));
+        (_streamEnded || (_transcript.confirmed && !_progress.hasAudio));
   }
 
   /// Gemini answers each turn of speech with a completion, in order, without
@@ -410,22 +403,16 @@ class CloudLive {
       _lastVoiceMs = endMs;
       _windowHasVoice = true;
       _awaitingOutput = true;
-      // Don't time the first subtitle from the start of a long wait for
-      // a meeting. A long quiet gap can also follow a cough before it.
-      if (_interpreting &&
-          _input.isEmpty &&
-          _output.isEmpty &&
-          _prior == null &&
-          (_rowStartMs < 0 ||
-              _quietBytes >= sampleRate * 2 * _rowMinMs ~/ 1000)) {
-        _rowStartMs = startMs;
-      }
-      if (_sourceEndMs >= 0 && _resumedMs < 0) _resumedMs = startMs;
     }
     _quietBytes = voice ? 0 : _quietBytes + pcm.length;
     if (_interpreting) {
       _progress.audio(pcm, audible: voice, inGap: _quietBytes > sampleRate * 2);
-      _closeRowInPause();
+      _transcript.audio(
+        startMs,
+        endMs,
+        audible: voice,
+        quietMs: _quietBytes ~/ 32,
+      );
     }
     _windowBytes += pcm.length;
   }
@@ -480,103 +467,13 @@ class CloudLive {
     );
   }
 
-  String get _rowId => _rows == 0 ? 'stream' : 'stream:$_rows';
-  int get _rowStart => _rowStartMs >= 0
-      ? _rowStartMs
-      : (_rows == 0 ? max(0, _firstMs) : _rowClosedMs);
-
-  String _together(String? earlier, String current) {
-    if (earlier == null) return current;
-    if (current.trim().isEmpty) return earlier;
-    return '${earlier.trimRight()} ${current.trimLeft()}';
-  }
-
-  String get _rowInput => _together(_prior?.input, _input);
-  String get _rowOutput => _together(_prior?.output, _output);
-
-  void _continuous({bool finalized = false, bool serverConfirmed = true}) =>
-      _emit(
-        _rowId,
-        _rowInput,
-        translation: _rowOutput,
-        continuous: true,
-        finalized: finalized,
-        serverConfirmed: serverConfirmed && _prior == null,
-        alignmentUncertain: _prior != null,
-        range: (_rowStart, max(_rowStart, _lastMs)),
-      );
-
-  void _closeRowInPause() {
-    if (_input.trim().isEmpty) return;
-    final settled = _lastMs - _lastTextMs >= _rowPauseMs;
-    if (_progress.paired && settled) _progress.textSettled();
-    // The explicit Pause frame is silence of zero recording duration.
-    // Use audio for the break and the recording clock for both cue edges.
-    if (_lastVoiceMs < 0 || !atQuietBoundary) return;
-    if (_progress.confirmed || (_prior != null && _progress.paired)) {
-      _closeRow(_lastVoiceMs);
-      return;
-    }
-    if (_prior != null) return;
-    final sourceEnded = _sentenceEnd.hasMatch(_input.trimRight());
-    final targetEnded = _sentenceEnd.hasMatch(_output.trimRight());
-    // A source can end even before the first translation fragment. Keep
-    // its time until a fresh receipt, a continuation or a new source.
-    if (sourceEnded && targetEnded && _sourceEndMs >= 0 && _progress.paired) {
-      _closeRow(_sourceEndMs, nextStart: _resumedMs);
-      return;
-    }
-    if (sourceEnded && !targetEnded && _sourceEndMs < 0) {
-      _sourceEndMs = _lastVoiceMs;
-    }
-    if (!settled || !_progress.paired) return;
-    final age = _lastMs - _rowStart;
-    if (age >= _rowMaxMs || (sourceEnded && targetEnded && age >= _rowMinMs)) {
-      _closeRow(_lastVoiceMs);
-    }
-  }
-
-  void _closeRow(int endMs, {int nextStart = -1, bool? confirmed}) {
-    final start = _rowStart;
-    _closedId = _rowId;
-    _closedInput = _rowInput;
-    _closedOutput = _rowOutput;
-    _closedUncertain = _prior != null;
-    _prior = null;
-    _closedRange = (start, max(start, endMs));
-    _emitClosed(confirmed: confirmed);
-    _rows++;
-    _input = '';
-    _output = '';
-    _rowClosedMs = _lastMs;
-    _rowStartMs = nextStart;
-    _sourceEndMs = _resumedMs = -1;
-    _targetInPause = false;
-  }
-
-  // An end before further target text releases the earlier pair. If no
-  // translation follows, also retain the later source as a separate cue.
-  void _releasePrior({required bool confirmed, String suffix = ''}) {
-    final prior = _prior!;
-    final currentInput = _input;
-    _prior = null;
-    _input = prior.input;
-    _output = prior.output + suffix;
-    _closeRow(prior.end, nextStart: prior.next, confirmed: confirmed);
-    _input = currentInput;
-    _progress.detachOutput();
-    if (_input.isNotEmpty) _continuous();
-  }
-
-  void _emitClosed({bool? confirmed}) => _emit(
-    _closedId,
-    _closedInput,
-    translation: _closedOutput,
+  // OpenAI's fallback for output without timing metadata.
+  void _continuous({bool finalized = false}) => _emit(
+    'stream',
+    _input,
+    translation: _output,
     continuous: true,
-    finalized: true,
-    serverConfirmed: !_closedUncertain && (confirmed ?? _progress.confirmed),
-    alignmentUncertain: _closedUncertain,
-    range: _closedRange,
+    finalized: finalized,
   );
 
   // Most events are synchronous. Only the first output across an ambiguous
@@ -604,46 +501,6 @@ class CloudLive {
     }
   }
 
-  bool get _atClosedRow =>
-      _closedId.isNotEmpty &&
-      _prior == null &&
-      _input.isEmpty &&
-      _output.isEmpty &&
-      _progress.paired;
-
-  // Keep a single unresolved boundary until there is evidence to split.
-  // In particular a target fragment received during a pause tells us
-  // nothing about the owner of the *next* fragment after speech resumes.
-  String? _splitLateTranslation(String? output, bool generation, bool turn) {
-    final prior = _prior;
-    if (prior == null || prior.output.trim().isEmpty) return output;
-    final text = output ?? '';
-    final end = _firstEnd.firstMatch(text);
-    final receipt = _progress.acceptsEnd(
-      generation: generation,
-      turn: turn,
-      output: text.trim().isNotEmpty,
-    );
-    if (end == null) {
-      if (_output.trim().isEmpty && text.trim().isEmpty && receipt) {
-        _releasePrior(confirmed: true);
-      }
-      return output;
-    }
-    // Punctuation on the new reply alone is not proof of ownership.
-    // Split a continuing target only if it was already streaming in the
-    // pause and then crossed the next source before reaching its end.
-    if (!prior.overlapping || _output.trim().isEmpty || _progress.confirmed) {
-      return output;
-    }
-    final rest = text.substring(end.end);
-    _releasePrior(
-      suffix: _output + text.substring(0, end.end),
-      confirmed: receipt && rest.trim().isEmpty,
-    );
-    return rest.isEmpty ? null : rest;
-  }
-
   Future<void>? _interpret({
     String? input,
     String? output,
@@ -652,89 +509,39 @@ class CloudLive {
     required bool turn,
   }) {
     final hasInput = input?.trim().isNotEmpty == true;
-    final crossed =
-        _sourceEndMs >= 0 && _resumedMs >= 0 && (hasInput || interim);
-    if (crossed) {
-      if (_progress.confirmed) {
-        _closeRow(_sourceEndMs, nextStart: _resumedMs);
-      } else {
-        _prior = (
-          input: _input,
-          output: _output,
-          end: _sourceEndMs,
-          next: _resumedMs,
-          // Several later packets can all belong to the new phrase.
-          // Require an overlapping delta at the actual source change.
-          overlapping: _targetInPause && output?.trim().isNotEmpty == true,
-        );
-        _targetInPause = false;
-        _input = _output = '';
-        _sourceEndMs = _resumedMs = -1;
-      }
-    }
-    final fragment = _splitLateTranslation(output, generation, turn);
-    final hasOutput = fragment?.trim().isNotEmpty == true;
-    final closed = _atClosedRow;
+    final hasOutput = output?.trim().isNotEmpty == true;
     final outputOnly = hasOutput && !hasInput && !interim;
+    final canLead = outputOnly && _transcript.canStartWithOutput;
     void accept(bool continuation) {
       if (_cancelled) return;
-      final wasConfirmed = _progress.confirmed;
-      _progress.update(
-        input: hasInput,
-        output: hasOutput,
-        interim: interim,
-        startsRow: crossed || (closed && !continuation),
-        continuation: continuation,
-        generationComplete: generation,
-        turnComplete: turn,
-      );
       if (hasInput || hasOutput || interim) {
-        _lastTranscriptAt = DateTime.now();
-        _lastTextMs = _lastMs;
-        if (_sourceEndMs >= 0) {
-          if (hasInput || interim) {
-            _sourceEndMs = -1;
-            _targetInPause = false;
-          } else if (outputOnly && (continuation || _resumedMs < 0)) {
-            _targetInPause = true;
-          }
-        }
-        if (_sourceEndMs < 0 || continuation) _resumedMs = -1;
+        // A late rendering of earlier speech does not answer new audio.
+        _progress.text(
+          output: hasOutput,
+          keepAudio: outputOnly && !canLead && _transcript.speechResumed,
+        );
       }
-      if (closed && !hasInput && !interim && (continuation || !hasOutput)) {
-        if (fragment != null) {
-          _closedOutput = _closedUncertain && wasConfirmed && hasOutput
-              ? _together(_closedOutput, fragment)
-              : _closedOutput + fragment;
-        }
-        if (continuation && hasOutput) _rowStartMs = -1;
-        if (hasOutput || wasConfirmed != _progress.confirmed) _emitClosed();
-      } else if (hasInput ||
-          hasOutput ||
-          (!closed && (input != null || fragment != null))) {
-        _input += input ?? '';
-        _output = _prior != null && wasConfirmed && hasOutput
-            ? _together(_output, fragment!)
-            : _output + (fragment ?? '');
-        _continuous();
-      }
-      if (_progress.confirmed) {
-        // A late acknowledgement after audio resumed still belongs to
-        // the source that preceded the gap if no new source has arrived.
-        if (_sourceEndMs >= 0 && _resumedMs >= 0 && !hasInput && !interim) {
-          _closeRow(_sourceEndMs, nextStart: _resumedMs);
-        } else {
-          _closeRowInPause();
-        }
-      }
+      _transcript.accept(
+        input: input,
+        output: output,
+        interim: interim,
+        receipt: _progress.receipt(
+          generation: generation,
+          turn: turn,
+          output: hasOutput,
+        ),
+        continuation: continuation,
+      );
     }
 
-    if (outputOnly &&
-        _progress.hasAudio &&
-        (closed || _progress.mayStartWithOutput)) {
-      return _progress.backgroundOnly().then(accept);
+    // A delayed suffix after room noise should amend the last cue. Audio
+    // classification must never move a rendering past an outstanding source.
+    if (canLead) {
+      if (_progress.hasAudio) return _progress.backgroundOnly().then(accept);
+      accept(true);
+    } else {
+      accept(false);
     }
-    accept(outputOnly && closed);
     return null;
   }
 
@@ -989,7 +796,7 @@ class CloudLive {
 
   /// Flush the final spoken audio. A missing half of an interpretation is
   /// distinct from sound for which the service returned neither text.
-  Future<void> finish({bool retiringForPause = false}) async {
+  Future<void> finish() async {
     if (_cancelled) return;
     if (_idleClosed && !_interpreting) {
       cancel();
@@ -1042,31 +849,24 @@ class CloudLive {
           if (_pendingUpdate != null) await _settleUpdates();
           if (_cancelled || _failure != null) break;
           final now = DateTime.now();
-          final last = _lastTranscriptAt;
+          final last = _progress.lastActivity;
           final quietFrom = last != null && last.isAfter(drainStarted)
               ? last
               : drainStarted;
           final state = _progress.drain(
             now.difference(quietFrom),
             expired: _closedByServer || !now.isBefore(deadline),
-            retiringForPause: retiringForPause,
-            awaitingAlignment:
-                _prior != null || (_closedUncertain && _atClosedRow),
+            missingText: _transcript.missingText,
+            needsReview: _transcript.needsReview,
+            confirmed: _transcript.confirmed,
+            hasText: _transcript.hasText,
           );
-          if (state == GeminiDrain.incomplete) {
-            if (_prior != null && _output.trim().isEmpty) {
-              _releasePrior(confirmed: false);
-            }
-            throw StateError('cloudIncomplete');
-          }
           if (state != GeminiDrain.waiting) {
-            _unansweredAudio = state == GeminiDrain.noText;
-            if (_input.isNotEmpty || _output.isNotEmpty) {
-              _continuous(
-                finalized: true,
-                serverConfirmed: _progress.confirmed,
-              );
+            _transcript.finish();
+            if (state == GeminiDrain.incomplete) {
+              throw StateError('cloudIncomplete');
             }
+            _unansweredAudio = state == GeminiDrain.noText;
             break;
           }
           await Future<void>.delayed(const Duration(milliseconds: 100));

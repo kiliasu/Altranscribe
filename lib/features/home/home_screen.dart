@@ -308,6 +308,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
   }
 
   Widget acknowledgement(TranscriptRecord saved) {
+    final notice = recordingNotice(saved, widget.english);
     final label = saved.inputFile == null
         ? t('sessionSaved')
         : live.fileCount > 1
@@ -341,9 +342,10 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
               const SizedBox(width: 12),
               Flexible(
                 child: Text(
-                  t('savedTitle')
-                      .replaceFirst('{label}', label)
-                      .replaceFirst('{title}', saved.displayTitle),
+                  notice ??
+                      t('savedTitle')
+                          .replaceFirst('{label}', label)
+                          .replaceFirst('{title}', saved.displayTitle),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: text.labelLarge,

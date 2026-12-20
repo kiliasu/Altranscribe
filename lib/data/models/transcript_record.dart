@@ -106,6 +106,7 @@ class TranscriptRecord {
     required this.sources,
     required this.lines,
     this.status = 'recording',
+    this.hasUnansweredAudio = false,
     this.error,
     this.targetLanguage,
     this.translationModel,
@@ -164,6 +165,14 @@ class TranscriptRecord {
   final List<TranscriptLine> lines;
   String status;
   String? error;
+
+  // Saving, receiving text and assigning it to individual phrases are
+  // independent. Older records named a single warning in their status.
+  bool hasUnansweredAudio;
+  bool get needsTranslationReview =>
+      status == 'reviewTranslation' ||
+      (directTranslation &&
+          lines.any((l) => l.translationStatus == 'unaligned'));
   bool get needsSummary => summary?.trim().isNotEmpty != true;
 
   /// Export uses display text, including for records from older versions.
@@ -240,6 +249,7 @@ class TranscriptRecord {
     sources: sources,
     lines: lines,
     status: status,
+    hasUnansweredAudio: hasUnansweredAudio,
     error: error,
     targetLanguage: targetLanguage,
     translationModel: translationModel,
@@ -289,6 +299,7 @@ class TranscriptRecord {
     'cleanupError': cleanupError,
     'sources': sources,
     'status': status,
+    if (hasUnansweredAudio) 'hasUnansweredAudio': true,
     'error': error,
     'lines': lines.map((line) => line.toJson()).toList(),
   };
@@ -339,6 +350,7 @@ class TranscriptRecord {
         status: value['status'] == 'recording' || value['status'] == 'finishing'
             ? 'interrupted'
             : value['status'] as String,
+        hasUnansweredAudio: value['hasUnansweredAudio'] == true,
         error: value['error'] as String?,
       );
 }

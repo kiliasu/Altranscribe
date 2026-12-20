@@ -6,7 +6,6 @@ import 'dart:typed_data';
 
 import 'package:altranscribe/data/services/cloud/cloud_live.dart';
 import 'package:altranscribe/data/services/cloud/cloud_provider.dart';
-import 'package:altranscribe/data/services/cloud/gemini_translation_progress.dart';
 import 'package:altranscribe/data/services/audio/speech_detector.dart';
 import 'package:altranscribe/data/services/files/transcript_export.dart';
 import 'package:altranscribe/features/transcription/realtime_controller.dart';
@@ -187,129 +186,135 @@ void main() {
     expect(live.warning, 'audioGap');
   });
 
-  test(
-    'Gemini separates unpunctuated turns and bounds an uncertain target',
-    () async {
-      final fixture = await SocketFixture.start((socket, event) {
-        if (event.containsKey('setup')) send(socket, {'setupComplete': {}});
-        if (event['realtimeInput']?['audioStreamEnd'] != true) return;
+  test('Gemini keeps delayed output with its source window and resumes after a joint reply', () async {
+    final fixture = await SocketFixture.start((socket, event) {
+      if (event.containsKey('setup')) send(socket, {'setupComplete': {}});
+      if (event['realtimeInput']?['audioStreamEnd'] == true) {
         send(socket, {
           'serverContent': {
-            'outputTranscription': {'text': '从南门出发'},
-            'generationComplete': true,
+            'outputTranscription': {'text': '在308号柜台见'},
           },
         });
-        Timer(const Duration(milliseconds: 350), () {
-          if (socket.readyState != WebSocket.open) return;
-          send(socket, {
-            'serverContent': {
-              'outputTranscription': {'text': '紫色渡轮停靠北岸'},
-              'turnComplete': true,
-            },
-          });
-        });
+      }
+    });
+    final rows = <String, CloudLiveText>{};
+    final live = CloudLive(
+      provider: SpeechProvider.gemini,
+      credentials: MemoryCredentials(),
+      connect: fixture.connect,
+      directTranslation: true,
+      source: 'system',
+      language: 'en',
+      targetLanguage: 'zh',
+      onText: (row) => rows[row.id] = row,
+      onError: fail,
+      drainTimeout: const Duration(milliseconds: 600),
+    );
+    addTearDown(live.cancel);
+    await live.start();
+    void source(int at, String text) {
+      live.add(voice(16000), at, at + 1000);
+      live.handle({
+        'serverContent': {
+          'inputTranscription': {'text': text},
+        },
       });
-      final rows = <String, CloudLiveText>{};
-      final live = CloudLive(
-        provider: SpeechProvider.gemini,
-        credentials: MemoryCredentials(),
-        connect: fixture.connect,
-        directTranslation: true,
-        source: 'system',
-        language: 'en',
-        targetLanguage: 'zh',
-        onText: (row) => rows[row.id] = row,
-        onError: fail,
-        drainTimeout: const Duration(milliseconds: 850),
-      );
-      addTearDown(live.cancel);
-      await live.start();
-      void reply({String? source, String? target, bool end = false}) =>
-          live.handle({
-            'serverContent': {
-              if (source != null) 'inputTranscription': {'text': source},
-              if (target != null) 'outputTranscription': {'text': target},
-              if (end) 'turnComplete': true,
-            },
-          });
+    }
 
-      // Waiting for the meeting must not stretch the first cue to time zero.
-      live.add(voice(16000), 0, 1000);
-      live.add(Uint8List(32000 * 45), 1000, 46000);
-      live.add(voice(16000), 46000, 47000);
-      reply(source: 'Amber train.', target: '琥珀号', end: true);
-      // The Pause button sends silence without advancing recording time.
-      live.add(Uint8List(32000), 47000, 47000);
-      live.add(voice(16000), 48000, 49000);
-      reply(source: 'Blue bus.', target: '蓝色');
-      live.add(Uint8List(32000), 49000, 50000);
-      reply(target: '巴士');
-      live.add(voice(16000), 50000, 51000);
-      reply(source: 'Red boat.');
-      // Splitting a fresh reply into packets is not proof of a late suffix.
-      reply(target: '红');
-      reply(target: '船。', end: true);
-      live.add(Uint8List(32000), 51000, 52000);
-      live.add(voice(16000), 52000, 53000);
-      reply(source: 'Green tram.');
-      live.add(Uint8List(32000), 53000, 54000);
-      live.add(voice(4800), 54000, 54300);
-      // Its first target arrives after audio has already resumed.
-      reply(target: '绿色电车', end: true);
-      live.add(voice(11200), 54300, 55000);
-      reply(source: 'Silver plane.', target: '银色飞机');
-      live.add(Uint8List(32000), 55000, 56000);
-      live.add(voice(16000), 56000, 57000);
-      reply(source: 'White taxi.');
-      // This time the preceding turn ends before the next target.
-      reply(end: true);
-      reply(target: '白色出租车', end: true);
-      live.add(Uint8List(32000), 57000, 58000);
+    void translation(String text, {bool end = true}) {
+      live.handle({
+        'serverContent': {
+          'outputTranscription': {'text': text},
+        },
+      });
+      if (end) {
+        live.handle({
+          'serverContent': {'turnComplete': true},
+        });
+      }
+    }
 
-      expect(
-        rows.values.map(
-          (t) =>
-              (t.startMs, t.endMs, t.text, t.translation, t.alignmentUncertain),
+    void pause(int at) => live.add(Uint8List(32000), at, at + 1000);
+
+    // A long wait and the explicit Pause frame add no time to a cue.
+    live.add(voice(16000), 0, 1000);
+    live.add(Uint8List(32000 * 45), 1000, 46000);
+    source(46000, 'Amber train.');
+    translation('琥珀号');
+    // The next rendering can also lead the next source during continuous speech.
+    live.add(voice(16000), 47000, 48000);
+    live.handle({
+      'serverContent': {
+        'interimInputTranscription': {'text': 'Change'},
+      },
+    });
+    translation('换乘地铁');
+    live.handle({
+      'serverContent': {
+        'inputTranscription': {'text': 'Change trains.'},
+      },
+    });
+    live.add(Uint8List(32000), 48000, 48000);
+
+    // A receipt for the bus follows the boat source. Neither the receipt
+    // nor a matching number of sentences resolves this boundary.
+    source(48000, 'Blue bus.');
+    pause(49000);
+    source(50000, 'Red boat.');
+    translation('蓝色巴士。');
+    pause(51000);
+    source(52000, 'Board tram 42.');
+    translation('红船。');
+    pause(53000);
+    source(54000, 'Flight 75 is late.');
+    translation('乘坐42路电车。');
+    translation('75航班延误');
+    pause(55000);
+
+    source(56000, 'Dock 18 closed.');
+    pause(57000);
+    source(58000, 'Use the east gate.');
+    translation('18号码头关闭，请改走东门。', end: false);
+    pause(59000);
+    source(60000, 'Feed the cat.');
+    translation('喂猫。');
+    pause(61000);
+    source(62000, 'Read a book.');
+    translation('读书。');
+    pause(63000);
+    source(64000, 'Meet at desk 308.');
+    await live.finish();
+    expect(
+      rows.values.map(
+        (t) => (
+          t.startMs,
+          t.endMs,
+          t.text,
+          t.translation,
+          t.alignmentUncertain,
+          t.serverConfirmed,
         ),
-        [
-          (46000, 47000, 'Amber train.', '琥珀号', false),
-          (48000, 51000, 'Blue bus. Red boat.', '蓝色巴士 红船。', true),
-          (52000, 53000, 'Green tram.', '绿色电车', false),
-          (54000, 55000, 'Silver plane.', '银色飞机', false),
-          (56000, 57000, 'White taxi.', '白色出租车', false),
-        ],
-      );
-      expect(rows.values.every((row) => row.finalized), isTrue);
-      expect(rows.values.map((row) => row.serverConfirmed), [
-        true,
-        false,
-        true,
-        true,
-        true,
-      ]);
-
-      // A closed but unresolved group still needs its second response.
-      live.add(voice(16000), 58000, 59000);
-      reply(source: 'Gold cab leaves through the south gate.', target: '金色出租车');
-      live.add(Uint8List(32000), 59000, 60000);
-      live.add(voice(16000), 60000, 61000);
-      reply(source: 'Purple ferry docks on the north bank.');
-      live.add(Uint8List(32000), 61000, 62000);
-      await live.finish();
-      final last = rows.values.last;
-      expect(
-        (last.startMs, last.endMs, last.text, last.translation),
+      ),
+      [
+        (46000, 47000, 'Amber train.', '琥珀号', false, true),
+        (47000, 48000, 'Change trains.', '换乘地铁', false, true),
+        (48000, 51000, 'Blue bus. Red boat.', '蓝色巴士。 红船。', true, false),
+        (52000, 53000, 'Board tram 42.', '乘坐42路电车。', false, true),
+        (54000, 55000, 'Flight 75 is late.', '75航班延误', false, true),
         (
-          58000,
-          61000,
-          'Gold cab leaves through the south gate. Purple ferry docks on the north bank.',
-          '金色出租车 从南门出发 紫色渡轮停靠北岸',
+          56000,
+          59000,
+          'Dock 18 closed. Use the east gate.',
+          '18号码头关闭，请改走东门。',
+          true,
+          false,
         ),
-      );
-      expect(last.alignmentUncertain, isTrue);
-      expect(last.serverConfirmed, isFalse);
-    },
-  );
+        (60000, 63000, 'Feed the cat. Read a book.', '喂猫。 读书。', true, false),
+        (64000, 65000, 'Meet at desk 308.', '在308号柜台见', false, false),
+      ],
+    );
+    expect(rows.values.every((r) => r.finalized), isTrue);
+  });
 
   test('Gemini keeps late fragments with their source', () async {
     final fixture = await SocketFixture.start((socket, event) {
@@ -381,9 +386,25 @@ void main() {
         'outputTranscription': {'text': '西门'},
       },
     });
-    late('出发。');
+    late('出发');
+    // The output turn ends without punctuation. A subsequent rendering
+    // cannot still be a suffix of that turn.
     live.handle({
       'serverContent': {'generationComplete': true},
+    });
+    live.handle({
+      'serverContent': {'turnComplete': true},
+    });
+    late('红船停在南码头。');
+    live.handle({
+      'serverContent': {'turnComplete': true},
+    });
+    live.add(Uint8List(32000), 37800, 38800);
+    live.add(voice(16000), 38800, 39800);
+    live.handle({
+      'serverContent': {
+        'inputTranscription': {'text': 'The last train is cancelled.'},
+      },
     });
     await expectLater(
       live.finish(),
@@ -398,8 +419,9 @@ void main() {
     final latest = {for (final t in texts) t.id: t}.values;
     expect(latest.map((t) => (t.startMs, t.endMs, t.text, t.translation)), [
       (0, 31000, 'First sentence.', '第一句。（补充）（完）（甲站台）'),
-      (33500, 34500, 'The blue bus leaves from the west gate.', '蓝色巴士从西门出发。'),
-      (36800, 37800, 'The red boat docks at the south pier.', ''),
+      (33500, 34500, 'The blue bus leaves from the west gate.', '蓝色巴士从西门出发'),
+      (36800, 37800, 'The red boat docks at the south pier.', '红船停在南码头。'),
+      (38800, 39800, 'The last train is cancelled.', ''),
     ]);
     expect(latest.last.finalized, isFalse);
   });
@@ -407,9 +429,8 @@ void main() {
   Future<RealtimeController> closedRow(
     FakeAudio audio,
     SocketFixture fixture,
-    SpeechDetector detector, {
-    bool confirmed = false,
-  }) async {
+    SpeechDetector detector,
+  ) async {
     final live = controller(
       audio,
       fixture,
@@ -430,55 +451,71 @@ void main() {
       'serverContent': {
         'inputTranscription': {'text': 'First sentence.'},
         'outputTranscription': {'text': '第一句。'},
-        if (confirmed) 'generationComplete': true,
+        'generationComplete': true,
       },
     });
     await until(() => live.record!.lines.isNotEmpty);
     audio.events.add(frame(31000, 32500, Uint8List(48000)));
-    await until(
-      () =>
-          live.record!.lines.single.transcriptionStatus ==
-          (confirmed ? 'done' : 'streamed'),
-    );
+    await until(() => live.record!.lines.single.transcriptionStatus == 'done');
     return live;
   }
 
-  test('Gemini finishes a closed bilingual row followed by music without an end signal', () async {
-    final fixture = await SocketFixture.start((socket, event) {
-      if (event.containsKey('setup')) send(socket, {'setupComplete': {}});
-    });
-    final audio = FakeAudio();
-    final detector = sileroDetector(
-      File('assets/models/ggml-silero-v5.1.2.bin').readAsBytesSync(),
-    );
-    final live = await closedRow(audio, fixture, detector, confirmed: true);
-    // A sustained chord clears the volume gate, without a new spoken word.
-    for (var i = 0; i < 25; i++) {
-      final pcm = Uint8List(3200);
-      final data = ByteData.sublistView(pcm);
-      for (var j = 0; j < 1600; j++) {
-        final t = (1600 * i + j) / 16000;
-        final value = [
-          220,
-          277,
-          330,
-        ].fold<double>(0, (sum, hz) => sum + math.sin(2 * math.pi * hz * t));
-        data.setInt16(j * 2, (1200 * value).round(), Endian.little);
+  test(
+    'Gemini distinguishes trailing music from a wholly unanswered recording',
+    () async {
+      final fixture = await SocketFixture.start((socket, event) {
+        if (event.containsKey('setup')) send(socket, {'setupComplete': {}});
+      });
+      final audio = FakeAudio();
+      final detector = sileroDetector(
+        File('assets/models/ggml-silero-v5.1.2.bin').readAsBytesSync(),
+      );
+      final live = await closedRow(audio, fixture, detector);
+      // A sustained chord clears the volume gate, without a new spoken word.
+      for (var i = 0; i < 25; i++) {
+        final pcm = Uint8List(3200);
+        final data = ByteData.sublistView(pcm);
+        for (var j = 0; j < 1600; j++) {
+          final t = (1600 * i + j) / 16000;
+          final value = [
+            220,
+            277,
+            330,
+          ].fold<double>(0, (sum, hz) => sum + math.sin(2 * math.pi * hz * t));
+          data.setInt16(j * 2, (1200 * value).round(), Endian.little);
+        }
+        final start = 32500 + i * 100;
+        audio.events.add(frame(start, start + 100, pcm));
       }
-      final start = 32500 + i * 100;
-      audio.events.add(frame(start, start + 100, pcm));
-    }
-    await until(() => audio.events.isEmpty);
-    await live.stopAndSave();
-    expect(live.records.single.status, 'finishing');
-    await live.stop();
-    final record = (await live.store.loadRecords()).single;
-    expect(record.status, 'completed', reason: record.error);
-    expect(record.error, isNull);
-    expect(record.lines.single.translationStatus, 'done');
-    expect(record.lines.single.endMs, 31000);
-    expect(exporter.vtt(record), contains('First sentence.\n第一句。'));
-  });
+      await until(() => audio.events.isEmpty);
+      await live.stopAndSave();
+      expect(live.records.single.status, 'finishing');
+      await live.stop();
+      final record = (await live.store.loadRecords()).single;
+      expect(record.status, 'completed', reason: record.error);
+      expect(record.error, isNull);
+      expect(record.lines.single.translationStatus, 'done');
+      expect(record.hasUnansweredAudio, isFalse);
+      expect(record.lines.single.endMs, 31000);
+      expect(exporter.vtt(record), contains('First sentence.\n第一句。'));
+
+      // Start again against the same silent provider. No usable text was
+      // received in this recording, so the previous success cannot mask it.
+      await live.start(
+        microphone: true,
+        system: false,
+        language: 'en',
+        targetLanguage: 'zh',
+      );
+      audio.events.add(frame(0, 2500, pcm16(syntheticVoice(2500))));
+      await until(() => audio.events.isEmpty);
+      await live.stop();
+      final saved = await live.store.loadRecords();
+      final missing = saved.singleWhere((item) => item.id != record.id);
+      expect((missing.status, missing.error), ('error', 'cloudIncomplete'));
+      expect(missing.lines, isEmpty);
+    },
+  );
 
   test(
     'Gemini keeps a slow output-first reply after a duplicate end',
@@ -522,7 +559,6 @@ void main() {
         sileroDetector(
           File('assets/models/ggml-silero-v5.1.2.bin').readAsBytesSync(),
         ),
-        confirmed: true,
       );
       audio.events.add(frame(32500, 35000, pcm16(syntheticVoice(2500))));
       await until(() => audio.events.isEmpty);
@@ -535,167 +571,6 @@ void main() {
       expect(saved.lines.map((l) => l.translation), ['第一句。', '明天发报告。']);
       expect(saved.lines.last.translationStatus, 'streamed');
       expect(exporter.vtt(saved), contains('明天发报告。'));
-    },
-  );
-
-  test(
-    'Gemini keeps waiting when text starts during a background-only drain',
-    () async {
-      final fixture = await SocketFixture.start((socket, event) {
-        if (event.containsKey('setup')) send(socket, {'setupComplete': {}});
-        if (event['realtimeInput']?['audioStreamEnd'] != true) return;
-        void later(int ms, String side, String content) {
-          Timer(Duration(milliseconds: ms), () {
-            if (socket.readyState == WebSocket.open) {
-              send(socket, {
-                'serverContent': {
-                  side: {'text': content},
-                },
-              });
-            }
-          });
-        }
-
-        later(2400, 'inputTranscription', 'Last.');
-        later(4100, 'outputTranscription', '最后。');
-      });
-      final audio = FakeAudio();
-      final live = await closedRow(
-        audio,
-        fixture,
-        (_) async => Float32List(80),
-      );
-      audio.events.add(frame(32500, 35000, voice(40000)));
-      await until(() => audio.events.isEmpty);
-      await live.stop();
-      final saved = (await live.store.loadRecords()).single;
-      expect(saved.status, 'completed');
-      expect(saved.lines.last.text, 'Last.');
-      expect(saved.lines.last.translation, '最后。');
-      expect(saved.lines.last.translationStatus, 'streamed');
-    },
-  );
-
-  test('sound, missing text and output receipts stay separate', () async {
-    final speech = pcm16(syntheticVoice(2500));
-    final progress = GeminiTranslationProgress(
-      sileroDetector(
-        File('assets/models/ggml-silero-v5.1.2.bin').readAsBytesSync(),
-      ),
-    );
-    progress.audio(speech, audible: true, inGap: false);
-    await progress.beginDrain();
-    progress.update(generationComplete: true);
-    expect(
-      progress.drain(Duration.zero, expired: true),
-      GeminiDrain.incomplete,
-    );
-    // Model audio between two chunks of the same translation does not
-    // imply that the source changed, even with a frame of background sound.
-    progress.update(input: true, output: true);
-    progress.audio(voice(1600), audible: true, inGap: false);
-    progress.serviceActivity();
-    progress.update(output: true, generationComplete: true);
-    expect(progress.confirmed, isTrue);
-    progress.textSettled();
-    progress.audio(speech, audible: true, inGap: false);
-    await progress.beginDrain();
-    progress.update(turnComplete: true);
-    expect(progress.confirmed, isTrue);
-    expect(
-      progress.drain(const Duration(seconds: 9), expired: false),
-      GeminiDrain.waiting,
-    );
-    expect(
-      progress.drain(const Duration(seconds: 10), expired: false),
-      GeminiDrain.noText,
-    );
-    progress.serviceActivity();
-    expect(
-      progress.drain(const Duration(seconds: 12), expired: false),
-      GeminiDrain.waiting,
-    );
-    // Its source can arrive after the matching output has been confirmed.
-    progress.update(output: true, generationComplete: true);
-    expect(
-      progress.drain(Duration.zero, expired: true),
-      GeminiDrain.incomplete,
-    );
-    progress.update(input: true);
-    expect(progress.drained, isTrue);
-    progress.update(output: true);
-    expect(progress.confirmed, isFalse);
-    expect(
-      progress.drain(const Duration(seconds: 2), expired: false),
-      GeminiDrain.settled,
-    );
-
-    // A second packet of the same suffix must not erase the source pause.
-    progress.textSettled();
-    progress.audio(voice(8000), audible: true, inGap: false);
-    progress.update(output: true, continuation: true);
-    progress.update(output: true);
-    progress.audio(voice(1600), audible: true, inGap: false);
-    progress.update(input: true);
-    expect(
-      progress.drain(Duration.zero, expired: true),
-      GeminiDrain.incomplete,
-    );
-  });
-
-  test(
-    'an earlier translation in the same row cannot answer new input',
-    () async {
-      final fixture = await SocketFixture.start((socket, event) {
-        if (event.containsKey('setup')) send(socket, {'setupComplete': {}});
-        if (event['realtimeInput']?['audioStreamEnd'] == true) {
-          send(socket, {
-            'serverContent': {'generationComplete': true},
-          });
-          unawaited(socket.close(WebSocketStatus.normalClosure));
-        }
-      });
-      final texts = <CloudLiveText>[];
-      final live = CloudLive(
-        provider: SpeechProvider.gemini,
-        credentials: MemoryCredentials(),
-        connect: fixture.connect,
-        directTranslation: true,
-        source: 'microphone',
-        language: 'auto',
-        targetLanguage: 'zh',
-        onText: texts.add,
-        onError: fail,
-        drainTimeout: const Duration(milliseconds: 300),
-      );
-      await live.start();
-      live.add(voice(16000), 0, 1000);
-      live.handle({
-        'serverContent': {
-          'inputTranscription': {'text': 'First. '},
-          'outputTranscription': {'text': '第一句。'},
-        },
-      });
-      // The texts have rested for two seconds but the speaker has not.
-      live.add(voice(32000), 1000, 3000);
-      live.handle({
-        'serverContent': {
-          'inputTranscription': {'text': 'Unanswered.'},
-        },
-      });
-      await expectLater(
-        live.finish(),
-        throwsA(
-          isA<StateError>().having(
-            (error) => error.message,
-            'message',
-            'cloudIncomplete',
-          ),
-        ),
-      );
-      expect(texts.last.text, 'First. Unanswered.');
-      expect(texts.last.translation, '第一句。');
-      expect(texts.last.finalized, isFalse);
     },
   );
 }

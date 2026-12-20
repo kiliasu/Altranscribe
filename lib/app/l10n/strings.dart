@@ -298,8 +298,12 @@ const strings = <String, List<String>>{
     "Gemini could not reconnect in time, and capture stopped; please start again.",
   ],
   'cloudContinuous': [
-    "原文与译文未逐句对齐",
-    "Original and translation are not aligned line by line",
+    "连续口译的原文和译文可能分句不同",
+    "The original and live translation may use different sentence breaks.",
+  ],
+  'cloudStreamSaved': [
+    "双语文字已保存，未收到服务完成信号",
+    "Both texts were saved without a completion signal from the service.",
   ],
   'cloudTimedGroups': [
     "原文与译文未逐句对齐",
@@ -479,6 +483,10 @@ const strings = <String, List<String>>{
   "recordStatus_reviewTranslation": [
     "已保存，部分译文需核对",
     "Saved, some translations need review",
+  ],
+  "recordReviewAudioAndText": [
+    "已保存，部分音频无文字，译文待核对",
+    "Saved, some audio lacks text and translations need review",
   ],
   "recordStatus_error": ["因错误结束", "Ended with an error"],
   "recordStatus_interrupted": ["上次意外中断", "Interrupted"],
@@ -843,6 +851,7 @@ const strings = <String, List<String>>{
   ],
   "modelLicense": ["许可证", "License"],
   "tagRecognizing": ["识别中", "Recognizing"],
+  "tagReview": ["待核对", "Review"],
   "tagUnconfirmed": ["待确认", "Unconfirmed"],
   "tagTranslating": ["翻译中", "Translating"],
 };

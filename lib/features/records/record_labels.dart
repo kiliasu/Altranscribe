@@ -46,6 +46,22 @@ String recordDate(DateTime created, bool english, {DateTime? now}) {
 String recordStateLabel(String key, bool english) =>
     (strings[key] ?? strings['recordStatusUnknown']!)[english ? 1 : 0];
 
+/// The checkmark acknowledges a saved transcript, including one with a
+/// concise warning. Do not make a warning mask an actual session failure.
+String? recordingNotice(TranscriptRecord record, bool english) {
+  if (record.status != 'completed') return null;
+  final review = record.needsTranslationReview;
+  if (record.hasUnansweredAudio) {
+    return recordStateLabel(
+      review ? 'recordReviewAudioAndText' : 'recordStatus_noTailText',
+      english,
+    );
+  }
+  return review
+      ? recordStateLabel('recordStatus_reviewTranslation', english)
+      : null;
+}
+
 /// A transcript in one line under its title: when it was made and how long
 /// it runs. Its state is named only when it is not simply saved, and the
 /// date only when the title is not the date itself.
@@ -61,6 +77,8 @@ String recordLine(TranscriptRecord record, bool english, {DateTime? now}) {
       t('noSpeechShort'),
     if (record.status != 'completed')
       recordStateLabel('recordStatus_${record.status}', english)
+    else if (recordingNotice(record, english) case final notice?)
+      notice
     else if (record.hasIncompleteText)
       t('recordIncompleteText'),
   ].join(' · ');

@@ -2507,17 +2507,6 @@ class RealtimeController extends ChangeNotifier {
       final unansweredAudio = _cloudLive.values.any(
         (live) => live.hasUnansweredAudio,
       );
-      String savedStatus(TranscriptRecord current) {
-        if (error != null) return 'error';
-        if (unansweredAudio) return 'noTailText';
-        if (current.lines.any(
-          (line) => line.translationStatus == 'unaligned',
-        )) {
-          return 'reviewTranslation';
-        }
-        return 'completed';
-      }
-
       for (final connection in _cloudLive.values) {
         connection.cancel();
       }
@@ -2558,9 +2547,21 @@ class RealtimeController extends ChangeNotifier {
             line.translationStatus = 'interrupted';
           }
         }
+        // A quiet second source or resumed connection must not turn a
+        // useful transcript into an error. A wholly unanswered recording
+        // still fails, as do missing text and transport errors above.
+        current.hasUnansweredAudio = unansweredAudio;
+        if (unansweredAudio &&
+            !current.lines.any(
+              (line) =>
+                  line.text.trim().isNotEmpty &&
+                  line.translation?.trim().isNotEmpty == true,
+            )) {
+          error ??= 'cloudIncomplete';
+        }
         current.status = backgroundFinishing
             ? 'finishing'
-            : savedStatus(current);
+            : (error == null ? 'completed' : 'error');
         current.error = error;
         try {
           if (_deferForSession && !_disposed) {
@@ -2592,7 +2593,7 @@ class RealtimeController extends ChangeNotifier {
               }
             }
           }
-          current.status = savedStatus(current);
+          current.status = error == null ? 'completed' : 'error';
           await store.save(current);
           await _reloadRecords();
         } catch (e, s) {

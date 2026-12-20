@@ -75,7 +75,9 @@ class CloudLiveSession {
   /// translation across rests without interrupting the next capture.
   final _rested = <CloudLive>{};
   String? _restFailure;
-  bool _unansweredAudio = false, _hasBilingualText = false;
+  // Audio-only intervals may be harmless on a quiet second microphone.
+  // The recording assesses them across all its sources.
+  bool _unansweredAudio = false;
   bool get hasUnansweredAudio => _unansweredAudio;
 
   /// Audio that arrived while no connection was open, and the one being
@@ -107,11 +109,6 @@ class CloudLiveSession {
         if (_cancelled ||
             (connection != _active && !_retiring.containsKey(connection))) {
           return;
-        }
-        if (text.finalized &&
-            text.text.trim().isNotEmpty &&
-            text.translation?.trim().isNotEmpty == true) {
-          _hasBilingualText = true;
         }
         onText(
           CloudLiveText(
@@ -218,20 +215,19 @@ class CloudLiveSession {
     _candidate = null;
     _candidateReady = _urgent = false;
     _rested.add(previous);
-    _retiring[previous] =
-        Future<void>.microtask(() => previous.finish(retiringForPause: true))
-            .catchError((Object _) {
-              // An idle interpreter can finish after a new connection has
-              // opened. Keep its failure without interrupting resumed capture.
-              if (provider == SpeechProvider.gemini && directTranslation) {
-                _restFailure ??= 'cloudIncomplete';
-              }
-            })
-            .whenComplete(() {
-              _unansweredAudio |= previous.hasUnansweredAudio;
-              _retiring.remove(previous);
-              _rested.remove(previous);
-            });
+    _retiring[previous] = Future<void>.microtask(previous.finish)
+        .catchError((Object _) {
+          // An idle interpreter can finish after a new connection has
+          // opened. Keep its failure without interrupting resumed capture.
+          if (provider == SpeechProvider.gemini && directTranslation) {
+            _restFailure ??= 'cloudIncomplete';
+          }
+        })
+        .whenComplete(() {
+          _unansweredAudio |= previous.hasUnansweredAudio;
+          _retiring.remove(previous);
+          _rested.remove(previous);
+        });
   }
 
   /// Opens a connection for audio that came after a rest. What is captured
@@ -360,11 +356,6 @@ class CloudLiveSession {
       _unansweredAudio |= _active?.hasUnansweredAudio ?? false;
       if (_failure != null) throw StateError(_failure!);
       if (_restFailure != null) throw StateError(_restFailure!);
-      // A warning about an unanswered interval only makes sense alongside
-      // real text from this same source. An entirely unanswered session still fails.
-      if (_unansweredAudio && !_hasBilingualText) {
-        throw StateError('cloudIncomplete');
-      }
     } finally {
       cancel();
     }
