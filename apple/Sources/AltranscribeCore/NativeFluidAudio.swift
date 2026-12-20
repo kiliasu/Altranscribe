@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(FluidAudio)
 import FluidAudio
+#endif
 
 public enum FluidAudioModel: String, CaseIterable, Identifiable, Sendable {
     case english = "parakeet-tdt-0.6b-v2-coreml"
@@ -14,6 +16,7 @@ public enum FluidAudioModel: String, CaseIterable, Identifiable, Sendable {
     public var languages: String {
         self == .english ? L("English") : L("25 European Languages")
     }
+    #if canImport(FluidAudio)
     private var version: AsrModelVersion {
         switch self { case .english: .v2; case .multilingual: .v3; case .ultra: .ultra }
     }
@@ -39,7 +42,10 @@ public enum FluidAudioModel: String, CaseIterable, Identifiable, Sendable {
         // Only the explicit Download action may access the network.
         try AsrModels.loadLocal(from: directory(in: models), version: version)
     }
+    #endif
 }
+
+#if canImport(FluidAudio)
 
 public actor NativeFluidAudio {
     private var manager: AsrManager?
@@ -89,3 +95,4 @@ public actor NativeFluidAudio {
         manager = nil; liveTail = nil
     }
 }
+#endif
