@@ -34,7 +34,6 @@
 
 /* App Shortcut and Live Activity */
 "Start Transcription" = "Start Transcription";
-"Pause or Resume" = "Pause or Resume";
 "Stop" = "Stop";
 
 /* Translation after the session, and Apple Intelligence on iPhone and iPad */
@@ -48,3 +47,24 @@
 "Choose another file; this one couldn't be opened." = "Choose another file; this one couldn't be opened.";
 "Connect to the internet and try again." = "Connect to the internet and try again.";
 "Free up space, then try again." = "Free up space, then try again.";
+
+/* Choosing several, and Info */
+"Select" = "Select";
+"%@ Selected" = "%@ Selected";
+"Delete %@ transcripts?" = "Delete %@ transcripts?";
+"Words" = "Words";
+"This deletes the transcripts and their saved audio." = "This deletes the transcripts and their saved audio.";
+"This deletes the transcripts." = "This deletes the transcripts.";
+
+/* Translation that failed */
+"Not translated" = "Not translated";
+"Some lines weren't translated; choose Complete Translation in More." = "Some lines weren't translated; choose Complete Translation in More.";
+
+/* Import */
+"Photos" = "Photos";
+"Files" = "Files";
+"Pause" = "Pause";
+"Resume" = "Resume";
+"Start or Stop Transcription" = "Start or Stop Transcription";
+"Transcribe" = "Transcribe";
+"Video" = "Video";

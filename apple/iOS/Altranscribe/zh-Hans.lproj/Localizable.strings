@@ -34,7 +34,6 @@
 
 /* App Shortcut and Live Activity */
 "Start Transcription" = "开始转写";
-"Pause or Resume" = "暂停或继续";
 "Stop" = "停止";
 
 /* Translation after the session, and Apple Intelligence on iPhone and iPad */
@@ -48,3 +47,24 @@
 "Choose another file; this one couldn't be opened." = "无法打开此文件，请换一个。";
 "Connect to the internet and try again." = "请连接互联网后重试。";
 "Free up space, then try again." = "请释放存储空间后重试。";
+
+/* Choosing several, and Info */
+"Select" = "选择";
+"%@ Selected" = "已选择 %@ 项";
+"Delete %@ transcripts?" = "删除这 %@ 份记录？";
+"Words" = "字数";
+"This deletes the transcripts and their saved audio." = "这会删除这些记录及其录音。";
+"This deletes the transcripts." = "这会删除这些记录。";
+
+/* Translation that failed */
+"Not translated" = "未翻译";
+"Some lines weren't translated; choose Complete Translation in More." = "部分句子未翻译，可在「更多」中选择「补全译文」。";
+
+/* Import */
+"Photos" = "照片";
+"Files" = "文件";
+"Pause" = "暂停";
+"Resume" = "继续";
+"Start or Stop Transcription" = "开始或停止转写";
+"Transcribe" = "转写";
+"Video" = "视频";

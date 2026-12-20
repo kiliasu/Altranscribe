@@ -10,6 +10,8 @@ import Foundation
     init(model: AppModel) { self.model = model }
 
     func togglePause() { model?.togglePause() }
+    func pause() { model?.pause() }
+    func resume() { model?.resume() }
     func stop() { model?.stop() }
 
     /// Starts a session as Record would, and waits until it listens, so the Live Activity is up before the intent ends.
@@ -30,6 +32,13 @@ import Foundation
         return model.isCapturing
     }
 
+    /// A second press of the Action button: the session that runs stops and is saved, as Stop would.
+    func stopIfRunning() -> Bool {
+        guard let model, model.isCapturing else { return false }
+        model.stop()
+        return true
+    }
+
     /// With the app on screen: the key sheet when the key is missing, otherwise Record. A session already starting,
     /// or a problem already waiting to be read, is left to show itself.
     func startOnScreen() {
@@ -47,7 +56,9 @@ import Foundation
     private var sending: Task<Void, Never>?
     /// Moves the stale date on while the app is alive, so one left behind by an app that died stops looking live.
     private var keepingFresh: Task<Void, Never>?
-    private static let freshFor: TimeInterval = 15 * 60
+    /// An activity the app stopped keeping up — it closed unexpectedly — looks still within about two and a half minutes;
+    /// refreshed every minute, one late refresh never makes a live one look stopped.
+    private static let freshFor: TimeInterval = 150
 
     init() {
         // One left over from a session that ended with the app.
@@ -77,12 +88,12 @@ import Foundation
         }
     }
 
-    /// Sends the state again every few minutes: a new stale date, and a fresh look for the clock past the hour.
+    /// Sends the state again every minute: a new stale date, and a fresh look for the clock past the hour.
     private func keepFresh() {
         keepingFresh?.cancel()
         keepingFresh = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(5 * 60))
+                try? await Task.sleep(for: .seconds(60))
                 guard !Task.isCancelled, let self, let shown = self.shown else { return }
                 self.send(shown)
             }

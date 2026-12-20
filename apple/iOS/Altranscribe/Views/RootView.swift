@@ -1,11 +1,21 @@
+import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 import AltranscribeCore
 
 /// What the app shows as a sheet; one at a time.
-enum AppSheet: String, Identifiable {
+enum AppSheet: Identifiable, Equatable {
     case vocabulary, settings, apiKey
-    var id: String { rawValue }
+    /// A transcript's Info, from the library's menu.
+    case info(UUID)
+    var id: String {
+        switch self {
+        case .vocabulary: "vocabulary"
+        case .settings: "settings"
+        case .apiKey: "apiKey"
+        case .info(let id): "info-" + id.uuidString
+        }
+    }
 }
 
 /// The library and the transcript it leads to — a stack on a narrow screen, the system's split view on a wide one —
@@ -31,6 +41,8 @@ struct RootView: View {
     /// What saving the key the sheet asks for leads to: a session when Record asked, a summary when Summarize did.
     @State private var afterKey = AppModel.KeyFollowUp.start
     @State private var importing = false
+    @State private var pickingPhotos = false
+    @State private var photoItems: [PhotosPickerItem] = []
     @State private var restored = false
     @Namespace private var namespace
 
@@ -43,7 +55,8 @@ struct RootView: View {
         // iPadOS 27.0 that draws the sidebar as a full-height material column.
         NavigationSplitView(columnVisibility: $columns) {
             LibraryView(regular: regular, selection: $selection, sheet: $sheet, bottomControl: libraryBottom,
-                        start: start, vocabulary: showVocabulary, pickFiles: pickFiles, openSession: showSession,
+                        start: start, vocabulary: showVocabulary, pickFiles: pickFiles, pickPhotos: pickPhotos,
+                        openSession: showSession,
                         namespace: namespace)
                 .readsLayoutMetrics()
         } detail: {
@@ -61,6 +74,22 @@ struct RootView: View {
         .sheet(item: $sheet, content: sheetContent)
         .fileImporter(isPresented: $importing, allowedContentTypes: [.audio, .movie], allowsMultipleSelection: true) { result in
             if case .success(let urls) = result { Task { await model.importFiles(urls) } }
+        }
+        .photosPicker(isPresented: $pickingPhotos, selection: $photoItems, matching: .videos, preferredItemEncoding: .current)
+        .onChange(of: photoItems) { _, items in
+            guard !items.isEmpty else { return }
+            photoItems = []
+            // Each video shows as a row at once and is fetched in its turn — from iCloud, if it lives there; its sound
+            // is what is transcribed.
+            let sources = items.map { item in
+                AppModel.ImportSource.fetched(title: T("Video"), extension: "mov") {
+                    guard let media = try await item.loadTransferable(type: DroppedMedia.self) else {
+                        throw AppError("Choose another file; this one couldn't be opened.")
+                    }
+                    return media.url
+                }
+            }
+            Task { await model.importFiles(sources) }
         }
         .modifier(AlertPresenter(model: model, active: sheet == nil))
         .onChange(of: selection) { _, id in
@@ -91,6 +120,7 @@ struct RootView: View {
             await model.refreshKeys()
             await model.refreshAppleSpeech()
             model.retryGaps()
+            model.resumeFiles()
             if model.keyRequest != nil { askForKey() }
             #if DEBUG
             if UserDefaults.standard.bool(forKey: "AltranscribeDemoAutostart") {
@@ -114,7 +144,8 @@ struct RootView: View {
             SessionView(collapse: nil)
         } else if let selection, model.recordIDs.contains(selection) {
             TranscriptView(id: selection, bottom: pageBottom, start: start, openSession: showSession,
-                           close: { self.selection = nil }, namespace: namespace)
+                           close: { self.selection = nil }, namespace: namespace,
+                           showInfo: { sheet = .info(selection) }, covered: sheet != nil)
                 .id(selection)
         } else {
             Image(systemName: "waveform")
@@ -155,6 +186,7 @@ struct RootView: View {
         case .vocabulary:
             VocabularySheet()
         case .settings: SettingsView()
+        case .info(let id): TranscriptInfo(id: id, compact: !regular)
         case .apiKey:
             APIKeySheet {
                 self.sheet = nil
@@ -163,6 +195,7 @@ struct RootView: View {
                 case .summarize(let id): Task { await model.summarize(id) }
                 case .translate(let id): Task { await model.completeTranslation(id) }
                 case .pickFiles: Task { try? await Task.sleep(for: .milliseconds(500)); importing = true }
+                case .pickPhotos: Task { try? await Task.sleep(for: .milliseconds(500)); pickingPhotos = true }
                 case .importFiles(let urls): Task { await model.importFiles(urls) }
                 case .none: break
                 }
@@ -198,6 +231,16 @@ struct RootView: View {
             sheet = .apiKey
         } else {
             importing = true
+        }
+    }
+
+    /// Opens the photo library's videos, or the key sheet first.
+    private func pickPhotos() {
+        if model.needsFileKey {
+            afterKey = .pickPhotos
+            sheet = .apiKey
+        } else {
+            pickingPhotos = true
         }
     }
 
@@ -268,11 +311,21 @@ struct RootView: View {
         if let id = UUID(uuidString: storedSelection), model.recordIDs.contains(id) {
             selection = id
         } else if regular {
-            selection = model.records.first?.id
+            selection = model.records.max { $0.createdAt < $1.createdAt }?.id
         }
         #if DEBUG
-        // Screenshots of a file on its way open the one being transcribed.
+        // Screenshots of a file on its way open the one being transcribed; others open the newest transcript, and its
+        // Info.
         if UserDefaults.standard.bool(forKey: "AltranscribeDemoOpenFile"), let first = model.fileOrder.first { selection = first }
+        if UserDefaults.standard.bool(forKey: "AltranscribeDemoOpenNewest") {
+            selection = model.records.max { $0.createdAt < $1.createdAt }?.id
+        }
+        if UserDefaults.standard.bool(forKey: "AltranscribeDemoInfo"), let selection {
+            Task {
+                try? await Task.sleep(for: .seconds(1))
+                sheet = .info(selection)
+            }
+        }
         #endif
     }
 }

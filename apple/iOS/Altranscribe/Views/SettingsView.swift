@@ -75,6 +75,7 @@ struct TextModelPicker: View {
         Binding {
             model.settings.textProvider == .apple ? nil : model.settings.effectiveTextModel
         } set: { id in
+            UserDefaults.standard.set(true, forKey: AppModel.textModelChosenKey)
             if let id {
                 model.settings.textProvider = .gemini
                 model.settings.textModel = id

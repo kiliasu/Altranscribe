@@ -102,13 +102,13 @@ private struct SessionButtons: View {
 
     var body: some View {
         HStack(spacing: Space.x12) {
-            Button(intent: ToggleSessionPauseIntent()) {
-                Image(systemName: state.pausedAt == nil ? "pause.fill" : "play.fill")
-                    .font(.title3)
-                    .frame(width: Size.target, height: Size.target)
-                    .background(.fill.tertiary, in: .circle)
+            if state.pausedAt == nil {
+                Button(intent: PauseSessionIntent()) { CircleSymbol(name: "pause.fill") }
+                    .accessibilityLabel(Text("Pause"))
+            } else {
+                Button(intent: ResumeSessionIntent()) { CircleSymbol(name: "play.fill") }
+                    .accessibilityLabel(Text("Resume"))
             }
-            .accessibilityLabel(Text(state.pausedAt == nil ? "Pause" : "Resume"))
             Button(intent: StopSessionIntent()) {
                 RoundedRectangle(cornerRadius: Radius.stopSquare / 2, style: .continuous)
                     .fill(.red)
@@ -120,5 +120,17 @@ private struct SessionButtons: View {
         }
         .buttonStyle(.plain)
         .foregroundStyle(.primary)
+    }
+}
+
+/// A symbol in the quiet circle the activity's buttons share.
+private struct CircleSymbol: View {
+    let name: String
+
+    var body: some View {
+        Image(systemName: name)
+            .font(.title3)
+            .frame(width: Size.target, height: Size.target)
+            .background(.fill.tertiary, in: .circle)
     }
 }

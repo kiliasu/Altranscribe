@@ -24,6 +24,13 @@ struct LibraryTests {
         #expect(sections.map { $0.rows.count } == [1, 1, 1, 1, 1, 1])
     }
 
+    @Test func anImportedFileGoesUnderTheDayItWasMade() {
+        // Picked today, recorded three days ago: newest first by when each was made, whatever the order picked.
+        let records = [record("old file", daysAgo: 3), record("today", daysAgo: 0), record("yesterday", daysAgo: 1)]
+        let sections = LibrarySection.make(records, query: "", active: nil, now: now)
+        #expect(sections.map(\.id) == ["today", "yesterday", "week"])
+    }
+
     @Test func theRunningSessionIsNotARowUntilItIsSaved() {
         let records = [record("new", daysAgo: 0), record("old", daysAgo: 0)]
         let sections = LibrarySection.make(records, query: "", active: records[0].id, now: now)
@@ -38,6 +45,22 @@ struct LibraryTests {
         // Searching finds a file on its way too, still in its group.
         let found = LibrarySection.make(records, query: "first", active: nil, files: [records[1].id], now: now)
         #expect(found.map(\.id) == ["inProgress"])
+    }
+
+    @Test func aRowFoundByItsWordsShowsTheLineThatHasThem() {
+        let lecture = record("Lecture", daysAgo: 1, text: "Each panel is made of many small cells and every cell holds silicon.")
+        let row = LibrarySection.make([lecture], query: "silicon", active: nil, now: now).first?.rows.first
+        let snippet = try? #require(row?.snippet)
+        #expect(snippet.map { String($0.characters) }?.hasSuffix("holds silicon.") == true)
+        #expect(snippet.map { String($0.characters) }?.hasPrefix("…") == true)
+        // Found by its title, a row needs no line.
+        #expect(LibrarySection.make([lecture], query: "lect", active: nil, now: now).first?.rows.first?.snippet == nil)
+    }
+
+    @Test func wordsAreCountedInAnyLanguage() {
+        #expect(TranscriptInfo.count("Good morning, everyone.") == 3)
+        #expect(TranscriptInfo.count("大家早上好。") == 5)
+        #expect(TranscriptInfo.count("Hello 世界") == 3)
     }
 
     @Test func searchFindsTitlesAndWords() {
@@ -127,6 +150,25 @@ struct FormattingTests {
         return (AppModel(paths: paths), root)
     }
 
+    @Test func onlyAnEarlierUserKeepsTheirTextModelWithoutChoosing() throws {
+        let defaults = UserDefaults.standard
+        let before = defaults.object(forKey: AppModel.textModelChosenKey)
+        defer { defaults.set(before, forKey: AppModel.textModelChosenKey) }
+        defaults.removeObject(forKey: AppModel.textModelChosenKey)
+        // A first launch: nothing on disk, nothing chosen.
+        let (_, first) = try model()
+        defer { try? FileManager.default.removeItem(at: first) }
+        #expect(!defaults.bool(forKey: AppModel.textModelChosenKey))
+        // Settings already on disk: the person used the app before.
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let paths = AppPaths(root: root, recordings: root.appendingPathComponent("Recordings", isDirectory: true))
+        try paths.prepare()
+        try RecordStore(paths: paths).saveSettings(AppSettings())
+        _ = AppModel(paths: paths)
+        #expect(defaults.bool(forKey: AppModel.textModelChosenKey))
+    }
+
     @Test func aKeyRequestWaitsUntilTheScreenTakesIt() throws {
         let (model, root) = try model()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -214,5 +256,41 @@ struct FormattingTests {
         await model.importFiles([text])
         #expect(!model.records.contains { $0.source == .file })
         #expect(model.alert != nil)
+    }
+}
+
+struct FileAudioTests {
+    /// A tone with a pause at 18 s: the part ends inside the pause, not at the 20 s mark in the middle of a sound.
+    @Test func partsEndInAPause() {
+        let rate = 16_000
+        var samples = (0..<(rate * 30)).map { Float(sin(Double($0) * 0.05)) * 0.3 }
+        for index in (rate * 18)..<(rate * 18 + rate * 3 / 10) { samples[index] = 0 }
+        var cutter = SilenceCutter(seconds: 20, leeway: 5)
+        var parts: [AudioChunk] = []
+        for start in stride(from: 0, to: samples.count, by: rate * 10) {
+            let stretch = Array(samples[start..<min(samples.count, start + rate * 10)])
+            parts += cutter.push(AudioChunk(samples: stretch, start: Double(start) / Double(rate)))
+        }
+        if let last = cutter.flush() { parts.append(last) }
+        #expect(parts.count == 2)
+        let cut = parts[0].duration
+        #expect(cut > 18 && cut < 18.3)
+        #expect(parts[1].start == cut)
+        #expect(parts.map(\.samples.count).reduce(0, +) == samples.count)
+    }
+}
+
+struct TranslationMarkTests {
+    @Test func aTranscriptWithLinesThatFailedIsMarked() {
+        var record = TranscriptRecord(title: "Lecture", source: .microphone, language: "en", speechModel: "")
+        var line = TranscriptSegment(start: 0, end: 1, text: "Hello.")
+        line.translationError = LocalizedText("Connect to the internet and try again.")
+        record.segments = [line]
+        #expect(!AppModel.failedTranslation(record))
+        record.targetLanguage = "zh"
+        #expect(AppModel.failedTranslation(record))
+        #expect(RowInfo(record).attention)
+        record.segments[0].translation = "你好。"
+        #expect(!AppModel.failedTranslation(record))
     }
 }

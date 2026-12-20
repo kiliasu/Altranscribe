@@ -168,7 +168,8 @@ struct ParagraphView: View {
 
     var body: some View {
         let font: Font = emphasis == .session ? .title3 : .body
-        let translationLeads = emphasis == .session
+        // While listening and when reading back alike, the translation leads and the original sits above it in grey.
+        let translationLeads = true
         VStack(alignment: .leading, spacing: emphasis == .session ? s.x12 : s.x8) {
             VStack(alignment: .leading, spacing: s.x4) {
                 if showsTime {

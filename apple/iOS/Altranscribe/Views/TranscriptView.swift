@@ -14,6 +14,10 @@ struct TranscriptView: View {
     let openSession: () -> Void
     let close: () -> Void
     let namespace: Namespace.ID
+    /// Opens the transcript's Info, presented by the root like every sheet.
+    var showInfo: () -> Void = {}
+    /// A sheet covers the page, so its bottom control steps back rather than show through the glass.
+    var covered = false
 
     @AppStorage("display") private var display = DisplayMode.both
     @AppStorage("timestamps") private var timestamps = false
@@ -25,9 +29,9 @@ struct TranscriptView: View {
     private var s = Scaled()
 
     init(id: UUID, bottom: PageBottom, start: @escaping () -> Void, openSession: @escaping () -> Void,
-         close: @escaping () -> Void, namespace: Namespace.ID) {
+         close: @escaping () -> Void, namespace: Namespace.ID, showInfo: @escaping () -> Void = {}, covered: Bool = false) {
         self.id = id; self.bottom = bottom; self.start = start; self.openSession = openSession
-        self.close = close; self.namespace = namespace
+        self.close = close; self.namespace = namespace; self.showInfo = showInfo; self.covered = covered
     }
 
     private var record: TranscriptRecord? { model.records.first { $0.id == id } }
@@ -58,6 +62,9 @@ struct TranscriptView: View {
                 if let error = record.error {
                     ProblemRow(text: T(error))
                 }
+                if AppModel.failedTranslation(record), model.activeRecordID != id, !model.translating.contains(id) {
+                    ProblemRow(text: T("Some lines weren't translated; choose Complete Translation in More."))
+                }
             }
             .frame(maxWidth: metrics.textWidth(s.measure), alignment: .leading)
             .frame(maxWidth: .infinity)
@@ -75,15 +82,19 @@ struct TranscriptView: View {
                 }
             }
             .modifier(BarHeightReader(height: $barHeight))
+            // Under a sheet the red would show through its glass.
+            .opacity(covered ? .zero : 1)
+            .animation(.smooth(duration: 0.2), value: covered)
         }
         .onScrollGeometryChange(for: Bool.self) { geometry in
             geometry.contentOffset.y + geometry.contentInsets.top > Space.x44
         } action: { _, hidden in headerHidden = hidden }
         .overlay {
             if blocks.isEmpty && record.error == nil {
-                if model.fileJobs[id] != nil {
-                    // A file on its way: its first text comes with the first part transcribed.
-                    ProgressView()
+                if let job = model.fileJobs[id] {
+                    // A file on its way: its first text comes with the first part transcribed. One waiting its turn
+                    // shows nothing yet; its ring says where it stands.
+                    if job.running { ProgressView() }
                 } else {
                     Text(L("No Speech"))
                         .font(.title3)
@@ -103,21 +114,24 @@ struct TranscriptView: View {
                     }
                     .pickerStyle(.inline)
                 }
-                Toggle(T("Timestamps"), isOn: $timestamps)
+                Toggle(T("Timestamps"), systemImage: "clock", isOn: $timestamps)
                 if model.fileJobs[id] != nil {
                     Button(L("Cancel"), systemImage: "xmark", role: .destructive) { model.cancelFile(id) }
                 } else {
-                    Button(record.summary?.isEmpty == false ? L("Summarize Again") : L("Summarize")) { summarize(record) }
+                    Button(record.summary?.isEmpty == false ? L("Summarize Again") : L("Summarize"), systemImage: "text.append") {
+                        summarize(record)
+                    }
                         .disabled(record.segments.isEmpty || model.summarizing.contains(id) || model.activeRecordID == id)
                     if model.missesTranslations(record) && model.activeRecordID != id {
-                        Button(T("Complete Translation")) { completeTranslation(record) }
+                        Button(T("Complete Translation"), systemImage: "translate") { completeTranslation(record) }
                             .disabled(model.translating.contains(id))
                     }
                     if model.canTranscribeAgain(record) {
-                        Button(T("Transcribe Again")) { model.transcribeAgain(id) }
+                        Button(T("Transcribe Again"), systemImage: "arrow.clockwise") { model.transcribeAgain(id) }
                     }
                 }
-                Button(L("Rename…")) { renameText = record.shownTitle; renaming = true }
+                Button(L("Info"), systemImage: "info.circle", action: showInfo)
+                Button(L("Rename…"), systemImage: "pencil") { renameText = record.shownTitle; renaming = true }
                 Button(L("Delete Transcript…"), systemImage: "trash", role: .destructive) { deleting = true }
             }
         }
@@ -268,7 +282,7 @@ struct ShareMenu: View {
             }
             Divider()
             ForEach(ExportFormat.allCases) { format in
-                ShareLink(item: ExportedTranscript(record: record, format: format), preview: SharePreview(record.title)) {
+                ShareLink(item: ExportedTranscript(record: record, format: format), preview: SharePreview(record.shownTitle, icon: Image(systemName: "doc.text"))) {
                     Text(format.title)
                 }
             }

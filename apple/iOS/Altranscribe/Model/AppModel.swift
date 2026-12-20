@@ -1,5 +1,6 @@
 import AVFoundation
 import FoundationModels
+import Network
 import Observation
 import Synchronization
 import UIKit
@@ -122,6 +123,14 @@ enum AppAlert: Equatable {
     @ObservationIgnored private var queuedLines: Set<UUID> = []
     /// Transcripts thrown away while lines of theirs were still waiting.
     @ObservationIgnored private var abandonedTranslations: Set<UUID> = []
+    /// Whether the running session's lines can't reach the text service just now.
+    private(set) var translationOffline = false
+    /// Transcripts whose failed lines are being tried again in the background.
+    @ObservationIgnored private var retryingTranslations: Set<UUID> = []
+    /// The key the text service last accepted, so it is looked at once, not before every session.
+    @ObservationIgnored private var acceptedTextKey: String?
+    @ObservationIgnored private let network = NWPathMonitor()
+    @ObservationIgnored private var online = true
     @ObservationIgnored private var gaps: OfflineGaps?
     /// One keeper of missing audio per transcript, so two fills never work on the same stretch.
     @ObservationIgnored private var gapStores: [UUID: OfflineGaps] = [:]
@@ -150,6 +159,11 @@ enum AppAlert: Equatable {
         self.paths = paths
         store = RecordStore(paths: paths)
         writer = RecordWriter(store: store)
+        // Someone who used the app before — their settings are on disk — keeps the text model they had: the Apple
+        // Intelligence default is for a first launch only.
+        if FileManager.default.fileExists(atPath: paths.settings.path), !UserDefaults.standard.bool(forKey: Self.textModelChosenKey) {
+            UserDefaults.standard.set(true, forKey: Self.textModelChosenKey)
+        }
         settings = Self.adapted((try? store.loadSettings()) ?? AppSettings())
         try? paths.prepare()
         records = (try? store.load().records) ?? []
@@ -168,6 +182,11 @@ enum AppAlert: Equatable {
         libraryChanged()
         findGaps()
         requeueFiles()
+        network.pathUpdateHandler = { [weak self] path in
+            let online = path.status == .satisfied
+            Task { @MainActor in self?.connectionChanged(online) }
+        }
+        network.start(queue: DispatchQueue(label: "app.altranscribe.network", qos: .utility))
         let center = NotificationCenter.default
         observers.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
             let began = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt)
@@ -187,6 +206,9 @@ enum AppAlert: Equatable {
         return AppPaths(recordings: documents.appendingPathComponent("Recordings", isDirectory: true))
     }
 
+    /// Set once the person picks a text model, after which the default no longer moves.
+    static let textModelChosenKey = "textModelChosen"
+
     /// The engines a phone or tablet has: Gemini in the cloud, and Apple's speech recognition on the device.
     static let engines: [SpeechProvider] = [.gemini, .appleSpeech]
 
@@ -202,6 +224,10 @@ enum AppAlert: Equatable {
         }
         if settings.textProvider == .apple, SystemLanguageModel.default.availability == .unavailable(.deviceNotEligible) {
             settings.textProvider = .gemini
+        }
+        // Until a text model is chosen, a device with Apple Intelligence uses it: on the device, and no key.
+        if !UserDefaults.standard.bool(forKey: textModelChosenKey), SystemLanguageModel.default.availability == .available {
+            settings.textProvider = .apple
         }
         if settings.textProvider == .gemini && settings.effectiveTextModel.isEmpty { settings.textModel = TextModelPresets.gemini.first ?? "" }
         settings.recordingDirectory = nil
@@ -406,7 +432,7 @@ enum AppAlert: Equatable {
     }
 
     /// What to do once the Gemini key asked for is saved.
-    enum KeyFollowUp: Equatable { case none, start, pickFiles, importFiles([URL]), summarize(UUID), translate(UUID) }
+    enum KeyFollowUp: Equatable { case none, start, pickFiles, pickPhotos, importFiles([URL]), summarize(UUID), translate(UUID) }
 
     /// A request for the key sheet, kept until the screen takes it, so one made before the screen exists — by the
     /// App Shortcut, on a launch out of sight — still shows.
@@ -461,6 +487,9 @@ enum AppAlert: Equatable {
         var configuration = settings
         // Gemini translates as it listens; Apple Speech's lines go through the text service.
         configuration.cloudDirectTranslation = configuration.speechProvider == .gemini ? nil : false
+        // Listening and translating at once, Gemini hears any language: the Language choice, hidden then, doesn't apply
+        // to the session, nor to the stretches transcribed after a lost connection.
+        if configuration.usesDirectSpeechTranslation { configuration.sourceLanguage = "auto" }
         phase = .preparing
         discarding = false
         pausedByInterruption = false
@@ -469,6 +498,7 @@ enum AppAlert: Equatable {
         lastSavedID = nil
         recentChunks = []
         translator = nil
+        translationOffline = false
         sessionDirect = configuration.usesDirectSpeechTranslation
         transcript = LiveTranscript(direct: configuration.usesDirectSpeechTranslation)
         work = Task { [self] in await run(configuration) }
@@ -487,6 +517,11 @@ enum AppAlert: Equatable {
             }
             let key = configuration.speechProvider == .gemini ? try await KeychainStore.read(endpoint: geminiEndpoint) : ""
             if configuration.speechProvider == .appleSpeech { try await prepareAppleSpeech(configuration.appleSpeechLocale) }
+            if configuration.translate && !configuration.usesDirectSpeechTranslation {
+                // The model that translates the lines has to answer before the session starts. A summary alone doesn't
+                // hold the start: it can be written again afterwards.
+                try await checkTextService(configuration)
+            }
             if configuration.translate && !configuration.usesDirectSpeechTranslation {
                 let textKey = configuration.textProvider == .gemini ? try await KeychainStore.read(endpoint: configuration.textEndpoint) : ""
                 translator = LineTranslator(configuration: configuration, key: textKey)
@@ -541,6 +576,7 @@ enum AppAlert: Equatable {
                 try Task.checkCancellation()
             }
             await finish(id, duration: recorder.duration)
+            if translator != nil { retryTranslations(of: id) }
             if configuration.summarize {
                 let hold = BackgroundHold("Summary")
                 Task {
@@ -794,6 +830,9 @@ enum AppAlert: Equatable {
     }
 
     /// Pause or Resume, as the user asks for it.
+    func pause() { if phase == .recording { togglePause() } }
+    func resume() { if phase == .paused { togglePause() } }
+
     func togglePause() {
         guard isCapturing else { return }
         pausedByInterruption = false
@@ -888,6 +927,7 @@ enum AppAlert: Equatable {
         var record = TranscriptRecord(title: newTitle(), source: source, language: language, speechModel: model)
         if configuration.usesDirectSpeechTranslation { record.preservesTranslationRanges = true }
         record.targetLanguage = configuration.translate ? configuration.targetLanguage : nil
+        record.summaryRequested = configuration.summarize ? true : nil
         record.hasRecording = configuration.keepsRecording ? true : nil
         if record.hasRecording == true { record.recordingFilename = AppPaths.recordingFilename(for: record) }
         try store.save(record)
@@ -999,8 +1039,10 @@ enum AppAlert: Equatable {
         case .success(let translation):
             records[index].segments[line].translation = translation
             records[index].segments[line].translationError = nil
+            if id == activeRecordID { translationOffline = false }
         case .failure(let error):
             records[index].segments[line].translationError = LocalizedText(error: error)
+            if id == activeRecordID, Self.passes(error) == false { translationOffline = true }
         }
         records[index].segments[line].translationSource = text
         await persist(index)
@@ -1015,13 +1057,96 @@ enum AppAlert: Equatable {
         await translate(missing.map(\.id), in: id, target: target)
     }
 
+    /// Asks the text service once whether it will answer: Apple Intelligence must be turned on and ready; a Gemini key
+    /// must be accepted. A lost connection lets the session start — its lines are tried again later — but a refused key
+    /// or model stops it here, with the reason.
+    private func checkTextService(_ configuration: AppSettings) async throws {
+        if configuration.textProvider == .apple {
+            if let issue = NativeAppleText.availabilityIssue { throw AppError(issue) }
+            return
+        }
+        let key = try await KeychainStore.read(endpoint: configuration.textEndpoint)
+        guard !key.isEmpty else { throw AppError("Save an API key for the speech service.") }
+        guard key != acceptedTextKey else { return }
+        let api = self.api
+        do {
+            _ = try await withThrowingTaskGroup(of: [String].self) { group in
+                group.addTask { try await api.models(endpoint: configuration.textEndpoint, provider: .gemini, key: key) }
+                group.addTask { try await Task.sleep(for: .seconds(3)); throw CancellationError() }
+                defer { group.cancelAll() }
+                return try await group.next() ?? []
+            }
+            acceptedTextKey = key
+        } catch is CancellationError {
+            // Too slow to tell: the session goes ahead.
+        } catch {
+            if Self.passes(error) != nil { return }
+            throw error
+        }
+    }
+
+    /// Lines of a transcript that should have a translation and have none.
+    private func untranslatedLines(_ id: UUID) -> [UUID] {
+        guard let index = index(of: id), records[index].targetLanguage != nil else { return [] }
+        return records[index].segments.filter { $0.translation?.isEmpty != false && $0.text.contains { !$0.isWhitespace } }.map(\.id)
+    }
+
+    /// Tries a transcript's untranslated lines again in the background, sooner then less often, for as long as the
+    /// failures are the connection's or a busy service's; a refused key stops it at once. What is left shows in the
+    /// library with the triangle.
+    private func retryTranslations(of id: UUID) {
+        guard !retryingTranslations.contains(id), !untranslatedLines(id).isEmpty else { return }
+        retryingTranslations.insert(id)
+        Task { [weak self] in
+            defer { self?.retryingTranslations.remove(id) }
+            for wait in [5, 15, 30, 60, 120, 300] {
+                try? await Task.sleep(for: .seconds(wait))
+                guard let self, self.online, let index = self.index(of: id), let target = self.records[index].targetLanguage else { return }
+                let lines = self.untranslatedLines(id)
+                guard !lines.isEmpty else { return }
+                guard self.fileJobs[id] == nil else { return }
+                await self.translate(lines, in: id, target: target, stopOnRefusal: true)
+                guard let index = self.index(of: id) else { return }
+                // A failure no retry can mend — a refused key, a missing model — is left for Complete Translation.
+                let failures = self.records[index].segments.compactMap(\.translationError)
+                if failures.contains(where: { Self.passes(AppError($0)) == nil }) { return }
+            }
+        }
+    }
+
+    /// The connection came back: what waited for it goes on — lines to translate, stretches heard offline, files.
+    private func connectionChanged(_ online: Bool) {
+        let returned = online && !self.online
+        self.online = online
+        guard returned else { return }
+        retryFailedTranslations()
+        retryGaps()
+        requeueOfflineFiles()
+    }
+
+    /// Every transcript with lines still untranslated is tried again: when the connection comes back, and when the app
+    /// becomes active.
+    func retryFailedTranslations() {
+        for record in records where record.id != activeRecordID && fileJobs[record.id] == nil && record.targetLanguage != nil {
+            let failures = record.segments.filter { $0.translation == nil }.compactMap(\.translationError)
+            // A refused key or model isn't asked again by itself; Complete Translation does that when the person wants.
+            guard !failures.isEmpty, !failures.contains(where: { Self.passes(AppError($0)) == nil }) else { continue }
+            retryTranslations(of: record.id)
+        }
+    }
+
     /// Whether a translated transcript has lines without a translation.
+    /// Whether lines of a transcript failed to translate and are still without one: the library marks it.
+    nonisolated static func failedTranslation(_ record: TranscriptRecord) -> Bool {
+        record.targetLanguage != nil && record.segments.contains { $0.translationError != nil && $0.translation?.isEmpty != false }
+    }
+
     func missesTranslations(_ record: TranscriptRecord) -> Bool {
         record.targetLanguage != nil && record.segments.contains { $0.translation?.isEmpty != false && $0.text.contains { !$0.isWhitespace } }
     }
 
     private func translate(_ lines: [UUID], in id: UUID, target: String, using base: AppSettings? = nil,
-                           progress: ((Int, Int) -> Void)? = nil) async {
+                           stopOnRefusal: Bool = false, progress: ((Int, Int) -> Void)? = nil) async {
         guard !lines.isEmpty, !translating.contains(id) else { return }
         translating.insert(id)
         defer { translating.remove(id) }
@@ -1037,6 +1162,12 @@ enum AppAlert: Equatable {
             if Task.isCancelled { return }
             await translateLine(line, in: id, using: translator)
             progress?(done + 1, lines.count)
+            if stopOnRefusal, let index = index(of: id),
+               let error = records[index].segments.first(where: { $0.id == line })?.translationError,
+               Self.passes(AppError(error)) == nil {
+                // The service refuses: the other lines would only be refused too.
+                return
+            }
         }
     }
 
@@ -1148,6 +1279,8 @@ enum AppAlert: Equatable {
     @ObservationIgnored private var fileWork: Task<Void, Never>?
     @ObservationIgnored private var currentFile: (id: UUID, task: Task<FileOutcome, Never>)?
     @ObservationIgnored private var copies: [UUID: Task<Void, Never>] = [:]
+    /// The newest copy in line: files come in one at a time.
+    @ObservationIgnored private var copyChain: Task<Void, Never>?
     @ObservationIgnored private let fileSpeech = NativeAppleSpeech()
     @ObservationIgnored private let fileProcessing = FileProcessing()
     /// How far each job got, so one stopped by a lost connection or by the system carries on from there.
@@ -1186,19 +1319,54 @@ enum AppAlert: Equatable {
     /// Queues picked files, each a transcript from now on, with the session choices of the moment: language,
     /// Translate To, Summary, Vocabulary. Each is copied into the app first, its row already showing.
     func importFiles(_ urls: [URL]) async {
+        await importFiles(urls.map(ImportSource.url))
+    }
+
+    /// Where a file comes from: one already on the device, or one fetched in its turn — a video from Photos, which may
+    /// first have to come down from iCloud. A fetched one shows a title of its own until its name is known.
+    enum ImportSource: Sendable {
+        case url(URL)
+        case fetched(title: String, extension: String, fetch: @Sendable () async throws -> URL)
+    }
+
+    func importFiles(_ sources: [ImportSource]) async {
         var configuration = settings
-        // A file is transcribed by the file model, then translated line by line.
+        // A file is transcribed by the file model, then translated line by line. While Gemini is set to translate, the
+        // Language choice is hidden and the file is heard in whatever language it is in.
+        if configuration.speechProvider == .gemini && configuration.translate { configuration.sourceLanguage = "auto" }
         configuration.cloudDirectTranslation = false
-        for url in urls {
-            guard let ext = Self.mediaExtension(of: url) else {
-                alert = .problem(LocalizedText("Choose another file; this one couldn't be opened."))
-                continue
+        #if DEBUG
+        let checks = !Self.demo
+        #else
+        let checks = true
+        #endif
+        if checks && configuration.translate {
+            // The model that will translate the files' lines has to answer before they go in.
+            do { try await checkTextService(configuration) } catch {
+                alert = .problem(LocalizedText(error: error))
+                for case .url(let url) in sources { Self.releaseHandedOver(url) }
+                return
+            }
+        }
+        for source in sources {
+            let title: String, ext: String
+            switch source {
+            case .url(let url):
+                guard let found = Self.mediaExtension(of: url) else {
+                    alert = .problem(LocalizedText("Choose another file; this one couldn't be opened."))
+                    Self.releaseHandedOver(url)
+                    continue
+                }
+                title = url.deletingPathExtension().lastPathComponent
+                ext = found
+            case .fetched(let placeholder, let fetchedExtension, _):
+                title = placeholder
+                ext = fetchedExtension
             }
             let id = UUID()
             let language = configuration.speechProvider == .appleSpeech ? Self.appleLanguage(for: configuration)
                                                                         : configuration.recognitionLanguage
-            var record = TranscriptRecord(title: url.deletingPathExtension().lastPathComponent, source: .file,
-                                          language: language, speechModel: Self.fileModel(configuration))
+            var record = TranscriptRecord(title: title, source: .file, language: language, speechModel: Self.fileModel(configuration))
             record.id = id
             record.sourcePath = id.uuidString + "." + ext
             record.targetLanguage = configuration.translate ? configuration.targetLanguage : nil
@@ -1208,30 +1376,78 @@ enum AppAlert: Equatable {
             fileOrder.append(id)
             fileSettings[id] = configuration
             if let index = index(of: id) { await persist(index) }
-            let target = imports.appendingPathComponent(id.uuidString + "." + ext)
-            copies[id] = Task { [weak self] in
-                let copied = await Self.copyIn(url, to: target)
+            let previous = copyChain
+            let task = Task { [weak self] in
+                // One file comes in at a time, under the app's background time.
+                await previous?.value
                 guard let self else { return }
+                let hold = BackgroundHold("Import")
+                defer { hold.end() }
+                var handedOver: URL?
+                let brought: Result<BroughtFile, Error>
+                if self.fileJobs[id] == nil {
+                    brought = .failure(CancellationError())
+                } else {
+                    do {
+                        let url: URL
+                        switch source {
+                        case .url(let given): url = given
+                        case .fetched(_, _, let fetch):
+                            url = try await fetch()
+                            // Its own name, now that it is known.
+                            if let index = self.index(of: id) {
+                                self.records[index].title = url.deletingPathExtension().lastPathComponent
+                            }
+                        }
+                        handedOver = url
+                        brought = await Self.bringIn(url, id: id, extension: ext, into: self.imports)
+                    } catch {
+                        brought = .failure(error)
+                    }
+                }
                 self.copies[id] = nil
+                // Whatever the system or a drop lent goes, kept or not.
+                if let handedOver { Self.releaseHandedOver(handedOver) }
                 guard self.fileJobs[id] != nil else {
-                    // Cancelled while it was copied.
-                    try? FileManager.default.removeItem(at: target)
+                    // Cancelled before or while it came in.
+                    if case .success(let file) = brought { try? FileManager.default.removeItem(at: self.imports.appendingPathComponent(file.name)) }
+                    self.endIdleProcessing()
                     return
                 }
-                switch copied {
-                case .success:
+                switch brought {
+                case .success(let file):
+                    if let index = self.index(of: id) {
+                        self.records[index].sourcePath = file.name
+                        if let made = file.made { self.records[index].createdAt = made }
+                        await self.persist(index)
+                    }
                     self.fileJobs[id]?.copying = false
-                    Self.releaseHandedOver(url)
+                    self.libraryChanged()
                     self.runFiles()
                 case .failure(let error):
                     self.dropFileJob(id)
                     await self.remove(id)
+                    self.endIdleProcessing()
+                    if error is CancellationError { return }
                     let full = (error as NSError).code == NSFileWriteOutOfSpaceError
-                    self.alert = .problem(LocalizedText(full ? "Free up space, then try again." : "Choose another file; this one couldn't be opened."))
+                    self.alert = .problem(full ? LocalizedText("Free up space, then try again.")
+                                               : (error as? AppError)?.message ?? LocalizedText("Choose another file; this one couldn't be opened."))
                 }
             }
+            copies[id] = task
+            copyChain = task
+        }
+        if !fileOrder.isEmpty, let first = fileOrder.first, let index = index(of: first) {
+            // The system's continued processing covers the files from the moment they are handed over.
+            fileProcessing.expired = { [weak self] in self?.filesExpired() }
+            fileProcessing.begin(title: T("Transcribing"), subtitle: records[index].shownTitle)
         }
         libraryChanged()
+    }
+
+    /// With nothing left to bring in or transcribe, the system's progress for the queue is taken down.
+    private func endIdleProcessing() {
+        if fileOrder.isEmpty && fileWork == nil { fileProcessing.finish(success: false) }
     }
 
     /// The file's extension when it is sound or video, read from its type where the name doesn't say; nil otherwise —
@@ -1274,42 +1490,110 @@ enum AppAlert: Equatable {
         return configuration
     }
 
-    /// The picked file, copied while it can be read: a file from Files or iCloud is only lent for a moment, and one not
-    /// downloaded yet comes down first. The copy is written under a working name and takes its own once whole, so one
-    /// cut short by a closed app is never taken for the file. A dropped file, already the app's own, is moved.
-    private nonisolated static func copyIn(_ url: URL, to target: URL) async -> Result<Void, Error> {
-        await Task.detached(priority: .userInitiated) {
-            let manager = FileManager.default
-            do { try manager.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true) }
-            catch { return .failure(error) }
-            if isDropped(url) {
+    /// A file brought into the app: its name in Imports, and the day it was made, when the file says.
+    struct BroughtFile: Sendable {
+        let name: String
+        let made: Date?
+    }
+
+    /// The picked file, made the app's own while it can be read: a file from Files or iCloud is only lent for a moment,
+    /// and one not downloaded yet comes down first. Of a video only its sound is kept. Everything is written under a
+    /// working name and takes its own once whole, so one cut short by a closed app is never taken for the file.
+    private nonisolated static func bringIn(_ url: URL, id: UUID, extension ext: String, into folder: URL) async
+        -> Result<BroughtFile, Error> {
+        let manager = FileManager.default
+        do {
+            try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            var excluded = folder
+            try? excluded.setResourceValues(values)
+        } catch {
+            return .failure(error)
+        }
+        let dropped = isDropped(url)
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let made = await madeDate(of: url)
+        let video = UTType(filenameExtension: ext).map { $0.conforms(to: .movie) || ($0.conforms(to: .audiovisualContent) && !$0.conforms(to: .audio)) } ?? false
+        do {
+            if video {
+                let name = id.uuidString + ".m4a"
+                let target = folder.appendingPathComponent(name)
                 do {
-                    try manager.moveItem(at: url, to: target)
-                    try? manager.removeItem(at: url.deletingLastPathComponent())
-                    return .success(())
+                    try await exportSound(of: url, to: target)
                 } catch {
-                    return .failure(error)
+                    // Not on the device yet, or not readable where it is: copy it in first, then take its sound. A
+                    // video with no sound, or a stop, is not worth copying.
+                    guard !dropped, !(error is AppError), !(error is CancellationError) else { throw error }
+                    let copy = folder.appendingPathComponent(id.uuidString + "." + ext)
+                    try coordinatedCopy(url, to: copy)
+                    defer { try? manager.removeItem(at: copy) }
+                    try await exportSound(of: copy, to: target)
                 }
+                if dropped { try? manager.removeItem(at: url.deletingLastPathComponent()) }
+                return .success(BroughtFile(name: name, made: made))
             }
-            let scoped = url.startAccessingSecurityScopedResource()
-            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            let working = target.appendingPathExtension("partial")
-            var result: Result<Void, Error> = .failure(CocoaError(.fileReadUnknown))
-            var failure: NSError?
-            NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &failure) { readable in
-                do {
-                    try? manager.removeItem(at: working)
-                    try manager.copyItem(at: readable, to: working)
-                    try manager.moveItem(at: working, to: target)
-                    result = .success(())
-                } catch {
-                    try? manager.removeItem(at: working)
-                    result = .failure(error)
-                }
+            let name = id.uuidString + "." + ext
+            let target = folder.appendingPathComponent(name)
+            if dropped {
+                try manager.moveItem(at: url, to: target)
+                try? manager.removeItem(at: url.deletingLastPathComponent())
+            } else {
+                try coordinatedCopy(url, to: target)
             }
-            if let failure { result = .failure(failure) }
-            return result
-        }.value
+            return .success(BroughtFile(name: name, made: made))
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    /// Copies a file once it can be read — downloaded first if it lives in iCloud — through a working name.
+    private nonisolated static func coordinatedCopy(_ url: URL, to target: URL) throws {
+        let manager = FileManager.default
+        let working = target.appendingPathExtension("partial")
+        var result: Result<Void, Error> = .failure(CocoaError(.fileReadUnknown))
+        var failure: NSError?
+        NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &failure) { readable in
+            do {
+                try? manager.removeItem(at: working)
+                try manager.copyItem(at: readable, to: working)
+                try manager.moveItem(at: working, to: target)
+                result = .success(())
+            } catch {
+                try? manager.removeItem(at: working)
+                result = .failure(error)
+            }
+        }
+        if let failure { throw failure }
+        try result.get()
+    }
+
+    /// A video's sound as an M4A file, through a working name.
+    private nonisolated static func exportSound(of url: URL, to target: URL) async throws {
+        let asset = AVURLAsset(url: url)
+        guard try await !asset.loadTracks(withMediaType: .audio).isEmpty else { throw AppError("This file has no readable audio track.") }
+        guard let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetAppleM4A) else {
+            throw AppError("This file has no readable audio track.")
+        }
+        let working = target.deletingPathExtension().appendingPathExtension("partial.m4a")
+        try? FileManager.default.removeItem(at: working)
+        do {
+            try await session.export(to: working, as: .m4a)
+            try? FileManager.default.removeItem(at: target)
+            try FileManager.default.moveItem(at: working, to: target)
+        } catch {
+            try? FileManager.default.removeItem(at: working)
+            throw error
+        }
+    }
+
+    /// When the recording was made: the media's own date if it has one, else the file's creation date.
+    private nonisolated static func madeDate(of url: URL) async -> Date? {
+        let plausible = { (date: Date) in date > Date(timeIntervalSince1970: 631_152_000) && date <= .now }
+        if let item = try? await AVURLAsset(url: url).load(.creationDate), let date = try? await item.load(.dateValue),
+           plausible(date) { return date }
+        return (try? url.resourceValues(forKeys: [.creationDateKey]))?.creationDate.flatMap { plausible($0) ? $0 : nil }
     }
 
     /// Whether a file came from a drop, which the app copied for itself into its temporary folder.
@@ -1326,7 +1610,9 @@ enum AppAlert: Equatable {
         let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         let inbox = documents.appendingPathComponent("Inbox", isDirectory: true).resolvingSymlinksInPath().path
         let temporary = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().path
-        if path.hasPrefix(inbox + "/") || path.hasPrefix(temporary + "/") { try? FileManager.default.removeItem(at: url) }
+        guard path.hasPrefix(inbox + "/") || path.hasPrefix(temporary + "/") else { return }
+        try? FileManager.default.removeItem(at: url)
+        if isDropped(url) { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
     }
 
     private func importedFile(_ id: UUID) -> URL? {
@@ -1415,7 +1701,19 @@ enum AppAlert: Equatable {
     /// Runs again what the system stopped, and anything still queued. Called when the app becomes active.
     func resumeFiles() {
         filesHeld = false
+        requeueOfflineFiles()
         runFiles()
+        retryFailedTranslations()
+        resumeSummaries()
+    }
+
+    /// Summaries a session asked for and didn't get — it was stopped out of sight and the background time ran out — are
+    /// written once the app is open again.
+    private func resumeSummaries() {
+        for record in records where record.summaryRequested == true && record.summary == nil && record.status == .completed
+            && record.error == nil && record.id != activeRecordID && !summarizing.contains(record.id) && fileJobs[record.id] == nil {
+            Task { await summarize(record.id) }
+        }
     }
 
     /// Stops a file. What was transcribed stays, as a transcript cut short; a file with no text yet leaves with its row.
@@ -1428,6 +1726,7 @@ enum AppAlert: Equatable {
         }
         copies[id]?.cancel()
         dropFileJob(id)
+        endIdleProcessing()
         if let file = importedFile(id) { try? FileManager.default.removeItem(at: file) }
         guard let index = index(of: id), !records[index].segments.isEmpty else {
             Task { await remove(id) }
@@ -1497,7 +1796,10 @@ enum AppAlert: Equatable {
         records[index].status = .inProgress
         fileJobs[id]?.running = true
         defer { fileJobs[id]?.running = false }
-        let decoder = MediaDecoder(chunkSeconds: configuration.speechProvider == .appleSpeech ? 20 : 300)
+        // Read in short stretches, sent in parts cut at pauses: about 20 s for Apple Speech, 5 min for Gemini.
+        let decoder = MediaDecoder(chunkSeconds: 10)
+        var cutter = configuration.speechProvider == .appleSpeech ? SilenceCutter(seconds: 20, leeway: 5)
+                                                                   : SilenceCutter(seconds: 300, leeway: 30)
         var ticker: Task<Void, Never>?
         defer { ticker?.cancel() }
         do {
@@ -1512,7 +1814,12 @@ enum AppAlert: Equatable {
             if duration > 0, let index = self.index(of: id) { records[index].recordingDuration = duration }
             fileJobs[id]?.indeterminate = duration <= 0
             let share = translates ? 0.8 : 1.0
-            while let chunk = try await decoder.next() {
+            var reading = true
+            while reading {
+                let stretch = try await decoder.next()
+                if stretch == nil { reading = false }
+                let parts = stretch.map { cutter.push($0) } ?? (cutter.flush().map { [$0] } ?? [])
+                for chunk in parts {
                 // On the device, a live session goes first.
                 while configuration.speechProvider == .appleSpeech && busy { try await Task.sleep(for: .seconds(1)) }
                 try Task.checkCancellation()
@@ -1544,6 +1851,7 @@ enum AppAlert: Equatable {
                 fileAttempts[id] = nil
                 await persist(index)
                 if duration > 0 { setFileProgress(id, share * min(1, end / duration)) }
+                }
             }
             await decoder.cancel()
             await fileSpeech.unload()
@@ -1618,6 +1926,22 @@ enum AppAlert: Equatable {
         let total = Double(max(1, max(runTotal, runFinished + fileOrder.count)))
         fileProcessing.update(fraction: (Double(runFinished) + value) / total, title: T("Transcribing"),
                               subtitle: records[index].shownTitle)
+    }
+
+    /// Files given up for want of a connection go back in the queue, from where their text ends.
+    func requeueOfflineFiles() {
+        var queued = false
+        for index in records.indices where records[index].source == .file && fileJobs[records[index].id] == nil
+            && records[index].error?.key == "Connect to the internet and try again." && importedFile(records[index].id) != nil {
+            records[index].status = .inProgress
+            records[index].error = nil
+            queueFile(records[index].id, from: records[index].segments.last?.end ?? 0)
+            queued = true
+        }
+        if queued {
+            libraryChanged()
+            runFiles()
+        }
     }
 
     /// Files a previous run left half done — the app was closed or stopped — go on from where their text ends, with
@@ -1835,9 +2159,10 @@ extension AppModel {
                 }
                 return .done
             }
-            if step % 2 == 0, step / 2 <= Self.lecture.count {
+            if step % 2 == 0, step / 2 <= Self.lecture.count, Self.lecture[step / 2 - 1].1 > (transcribedUntil[id] ?? 0) {
                 let (start, end, text, _) = Self.lecture[step / 2 - 1]
                 records[index].segments.append(TranscriptSegment(start: start, end: end, text: text))
+                transcribedUntil[id] = end
                 records[index].recordingDuration = 36.4
                 await persist(index)
             }

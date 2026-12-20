@@ -116,7 +116,8 @@ struct PairMenu: View {
             }
         } label: {
             if let to = pair.to {
-                Text("\(pair.from) \(Image(systemName: "arrow.right")) \(to)")
+                // Only where it goes: the full pair would crowd the bar, and the menu says the rest.
+                Text("\(Image(systemName: "arrow.right")) \(to)")
             } else {
                 // One word alone says nothing about what it is; the symbol says language.
                 Text("\(Image(systemName: "translate")) \(pair.from)")
@@ -284,7 +285,7 @@ struct SessionStatus: View {
                 SessionClock(model: model)
             }
             if model.phase == .recording || model.phase == .paused {
-                if model.isOffline {
+                if model.isOffline || model.translationOffline {
                     Image(systemName: "wifi.slash")
                         .foregroundStyle(.secondary)
                         .symbolEffect(.pulse, options: .repeat(.continuous), isActive: !reduceMotion)

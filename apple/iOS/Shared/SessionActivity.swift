@@ -21,9 +21,9 @@ enum SessionLink {
     static let url = URL(string: "altranscribe://session")!
 }
 
-/// Pause or Resume, from the Lock Screen or the Dynamic Island. It runs in the app, which holds the session.
-struct ToggleSessionPauseIntent: LiveActivityIntent {
-    static let title: LocalizedStringResource = "Pause or Resume"
+/// Pause, from the Lock Screen or the Dynamic Island. It runs in the app, which holds the session.
+struct PauseSessionIntent: LiveActivityIntent {
+    static let title: LocalizedStringResource = "Pause"
     static let isDiscoverable = false
 
     #if !WIDGET_EXTENSION
@@ -32,7 +32,25 @@ struct ToggleSessionPauseIntent: LiveActivityIntent {
 
     func perform() async throws -> some IntentResult {
         #if !WIDGET_EXTENSION
-        await controls.togglePause()
+        await controls.pause()
+        #endif
+        return .result()
+    }
+}
+
+/// Resume, from the Lock Screen or the Dynamic Island: an audio-recording intent, so the microphone may start again with
+/// the app out of sight — after a call, say.
+struct ResumeSessionIntent: AudioRecordingIntent, LiveActivityIntent {
+    static let title: LocalizedStringResource = "Resume"
+    static let isDiscoverable = false
+
+    #if !WIDGET_EXTENSION
+    @Dependency private var controls: SessionControls
+    #endif
+
+    func perform() async throws -> some IntentResult {
+        #if !WIDGET_EXTENSION
+        await controls.resume()
         #endif
         return .result()
     }
