@@ -97,7 +97,7 @@ enum AppAlert: Equatable {
     /// Set when an interruption paused the session, so its end resumes only what the interruption stopped.
     @ObservationIgnored private var pausedByInterruption = false
     @ObservationIgnored private var observers: [any NSObjectProtocol] = []
-    @ObservationIgnored private let api = APIClient()
+    @ObservationIgnored private let api = APIClient(keylessServers: true)
     /// Whether the running session has lost its connection; it keeps recording and catches up when it is back.
     private(set) var isOffline = false
     /// A stretch a session heard without a connection, as the transcript shows it until its text is in.
@@ -451,6 +451,19 @@ enum AppAlert: Equatable {
             needed.append(text)
         }
         return needed.filter { !savedKeys.contains($0) }
+    }
+
+    /// Whether the key sheet lets the person choose the service: it asks for the text model's key, and no text model
+    /// was picked yet.
+    func offersTextChoice(for followUp: KeyFollowUp) -> Bool {
+        !UserDefaults.standard.bool(forKey: Self.textModelChosenKey)
+            && keyToAsk(for: followUp) != KeyService.of(speech: settings.speechProvider)
+    }
+
+    /// The text model chosen by its service, as the key sheet offers it: the service's first model, from now on picked.
+    func pickTextService(_ service: KeyService) {
+        UserDefaults.standard.set(true, forKey: Self.textModelChosenKey)
+        if KeyService.of(text: settings) != service { settings.switchTextService(to: service.textService) }
     }
 
     /// The key the key sheet asks for, for what is to follow it.
@@ -824,7 +837,7 @@ enum AppAlert: Equatable {
                     while offset < samples.count {
                         let chunk = AudioChunk(samples: Array(samples[offset..<min(samples.count, offset + part)]),
                                                start: gap.start + Double(offset) / 16_000)
-                        segments += try await api.transcribe(chunk, settings: configuration, key: key)
+                        segments += Self.sentenceLines(try await api.transcribe(chunk, settings: configuration, key: key))
                         offset += part
                     }
                     guard let index = index(of: id) else { await store.discard(); gapStores[id] = nil; return }
@@ -1209,16 +1222,25 @@ enum AppAlert: Equatable {
                 try? await Task.sleep(for: .seconds(wait))
                 guard let self, self.online || self.settings.textProvider == .apple, !self.waitsForScreen(self.settings),
                       let index = self.index(of: id), let target = self.records[index].targetLanguage else { return }
-                let lines = self.untranslatedLines(id)
+                // Lines not tried yet first, those that failed after them: one that keeps failing doesn't hold the rest.
+                let lines = self.untranslatedLines(id).sorted { first, second in
+                    self.failedBefore(first, in: id) < self.failedBefore(second, in: id)
+                }
                 guard !lines.isEmpty else { return }
                 guard self.fileJobs[id] == nil else { return }
-                await self.inTurn { await self.translate(lines, in: id, target: target, stopOnRefusal: true) }
+                await self.inTurn { await self.translate(lines, in: id, target: target, stopOnFailure: true) }
                 guard let index = self.index(of: id) else { return }
                 // A failure no retry can mend — a refused key, a missing model — is left for Complete Translation.
                 let failures = self.records[index].segments.compactMap(\.translationError)
                 if failures.contains(where: { Self.passes(AppError($0)) == nil }) { return }
             }
         }
+    }
+
+    /// Whether a line already failed to translate: 1 if so, for ordering.
+    private func failedBefore(_ line: UUID, in id: UUID) -> Int {
+        guard let index = index(of: id) else { return 0 }
+        return records[index].segments.first { $0.id == line }?.translationError == nil ? 0 : 1
     }
 
     /// Runs work after the retries before it, one at a time.
@@ -1260,18 +1282,33 @@ enum AppAlert: Equatable {
         }
     }
 
-    /// Whether a translated transcript has lines without a translation.
-    /// Whether lines of a transcript failed to translate and are still without one: the library marks it.
+    /// Whether lines of a transcript failed to translate and are still without one.
     nonisolated static func failedTranslation(_ record: TranscriptRecord) -> Bool {
         record.targetLanguage != nil && record.segments.contains { $0.translationError != nil && $0.translation?.isEmpty != false }
     }
 
-    func missesTranslations(_ record: TranscriptRecord) -> Bool {
+    /// Whether a translated transcript has lines without a translation: what the library's triangle and the page's
+    /// "Some lines weren't translated" both say.
+    nonisolated static func missesTranslations(_ record: TranscriptRecord) -> Bool {
         record.targetLanguage != nil && record.segments.contains { $0.translation?.isEmpty != false && $0.text.contains { !$0.isWhitespace } }
     }
 
+    /// A cloud model's passages, one line for each sentence: a part comes back as one passage of minutes, which would
+    /// read, be searched and be translated as a single line. Each sentence gets its share of the time by length; lines
+    /// that come with times of their own stay as they are.
+    nonisolated static func sentenceLines(_ segments: [TranscriptSegment]) -> [TranscriptSegment] {
+        segments.flatMap { segment -> [TranscriptSegment] in
+            guard segment.estimated, segment.end > segment.start else { return [segment] }
+            let lines = TimedText.sentences(of: segment.text, range: segment.start...segment.end)
+            return lines.isEmpty ? [segment] : lines
+        }
+    }
+
+    /// `stopOnFailure`: a retry ends its round at the first line the service turns down — busy or not — and the rest
+    /// wait for the next round, later, rather than all going out into the same refusal.
     private func translate(_ lines: [UUID], in id: UUID, target: String, using base: AppSettings? = nil,
-                           stopOnRefusal: Bool = false, progress: ((Int, Int) -> Void)? = nil) async {
+                           stopOnRefusal: Bool = false, stopOnFailure: Bool = false,
+                           progress: ((Int, Int) -> Void)? = nil) async {
         guard !lines.isEmpty, !translating.contains(id) else { return }
         translating.insert(id)
         // The library's triangle follows what is still missing.
@@ -1287,10 +1324,10 @@ enum AppAlert: Equatable {
             if Task.isCancelled { return }
             await translateLine(line, in: id, using: translator)
             progress?(done + 1, lines.count)
-            if stopOnRefusal, let index = index(of: id),
+            if stopOnRefusal || stopOnFailure, let index = index(of: id),
                let error = records[index].segments.first(where: { $0.id == line })?.translationError,
-               Self.passes(AppError(error)) == nil {
-                // The service refuses: the other lines would only be refused too.
+               stopOnFailure || Self.passes(AppError(error)) == nil {
+                // The service refuses, or asks for a pause: the other lines would only be turned down too.
                 return
             }
         }
@@ -2036,7 +2073,7 @@ enum AppAlert: Equatable {
                 }
                 let segments = configuration.speechProvider == .appleSpeech
                     ? try await fileSpeech.transcribe(chunk, vocabulary: configuration.vocabulary)
-                    : try await api.transcribe(chunk, settings: configuration, key: key)
+                    : Self.sentenceLines(try await api.transcribe(chunk, settings: configuration, key: key))
                 ticker?.cancel()
                 try Task.checkCancellation()
                 guard let index = self.index(of: id) else { await decoder.cancel(); return .done }

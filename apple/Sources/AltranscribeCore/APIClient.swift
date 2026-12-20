@@ -30,7 +30,10 @@ final class NoRedirects: NSObject, URLSessionTaskDelegate, Sendable {
 
 public final class APIClient: Sendable {
     private let session: URLSession
-    public init(session: URLSession? = nil) {
+    /// Whether a server of one's own that speaks OpenAI's API may be called without a key, for one that asks for none.
+    private let keylessServers: Bool
+    public init(session: URLSession? = nil, keylessServers: Bool = false) {
+        self.keylessServers = keylessServers
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 120
         config.timeoutIntervalForResource = 300
@@ -42,7 +45,8 @@ public final class APIClient: Sendable {
                         body: Data? = nil, contentType: String = "application/json", method: String = "POST",
                         workspace: String? = nil) throws -> URLRequest {
         let endpoint = try APIEndpoint(endpoint)
-        if key.isEmpty && !endpoint.isLoopback {
+        let ownServer = keylessServers && auth == "bearer" && endpoint.base.host?.lowercased() != "api.openai.com"
+        if key.isEmpty && !endpoint.isLoopback && !ownServer {
             throw AppError("Save an API key for this service in Settings first.")
         }
         var request = URLRequest(url: endpoint.url(path))

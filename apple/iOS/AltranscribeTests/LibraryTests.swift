@@ -172,18 +172,16 @@ struct FormattingTests {
         #expect(model.takeKeyRequest() == nil)
     }
 
-    @Test func missingTranslationsAreFoundOnlyInTranslatedTranscripts() throws {
-        let (model, root) = try model()
-        defer { try? FileManager.default.removeItem(at: root) }
+    @Test func missingTranslationsAreFoundOnlyInTranslatedTranscripts() {
         var record = TranscriptRecord(title: "Lecture", source: .microphone, language: "en", speechModel: "")
         var translated = TranscriptSegment(start: 0, end: 1, text: "Hello.")
         translated.translation = "你好。"
         record.segments = [translated, TranscriptSegment(start: 1, end: 2, text: "  ")]
-        #expect(!model.missesTranslations(record))
+        #expect(!AppModel.missesTranslations(record))
         record.targetLanguage = "zh"
-        #expect(!model.missesTranslations(record))
+        #expect(!AppModel.missesTranslations(record))
         record.segments.append(TranscriptSegment(start: 2, end: 3, text: "Welcome."))
-        #expect(model.missesTranslations(record))
+        #expect(AppModel.missesTranslations(record))
     }
 
     @Test func theIslandClockMakesRoomForHours() {
@@ -277,6 +275,7 @@ struct FileAudioTests {
 struct TranslationMarkTests {
     @Test func aTranscriptWithLinesThatFailedIsMarked() {
         var record = TranscriptRecord(title: "Lecture", source: .microphone, language: "en", speechModel: "")
+        record.status = .completed
         var line = TranscriptSegment(start: 0, end: 1, text: "Hello.")
         line.translationError = LocalizedText("Connect to the internet and try again.")
         record.segments = [line]
@@ -286,5 +285,24 @@ struct TranslationMarkTests {
         #expect(RowInfo(record).attention)
         record.segments[0].translation = "你好。"
         #expect(!AppModel.failedTranslation(record))
+        #expect(!RowInfo(record).attention)
+        // A line not translated yet, failed or not, is marked the same way on the page and in the library.
+        record.segments.append(TranscriptSegment(start: 1, end: 2, text: "Welcome."))
+        #expect(RowInfo(record).attention)
+        // A file still on its way isn't marked: its lines are translated last.
+        record.status = .inProgress
+        #expect(!RowInfo(record).attention)
+    }
+
+    @Test func aCloudPassageBecomesOneLinePerSentence() {
+        let passage = TranscriptSegment(start: 0, end: 300, text: "Good morning. Today we look at panels. They make power.", estimated: true)
+        let lines = AppModel.sentenceLines([passage])
+        #expect(lines.map(\.text) == ["Good morning.", "Today we look at panels.", "They make power."])
+        #expect(lines.first?.start == 0)
+        #expect(lines.last?.end == 300)
+        #expect(zip(lines, lines.dropFirst()).allSatisfy { $0.end <= $1.start })
+        // Lines with times of their own are kept.
+        let timed = TranscriptSegment(start: 3, end: 5, text: "One. Two.")
+        #expect(AppModel.sentenceLines([timed]).count == 1)
     }
 }

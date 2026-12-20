@@ -222,7 +222,7 @@ struct RootView: View {
         case .apiKey:
             // One service's key at a time: what follows asks for the next one if it still needs it.
             let service = model.keyToAsk(for: afterKey)
-            APIKeySheet(service: service) {
+            APIKeySheet(service: service, choices: model.offersTextChoice(for: afterKey) ? KeyService.allCases : []) {
                 self.sheet = nil
                 switch afterKey {
                 case .start: start()

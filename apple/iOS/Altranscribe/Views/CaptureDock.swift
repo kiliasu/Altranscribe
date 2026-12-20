@@ -182,8 +182,8 @@ struct CaptureDock: View {
     }
 }
 
-/// The language capsule at the leading edge and Record in the middle — moved along when the capsule would reach it,
-/// and the capsule cut short before it would cover Record.
+/// The language capsule at the leading edge and Record always in the middle, where the thumb finds it: the capsule
+/// takes the room beside it and its words are cut short when they need more.
 private struct DockLayout: Layout {
     let spacing: CGFloat
 
@@ -196,10 +196,9 @@ private struct DockLayout: Layout {
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         guard subviews.count == 2 else { return }
         let record = subviews[1].sizeThatFits(.unspecified)
-        let room = max(.zero, bounds.width - record.width - spacing)
+        let recordX = bounds.midX - record.width / 2
+        let room = max(.zero, recordX - spacing - bounds.minX)
         let pair = subviews[0].sizeThatFits(ProposedViewSize(width: room, height: nil))
-        let recordX = min(max(bounds.midX - record.width / 2, bounds.minX + min(pair.width, room) + spacing),
-                          bounds.maxX - record.width)
         subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading,
                           proposal: ProposedViewSize(width: min(pair.width, room), height: nil))
         subviews[1].place(at: CGPoint(x: recordX, y: bounds.midY), anchor: .leading, proposal: .unspecified)

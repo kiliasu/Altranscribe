@@ -21,7 +21,9 @@ struct RowInfo: Identifiable, Equatable {
         duration = record.duration; status = record.status; hasRecording = record.hasRecording == true
         self.snippet = snippet
         self.found = found
-        attention = record.status == .interrupted || record.status == .failed || AppModel.failedTranslation(record)
+        // A file still on its way isn't missing anything yet: its lines are translated last.
+        attention = record.status == .interrupted || record.status == .failed
+            || (record.status != .inProgress && AppModel.missesTranslations(record))
     }
 
     /// How a transcript answers a search: not at all (nil), by its title (a row with no line), or by its words or its
@@ -565,32 +567,15 @@ private struct LibraryListStyle: ViewModifier {
     }
 }
 
-/// Search under the large title. On a narrow screen, where the bottom belongs to Record, it is pulled down into view,
-/// as in Mail. In the sidebar of a wide one it always shows, and joins once the list has its large title: a field
-/// there from the first moment opens the list folded past the title.
+/// Search where the system puts it, which keeps the large title: on a narrow screen at the bottom, under Record, as
+/// Contacts has it — one kept under the title would fold the title away; at the top of a wide screen's sidebar.
 private struct LibrarySearch: ViewModifier {
     let regular: Bool
     @Binding var query: String
     @Binding var shown: Bool
-    @State private var ready = false
 
     func body(content: Content) -> some View {
-        if !regular {
-            content.searchable(text: $query, isPresented: $shown, placement: .navigationBarDrawer(displayMode: .automatic),
-                               prompt: L("Search"))
-        } else {
-            Group {
-                if ready {
-                    content.searchable(text: $query, isPresented: $shown, placement: .sidebar, prompt: L("Search"))
-                } else {
-                    content
-                }
-            }
-            .task {
-                try? await Task.sleep(for: .milliseconds(300))
-                ready = true
-            }
-        }
+        content.searchable(text: $query, isPresented: $shown, placement: regular ? .sidebar : .automatic, prompt: L("Search"))
     }
 }
 

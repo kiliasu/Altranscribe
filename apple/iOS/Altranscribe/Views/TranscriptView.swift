@@ -70,7 +70,7 @@ struct TranscriptView: View {
                 if let error = record.error {
                     ProblemRow(text: T(error))
                 }
-                if model.missesTranslations(record), model.activeRecordID != id, !model.translating.contains(id),
+                if AppModel.missesTranslations(record), model.activeRecordID != id, !model.translating.contains(id),
                    model.fileJobs[id] == nil {
                     ProblemRow(text: T("Some lines weren't translated"), action: (T("Complete Translation"), { completeTranslation(record) }))
                 }
@@ -150,7 +150,7 @@ struct TranscriptView: View {
                         summarize(record)
                     }
                         .disabled(record.segments.isEmpty || model.summarizing.contains(id) || model.activeRecordID == id)
-                    if model.missesTranslations(record) && model.activeRecordID != id {
+                    if AppModel.missesTranslations(record) && model.activeRecordID != id {
                         Button(T("Complete Translation"), systemImage: "translate") { completeTranslation(record) }
                             .disabled(model.translating.contains(id))
                     }

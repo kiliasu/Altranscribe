@@ -22,6 +22,8 @@ struct CaptionsView: View {
     private var s = Scaled()
 
     private static let smallest = 0.6, largest = 3.0
+    /// The sizes the newest sentence is tried at, after its own without the original, when it doesn't fit.
+    private static let fits: [Double] = [1, 0.85, 0.7, 0.55]
     /// One press of Bigger or Smaller, and how large the original stands beside its translation.
     private static let step = 1.2, originalScale = 0.55
 
@@ -41,7 +43,8 @@ struct CaptionsView: View {
             captions(lines, translated: translated, size: size)
                 .allowsHitTesting(false)
         }
-        .safeAreaBar(edge: .top) { topBar(translated: translated) }
+        // Above the captions rather than over their room: they keep the height when the controls come.
+        .overlay(alignment: .top) { topBar(translated: translated) }
         .safeAreaBar(edge: .bottom) { bottomBar }
         // The whole screen, bars and all, takes the touch that brings the controls and the pinch that sizes the text;
         // a control that shows answers its own touch first.
@@ -100,16 +103,27 @@ struct CaptionsView: View {
                 .padding(.horizontal, metrics.margin)
                 .padding(.bottom, s.x24)
         } else {
-            // Settled sentences are never cut short: what doesn't fit fades out at the top.
-            VStack(alignment: .leading, spacing: s.x24) {
+            // From the bottom up: the lines still waiting, then the newest settled one — smaller, and without its
+            // original, when that is what it takes to show it whole — then earlier ones, fading out at the top.
+            CaptionStack(spacing: s.x24, lead: lines.firstIndex { $0.role == .lead }) {
                 ForEach(lines, id: \.segment.id) { line in
-                    caption(line.segment, role: line.role, translated: translated, size: size)
-                        .opacity(line.role == .older ? Emphasis.older : 1)
-                        .transition(.opacity.combined(with: .offset(y: Space.x16)))
+                    Group {
+                        if line.role == .lead {
+                            ViewThatFits(in: .vertical) {
+                                caption(line.segment, role: .lead, original: true, size: size)
+                                ForEach(Self.fits, id: \.self) { fit in
+                                    caption(line.segment, role: .lead, original: false, size: size * fit)
+                                }
+                            }
+                        } else {
+                            caption(line.segment, role: line.role, original: true, size: size)
+                        }
+                    }
+                    .opacity(line.role == .older ? Emphasis.older : 1)
+                    .transition(.opacity.combined(with: .offset(y: Space.x16)))
                 }
             }
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, minHeight: .zero, maxHeight: .infinity, alignment: .bottomLeading)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .mask {
                 VStack(spacing: .zero) {
                     LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: Space.x44)
@@ -124,7 +138,7 @@ struct CaptionsView: View {
 
     /// A sentence as a caption: with a translation, the original small above it, or the translation alone; as spoken
     /// when it has none; small, and only its latest words, while its translation is on its way.
-    @ViewBuilder private func caption(_ segment: TranscriptSegment, role: Role, translated: Bool, size: CGFloat) -> some View {
+    @ViewBuilder private func caption(_ segment: TranscriptSegment, role: Role, original: Bool, size: CGFloat) -> some View {
         let translation = Self.hasTranslation(segment) ? segment.translation : nil
         VStack(alignment: .leading, spacing: s.x8) {
             if role == .waiting {
@@ -135,7 +149,7 @@ struct CaptionsView: View {
                     .lineLimit(2)
                     .truncationMode(.head)
             } else if let translation {
-                if !translationOnly && segment.text.contains(where: { !$0.isWhitespace }) {
+                if original && !translationOnly && segment.text.contains(where: { !$0.isWhitespace }) {
                     Text(segment.text)
                         .font(.system(size: size * Self.originalScale, weight: .medium))
                         // Dimmed once, by the caption's own strength when it is an older one.
@@ -151,6 +165,7 @@ struct CaptionsView: View {
             }
         }
         .lineSpacing(Space.x4)
+        .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -166,6 +181,8 @@ struct CaptionsView: View {
                 .buttonStyle(.glass)
                 .buttonBorderShape(.circle)
                 .accessibilityLabel(T("Close"))
+                // Esc on a keyboard, also while the controls are away.
+                .keyboardShortcut(.cancelAction)
                 Spacer(minLength: .zero)
                 Menu {
                     Section(T("Size")) {
@@ -245,5 +262,32 @@ struct CaptionsView: View {
             try? await Task.sleep(for: time)
             if !Task.isCancelled { controls = false }
         }
+    }
+}
+
+/// The captions from the bottom up: the lines still waiting with the room they need, the newest settled one with
+/// what is left — it picks a size that fits — then the earlier ones above, as far as they go; past the top they are
+/// cut by the fade.
+private struct CaptionStack: Layout {
+    let spacing: CGFloat
+    let lead: Int?
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        CGSize(width: proposal.width ?? .zero, height: proposal.height ?? .zero)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var bottom = bounds.maxY
+        func place(_ index: Int, room: CGFloat? = nil) {
+            let size = subviews[index].sizeThatFits(ProposedViewSize(width: bounds.width, height: room))
+            bottom -= size.height
+            subviews[index].place(at: CGPoint(x: bounds.minX, y: bottom), anchor: .topLeading,
+                                  proposal: ProposedViewSize(width: bounds.width, height: size.height))
+            bottom -= spacing
+        }
+        let lead = lead ?? -1
+        for index in subviews.indices.reversed() where index > lead { place(index) }
+        if subviews.indices.contains(lead) { place(lead, room: max(.zero, bottom - bounds.minY)) }
+        for index in subviews.indices.reversed() where index < lead { place(index) }
     }
 }

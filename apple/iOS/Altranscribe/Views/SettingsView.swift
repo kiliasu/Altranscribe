@@ -6,6 +6,8 @@ import AltranscribeCore
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    /// The rows' height with the bar above them, so a form on a wide screen is as tall as what it holds.
+    @State private var height: CGFloat = Size.target * 16
 
     var body: some View {
         NavigationStack {
@@ -36,13 +38,21 @@ struct SettingsView: View {
                     LabeledContent(T("Version"), value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
                 }
             }
+            // The rows and the bar above them; not what is below, where a keyboard would add to it.
+            .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                geometry.contentSize.height + geometry.contentInsets.top
+            } action: { _, content in
+                if content > .zero { height = content }
+            }
             .navigationTitle(T("Settings"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) { Button(role: .close) { dismiss() } }
             }
         }
-        .presentationSizing(.form)
+        // As tall as its rows on a wide screen, Version included, as far as the window allows.
+        .frame(idealHeight: height)
+        .presentationSizing(.form.fitted(horizontal: false, vertical: true))
         .modifier(AlertPresenter(model: model))
     }
 
@@ -144,6 +154,7 @@ struct TextModelPicker: View {
 /// A server of one's own that speaks OpenAI's API: where it is, the model it runs, and a key if it asks for one.
 private struct CustomServerFields: View {
     @Environment(AppModel.self) private var model
+    @State private var removing = false
 
     var body: some View {
         @Bindable var model = model
@@ -160,9 +171,16 @@ private struct CustomServerFields: View {
         TextField(L("Model"), text: $model.settings.textModel)
             .autocorrectionDisabled()
             .textInputAutocapitalization(.never)
-        // Kept under the server's address, so the address comes first.
+        // Kept under the server's address, so the address comes first. A server may want no key at all.
         APIKeyField(target: .custom)
             .disabled(model.customAddress.isEmpty)
+        if model.customKeySaved {
+            Button(L("Remove"), role: .destructive) { removing = true }
+                .confirmationDialog(T("Remove the API key?"), isPresented: $removing, titleVisibility: .visible) {
+                    Button(L("Remove"), role: .destructive) { Task { await model.saveCustomKey("") } }
+                    Button(L("Cancel"), role: .cancel) {}
+                }
+        }
     }
 }
 
@@ -223,12 +241,29 @@ struct APIKeySheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var key = ""
     @FocusState private var focused: Bool
+    @State private var chosen: KeyService
     let service: KeyService
+    /// The services to choose from, when the key is for a text model not picked yet.
+    let choices: [KeyService]
     let done: () -> Void
+
+    init(service: KeyService, choices: [KeyService] = [], done: @escaping () -> Void) {
+        self.service = service; self.choices = choices; self.done = done
+        _chosen = State(initialValue: service)
+    }
 
     var body: some View {
         NavigationStack {
             Form {
+                if !choices.isEmpty {
+                    Picker(L("Text Model"), selection: $chosen) {
+                        ForEach(choices) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets())
+                }
                 HStack(spacing: Space.x12) {
                     SecureField(L("API Key"), text: $key)
                         .textContentType(.password)
@@ -244,7 +279,7 @@ struct APIKeySheet: View {
                     .buttonBorderShape(.capsule)
                 }
             }
-            .navigationTitle(service.title)
+            .navigationTitle(chosen.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -265,7 +300,12 @@ struct APIKeySheet: View {
         let value = key
         guard !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         // Asked for what is about to happen, it leaves the speech engine as it is.
-        Task { if await model.saveKey(value, for: service, makesEngine: false) { done() } }
+        let service = chosen, picks = !choices.isEmpty
+        Task {
+            guard await model.saveKey(value, for: service, makesEngine: false) else { return }
+            if picks { model.pickTextService(service) }
+            done()
+        }
     }
 }
 
