@@ -21,6 +21,8 @@ struct TranscriptView: View {
     /// Opened from search results: where the words are, to go to and mark for a moment; then handed back.
     var reveal: SearchReveal?
     var revealed: () -> Void = {}
+    /// Whether the page's own rename or delete dialog is up, so the menu bar waits.
+    var dialogUp: Binding<Bool> = .constant(false)
 
     @AppStorage("display") private var display = DisplayMode.both
     @AppStorage("timestamps") private var timestamps = false
@@ -35,16 +37,18 @@ struct TranscriptView: View {
 
     init(id: UUID, bottom: PageBottom, start: @escaping () -> Void, openSession: @escaping () -> Void,
          close: @escaping () -> Void, namespace: Namespace.ID, showInfo: @escaping () -> Void = {}, covered: Bool = false,
-         reveal: SearchReveal? = nil, revealed: @escaping () -> Void = {}) {
+         reveal: SearchReveal? = nil, revealed: @escaping () -> Void = {}, dialogUp: Binding<Bool> = .constant(false)) {
         self.id = id; self.bottom = bottom; self.start = start; self.openSession = openSession
         self.close = close; self.namespace = namespace; self.showInfo = showInfo; self.covered = covered
-        self.reveal = reveal; self.revealed = revealed
+        self.reveal = reveal; self.revealed = revealed; self.dialogUp = dialogUp
     }
 
     private var record: TranscriptRecord? { model.records.first { $0.id == id } }
 
     var body: some View {
-        if let record { content(record) }
+        Group { if let record { content(record) } }
+            .onChange(of: renaming || deleting) { _, up in dialogUp.wrappedValue = up }
+            .onDisappear { dialogUp.wrappedValue = false }
     }
 
     private func content(_ record: TranscriptRecord) -> some View {

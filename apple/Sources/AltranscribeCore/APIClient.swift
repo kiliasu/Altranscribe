@@ -3,14 +3,19 @@ import Foundation
 public struct APIEndpoint: Sendable {
     public let base: URL
     public let isLoopback: Bool
+    /// On this computer or phone, a local network or Tailscale: the only places plain HTTP is accepted.
+    public let isPrivate: Bool
     public init(_ value: String) throws {
         guard var parts = URLComponents(string: value.trimmingCharacters(in: .whitespacesAndNewlines)),
-              let host = parts.host?.lowercased(), !host.isEmpty,
+              var host = parts.host?.lowercased(), !host.isEmpty,
               parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil else {
             throw AppError("Enter a complete API URL without credentials, query parameters or a username.")
         }
+        // A name written with its final dot is the same name; without it, App Transport Security knows it too.
+        if host.hasSuffix("."), host.count > 1 { host.removeLast() }
         isLoopback = ["localhost", "127.0.0.1", "::1", "[::1]"].contains(host)
-        guard parts.scheme == "https" || (parts.scheme == "http" && isLoopback) else {
+        isPrivate = isLoopback || Self.isPrivate(host)
+        guard parts.scheme == "https" || (parts.scheme == "http" && isPrivate) else {
             throw AppError("Online APIs require HTTPS. HTTP is allowed only for loopback addresses.")
         }
         parts.host = host
@@ -19,6 +24,37 @@ public struct APIEndpoint: Sendable {
         base = url
     }
     public func url(_ path: String) -> URL { base.appendingPathComponent(path) }
+
+    /// A host on a local network or Tailscale, told by its address as written, never by what a name resolves to: the
+    /// private IPv4 ranges, link-local and unique-local IPv6, and Tailscale's 100.64.0.0/10; or a name ending in
+    /// `.local` or `.ts.net`. `10.example.com` and `evil-ts.net` are not.
+    static func isPrivate(_ host: String) -> Bool {
+        var name = host.lowercased()
+        if name.hasPrefix("["), name.hasSuffix("]") { name = String(name.dropFirst().dropLast()) }
+        if let zone = name.firstIndex(of: "%") { name = String(name[..<zone]) }
+        if name.hasSuffix(".") { name.removeLast() }
+        var v4 = in_addr()
+        if inet_pton(AF_INET, name, &v4) == 1 {
+            let octets = withUnsafeBytes(of: v4.s_addr) { Array($0) }
+            let first = octets[0], second = octets[1]
+            return first == 10 || first == 127
+                || (first == 172 && (16...31).contains(second))
+                || (first == 192 && second == 168)
+                || (first == 169 && second == 254)
+                || (first == 100 && (64...127).contains(second))
+        }
+        var v6 = in6_addr()
+        if inet_pton(AF_INET6, name, &v6) == 1 {
+            let bytes = withUnsafeBytes(of: v6) { Array($0) }
+            // An IPv4 address written as IPv6 (::ffff:a.b.c.d) is judged as the IPv4 address it is.
+            if bytes[0..<10].allSatisfy({ $0 == 0 }), bytes[10] == 0xFF, bytes[11] == 0xFF {
+                return isPrivate(bytes[12...].map(String.init).joined(separator: "."))
+            }
+            let loopback = bytes.dropLast().allSatisfy { $0 == 0 } && bytes.last == 1
+            return loopback || bytes[0] & 0xFE == 0xFC || (bytes[0] == 0xFE && bytes[1] & 0xC0 == 0x80)
+        }
+        return name.hasSuffix(".local") || name.hasSuffix(".ts.net")
+    }
 }
 
 final class NoRedirects: NSObject, URLSessionTaskDelegate, Sendable {

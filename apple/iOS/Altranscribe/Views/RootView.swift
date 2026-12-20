@@ -46,6 +46,11 @@ struct RootView: View {
     @State private var restored = false
     /// The words a search found, for the transcript opened from its results.
     @State private var reveal: SearchReveal?
+    @State private var searchShown = false
+    @State private var findRequests = 0
+    /// A dialog of the library's or the page's own is up: the menu bar waits for it.
+    @State private var libraryDialog = false
+    @State private var pageDialog = false
     /// The session shown as captions, over everything, in the one cover: it stays through a change of width.
     @State private var captions = false
     /// The system's appearance, outside the cover: what the cover goes back to when its captions close.
@@ -60,7 +65,9 @@ struct RootView: View {
         // The split view is the system's own: default style and column widths, a sidebar list, no backgrounds. On
         // iPadOS 27.0 that draws the sidebar as a full-height material column.
         NavigationSplitView(columnVisibility: $columns) {
-            LibraryView(regular: regular, selection: $selection, reveal: $reveal, sheet: $sheet, bottomControl: libraryBottom,
+            LibraryView(regular: regular, selection: $selection, reveal: $reveal, searchShown: $searchShown,
+                        findRequests: findRequests, dialogUp: $libraryDialog, sheet: $sheet,
+                        bottomControl: libraryBottom,
                         start: start, vocabulary: showVocabulary, pickFiles: pickFiles, pickPhotos: pickPhotos,
                         openSession: showSession,
                         namespace: namespace)
@@ -93,6 +100,8 @@ struct RootView: View {
             UIApplication.shared.isIdleTimerDisabled = awake
         }
         .sheet(item: $sheet, content: sheetContent)
+        // What the menu bar and a keyboard reach in this window.
+        .focusedSceneValue(\.windowActions, windowActions)
         .fileImporter(isPresented: $importing, allowedContentTypes: [.audio, .movie], allowsMultipleSelection: true) { result in
             if case .success(let urls) = result { Task { await model.importFiles(urls) } }
         }
@@ -167,7 +176,8 @@ struct RootView: View {
             TranscriptView(id: selection, bottom: pageBottom, start: start, openSession: showSession,
                            close: { self.selection = nil }, namespace: namespace,
                            showInfo: { sheet = .info(selection) }, covered: sheet != nil,
-                           reveal: reveal?.record == selection ? reveal : nil, revealed: { reveal = nil })
+                           reveal: reveal?.record == selection ? reveal : nil, revealed: { reveal = nil },
+                           dialogUp: $pageDialog)
                 .id(selection)
         } else {
             Image(systemName: "waveform")
@@ -236,6 +246,49 @@ struct RootView: View {
             }
             .id(service)
         }
+    }
+
+    /// The window's commands, for the menu bar and the keyboard.
+    /// Each only while it can be done: nothing — a sheet, a picker, an alert — is in front of the window; the library's
+    /// own commands not while the session's page or its captions cover it.
+    private var windowActions: WindowActions {
+        let blocked = sheet != nil || importing || pickingPhotos || model.alert != nil || libraryDialog || pageDialog
+        let covered = captions || (!regular && sessionInFront && running)
+        func when(_ allowed: Bool, _ action: @escaping WindowActions.Action) -> WindowActions.Action? { allowed ? action : nil }
+        let record: WindowActions.Action?
+        switch model.phase {
+        case .idle: record = when(!blocked && !covered, { start() })
+        case .preparing: record = when(!blocked, { model.cancelStart() })
+        case .recording, .paused: record = when(!blocked, { model.stop() })
+        case .finishing: record = nil
+        }
+        return WindowActions(recording: running, record: record,
+                             importFiles: when(!blocked && !covered, { pickFiles() }),
+                             find: when(!blocked && !covered, { findInLibrary() }),
+                             settings: when(!blocked && !covered, { showSettings() }),
+                             captions: when(running && !blocked && !captions, { openCaptions() }),
+                             info: when(selection != nil && !blocked && !covered, { showInfo() }))
+    }
+
+    /// The library comes first — in a wide window beside the page, in a narrow one instead of it — and its search once
+    /// it is in front: asked again, the field takes the keyboard again.
+    private func findInLibrary() {
+        if regular {
+            if columns == .detailOnly { withAnimation { columns = .doubleColumn } }
+        } else {
+            selection = nil
+        }
+        // Once the library is in front, its field takes the keyboard; words already typed stay.
+        Task {
+            try? await Task.sleep(for: .milliseconds(400))
+            findRequests += 1
+        }
+    }
+
+    private func showSettings() { sheet = .settings }
+
+    private func showInfo() {
+        if let selection { sheet = .info(selection) }
     }
 
     // MARK: Moving between them

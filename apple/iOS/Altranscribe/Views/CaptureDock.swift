@@ -39,7 +39,8 @@ struct RecordButton: View {
         .frame(minWidth: Size.target, minHeight: Size.target)
         .disabled(model.phase == .finishing)
         .accessibilityLabel(label)
-        .keyboardShortcut(recording ? "." : "r", modifiers: .command)
+        // ⌘R is the menu's; ⌘. also stops.
+        .keyboardShortcut(recording ? KeyboardShortcut(".", modifiers: .command) : nil)
     }
 
     private var label: String {

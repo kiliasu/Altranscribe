@@ -57,6 +57,14 @@ targets:
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         NSMicrophoneUsageDescription: Altranscribe transcribes what the microphone hears.
         NSSpeechRecognitionUsageDescription: Altranscribe uses Apple Speech to transcribe on this device.
+        NSLocalNetworkUsageDescription: Altranscribe reaches the servers you add on your local network.
+        # Plain HTTP only where the core accepts it: the local network, and Tailscale's names.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+          NSExceptionDomains:
+            ts.net:
+              NSIncludesSubdomains: true
+              NSExceptionAllowsInsecureHTTPLoads: true
         ITSAppUsesNonExemptEncryption: false
     settings:
       base:

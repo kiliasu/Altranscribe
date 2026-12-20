@@ -306,3 +306,27 @@ struct TranslationMarkTests {
         #expect(AppModel.sentenceLines([timed]).count == 1)
     }
 }
+
+/// Where plain HTTP may go: this device, a local network and Tailscale, told by the address itself.
+struct AddressTests {
+    @Test func plainHTTPOnlyForLocalNetworksAndTailscale() {
+        let allowed = ["http://10.0.0.5:11434/v1", "http://172.16.0.1/v1", "http://172.31.255.1/v1", "http://192.168.1.20:8080/v1",
+                       "http://169.254.3.4/v1", "http://100.64.0.1/v1", "http://100.127.255.254/v1", "http://[fd7a:115c:a1e0::1]:8080/v1",
+                       "http://[fe80::1]/v1", "http://studio.local:1234/v1", "http://box.tail1234.ts.net/v1", "http://127.0.0.1:11434/v1",
+                       "http://localhost:8080/v1", "https://api.example.com/v1", "https://8.8.8.8/v1"]
+        for address in allowed { #expect((try? APIEndpoint(address)) != nil, "\(address)") }
+        let refused = ["http://172.32.0.1/v1", "http://172.15.0.1/v1", "http://100.128.0.1/v1", "http://100.63.0.1/v1",
+                       "http://10.example.com/v1", "http://192.168.1.1.example.com/v1", "http://evil-ts.net/v1", "http://ts.net/v1",
+                       "http://example.com/v1", "http://8.8.8.8/v1", "http://[2001:db8::1]/v1", "http://local/v1", "http://nas/v1"]
+        for address in refused { #expect((try? APIEndpoint(address)) == nil, "\(address)") }
+    }
+}
+
+extension AddressTests {
+    @Test func addressesWrittenOtherwiseAreJudgedTheSame() {
+        #expect((try? APIEndpoint("http://[::ffff:192.168.1.5]:8080/v1")) != nil)
+        #expect((try? APIEndpoint("http://[::ffff:8.8.8.8]/v1")) == nil)
+        #expect((try? APIEndpoint("http://box.tail1234.ts.net./v1"))?.base.host == "box.tail1234.ts.net")
+        #expect((try? APIEndpoint("http://localhost./v1"))?.isLoopback == true)
+    }
+}

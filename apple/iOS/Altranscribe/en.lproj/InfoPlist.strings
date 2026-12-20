@@ -1,2 +1,3 @@
 "NSMicrophoneUsageDescription" = "Altranscribe transcribes what the microphone hears.";
 "NSSpeechRecognitionUsageDescription" = "Altranscribe uses Apple Speech to transcribe on this device.";
+"NSLocalNetworkUsageDescription" = "Altranscribe reaches the servers you add on your local network.";

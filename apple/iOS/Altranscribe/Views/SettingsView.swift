@@ -155,14 +155,28 @@ struct TextModelPicker: View {
 private struct CustomServerFields: View {
     @Environment(AppModel.self) private var model
     @State private var removing = false
+    /// The address as typed; it becomes the server's once it is a whole address the app may use.
+    @State private var address = ""
+    @FocusState private var editing: Bool
 
     var body: some View {
         @Bindable var model = model
-        TextField(T("Server Address"), text: $model.settings.textBaseURL, prompt: Text(verbatim: "https://example.com/v1"))
+        TextField(T("Server Address"), text: $address, prompt: Text(verbatim: "https://example.com/v1"))
             .keyboardType(.URL)
             .textContentType(.URL)
             .autocorrectionDisabled()
             .textInputAutocapitalization(.never)
+            .focused($editing)
+            .submitLabel(.done)
+            .onSubmit(commit)
+            .onChange(of: editing) { _, now in if !now { commit() } }
+            // Taken as it is typed once it is a whole address the app may use, so the key below opens at once.
+            .onChange(of: address) { _, typed in
+                let trimmed = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty, (try? APIEndpoint(trimmed)) != nil { model.settings.textBaseURL = trimmed }
+            }
+            .onAppear { address = model.settings.textBaseURL }
+            .onDisappear(perform: commit)
             // The key is kept under the address: another address has its own, or none.
             .task(id: model.settings.textBaseURL) {
                 try? await Task.sleep(for: .milliseconds(400))
@@ -181,6 +195,23 @@ private struct CustomServerFields: View {
                     Button(L("Cancel"), role: .cancel) {}
                 }
         }
+    }
+
+    /// Takes the address when it can be used — https, or http on a local network or Tailscale — and otherwise says
+    /// why and puts back the one before.
+    private func commit() {
+        // Gone because another text model was chosen: its address is that model's now.
+        guard model.settings.textService == .custom else { return }
+        let typed = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard typed != model.settings.textBaseURL else { return }
+        if !typed.isEmpty {
+            do { _ = try APIEndpoint(typed) } catch {
+                model.alert = .problem(LocalizedText(error: error))
+                address = model.settings.textBaseURL
+                return
+            }
+        }
+        model.settings.textBaseURL = typed
     }
 }
 

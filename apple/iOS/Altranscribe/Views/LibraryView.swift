@@ -146,6 +146,12 @@ struct LibraryView: View {
     @Binding var selection: UUID?
     /// Where the words searched for are in the transcript opened from the results.
     @Binding var reveal: SearchReveal?
+    /// Whether the search field is in use.
+    @Binding var searchShown: Bool
+    /// Counts the menu bar's Search: each one puts the keyboard in the field, its words kept.
+    let findRequests: Int
+    /// Whether a dialog of the library's own is up, so the menu bar waits.
+    @Binding var dialogUp: Bool
     @Binding var sheet: AppSheet?
     let bottomControl: LibraryBottom
     let start: () -> Void
@@ -163,8 +169,8 @@ struct LibraryView: View {
     /// Whether the rows have been built once. Until then they are made as the list is drawn, so it never opens on an
     /// empty library for a moment.
     @State private var built = false
-    /// Whether the search field is in use.
-    @State private var searchShown = false
+    @FocusState private var searchFocused: Bool
+
     @State private var renaming: UUID?
     @State private var renameText = ""
     @State private var deleting: UUID?
@@ -187,20 +193,13 @@ struct LibraryView: View {
             }
             .navigationTitle(L("Transcripts"))
             .navigationBarTitleDisplayMode(.large)
-            .modifier(LibrarySearch(regular: regular, query: $query, shown: $searchShown))
-            .toolbar { if selecting { selectionBar } else { libraryBar } }
-            .background {
-                // ⌘, and ⌘O reach Settings and the file picker without their menus having been opened first.
-                Group {
-                    Button(T("Settings")) { sheet = .settings }
-                        .keyboardShortcut(",", modifiers: .command)
-                    Button(T("Files"), action: pickFiles)
-                        .keyboardShortcut("o", modifiers: .command)
-                }
-                .opacity(.zero)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
+            .modifier(LibrarySearch(regular: regular, query: $query, shown: $searchShown, focused: $searchFocused))
+            .onChange(of: findRequests) {
+                searchShown = true
+                searchFocused = true
             }
+            .onChange(of: renaming != nil || deleting != nil || deletingPicked) { _, up in dialogUp = up }
+            .toolbar { if selecting { selectionBar } else { libraryBar } }
             .onChange(of: model.recordIDs) { _, ids in picked.formIntersection(ids) }
             .alert(T("Rename"), isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
                 TextField(L("Title"), text: $renameText)
@@ -420,6 +419,8 @@ struct LibraryView: View {
     private func finished(_ row: RowInfo) -> some View {
         LibraryRow(row: row, missingStretch: model.gapRecords.contains(row.id))
             .tag(row.id)
+            // Dragged out — to Files, Mail, Notes, another app beside it — a transcript goes as a text file.
+            .draggable(export(row, as: .text))
             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                 Button(L("Delete"), systemImage: "trash", role: .destructive) { deleting = row.id }
             }
@@ -573,9 +574,11 @@ private struct LibrarySearch: ViewModifier {
     let regular: Bool
     @Binding var query: String
     @Binding var shown: Bool
+    var focused: FocusState<Bool>.Binding
 
     func body(content: Content) -> some View {
         content.searchable(text: $query, isPresented: $shown, placement: regular ? .sidebar : .automatic, prompt: L("Search"))
+            .searchFocused(focused)
     }
 }
 
