@@ -212,7 +212,17 @@ struct CloudSpeechState {
         return CloudSpeechUpdate(segment: line, finalized: finalized, directLine: directLine(for: key))
     }
 
-    mutating func receive(_ event: [String: Any]) -> [CloudSpeechUpdate] {
+    /// Live WebSockets and offline developer replays use the same decoder.
+    mutating func receivePacket(_ data: Data, now: ContinuousClock.Instant = .now) throws -> [CloudSpeechUpdate] {
+        guard let event = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw AppError("The API returned an invalid response.")
+        }
+        var updates = receive(event, now: now)
+        if failure != nil { updates += settleDirectOutput() }
+        return updates
+    }
+
+    mutating func receive(_ event: [String: Any], now: ContinuousClock.Instant = .now) -> [CloudSpeechUpdate] {
         if let id = event["event_id"] as? String {
             guard eventIDs.insert(id).inserted else { return [] }
             if eventIDs.count > 4096 { eventIDs = [id] }
@@ -287,12 +297,12 @@ struct CloudSpeechState {
         if direct {
             let changed = input?.isEmpty == false || output?.isEmpty == false
             let words = input?.contains(where: Self.isWord) == true || output?.contains(where: Self.isWord) == true
-            let paused = lastText.duration(to: .now) >= directSegmentGap
-            if changed { lastText = .now }
+            let paused = lastText.duration(to: now) >= directSegmentGap
+            if changed { lastText = now }
             if words { awaitingOutput = false }
             // No more captured audio arrives during a drain. Preserve
             // spacing between late events without extending subtitle times.
-            let elapsed = lastAudio.duration(to: .now).components
+            let elapsed = lastAudio.duration(to: now).components
             let seconds = Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
             let observed = finishing ? end + (seconds * 10).rounded(.down) / 10 : end
             let revision = live.receive(input: input, output: output, at: end, from: windowStart, observed: observed,

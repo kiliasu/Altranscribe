@@ -110,6 +110,9 @@ public actor CloudSpeechSession {
     private let onFailure: @Sendable (AppError) -> Void
     nonisolated let renewAfter: Duration, renewBy: Duration, drainTimeout: Duration
     private var connections: [UUID: Connection] = [:]
+    #if DEBUG
+    private var serverTrace: GeminiServerTrace?
+    #endif
     private var active: UUID?, candidate: UUID?
     private enum DrainResult { case confirmed, received, incomplete }
     private var retiring: [UUID: Task<DrainResult, Error>] = [:]
@@ -154,6 +157,9 @@ public actor CloudSpeechSession {
 
     public func start() async throws {
         guard settings.usesCloudLive, !key.isEmpty else { throw AppError("Save an API key for the speech service.") }
+        #if DEBUG
+        serverTrace = GeminiServerTrace.take(for: settings)
+        #endif
         do {
             let id = try await connect()
             try check()
@@ -368,14 +374,12 @@ public actor CloudSpeechSession {
         guard !cancelled, let connection = connections[id] else { return }
         connection.delivering += 1
         defer { connection.delivering -= 1 }
+        let now = ContinuousClock.now
+        #if DEBUG
+        serverTrace?.append(data, from: id, state: connection.state, at: now, excluding: key)
+        #endif
         do {
-            guard let event = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                throw AppError("The API returned an invalid response.")
-            }
-            var updates = connection.state.receive(event)
-            if connection.state.failure != nil {
-                updates += connection.state.settleDirectOutput()
-            }
+            let updates = try connection.state.receivePacket(data, now: now)
             // A final packet can carry both the last usable deltas and an interruption. Deliver
             // its text before stopping capture so the saved interruption includes what arrived.
             if id == active || retiring[id] != nil {
@@ -704,6 +708,10 @@ public actor CloudSpeechSession {
     }
     private func close(_ id: UUID) { connections.removeValue(forKey: id)?.close() }
     public func cancel() {
+        #if DEBUG
+        serverTrace?.close()
+        serverTrace = nil
+        #endif
         cancelled = true; renewTimer?.cancel(); replacement?.cancel(); idleWatch?.cancel()
         for connection in connections.values { connection.close() }
         connections.removeAll()
