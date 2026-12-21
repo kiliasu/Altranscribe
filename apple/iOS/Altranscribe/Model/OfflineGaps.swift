@@ -121,15 +121,15 @@ actor OfflineGaps {
 }
 
 extension AppError {
-    /// Whether the service turned the session down until Settings change — the key, or the model — rather than for a
-    /// while: no new connection gets past it.
+    /// Whether the service turned a running session down until Settings change — the key, the model, the vocabulary —
+    /// rather than for a while: no new connection gets past it. A request it rejected otherwise is tried again; one
+    /// rejected as a session starts stops it there, as any failure but the network's does.
     var refusesSession: Bool {
         [
             "The service did not accept the API key. Check it in Settings.",
             "The service does not offer %@ to this API key. Choose another model in Settings.",
             "HTTP %@. Check the API key and model access.",
             "Save an API key for the speech service.",
-            "The cloud speech service rejected the request. Check the model, language and credentials.",
             "Vocabulary hints for this model cannot contain < or >.",
             "Gemini accepts up to 1,000 vocabulary terms.",
         ].contains(message.key)

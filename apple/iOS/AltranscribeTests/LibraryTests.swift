@@ -138,6 +138,20 @@ struct FormattingTests {
         #expect(KeyService.defaultText(saved: [], speech: .gemini, current: .openAI) == nil)
     }
 
+    @Test func onlyTheSpeechModelsKeyStopsASession() {
+        // Summary and translation on, the LLM's key missing: a session and a file still start, with the speech
+        // model's key saved; without it they wait for it. Apple Speech needs none.
+        var settings = AppSettings()
+        settings.speechProvider = .gemini
+        settings.switchTextService(to: .anthropic)
+        settings.summarize = true
+        settings.translate = true
+        #expect(AppModel.missingSpeechKey(settings, saved: [.gemini]) == nil)
+        #expect(AppModel.missingSpeechKey(settings, saved: [.anthropic]) == .gemini)
+        settings.speechProvider = .appleSpeech
+        #expect(AppModel.missingSpeechKey(settings, saved: []) == nil)
+    }
+
     @Test func theLLMsMenuAddsOnlyTheModelsAServiceListsThatWriteText() {
         let openAI = ["gpt-6.1-sol", "gpt-6.2", "gpt-4o-2024-08-06", "gpt-4-0613", "o5-mini", "gpt-realtime-translate",
                       "gpt-live-transcribe", "gpt-4o-mini-tts", "gpt-image-2", "text-embedding-3-large", "whisper-1",

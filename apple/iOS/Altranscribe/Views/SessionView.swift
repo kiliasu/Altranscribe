@@ -69,6 +69,8 @@ struct SessionView: View {
         }
         .scrollPosition($position)
         .fadesUnderBottomBar(barHeight)
+        // The words fade under the bars rather than meeting a line.
+        .scrollEdgeEffectStyle(.soft, for: .vertical)
         .safeAreaBar(edge: .bottom) { SessionDeck(model: model).modifier(BarHeightReader(height: $barHeight)) }
         .onScrollPhaseChange { _, phase in userScrolling = phase == .interacting || phase == .decelerating }
         .onScrollGeometryChange(for: ScrollPlace.self) { geometry in

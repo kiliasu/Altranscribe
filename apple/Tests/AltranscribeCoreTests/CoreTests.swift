@@ -472,11 +472,11 @@ final class APITests: XCTestCase, @unchecked Sendable {
             catch { return (error as? AppError)?.message.rendered(language: .english) }
         }
         let gemini = await message(settings)
-        XCTAssertEqual(gemini, "Choose another model; this API key can't use gemini-9-ultra.")
+        XCTAssertEqual(gemini, "Choose another model; this API key can’t use gemini-9-ultra.")
         settings.textProvider = .compatible; settings.textBaseURL = "https://api.openai.com/v1"; settings.textModel = "gpt-9"
         StubProtocol.handler = { _ in (404, Data(#"{"error":{"message":"The model `gpt-9` does not exist or you do not have access to it.","type":"invalid_request_error","code":"model_not_found"}}"#.utf8)) }
         let openAI = await message(settings)
-        XCTAssertEqual(openAI, "Choose another model; this API key can't use gpt-9.")
+        XCTAssertEqual(openAI, "Choose another model; this API key can’t use gpt-9.")
         settings.textBaseURL = "http://127.0.0.1:65432/v1"
         let local = await message(settings)
         XCTAssertEqual(local, "This server does not offer gpt-9. Choose another model in Settings.")
@@ -491,7 +491,7 @@ final class APITests: XCTestCase, @unchecked Sendable {
         settings.textProvider = .anthropic; settings.textModel = "claude-sonnet-9"
         StubProtocol.handler = { _ in (404, Data(#"{"type":"error","error":{"type":"not_found_error","message":"model: claude-sonnet-9"}}"#.utf8)) }
         let anthropic = await message(settings)
-        XCTAssertEqual(anthropic, "Choose another model; this API key can't use claude-sonnet-9.")
+        XCTAssertEqual(anthropic, "Choose another model; this API key can’t use claude-sonnet-9.")
 
         var form = URLRequest(url: URL(string: "https://api.openai.com/v1/audio/transcriptions")!)
         form.httpBody = Data("--b\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nwhisper-1\r\n--b--".utf8)

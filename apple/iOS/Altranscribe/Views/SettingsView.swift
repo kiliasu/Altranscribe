@@ -52,7 +52,7 @@ private struct SpeechModelSettings: View {
         Form {
             Section {
                 Picker(T("Speech Model"), selection: engine) {
-                    ForEach(engines, id: \.self) { Text(speechServiceName($0)).tag($0) }
+                    ForEach(model.speechEngines, id: \.self) { Text(speechServiceName($0)).tag($0) }
                 }
                 .pickerStyle(.inline)
                 .labelsHidden()
@@ -66,15 +66,15 @@ private struct SpeechModelSettings: View {
                     Picker(T("Live Transcription"), selection: geminiLiveModel(direct: false)) {
                         ForEach(model.settings.liveSpeechModelChoices(direct: false), id: \.self) { Text(modelName($0)).tag($0) }
                     }
-                    .modifier(RoomyPickerStyle())
+                    .modifier(ModelRow())
                     Picker(T("Live Translation"), selection: geminiLiveModel(direct: true)) {
                         ForEach(model.settings.liveSpeechModelChoices(direct: true), id: \.self) { Text(modelName($0)).tag($0) }
                     }
-                    .modifier(RoomyPickerStyle())
+                    .modifier(ModelRow())
                     Picker(T("File Transcription"), selection: geminiFileModel) {
                         ForEach(GeminiSpeechModels.file, id: \.self) { Text(modelName($0)).tag($0) }
                     }
-                    .modifier(RoomyPickerStyle())
+                    .modifier(ModelRow())
                     RemoveKeyButton(service: .gemini)
                 default:
                     APIKeyField(target: .service(.openAI))
@@ -84,7 +84,7 @@ private struct SpeechModelSettings: View {
                     Picker(T("File Transcription"), selection: openAIFileModel) {
                         ForEach(OpenAITranscriptionModel.allCases) { Text(modelName($0.rawValue)).tag($0.rawValue) }
                     }
-                    .modifier(RoomyPickerStyle())
+                    .modifier(ModelRow())
                     RemoveKeyButton(service: .openAI)
                 }
             }
@@ -93,10 +93,6 @@ private struct SpeechModelSettings: View {
         .navigationBarTitleDisplayMode(.inline)
     }
 
-    /// OpenAI and Gemini online, then Apple Speech where the device has it; still listed while it is the one in use.
-    private var engines: [SpeechProvider] {
-        AppModel.engines.filter { $0 != .appleSpeech || model.offersAppleSpeech || model.settings.speechProvider == .appleSpeech }
-    }
 
     /// The group below changes in place with the service.
     private var engine: Binding<SpeechProvider> {
@@ -165,7 +161,7 @@ private struct LLMSettings: View {
                     Picker(L("Model"), selection: textModel) {
                         ForEach(models(of: service), id: \.self) { Text($0).tag($0) }
                     }
-                    .modifier(RoomyPickerStyle())
+                    .modifier(ModelRow())
                     RemoveKeyButton(service: service)
                 }
             case .custom:
@@ -295,12 +291,16 @@ private struct CustomServerFields: View {
             Picker(L("Model"), selection: $model.settings.textModel) {
                 ForEach(choices(listed), id: \.self) { Text($0).tag($0) }
             }
-            .modifier(RoomyPickerStyle())
+            .modifier(ModelRow())
         } else {
-            TextField(L("Model"), text: $model.settings.textModel)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-                .focused($typingModel)
+            // Titled like the menu it stands in for, the name typed on the trailing side.
+            LabeledContent(L("Model")) {
+                TextField(L("Model"), text: $model.settings.textModel)
+                    .multilineTextAlignment(.trailing)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .focused($typingModel)
+            }
         }
         // Kept under the server's address, so the address comes first. A server may want no key at all.
         APIKeyField(target: .custom)
@@ -396,7 +396,8 @@ struct APIKeyField: View {
             }
             .labelStyle(.iconOnly)
             .buttonBorderShape(.capsule)
-            // No taller than the row's text.
+            // No taller than the row's text. The system draws this control at its own size and takes taps only on
+            // what it draws: a frame or a larger control size around it changes neither.
             .controlSize(.small)
         }
         .onChange(of: focused) { _, focused in if !focused { save() } }
@@ -567,12 +568,12 @@ struct AppleSpeechSettings: View {
     }
 }
 
-/// A picker as a menu in its row, or at the largest text sizes as a list on a page of its own, where a long name such
-/// as a model's has the room it needs instead of spilling out of its row.
-private struct RoomyPickerStyle: ViewModifier {
+/// A model's row: its name on one line, cut short when it is too long — the page it opens has it whole — and at the
+/// largest text sizes taking the lines it needs.
+private struct ModelRow: ViewModifier {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     func body(content: Content) -> some View {
-        if typeSize.isAccessibilitySize { content.pickerStyle(.navigationLink) } else { content.pickerStyle(.menu) }
+        content.pickerStyle(.navigationLink).lineLimit(typeSize.isAccessibilitySize ? nil : 1)
     }
 }

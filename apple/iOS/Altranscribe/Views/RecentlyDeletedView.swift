@@ -44,9 +44,7 @@ struct RecentlyDeletedView: View {
             .navigationTitle(T("Recently Deleted"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(L("Done")) { dismiss() }
-                }
+                ToolbarItem(placement: .topBarTrailing) { Button(role: .close) { dismiss() } }
                 if let items, !items.isEmpty {
                     ToolbarItem(placement: .bottomBar) {
                         Button(T("Recover All")) { recover(items.map(\.id)) }
@@ -54,6 +52,8 @@ struct RecentlyDeletedView: View {
                     ToolbarSpacer(.flexible, placement: .bottomBar)
                     ToolbarItem(placement: .bottomBar) {
                         Button(T("Delete All"), role: .destructive) { deletingAll = true }
+                            // The bottom bar draws its words in one colour; this one says it deletes.
+                            .tint(.red)
                             .confirmationDialog(deleteAllTitle(items.count), isPresented: $deletingAll, titleVisibility: .visible) {
                                 Button(T("Delete All"), role: .destructive) { deleteForever(items.map(\.id)) }
                                 Button(L("Cancel"), role: .cancel) {}
@@ -73,7 +73,8 @@ struct RecentlyDeletedView: View {
                 .font(.headline)
                 .lineLimit(2)
             HStack(alignment: .firstTextBaseline, spacing: Space.x8) {
-                Text(rowDate(item.createdAt))
+                // One list without days over it: each row has its own, its year when it isn't this one's.
+                Text(deletedDate(item.createdAt))
                 Spacer(minLength: .zero)
                 if item.duration >= 1 {
                     Text(clock(item.duration)).monospacedDigit().accessibilityLabel(spokenLength(item.duration))
@@ -84,6 +85,13 @@ struct RecentlyDeletedView: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityAction(named: T("Recover")) { recover([item.id]) }
+    }
+
+    private func deletedDate(_ date: Date) -> String {
+        let format = Calendar.current.isDate(date, equalTo: .now, toGranularity: .year)
+            ? Date.FormatStyle.dateTime.month(.abbreviated).day().hour().minute()
+            : Date.FormatStyle.dateTime.year().month(.abbreviated).day().hour().minute()
+        return date.formatted(format.locale(displayLocale))
     }
 
     private func deleteAllTitle(_ count: Int) -> String {

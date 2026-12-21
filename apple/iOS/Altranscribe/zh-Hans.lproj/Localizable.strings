@@ -49,10 +49,10 @@
 "%@ Selected" = "已选择 %@ 项";
 "Delete %@ transcripts?" = "删除这 %@ 份记录？";
 "Words" = "字数";
-"The transcript and its recording stay in Recently Deleted for 30 days." = "这份记录和它的录音会在“最近删除”中保留 30 天。";
-"The transcript stays in Recently Deleted for 30 days." = "这份记录会在“最近删除”中保留 30 天。";
-"The transcripts and their recordings stay in Recently Deleted for 30 days." = "这些记录和它们的录音会在“最近删除”中保留 30 天。";
-"The transcripts stay in Recently Deleted for 30 days." = "这些记录会在“最近删除”中保留 30 天。";
+"The transcript and its recording stay in Recently Deleted for 30 days." = "这份记录及其录音将在“最近删除”中保留 30 天。";
+"The transcript stays in Recently Deleted for 30 days." = "这份记录将在“最近删除”中保留 30 天。";
+"The transcripts and their recordings stay in Recently Deleted for 30 days." = "这些记录及其录音将在“最近删除”中保留 30 天。";
+"The transcripts stay in Recently Deleted for 30 days." = "这些记录将在“最近删除”中保留 30 天。";
 "Recently Deleted" = "最近删除";
 "Recover" = "恢复";
 "Recover All" = "全部恢复";
@@ -63,7 +63,6 @@
 "Not translated" = "未翻译";
 
 /* Import */
-"Photos" = "照片";
 "Files" = "文件";
 "Pause" = "暂停";
 "Resume" = "继续";
@@ -123,3 +122,11 @@
 "Could not connect to the cloud speech service. Check the network and try again." = "无法连接语音模型，请检查网络后重试。";
 "The cloud speech connection did not become ready." = "无法连接语音模型，请检查网络后重试。";
 "Split cloud audio into chunks of ten minutes or less." = "音频超出该服务的长度限制，请换用其他语音模型。";
+
+/* 0.11 */
+"Videos from Photos" = "相册中的视频";
+"Speech Model and Language" = "语音模型和语言";
+"Needs Setup" = "需要设置";
+"Add %@ API Key…" = "填写 %@ 密钥…";
+"Allow Microphone…" = "允许使用麦克风…";
+"Download %@" = "下载%@";

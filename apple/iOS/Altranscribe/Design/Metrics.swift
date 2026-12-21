@@ -25,9 +25,17 @@ enum Size {
     static let borderedLabel: CGFloat = 30
     /// How far a phone's bottom bar keeps its controls from the screen's sides.
     static let bottomBarInset: CGFloat = 28
-    /// A running session's bar in a phone's bottom row: from the row's leading edge to search beside it.
+    /// A running session's bar in a phone's bottom row, beside search. The bar centres the two together, a little right
+    /// of the middle: at this width search stays exactly where it is without a session, and the bar's leading edge
+    /// comes a few points inside the language's. Measured against that row.
     static func sessionBarWidth(in page: CGFloat) -> CGFloat {
-        max(target * 4, page - bottomBarInset * 2 - target - Space.x12)
+        max(target * 4, page - bottomBarInset * 2 - (target + Space.x4) - Space.x24)
+    }
+    /// The words the language capsule has room for in a phone's bottom row, beside Record and search: the row less its
+    /// edges, Record's item and search's, the gaps between them and the capsule's own glass around its words. A bar
+    /// gives an item the room it asks for and puts away what no longer fits, so the capsule asks for no more.
+    static func capsuleRoom(in page: CGFloat) -> CGFloat {
+        max(target * 2, page - bottomBarInset * 2 - (target + Space.x12) - (target + Space.x4) - Space.x24 - Space.x24)
     }
     /// The tallest of the level bars, each bar's width, and how short one is when unlit.
     static let levelBar: CGFloat = 16

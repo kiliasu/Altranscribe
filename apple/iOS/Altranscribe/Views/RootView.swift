@@ -176,6 +176,8 @@ struct RootView: View {
         .onChange(of: model.recordIDs) { _, ids in if let selection, !ids.contains(selection) { self.selection = nil } }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
+                // Back from Settings, perhaps with the microphone allowed.
+                model.refreshPermissions()
                 model.retryGaps()
                 model.resumeFiles()
             } else if phase == .background {
@@ -281,7 +283,8 @@ struct RootView: View {
                 case .pickFiles: Task { try? await Task.sleep(for: .milliseconds(500)); pickFiles() }
                 case .pickPhotos: Task { try? await Task.sleep(for: .milliseconds(500)); pickPhotos() }
                 case .importFiles(let urls): model.offerFiles(urls)
-                case .none: break
+                case .chooseEngine(let provider): model.chooseEngine(provider)
+                case .none, .addKey: break
                 }
             }
             .id(service)

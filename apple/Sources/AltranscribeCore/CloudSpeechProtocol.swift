@@ -222,6 +222,17 @@ struct CloudSpeechState {
         return updates
     }
 
+    /// What an OpenAI failure of its own becomes — a server error, a line it couldn't transcribe: a lost connection,
+    /// which another one gets past.
+    static let passing = AppError("The cloud speech connection was lost. The received text was retained.")
+
+    /// Whether OpenAI's error is one another connection gets past: a failure of its own server, or a line it couldn't
+    /// transcribe. Anything else — an invalid request, a refused permission — is a refusal.
+    static func passes(_ event: [String: Any], error: [String: Any]?) -> Bool {
+        event["type"] as? String == "conversation.item.input_audio_transcription.failed"
+            || error?["type"] as? String == "server_error"
+    }
+
     mutating func receive(_ event: [String: Any], now: ContinuousClock.Instant = .now) -> [CloudSpeechUpdate] {
         if let id = event["event_id"] as? String {
             guard eventIDs.insert(id).inserted else { return [] }
@@ -236,6 +247,8 @@ struct CloudSpeechState {
                 failure = AppError("The service does not offer %@ to this API key. Choose another model in Settings.", model)
             } else if problem?.refusedKey == true {
                 failure = AppError("The service did not accept the API key. Check it in Settings.")
+            } else if provider == .compatible, Self.passes(event, error: error) {
+                failure = Self.passing
             } else {
                 failure = AppError("The cloud speech service rejected the request. Check the model, language and credentials.")
             }
@@ -258,7 +271,7 @@ struct CloudSpeechState {
                 pending = max(0, pending - 1)
                 return [emit(id, text: text, finalized: true, range: ranges[id] ?? commits.first ?? (windowStart, end))]
             case "conversation.item.input_audio_transcription.failed":
-                failure = AppError("The cloud speech service rejected the request. Check the model, language and credentials.")
+                failure = Self.passing
             case "session.input_transcript.delta", "session.output_transcript.delta":
                 guard let delta = event["delta"] as? String else { return invalid() }
                 let input = event["type"] as? String == "session.input_transcript.delta"

@@ -152,6 +152,8 @@ enum AppAlert: Equatable {
     /// Transcripts whose summary is being written, and those whose missing translations are being filled in.
     private(set) var summarizing: Set<UUID> = []
     private(set) var translating: Set<UUID> = []
+    /// Transcripts being translated into another language, and how many of their lines are back.
+    private(set) var retranslating: [UUID: LineProgress] = [:]
     /// The running session's translator, when its lines go through the text service one by one.
     @ObservationIgnored private var translator: LineTranslator?
     /// Whether the running session translates as it listens.
@@ -163,6 +165,11 @@ enum AppAlert: Equatable {
     @ObservationIgnored private var abandonedTranslations: Set<UUID> = []
     /// Whether the running session's lines can't reach the text service just now.
     private(set) var translationOffline = false
+    /// When the running session's connection opened, how long its last reconnection waited, and how many connections in
+    /// a row the service turned down soon after they opened.
+    @ObservationIgnored private var connectedAt: ContinuousClock.Instant?
+    @ObservationIgnored private var reconnectWait: Double = 2
+    @ObservationIgnored private var rejections = 0
     /// Transcripts whose failed lines are being tried again in the background.
     private var retryingTranslations: Set<UUID> = []
     /// The key the text service last accepted, so it is looked at once, not before every session.
@@ -230,6 +237,7 @@ enum AppAlert: Equatable {
             settings.summarize = UserDefaults.standard.bool(forKey: "AltranscribeDemoSummary")
         }
         #endif
+        refreshPermissions()
         keepRecordingsInPlace()
         libraryChanged()
         completeSetAsides()
@@ -363,7 +371,7 @@ enum AppAlert: Equatable {
     }
 
     /// A language as the pickers name it, in the interface's language.
-    static func languageName(_ code: String) -> String {
+    nonisolated static func languageName(_ code: String) -> String {
         AppSettings.languages.first { $0.0 == code }?.1 ?? code
     }
 
@@ -513,21 +521,26 @@ enum AppAlert: Equatable {
     /// chosen; Apple Speech's lines go through the text model.
     var sessionSettings: AppSettings { settings }
 
-    /// The services a session or a file would call that have no key saved, the speech engine's first.
-    func missingKeys(_ configuration: AppSettings, live: Bool) -> [KeyService] {
-        var needed: [KeyService] = []
-        if let speech = KeyService.of(speech: configuration.speechProvider) { needed.append(speech) }
-        if configuration.needsTextModel(live: live), let text = KeyService.of(text: configuration), !needed.contains(text) {
-            needed.append(text)
-        }
-        return needed.filter { !savedKeys.contains($0) }
+    /// The speech model's service when its key isn't saved: the one key a session or a file can't do without. The
+    /// LLM's is asked for where it is needed — a line to translate, a summary — and its absence said in the language
+    /// menu beforehand.
+    func missingSpeechKey(_ configuration: AppSettings) -> KeyService? {
+        Self.missingSpeechKey(configuration, saved: savedKeys)
+    }
+
+    static func missingSpeechKey(_ configuration: AppSettings, saved: Set<KeyService>) -> KeyService? {
+        KeyService.of(speech: configuration.speechProvider).flatMap { saved.contains($0) ? nil : $0 }
     }
 
     /// Whether the key sheet lets the person choose the service: it asks for the text model's key, and no text model
     /// was picked yet.
     func offersTextChoice(for followUp: KeyFollowUp) -> Bool {
-        !UserDefaults.standard.bool(forKey: Self.textModelChosenKey)
-            && keyToAsk(for: followUp) != KeyService.of(speech: settings.speechProvider)
+        switch followUp {
+        case .addKey, .chooseEngine: return false
+        default:
+            return !UserDefaults.standard.bool(forKey: Self.textModelChosenKey)
+                && keyToAsk(for: followUp) != KeyService.of(speech: settings.speechProvider)
+        }
     }
 
     /// The text model chosen by its service, as the key sheet offers it: the service's first model, from now on picked.
@@ -540,8 +553,10 @@ enum AppAlert: Equatable {
     func keyToAsk(for followUp: KeyFollowUp) -> KeyService {
         switch followUp {
         case .summarize, .translate, .translateInto: return KeyService.of(text: settings) ?? .gemini
-        case .pickFiles, .pickPhotos, .importFiles: return missingKeys(pickSettings, live: false).first ?? .gemini
-        case .none, .start: return missingKeys(sessionSettings, live: true).first ?? KeyService.of(text: settings) ?? .gemini
+        case .pickFiles, .pickPhotos, .importFiles: return missingSpeechKey(pickSettings) ?? .gemini
+        case .none, .start: return missingSpeechKey(sessionSettings) ?? KeyService.of(text: settings) ?? .gemini
+        case .addKey(let service): return service
+        case .chooseEngine(let provider): return KeyService.of(speech: provider) ?? .gemini
         }
     }
 
@@ -581,13 +596,90 @@ enum AppAlert: Equatable {
         settings.speechProvider = provider
     }
 
-    /// Whether a session would need a key that isn't saved: for its engine, or for the text model that translates
-    /// its lines and writes its summary.
+    /// The speech models a session can run on here, as Settings and the language menu offer them: OpenAI and Gemini
+    /// online, then Apple Speech where the device has it — still listed while it is the one chosen.
+    var speechEngines: [SpeechProvider] {
+        Self.engines.filter { $0 != .appleSpeech || offersAppleSpeech || settings.speechProvider == .appleSpeech }
+    }
+
+    /// The speech model picked from the language menu: one whose key isn't saved asks for it first, and is chosen once
+    /// the key is; without one, the one before stays.
+    func pick(engine provider: SpeechProvider) {
+        guard provider != settings.speechProvider else { return }
+        if keysLooked, let service = KeyService.of(speech: provider), !savedKeys.contains(service) {
+            requestKey(then: .chooseEngine(provider))
+        } else {
+            chooseEngine(provider)
+        }
+    }
+
+    /// What would stop the next session or leave it short, as the language menu says it and mends it.
+    enum SetupIssue: Hashable {
+        case key(KeyService)
+        case microphone
+        case appleSpeech(String)
+
+        /// The thing to do about it, in words.
+        var action: String {
+            switch self {
+            case .key(let service): T("Add %@ API Key…", service.title)
+            case .microphone: T("Allow Microphone…")
+            case .appleSpeech(let code): T("Download %@", AppModel.languageName(code))
+            }
+        }
+    }
+
+    /// The speech model's key, the microphone, Apple Speech's language not on the device yet, and the LLM's key when a
+    /// translation or the summary needs it: in that order, each once. None while the keys haven't been looked at.
+    var setupIssues: [SetupIssue] {
+        #if DEBUG
+        if Self.demo { return [] }
+        #endif
+        guard keysLooked else { return [] }
+        var issues: [SetupIssue] = []
+        if let speech = missingSpeechKey(sessionSettings) { issues.append(.key(speech)) }
+        if microphoneDenied { issues.append(.microphone) }
+        if settings.speechProvider == .appleSpeech, appleSpeechStatus == .downloadRequired {
+            issues.append(.appleSpeech(Self.appleLanguage(for: settings)))
+        }
+        if sessionSettings.needsTextModel(live: true), let text = KeyService.of(text: sessionSettings),
+           !savedKeys.contains(text), !issues.contains(.key(text)) {
+            issues.append(.key(text))
+        }
+        return issues
+    }
+
+    func fix(_ issue: SetupIssue) {
+        switch issue {
+        case .key(let service):
+            requestKey(then: .addKey(service))
+        case .microphone:
+            if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+        case .appleSpeech:
+            let locale = settings.appleSpeechLocale
+            appleSpeechStatus = .downloading
+            Task {
+                do { try await NativeAppleSpeech.install(locale: locale) } catch {
+                    if !(error is CancellationError) { alert = .problem(LocalizedText(error: error)) }
+                }
+                await refreshAppleSpeech()
+            }
+        }
+    }
+
+    /// Whether the microphone was turned down, as Settings has it; looked at on launch and each time the app comes back.
+    private(set) var microphoneDenied = false
+    func refreshPermissions() {
+        let denied = AVAudioApplication.shared.recordPermission == .denied
+        if microphoneDenied != denied { microphoneDenied = denied }
+    }
+
+    /// Whether a session needs a key that isn't saved before it can start: its speech model's.
     var needsKey: Bool {
         #if DEBUG
         if Self.demo { return false }
         #endif
-        return keysLooked && !missingKeys(sessionSettings, live: true).isEmpty
+        return keysLooked && missingSpeechKey(sessionSettings) != nil
     }
 
     /// Whether the text model is a service's with no key saved to call it with.
@@ -598,9 +690,11 @@ enum AppAlert: Equatable {
         return KeyService.of(text: settings).map { !savedKeys.contains($0) } ?? false
     }
 
-    /// What to do once the Gemini key asked for is saved.
+    /// What to do once the key asked for is saved.
     enum KeyFollowUp: Equatable {
         case none, start, pickFiles, pickPhotos, importFiles([URL]), summarize(UUID), translate(UUID), translateInto(UUID, String)
+        /// A key the language menu asked for, and the speech model picked there that needs one.
+        case addKey(KeyService), chooseEngine(SpeechProvider)
     }
 
     /// A request for the key sheet, kept until the screen takes it, so one made before the screen exists — by the
@@ -615,7 +709,7 @@ enum AppAlert: Equatable {
     /// Whether a session can start with the app out of sight: nothing to type, allow or download first. Keys and
     /// Apple Speech must have been looked at.
     var canStartUnseen: Bool {
-        if !keysLooked || !missingKeys(sessionSettings, live: true).isEmpty { return false }
+        if !keysLooked || missingSpeechKey(sessionSettings) != nil { return false }
         if settings.speechProvider == .appleSpeech && appleSpeechStatus != .installed { return false }
         return AVAudioApplication.shared.recordPermission == .granted
     }
@@ -718,9 +812,12 @@ enum AppAlert: Equatable {
                 sessionConfiguration = configuration
                 gaps = gapStore(id)
                 let session = cloudSession(configuration, key: key, id: id)
+                rejections = 0
+                reconnectWait = 2
                 do {
                     try await session.start()
                     cloud = session
+                    connectedAt = .now
                 } catch let error as AppError where !error.isNetworkFailure {
                     // Turned down rather than out of reach — the key, the model, the request: nothing is kept, and the
                     // reason is said.
@@ -957,14 +1054,22 @@ enum AppAlert: Equatable {
     /// turned down stops live transcription until Settings change, while the recording goes on, its words to be
     /// filled in from the audio.
     private func cloudFailed(_ error: AppError, id: UUID) {
-        guard isCapturing else { return }
-        if error.refusesSession {
+        // Said once: the connection that failed is gone already when the same failure comes again from what it was
+        // sending.
+        guard isCapturing, !isOffline else { return }
+        // A request turned down again and again, on connections that each lasted only moments: said, and no longer
+        // tried, as a refused key is.
+        let brief = connectedAt.map { $0.duration(to: .now) < .seconds(60) } ?? false
+        rejections = error.message.key == Self.rejected && brief ? rejections + 1 : 0
+        if error.refusesSession || rejections >= 3 {
             goOffline(id: id, reconnects: false)
             alert = .problem(LocalizedText(error: error))
         } else {
-            goOffline(id: id)
+            goOffline(id: id, after: brief ? min(30, max(2, reconnectWait * 2)) : 2)
         }
     }
+
+    private static let rejected = "The cloud speech service rejected the request. Check the model, language and credentials."
 
     private func feedCloud(_ chunk: AudioChunk, id: UUID) async throws {
         if let cloud, !isOffline {
@@ -1010,18 +1115,21 @@ enum AppAlert: Equatable {
         return store
     }
 
-    private func goOffline(id: UUID, reconnects: Bool = true) {
+    /// `after`: the first new try's wait — longer when the connection that went had lasted only moments, so one that
+    /// keeps failing as it opens isn't opened again and again.
+    private func goOffline(id: UUID, reconnects: Bool = true, after wait: Double = 2) {
         guard !isOffline else {
             if !reconnects { reconnecting?.cancel(); reconnecting = nil }
             return
         }
         isOffline = true
+        connectedAt = nil
         breakOff(id)
         let lost = cloud
         cloud = nil
         Task { await lost?.cancel() }
         reconnecting?.cancel()
-        reconnecting = reconnects ? Task { [weak self] in await self?.reconnect(id: id) } : nil
+        reconnecting = reconnects ? Task { [weak self] in await self?.reconnect(id: id, first: wait) } : nil
     }
 
     /// No connection to begin with: what is heard is kept for the file model while a connection is tried.
@@ -1047,6 +1155,7 @@ enum AppAlert: Equatable {
         var wait = wait
         while !Task.isCancelled {
             try? await Task.sleep(for: .seconds(wait))
+            reconnectWait = wait
             wait = min(30, max(2, wait * 2))
             guard !Task.isCancelled, isCapturing, let configuration = sessionConfiguration else { return }
             guard online else { continue }
@@ -1055,8 +1164,9 @@ enum AppAlert: Equatable {
                 try await session.start()
             } catch {
                 await session.cancel()
-                if let error = error as? AppError, error.refusesSession {
-                    // Turned down: no more tries; the recording goes on, its words filled in once Settings change.
+                // Turned down as it opened — the key, the model, or the request itself: no more tries; the recording
+                // goes on, its words filled in once Settings change.
+                if let error = error as? AppError, error.refusesSession || error.message.key == Self.rejected {
                     alert = .problem(LocalizedText(error: error))
                     return
                 }
@@ -1072,6 +1182,7 @@ enum AppAlert: Equatable {
             }
             cloud = session
             isOffline = false
+            connectedAt = .now
             let closed = await gaps?.close()
             closeGapState(id, at: closed?.end)
             if let gaps, closed != nil {
@@ -1486,18 +1597,32 @@ enum AppAlert: Equatable {
         }
     }
 
+    /// How long a busy service, or one that limits requests by the minute, is waited for before a translation into
+    /// another language gives up: as long as the background retries wait, in all.
+    private static let busyWaits: [Double] = [5, 15, 30, 60]
+
+    /// Failures of one line's content alone — the model gave no translation of it, declined it, or ran out of room —
+    /// which the next line doesn't share.
+    private static let lineFailures: Set<String> = [
+        "The text model did not return a translation of this line. The original text was saved; translate it again from Library.",
+        "Apple's on-device model declined this content. Choose another text service to process it.",
+        "The model output was truncated. Use a larger output limit or shorter input.",
+    ]
+
     /// Whether a finished transcript can be translated into a language now: not while it is heard, read from its file
     /// or being translated.
     func canTranslate(_ id: UUID) -> Bool {
         id != activeRecordID && fileJobs[id] == nil && !translating.contains(id) && !retryingTranslations.contains(id)
     }
 
-    /// Translates a finished transcript into a language, in place of any translation it had: every line again, one by
-    /// one through the text model, its progress shown as Complete Translation's is.
+    /// Translates a finished transcript into another language: every line with words again through the LLM, and only
+    /// once all of them are back do they take the place of the translation it had — which stays as it was when one
+    /// fails or the connection goes. A line that came back as a translation alone, with no words heard to translate
+    /// again, keeps the one it has.
     func translate(_ id: UUID, into target: String) async {
-        guard canTranslate(id), let index = index(of: id),
+        guard canTranslate(id), let index = index(of: id), records[index].targetLanguage != target,
               records[index].segments.contains(where: { $0.text.contains { !$0.isWhitespace } }) else { return }
-        // The text model is asked first: without a connection, or turned down, the translation it has stays.
+        // The LLM is asked first: without a connection, or turned down, nothing is sent.
         var configuration = settings
         configuration.targetLanguage = target
         configuration.translate = true
@@ -1509,24 +1634,87 @@ enum AppAlert: Equatable {
             alert = .problem(LocalizedText(error: error))
             return
         }
-        guard canTranslate(id), let index = self.index(of: id) else { return }
+        guard canTranslate(id), let key = try? await Self.textKey(configuration),
+              KeyService.of(text: configuration) == nil || !key.isEmpty, canTranslate(id),
+              let index = self.index(of: id) else { return }
+        let segments = records[index].segments
+        let language = records[index].language
+        let lines = segments.indices.filter { segments[$0].text.contains { !$0.isWhitespace } }
+        translating.insert(id)
+        retranslating[id] = LineProgress(done: 0, total: lines.count)
+        defer { translating.remove(id); retranslating[id] = nil; libraryChanged() }
+        let hold = BackgroundHold("Translation")
+        defer { hold.end() }
+        var translated: [UUID: (source: String, translation: String)] = [:]
+        var refused: [UUID: (source: String, error: LocalizedText)] = [:]
+        for (done, line) in lines.enumerated() {
+            let text = segments[line].text
+            // The lines heard before it, as a line of a session is sent.
+            let context = segments[max(0, line - 3)..<line].map(\.text).joined(separator: "\n")
+            var tries = 0
+            while true {
+                // Apple Intelligence is turned away out of sight: the lines wait until the app is in front.
+                while waitsForScreen(configuration), !Task.isCancelled { try? await Task.sleep(for: .seconds(1)) }
+                guard !Task.isCancelled, self.index(of: id) != nil else { return }
+                do {
+                    let translation = try await api.translate(text, sourceLanguage: language, context: context,
+                                                              settings: configuration, key: key,
+                                                              vocabulary: configuration.vocabularyTerms)
+                    translated[segments[line].id] = (text, translation)
+                    break
+                } catch is CancellationError {
+                    return
+                } catch {
+                    tries += 1
+                    let reachable = online || configuration.textProvider == .apple
+                    // A busy service, or a limit by the minute, is waited out; a dropped request gets two more tries.
+                    if reachable, Self.passes(error) == true, tries <= Self.busyWaits.count {
+                        try? await Task.sleep(for: .seconds(Self.busyWaits[tries - 1]))
+                        continue
+                    }
+                    if reachable, Self.passes(error) == false, tries < 3 {
+                        try? await Task.sleep(for: .seconds(2 * tries))
+                        continue
+                    }
+                    // This line alone the model can't translate: it is said under the title, the others go on.
+                    if let problem = error as? AppError, Self.lineFailures.contains(problem.message.key) {
+                        refused[segments[line].id] = (text, LocalizedText(error: error))
+                        break
+                    }
+                    // Turned down, offline or tried out: the translation the transcript has stays.
+                    if Self.passes(error) == false, await localNetworkDenied(configuration) {
+                        alert = .problem(LocalizedText(AppAlert.localNetwork))
+                    } else {
+                        alert = .problem(LocalizedText(error: error))
+                    }
+                    return
+                }
+            }
+            retranslating[id] = LineProgress(done: done + 1, total: lines.count)
+        }
+        // Fewer lines came back than were turned down: not worth what it had.
+        guard translated.count > refused.count else {
+            if let first = refused.values.first { alert = .problem(first.error) }
+            return
+        }
+        guard let index = self.index(of: id) else { return }
         records[index].targetLanguage = target
         // Translated as it was heard, its lines kept the passages they came in; now each line is translated alone.
         records[index].preservesTranslationRanges = nil
-        for line in records[index].segments.indices {
-            records[index].segments[line].translation = nil
-            records[index].segments[line].translationError = nil
-            records[index].segments[line].translationSource = nil
+        for line in records[index].segments.indices where records[index].segments[line].text.contains(where: { !$0.isWhitespace }) {
+            let segment = records[index].segments[line]
+            // A line whose words changed meanwhile is left for Complete Translation; one the model turned down says why.
+            let translation = translated[segment.id].flatMap { $0.source == segment.text ? $0.translation : nil }
+            let failure = refused[segment.id].flatMap { $0.source == segment.text ? $0.error : nil }
+            records[index].segments[line].translation = translation
+            records[index].segments[line].translationSource = translation == nil && failure == nil ? nil : segment.text
+            records[index].segments[line].translationError = failure
             records[index].segments[line].translationIsProvisional = nil
             records[index].segments[line].recoveredTranslation = nil
             records[index].segments[line].translationTailForReview = nil
             records[index].segments[line].translationNeedsReview = nil
         }
         await persist(index)
-        libraryChanged()
-        guard let index = self.index(of: id) else { return }
-        let lines = records[index].segments.filter { $0.text.contains { !$0.isWhitespace } }.map(\.id)
-        await translate(lines, in: id, target: target)
     }
 
     /// Translates the lines of a translated transcript that have none: lines filled in after the connection came back,
@@ -1636,7 +1824,13 @@ enum AppAlert: Equatable {
                 }
                 guard !lines.isEmpty else { return }
                 guard self.fileJobs[id] == nil else { return }
-                await self.inTurn { await self.translate(lines, in: id, target: target, stopOnFailure: true) }
+                await self.inTurn {
+                    // As it is by its turn: it may have gone into another language, or be going, while it waited.
+                    guard !self.translating.contains(id), let index = self.index(of: id),
+                          self.records[index].targetLanguage == target else { return }
+                    let lines = lines.filter(self.untranslatedLines(id).contains)
+                    await self.translate(lines, in: id, target: target, stopOnFailure: true)
+                }
                 guard let index = self.index(of: id) else { return }
                 // A failure no retry can mend — a refused key, a missing model — is left for Complete Translation.
                 let failures = self.records[index].segments.compactMap(\.translationError)
@@ -1939,20 +2133,21 @@ enum AppAlert: Equatable {
     /// Where picked files are kept while they are transcribed, out of the Files app's sight.
     var imports: URL { paths.root.appendingPathComponent("Imports", isDirectory: true) }
 
-    /// Whether importing needs a key first: for the engine's file model, or for the text model that translates the
-    /// files' lines and writes their summaries.
+    /// Whether importing needs a key first: the speech model's, for its file model.
     var needsFileKey: Bool {
         #if DEBUG
         if Self.demo { return false }
         #endif
-        return keysLooked && !missingKeys(pickSettings, live: false).isEmpty
+        return keysLooked && missingSpeechKey(pickSettings) != nil
     }
 
     /// The settings files are picked with: transcribed by the file model, then translated line by line. While an
     /// online engine translates, the Language choice is hidden and a file is heard in whatever language it is in.
     var pickSettings: AppSettings {
         var configuration = settings
-        if configuration.usesCloudLive && configuration.translate { configuration.sourceLanguage = "auto" }
+        // Only a session translated as it is heard leaves the language to be detected; the LLM's way keeps the one
+        // chosen. Asked before the file's own way — line by line — is set.
+        if configuration.usesDirectSpeechTranslation { configuration.sourceLanguage = "auto" }
         configuration.cloudDirectTranslation = false
         return configuration
     }
@@ -1996,8 +2191,9 @@ enum AppAlert: Equatable {
         #else
         let checks = true
         #endif
-        if checks && configuration.translate {
-            // The model that will translate the files' lines has to answer before they go in.
+        // The model that will translate the files' lines has to answer before they go in — unless its key isn't saved
+        // yet: the files go in all the same, their lines waiting for it, as the language menu already says.
+        if checks && configuration.translate && !needsTextKey {
             do { try await checkTextService(configuration) } catch {
                 alert = .problem(LocalizedText(error: error))
                 for case .url(let url) in sources { Self.releaseHandedOver(url) }

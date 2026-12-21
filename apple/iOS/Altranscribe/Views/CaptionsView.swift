@@ -1,4 +1,5 @@
 import SwiftUI
+import NaturalLanguage
 import AltranscribeCore
 
 /// The running session as captions: its newest sentences large on black, for a phone propped in front of a speaker or
@@ -166,7 +167,10 @@ struct CaptionsView: View {
         VStack(alignment: .leading, spacing: s.x8) {
             if role == .waiting {
                 // Its latest whole words: it gives way to the sentences that are settled.
-                Text(Self.latestWords(segment.text, fitting: Self.room(width: width, size: size * Self.originalScale)))
+                let latest = Self.latestWords(segment.text, fitting: Self.room(width: width, size: size * Self.originalScale))
+                Text(Self.keepingWords(latest, language: spoken))
+                    // Read as written: the marks that hold its words together are for the eye.
+                    .accessibilityLabel(latest)
                     .typeset(spoken)
                     .font(.system(size: size * Self.originalScale, weight: .medium))
                     .foregroundStyle(.white.opacity(Emphasis.older))
@@ -175,18 +179,21 @@ struct CaptionsView: View {
                     .truncationMode(.head)
             } else if let translation {
                 if original && !translationOnly && segment.text.contains(where: { !$0.isWhitespace }) {
-                    Text(segment.text)
+                    Text(Self.keepingWords(segment.text, language: spoken))
+                        .accessibilityLabel(segment.text)
                         .typeset(spoken)
                         .font(.system(size: size * Self.originalScale, weight: .medium))
                         // Dimmed once, by the caption's own strength when it is an older one.
                         .foregroundStyle(.white.opacity(role == .lead ? Emphasis.older : 1))
                 }
-                Text(translation)
+                Text(Self.keepingWords(translation, language: target))
+                    .accessibilityLabel(translation)
                     .typeset(target)
                     .font(.system(size: size, weight: .semibold))
                     .foregroundStyle(.white)
             } else {
-                Text(segment.text)
+                Text(Self.keepingWords(segment.text, language: spoken))
+                    .accessibilityLabel(segment.text)
                     .typeset(spoken)
                     .font(.system(size: size, weight: .semibold))
                     .foregroundStyle(.white)
@@ -195,6 +202,34 @@ struct CaptionsView: View {
         .lineSpacing(Space.x4)
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// Chinese and Japanese with no break inside a word. Set this large, a word split over two lines reads as two, and
+    /// the system may break between any two of their characters: the words are found as the language divides them,
+    /// and a word joiner holds each one's characters together.
+    static func keepingWords(_ text: String, language: String?) -> String {
+        func ideographic(_ scalar: Unicode.Scalar) -> Bool {
+            (0x3040...0x30FF).contains(scalar.value) || (0x3400...0x9FFF).contains(scalar.value) || (0xF900...0xFAFF).contains(scalar.value)
+        }
+        guard text.unicodeScalars.contains(where: ideographic) else { return text }
+        let tokenizer = NLTokenizer(unit: .word)
+        tokenizer.string = text
+        // Told only when it is Chinese or Japanese; with Chinese in a line of another language it finds the words itself.
+        if language == "zh" { tokenizer.setLanguage(.simplifiedChinese) } else if language == "ja" { tokenizer.setLanguage(.japanese) }
+        var kept = ""
+        var last = text.startIndex
+        tokenizer.enumerateTokens(in: text.startIndex..<text.endIndex) { range, _ in
+            kept += text[last..<range.lowerBound]
+            let word = text[range]
+            if word.count > 1, word.unicodeScalars.contains(where: ideographic) {
+                kept += word.map(String.init).joined(separator: "\u{2060}")
+            } else {
+                kept += word
+            }
+            last = range.upperBound
+            return true
+        }
+        return kept + text[last...]
     }
 
     /// How much text two lines hold, in half-widths — a Chinese or Japanese character takes two — with some to spare.
@@ -245,20 +280,28 @@ struct CaptionsView: View {
                 Menu {
                     Section(T("Size")) {
                         // The menu stays open for the next press, and the controls behind it with it.
-                        Button(T("Bigger"), systemImage: "plus.magnifyingglass") {
+                        // Words alone: the group's title says what they change.
+                        Button(T("Bigger")) {
                             scale = min(Self.largest, scale * Self.step)
                             showControls(for: .seconds(10))
                         }
-                        Button(T("Smaller"), systemImage: "minus.magnifyingglass") {
+                        Button(T("Smaller")) {
                             scale = max(Self.smallest, scale / Self.step)
                             showControls(for: .seconds(10))
                         }
                     }
                     .menuActionDismissBehavior(.disabled)
-                    Picker(T("Sentences"), selection: $sentences) {
-                        ForEach([1, 2, 3, 5], id: \.self) { Text($0.formatted()).tag($0) }
+                    // A submenu that says how many, as Translate To says its language.
+                    Menu {
+                        Picker(T("Sentences"), selection: $sentences) {
+                            ForEach([1, 2, 3, 5], id: \.self) { Text($0.formatted()).tag($0) }
+                        }
+                        .pickerStyle(.inline)
+                        .labelsHidden()
+                    } label: {
+                        Text(T("Sentences"))
+                        Text(sentences.formatted())
                     }
-                    .pickerStyle(.menu)
                     if translated { Toggle(T("Translation Only"), isOn: $translationOnly) }
                 } label: {
                     Label(T("Caption Options"), systemImage: "textformat.size")

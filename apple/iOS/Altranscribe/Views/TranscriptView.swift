@@ -74,7 +74,10 @@ struct TranscriptView: View {
                         ProblemRow(text: T(error))
                     }
                 }
-                if AppModel.failedTranslation(record), model.activeRecordID != id, !model.sendsTranslations(id),
+                // Into another language: how far it has come; the translation it had stays until it is done.
+                if let progress = model.retranslating[id] {
+                    ProgressRow(text: T("Translating %@/%@", String(progress.done), String(progress.total)))
+                } else if AppModel.failedTranslation(record), model.activeRecordID != id, !model.sendsTranslations(id),
                    model.fileJobs[id] == nil {
                     ProblemRow(text: translationProblem(record), action: (T("Complete Translation"), { completeTranslation(record) }))
                 }
@@ -100,6 +103,7 @@ struct TranscriptView: View {
             .padding(.bottom, s.x24)
         }
         .fadesUnderBottomBar(bottom == .none ? .zero : barHeight)
+        .scrollEdgeEffectStyle(.soft, for: .vertical)
         .safeAreaBar(edge: .bottom) {
             Group {
                 switch bottom {
@@ -168,7 +172,7 @@ struct TranscriptView: View {
                         summarize(record)
                     }
                         .disabled(record.segments.isEmpty || model.summarizing.contains(id) || model.activeRecordID == id)
-                    TranslateToMenu(id: id, current: record.targetLanguage)
+                    TranslateToMenu(id: id, current: record.targetLanguage, source: record.language)
                     if AppModel.missesTranslations(record) && model.activeRecordID != id {
                         Button(T("Complete Translation"), systemImage: "translate") { completeTranslation(record) }
                             .disabled(model.translating.contains(id))
@@ -324,6 +328,22 @@ enum SummaryLine: Equatable {
 }
 
 /// A problem at the point it happened, in one sentence.
+/// A transcript on its way into another language: how far it has come, in the place a problem would be said.
+struct ProgressRow: View {
+    let text: String
+
+    var body: some View {
+        Label {
+            Text(text).font(.subheadline).monospacedDigit()
+        } icon: {
+            ProgressView().controlSize(.small)
+        }
+        .padding(Space.x16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: Radius.card, style: .continuous))
+    }
+}
+
 struct ProblemRow: View {
     let text: String
     /// What mends it, beside it — under it when there is no room.
@@ -375,11 +395,13 @@ struct TranslateToMenu: View {
     @Environment(AppModel.self) private var model
     let id: UUID
     let current: String?
+    /// The language the transcript was heard in: not one to translate it into, once it is known.
+    let source: String
 
     var body: some View {
         Menu {
             Picker(L("Translate To"), selection: target) {
-                ForEach(model.translationChoices, id: \.0) { Text($0.1).tag(String?.some($0.0)) }
+                ForEach(model.translationChoices.filter { $0.0 != source }, id: \.0) { Text($0.1).tag(String?.some($0.0)) }
             }
             .pickerStyle(.inline)
             .labelsHidden()
@@ -391,7 +413,8 @@ struct TranslateToMenu: View {
 
     private var target: Binding<String?> {
         Binding { current } set: { language in
-            guard let language else { return }
+            // The language it is in already: nothing to do.
+            guard let language, language != current else { return }
             if model.needsTextKey { model.requestKey(then: .translateInto(id, language)); return }
             Task { await model.translate(id, into: language) }
         }

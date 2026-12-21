@@ -12,8 +12,9 @@ struct RowInfo: Identifiable, Equatable {
     let status: RecordStatus
     let hasRecording: Bool
     let isFile: Bool
-    /// The language its lines are translated into, if any.
+    /// The language its lines are translated into, if any, and the one they were heard in.
     let targetLanguage: String?
+    let language: String
     /// What went wrong, as the page says it, for VoiceOver to read with the row.
     let problem: String?
     /// While searching, the line that holds the words looked for, when the title doesn't.
@@ -28,6 +29,7 @@ struct RowInfo: Identifiable, Equatable {
         duration = record.duration; status = record.status; hasRecording = record.hasRecording == true
         isFile = record.source == .file
         targetLanguage = record.targetLanguage
+        language = record.language
         problem = record.error.map { T($0) }
         self.snippet = snippet
         self.found = found
@@ -163,6 +165,8 @@ struct LibraryView: View {
     let openSession: () -> Void
     let namespace: Namespace.ID
     @State private var sections: [LibrarySection] = []
+    /// The widest date and length the rows show, for every row to measure itself by.
+    @State private var widestLine: DateLine?
     @State private var index = SearchIndex()
     @State private var searching: Task<Void, Never>?
     /// Counts the rebuilds, so a search that took longer than a newer rebuild doesn't replace it.
@@ -185,11 +189,15 @@ struct LibraryView: View {
         list
             .overlay {
                 if shown.isEmpty {
-                    if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        ContentUnavailableView(L("No Transcripts"), systemImage: "waveform")
-                    } else {
-                        ContentUnavailableView(L("No Results"), systemImage: "magnifyingglass")
+                    Group {
+                        if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            ContentUnavailableView(L("No Transcripts"), systemImage: "waveform")
+                        } else {
+                            ContentUnavailableView(L("No Results"), systemImage: "magnifyingglass")
+                        }
                     }
+                    // On the grey a list with rows stands on, so the page doesn't flash white as rows come and go.
+                    .background { if !regular { Color(.systemGroupedBackground).ignoresSafeArea() } }
                 }
             }
             .navigationTitle(L("Transcripts"))
@@ -297,8 +305,9 @@ struct LibraryView: View {
             }
         }
         .environment(\.editMode, .constant(selecting ? .active : .inactive))
-        // Picked rows' checks in a grey their white mark shows on, in the dark too; the app's own colour stays for
-        // its buttons.
+        .environment(\.widestDateLine, widestLine)
+        // Neutral grey for what the system tints here — picked rows' checks, and the selected row while the keyboard
+        // moves through the list — dark enough for their white marks and words, light or dark.
         .tint(Color("SelectionTint"))
         .modifier(LibraryListStyle(sidebar: regular))
         // Sound and video dropped on the library are transcribed like picked ones.
@@ -313,13 +322,14 @@ struct LibraryView: View {
         .background { if !regular { Color(.systemGroupedBackground).ignoresSafeArea() } }
         // The dock steps back while a sheet is up, so its red doesn't show through the sheet's glass.
         .safeAreaBar(edge: .bottom) {
-            // While choosing, a running session keeps its bar: its time, and Stop.
-            if !selecting || bottomControl == .sessionBar {
-                bottom
-                    .modifier(BarHeightReader(height: $barHeight))
-                    .opacity(sheet == nil ? 1 : .zero)
-                    .animation(.smooth(duration: 0.2), value: sheet)
+            VStack(spacing: .zero) {
+                // While choosing, a running session keeps its bar: its time, and Stop.
+                if !selecting || bottomControl == .sessionBar { bottom }
+                if selecting && ownsDock { selectionFoot }
             }
+            .modifier(BarHeightReader(height: $barHeight))
+            .opacity(sheet == nil ? 1 : .zero)
+            .animation(.smooth(duration: 0.2), value: sheet)
         }
     }
 
@@ -353,25 +363,25 @@ struct LibraryView: View {
 
     @ToolbarContentBuilder private var libraryBar: some ToolbarContent {
         ToolbarItemGroup(placement: .topBarTrailing) {
-            Menu {
-                Button(T("Photos"), systemImage: "photo.on.rectangle", action: pickPhotos)
-                Button(T("Files"), systemImage: "folder", action: pickFiles)
-            } label: {
-                Label(L("Import"), systemImage: "plus")
-            }
-            Menu {
-                Button(T("Select"), systemImage: "checkmark.circle") { beginSelecting() }
-                    .disabled(sections.isEmpty)
-                Button(T("Settings"), systemImage: "gearshape") { sheet = .settings }
-            } label: {
-                Label(L("More"), systemImage: "ellipsis")
+            if regular {
+                // Beside a window's own controls a sidebar's bar holds little: one menu, never put away in another,
+                // importing first.
+                Menu {
+                    Section(L("Import")) { importButtons }
+                    Section { moreButtons }
+                } label: {
+                    Label(L("More"), systemImage: "ellipsis")
+                }
+            } else {
+                Menu { importButtons } label: { Label(L("Import"), systemImage: "plus") }
+                Menu { moreButtons } label: { Label(L("More"), systemImage: "ellipsis") }
             }
         }
         if !ownsDock && bottomControl == .dock {
             // One row at the foot, as in Notes: the language, Record in the middle, and search, which opens into a
             // field above the keyboard.
             ToolbarItem(placement: .bottomBar) {
-                PairMenu(vocabulary: vocabulary)
+                PairMenu(vocabulary: vocabulary, room: Size.capsuleRoom(in: metrics.width))
                     .disabled(model.phase != .idle)
                     .dynamicTypeSize(...DynamicTypeSize.accessibility1)
             }
@@ -394,7 +404,7 @@ struct LibraryView: View {
             ToolbarItem(placement: .bottomBar) {
                 SessionBar(model: model, open: { if selecting { endSelecting() }; openSession() }, namespace: namespace,
                            inset: false, inBar: true)
-                    // From the row's leading edge to search, at the edges the language and search keep.
+                    // A width the bar centres with search beside it, which keeps search where it is without a session.
                     .frame(width: Size.sessionBarWidth(in: metrics.width))
                     .dynamicTypeSize(...DynamicTypeSize.accessibility1)
             }
@@ -406,8 +416,20 @@ struct LibraryView: View {
         }
     }
 
+    /// Sound and video from Files first; from Photos, its videos — the only thing there with sound.
+    @ViewBuilder private var importButtons: some View {
+        Button(T("Files"), systemImage: "folder", action: pickFiles)
+        Button(T("Videos from Photos"), systemImage: "video", action: pickPhotos)
+    }
+
+    @ViewBuilder private var moreButtons: some View {
+        Button(T("Select"), systemImage: "checkmark.circle") { beginSelecting() }
+            .disabled(sections.isEmpty)
+        Button(T("Settings"), systemImage: "gearshape") { sheet = .settings }
+    }
+
     @ToolbarContentBuilder private var selectionBar: some ToolbarContent {
-        if !regular {
+        if !ownsDock {
             ToolbarItem(placement: .topBarLeading) { selectAllButton }
         }
         ToolbarItem(placement: .topBarTrailing) {
@@ -416,26 +438,14 @@ struct LibraryView: View {
         }
         // Beside a window's own controls there is room for little: Done is the one that never goes into a menu.
         .visibilityPriority(.high)
-        if regular {
-            // In a sidebar, choosing all goes with what is done with the choice, at the foot.
-            ToolbarItem(placement: .bottomBar) { selectAllButton }
+        if ownsDock {
+            // Done on its own, apart from search, which the system would otherwise put in Done's glass.
+            ToolbarSpacer(.fixed, placement: .topBarTrailing)
+            DefaultToolbarItem(kind: .search, placement: .topBarTrailing)
         }
-        ToolbarItem(placement: .bottomBar) {
-            Menu {
-                ForEach(ExportFormat.allCases) { format in
-                    ShareLink(items: pickedRows.map { export($0, as: format) }) { item in
-                        SharePreview(item.title, icon: Image(systemName: "doc.text"))
-                    } label: {
-                        Text(format.title)
-                    }
-                }
-            } label: {
-                Label(T("Share"), systemImage: "square.and.arrow.up")
-            }
-            .disabled(picked.isEmpty)
-        }
-        ToolbarSpacer(.flexible, placement: .bottomBar)
-        if !regular {
+        if !ownsDock {
+            ToolbarItem(placement: .bottomBar) { shareMenu(target: false) }
+            ToolbarSpacer(.flexible, placement: .bottomBar)
             // The title stays; the count sits between the two actions, as in Mail.
             ToolbarItem(placement: .bottomBar) {
                 Text(pickedTitle).font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
@@ -443,16 +453,72 @@ struct LibraryView: View {
             // A count, not a control: no glass behind it.
             .sharedBackgroundVisibility(.hidden)
             ToolbarSpacer(.flexible, placement: .bottomBar)
+            ToolbarItem(placement: .bottomBar) { deleteButton(target: false) }
         }
-        ToolbarItem(placement: .bottomBar) {
-            Button(L("Delete"), systemImage: "trash", role: .destructive) { deletingPicked = true }
-                .disabled(picked.isEmpty)
-                .confirmationDialog(deletePickedTitle, isPresented: $deletingPicked, titleVisibility: .visible) {
-                    Button(L("Delete"), role: .destructive) { deletePicked() }
-                    Button(L("Cancel"), role: .cancel) {}
-                } message: {
-                    Text(deletedNote(count: picked.count, recording: pickedRows.contains(where: \.hasRecording)))
+    }
+
+    /// On an iPad the foot stays the library's own while choosing, at the dock's margins and off a window's corners:
+    /// choosing all at the leading edge, what is done with the choice together at the trailing one, and — without a
+    /// sidebar title to say it — how many are picked between them.
+    private var selectionFoot: some View {
+        HStack(spacing: Space.x12) {
+            selectAllButton
+                .lineLimit(1)
+                .fixedSize()
+                .buttonStyle(.glass)
+            Spacer(minLength: .zero)
+            if !regular {
+                // Whole or not at all, where a narrow window leaves no room for it.
+                ViewThatFits(in: .horizontal) {
+                    Text(pickedTitle).font(.subheadline).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
+                    Color.clear.frame(width: .zero, height: .zero)
                 }
+                Spacer(minLength: .zero)
+            }
+            HStack(spacing: .zero) {
+                shareMenu(target: true)
+                deleteButton(target: true)
+            }
+            .labelStyle(.iconOnly)
+            .glassEffect(.regular.interactive(), in: .capsule)
+        }
+        .padding(.horizontal, metrics.margin)
+        .padding(.top, Space.x12)
+        .padding(.bottom, Space.x8)
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+    }
+
+    /// A label as the library's own foot draws it, a whole target to tap; a bar's is left as the bar sizes it.
+    @ViewBuilder private func footLabel(_ label: Label<Text, Image>, target: Bool) -> some View {
+        if target { label.frame(minWidth: Size.target, minHeight: Size.target) } else { label }
+    }
+
+    /// `target`: drawn in the library's own foot rather than in a bar.
+    private func shareMenu(target: Bool) -> some View {
+        Menu {
+            ForEach(ExportFormat.allCases) { format in
+                ShareLink(items: pickedRows.map { export($0, as: format) }) { item in
+                    SharePreview(item.title, icon: Image(systemName: "doc.text"))
+                } label: {
+                    Text(format.title)
+                }
+            }
+        } label: {
+            footLabel(Label(T("Share"), systemImage: "square.and.arrow.up"), target: target)
+        }
+        .disabled(picked.isEmpty)
+    }
+
+    private func deleteButton(target: Bool) -> some View {
+        Button(role: .destructive) { deletingPicked = true } label: {
+            footLabel(Label(L("Delete"), systemImage: "trash"), target: target)
+        }
+        .disabled(picked.isEmpty)
+        .confirmationDialog(deletePickedTitle, isPresented: $deletingPicked, titleVisibility: .visible) {
+            Button(L("Delete"), role: .destructive) { deletePicked() }
+            Button(L("Cancel"), role: .cancel) {}
+        } message: {
+            Text(deletedNote(count: picked.count, recording: pickedRows.contains(where: \.hasRecording)))
         }
     }
 
@@ -557,6 +623,7 @@ struct LibraryView: View {
     private func show(_ made: [LibrarySection]) {
         sections = made
         built = true
+        widestLine = DateLine.widest(of: made.flatMap(\.rows))
         // Only what can be seen stays picked: a search that hides a row lets it go.
         if selecting { picked.formIntersection(sections.flatMap(\.rows).map(\.id)) }
     }
@@ -572,7 +639,7 @@ struct LibraryView: View {
         Button(L("Info"), systemImage: "info.circle") { sheet = .info(row.id) }
         Button(L("Rename…"), systemImage: "pencil") { renameText = row.title; renaming = row.id }
         if row.status != .inProgress {
-            TranslateToMenu(id: row.id, current: row.targetLanguage)
+            TranslateToMenu(id: row.id, current: row.targetLanguage, source: row.language)
         }
         // From the row, not the transcript: a row's menu doesn't follow every word of a running session.
         if model.canTranscribeAgain(row.id, isFile: row.isFile, status: row.status) {
@@ -612,6 +679,7 @@ struct LibraryRow: View {
     var sending = false
 
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.widestDateLine) private var widest
 
     private var attention: Bool { row.attention && !(sending && row.status == .completed) }
 
@@ -638,10 +706,10 @@ struct LibraryRow: View {
                     .lineLimit(2)
             }
             // Short of room — a narrow sidebar choosing rows — the weekday shortens before the length takes a line of
-            // its own, which keeps the side the other rows show it on.
+            // its own, which keeps the side the other rows show it on; the whole list together, by its widest line.
             ViewThatFits(in: .horizontal) {
-                dateAndLength(short: false)
-                dateAndLength(short: true)
+                measured(short: false)
+                measured(short: true)
                 VStack(alignment: .leading, spacing: Space.x4) {
                     Text(rowDate(row.createdAt))
                     length.frame(maxWidth: .infinity, alignment: .trailing)
@@ -652,6 +720,23 @@ struct LibraryRow: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityValue(statusValue)
+    }
+
+    /// A form of the date and length, as wide as the list's widest in that form, unseen behind it: every row of the
+    /// list makes the same choice.
+    private func measured(short: Bool) -> some View {
+        ZStack(alignment: .leading) {
+            if let widest {
+                HStack(alignment: .firstTextBaseline, spacing: Space.x8) {
+                    Text(short ? widest.short : widest.full)
+                    Spacer(minLength: .zero)
+                    Text(widest.length).monospacedDigit()
+                }
+                .hidden()
+                .accessibilityHidden(true)
+            }
+            dateAndLength(short: short)
+        }
     }
 
     private func dateAndLength(short: Bool) -> some View {
@@ -679,6 +764,30 @@ struct LibraryRow: View {
     }
 }
 
+/// The widest date and length a list's rows show, in each form of the date.
+struct DateLine: Equatable {
+    var full: String
+    var short: String
+    var length: String
+
+    /// Found by measuring at one size: which is widest stays so at any other.
+    static func widest(of rows: [RowInfo], now: Date = .now) -> DateLine? {
+        guard !rows.isEmpty else { return nil }
+        let words = UIFont.systemFont(ofSize: 15), digits = UIFont.monospacedDigitSystemFont(ofSize: 15, weight: .regular)
+        func widest(_ strings: [String], in font: UIFont) -> String {
+            strings.map { ($0, ($0 as NSString).size(withAttributes: [.font: font]).width) }.max { $0.1 < $1.1 }?.0 ?? ""
+        }
+        return DateLine(full: widest(rows.map { rowDate($0.createdAt, now: now) }, in: words),
+                        short: widest(rows.map { rowDate($0.createdAt, now: now, short: true) }, in: words),
+                        length: widest(rows.filter { $0.duration >= 1 }.map { clock($0.duration) }, in: digits))
+    }
+}
+
+extension EnvironmentValues {
+    /// The list's widest date line, which each of its rows measures itself by.
+    @Entry var widestDateLine: DateLine? = nil
+}
+
 /// The library's title as the first row of a sidebar, large, where the window's own controls leave the bar no room for it.
 private struct SidebarTitle: View {
     let text: String
@@ -691,7 +800,8 @@ private struct SidebarTitle: View {
             .accessibilityAddTraits(.isHeader)
             .listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
-            .listRowInsets(EdgeInsets(top: .zero, leading: Space.x20, bottom: Space.x8, trailing: Space.x20))
+            // Its first letter over the rows' words, and as near the first day as a large title stands to a list.
+            .listRowInsets(EdgeInsets(top: .zero, leading: Space.x16, bottom: .zero, trailing: Space.x16))
             .selectionDisabled()
     }
 }

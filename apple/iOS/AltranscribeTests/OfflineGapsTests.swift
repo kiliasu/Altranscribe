@@ -53,5 +53,9 @@ struct OfflineGapsTests {
         #expect(AppError("The cloud speech connection was lost. The received text was retained.").isNetworkFailure)
         #expect(!AppError("The service did not accept the API key. Check it in Settings.").isNetworkFailure)
         #expect(!AppError("HTTP %@. Rate limit or quota exceeded.", "429").isNetworkFailure)
+        // Turned down for good only by its key, model or vocabulary: a request rejected otherwise, mid-session, is
+        // tried again on a new connection.
+        #expect(AppError("The service did not accept the API key. Check it in Settings.").refusesSession)
+        #expect(!AppError("The cloud speech service rejected the request. Check the model, language and credentials.").refusesSession)
     }
 }

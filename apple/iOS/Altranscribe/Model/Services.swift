@@ -127,3 +127,9 @@ extension KeyService {
         }
     }
 }
+
+/// How far a transcript's translation into another language has come.
+struct LineProgress: Equatable, Sendable {
+    var done: Int
+    var total: Int
+}
