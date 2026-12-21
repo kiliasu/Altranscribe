@@ -359,3 +359,5 @@
 "Mark Reviewed" = "已核对";
 "Connection interrupted near %@. Check the transcript." = "连接曾中断，请核对 %@ 附近的文字。";
 "Reconnecting…" = "正在重连…";
+"Translated %@ of %@ into %@." = "已翻译 %@/%@ 句（%@）。";
+"The file or speech settings changed. Restore them or import the file again." = "文件或识别设置已更改。请还原后重试，或重新导入。";

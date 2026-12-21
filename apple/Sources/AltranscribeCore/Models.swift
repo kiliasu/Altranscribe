@@ -353,6 +353,9 @@ public struct TranscriptSegment: Codable, Equatable, Identifiable, Sendable {
     public var text: String
     public var translation: String?
     public var translationError: LocalizedText?
+    /// Paid results of an unfinished replacement. Never render a mix of
+    /// target languages while the remaining source lines are outstanding.
+    public var replacementTranslation: String?
     public var translationIsProvisional: Bool?
     public var translationSource: String?
     /// A direct speech service's unconfirmed tail can be recovered after a disconnect, but never shared.
@@ -410,6 +413,8 @@ public struct TranscriptRecord: Codable, Equatable, Identifiable, Sendable {
     public var recordingDuration: Double?
     public var language: String
     public var targetLanguage: String?
+    /// The optional replacement belongs to this target, not the published one.
+    public var replacementLanguage: String?
     public var speechModel: String
     /// Live translation can supply bilingual ranges without any finer timing.
     /// Older records identify the built-in service by its speech model.

@@ -359,3 +359,5 @@
 "Mark Reviewed" = "Mark Reviewed";
 "Connection interrupted near %@. Check the transcript." = "Connection interrupted near %@. Check the transcript.";
 "Reconnecting…" = "Reconnecting…";
+"Translated %@ of %@ into %@." = "%@ of %@ lines translated into %@.";
+"The file or speech settings changed. Restore them or import the file again." = "The file or speech settings changed. Restore them or import the file again.";

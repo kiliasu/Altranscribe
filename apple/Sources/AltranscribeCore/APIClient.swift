@@ -97,7 +97,7 @@ public final class APIClient: Sendable {
             case 503: hint = "HTTP %@. The service is temporarily unavailable. Try again later or choose another model."
             default: hint = "HTTP %@. The request did not complete. It was not retried."
             }
-            throw AppError(hint, String(code), affectsService: [401, 403, 404, 429, 503].contains(code))
+            throw AppError(hint, String(code), affectsService: [401, 403, 404, 408, 429].contains(code) || (500...599).contains(code))
         }
         return (data, http)
     }
@@ -167,6 +167,21 @@ public final class APIClient: Sendable {
         }
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return clean.isEmpty ? [] : [TranscriptSegment(start: chunk.start, end: chunk.start + chunk.duration, text: clean, estimated: true)]
+    }
+
+    /// A file can arrive as one untimed passage covering ten minutes.
+    /// Only subdivide that fallback. Native times and live revisions stay intact.
+    public func transcribeFileChunk(_ chunk: AudioChunk, settings: AppSettings, key: String,
+                                    onWarning: @escaping @Sendable (AppError) -> Void = { _ in }) async throws -> [TranscriptSegment] {
+        let rows = try await transcribe(chunk, settings: settings, key: key, onWarning: onWarning)
+        guard rows.count == 1, let passage = rows.first, passage.estimated else { return rows }
+        let lines = TimedText.lines(of: passage.text, words: [], range: passage.start...passage.end)
+        // The tokenizer can skip symbols or unusual punctuation. Never
+        // shorten a transcript for the sake of a cleaner layout.
+        guard lines.count > 1,
+              lines.map(\.text).joined().filter({ !$0.isWhitespace }) == passage.text.filter({ !$0.isWhitespace })
+        else { return rows }
+        return lines
     }
 
     /// Compatible servers may return native, chunk-relative speech segments even for JSON.
