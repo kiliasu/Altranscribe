@@ -2,6 +2,9 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
+
+import 'package:altranscribe/shared/platform/windows_proxy.dart';
+
 import 'dart:math';
 import 'dart:typed_data';
 
@@ -100,6 +103,13 @@ class CloudLive {
   final Duration drainTimeout;
   int get sampleRate => provider == SpeechProvider.openAI ? 24000 : 16000;
   bool get atQuietBoundary => _firstMs < 0 || _quietBytes >= sampleRate * 2;
+  bool get writable =>
+      !_cancelled &&
+      !_closedByServer &&
+      _failure == null &&
+      _socket?.readyState == WebSocket.open;
+  bool get hasSentAudio => _firstMs >= 0;
+  int get endMs => _lastMs;
   WebSocket? _socket;
   final _ready = Completer<bool>();
   Completer<void> _changed = Completer<void>();
@@ -141,7 +151,6 @@ class CloudLive {
       _socket?.closeCode == WebSocketStatus.noStatusReceived;
 
   bool get _expectedIdleClose {
-    if (!_interpreting) return true;
     final code = _socket?.closeCode;
     final reason = _socket?.closeReason?.toLowerCase() ?? '';
     return _cleanClose ||
@@ -184,12 +193,9 @@ class CloudLive {
     Uri endpoint,
     Map<String, String> headers,
   ) async {
-    if (!headers.containsKey('x-goog-api-key')) {
-      return WebSocket.connect(endpoint.toString(), headers: headers);
-    }
     // A custom API-key header must never follow an upgrade redirect to
     // another origin. Use a fresh client with the same TLS and proxy routes.
-    final client = HttpClient();
+    final client = WindowsProxy.client();
     client.connectionFactory = (uri, proxyHost, proxyPort) {
       if (uri.scheme != 'https' ||
           uri.host != endpoint.host ||
@@ -211,14 +217,14 @@ class CloudLive {
     }
   }
 
+  // With a custom socket factory Dart forwards a missing wss port as 0
+  // when constructing the HTTPS upgrade. Specify 443 on both hosts.
   Uri get endpoint => provider == SpeechProvider.openAI
       ? Uri.parse(
           directTranslation
-              ? 'wss://api.openai.com/v1/realtime/translations?model=$model'
-              : 'wss://api.openai.com/v1/realtime?intent=transcription',
+              ? 'wss://api.openai.com:443/v1/realtime/translations?model=$model'
+              : 'wss://api.openai.com:443/v1/realtime?intent=transcription',
         )
-      // Dart otherwise passes port 0 to a custom socket factory when
-      // converting a wss URI without an explicit port to an HTTPS upgrade.
       : Uri(
           scheme: 'wss',
           host: 'generativelanguage.googleapis.com',
@@ -366,6 +372,9 @@ class CloudLive {
     } catch (e) {
       cancel();
       if (e is StateError) rethrow;
+      if (e case WebSocketException(httpStatusCode: final int status)) {
+        throw StateError('cloudHttp$status');
+      }
       throw StateError('cloudConnectionFailed');
     }
   }
@@ -376,7 +385,12 @@ class CloudLive {
       _fail('cloudDisconnected');
       return;
     }
-    _socket!.add(jsonEncode(message));
+    try {
+      _socket!.add(jsonEncode(message));
+    } on Object {
+      // A concurrent close leaves delivery ambiguous. Never replay the frame.
+      _fail('cloudDisconnected');
+    }
   }
 
   /// OpenAI associates each transcription with the range committed here.
@@ -443,7 +457,8 @@ class CloudLive {
       final sample = data.getInt16(i, Endian.little) / 32768;
       energy += sample * sample;
     }
-    final voice = pcm.isNotEmpty && sqrt(energy / (pcm.length / 2)) >= 0.002;
+    final rms = pcm.isEmpty ? 0.0 : sqrt(energy / (pcm.length / 2));
+    final voice = rms >= 0.002;
     if (voice) {
       // Voice after a pause is a run the server may answer on its own.
       if (_lastVoiceMs < 0 || _quietBytes >= sampleRate * 2 * 3 ~/ 10) {
@@ -456,12 +471,7 @@ class CloudLive {
     _quietBytes = voice ? 0 : _quietBytes + pcm.length;
     if (_interpreting) {
       _progress.audio(pcm, audible: voice, inGap: _quietBytes > sampleRate * 2);
-      _transcript.audio(
-        startMs,
-        endMs,
-        audible: voice,
-        quietMs: _quietBytes ~/ 32,
-      );
+      _transcript.audio(startMs, endMs, rms: rms, quietMs: _quietBytes ~/ 32);
     }
     _windowBytes += pcm.length;
   }
@@ -655,6 +665,13 @@ class CloudLive {
       _fail(switch (code) {
         'insufficient_quota' || 'rate_limit_exceeded' || 429 => 'cloudHttp429',
         'invalid_api_key' || 401 => 'cloudHttp401',
+        'permission_denied' || 403 => 'cloudHttp403',
+        'server_error' ||
+        'unavailable' ||
+        500 ||
+        502 ||
+        503 ||
+        504 => 'cloudHttp503',
         'model_not_found' || 404 => 'cloudModelUnavailable: $model',
         _ => 'cloudResponseFailed',
       });
@@ -863,13 +880,28 @@ class CloudLive {
   Future<void> finish() async {
     if (_cancelled) return;
     if (_idleClosed && !_interpreting) {
+      // The provider is already gone. A pause must not silently turn
+      // outstanding speech or an uncommitted translation into a success.
+      final pending = provider == SpeechProvider.gemini
+          ? _awaitingOutput
+          : directTranslation
+          ? _windowHasVoice ||
+                _translationWindows.isNotEmpty ||
+                _input.isNotEmpty ||
+                _output.isNotEmpty
+          : _pendingCommits > 0 || _windowHasVoice;
       cancel();
+      if (pending) throw StateError('cloudIncomplete');
       return;
     }
     _finishing = true;
     _transcriptionCompleted = false;
     if (_pendingUpdate != null) await _settleUpdates();
     if (_cancelled) return;
+    if (_failure != null) {
+      cancel();
+      throw StateError(_failure!);
+    }
     // Assess in parallel with the flush. If the idle peer has closed first
     // we skip the flush but still use the same bounded check.
     final assessment = _interpreting ? _progress.beginDrain() : null;

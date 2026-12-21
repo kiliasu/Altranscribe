@@ -29,6 +29,9 @@ class _Speech {
   final int number, start;
   int end;
   String text;
+  // A late source fragment after a new voice could also start a second
+  // unpunctuated utterance. Keep it editable until a boundary is visible.
+  bool pendingBoundary = false;
 }
 
 class _Rendering {
@@ -47,6 +50,52 @@ class _Rendering {
   bool ended = false, interrupted = false, crossed = false, rested = false;
   bool get review => interrupted || crossed;
   bool get endedPhrase => ended || endsLiveSentence(text);
+}
+
+/// Caption timing only. A steady, low band is a candidate room floor only
+/// after a contrasting louder run. It never gates uploaded audio, VAD,
+/// connection renewal or the wait for an unanswered recording.
+class _CaptionFloor {
+  double _peak = 0, _level = 0, _floor = 0;
+  int _stable = 0, _quiet = 0;
+  bool leadingNoise = false;
+
+  // Once calibrated, a peak from the previous speaker must not promote
+  // a softer voice to the new floor.
+  bool get _canLearn => _floor == 0 || _level <= _floor;
+
+  int measure(int ms, double rms, int quietMs) {
+    leadingNoise = false;
+    if (quietMs > 0) {
+      _stable = _quiet = 0;
+      if (quietMs >= 300) _peak = _floor = 0;
+      return quietMs;
+    }
+    _peak = max(_peak, rms);
+    if (_stable >= 300 && rms > 4 * _level && _canLearn) {
+      leadingNoise = true;
+      _floor = _level;
+    }
+    // Loud sound alone is not a new floor. Ignore short dips in speech.
+    if (rms > .015 || rms > _level * 1.5 || rms < _level * .67) {
+      _level = rms;
+      _stable = 0;
+    }
+    if (rms <= .015) {
+      _stable += ms;
+      if (_stable >= 300 && _peak > 4 * _level && _canLearn) {
+        _floor = _level;
+        _quiet = _stable;
+        return _quiet;
+      }
+    }
+    if (_floor > 0 && rms <= _floor * 1.5) {
+      _quiet += ms;
+      return _quiet;
+    }
+    _quiet = 0;
+    return 0;
+  }
 }
 
 /// Gemini sends two independent transcriptions without a shared phrase ID.
@@ -69,12 +118,15 @@ class GeminiTranscript {
   int _inputAt = -1, _textAt = -1;
   // A brief utterance may be transcribed only after the next one starts.
   // Keep the intervening acoustic edge until its text catches up.
-  (int end, int start)? _nextRest;
+  ({int end, int start, bool supported})? _nextRest;
   bool _interim = false;
   bool _afterBackground = false;
+  final _floor = _CaptionFloor();
 
   bool get hasText =>
       _closed != null || _speech.isNotEmpty || _renderings.isNotEmpty;
+  static final _question = RegExp(r'[?？][\s"”’»」』]*$');
+
   // Both transcripts can be deltas in the middle of a word. A phrase
   // that grows on both tracks over interleaved messages has a stronger
   // link than a lone reply arriving after several complete utterances.
@@ -89,6 +141,33 @@ class GeminiTranscript {
       return false;
     }
     final source = _references(s.text), target = _references(t.text);
+    if (t.through > s.number) {
+      final next = _speech.elementAtOrNull(s.number + 1 - _speech.first.number);
+      if (next == null) return false;
+      // Finishing an output just after the next *partial* input is normal.
+      // Crossing an entire second utterance is also how joint renderings
+      // arrive. Do not give the first source sole ownership on a receipt.
+      final following = _renderings.elementAtOrNull(_renderings.indexOf(t) + 1);
+      if (following == null || following.observed != next.number) return false;
+      if (!_matchingAside(next, following)) {
+        if (following.afterVoice || next.last <= t.last) return false;
+        // A new rendering arriving after *both* complete inputs can
+        // already belong to the third utterance, even without a pause.
+        // Require independent progress on the next pair, or a contrasting
+        // question and statement on both tracks in addition to the overlap.
+        if (following.first >= next.last) {
+          final question = _question.hasMatch(s.text);
+          if (!endsLiveSentence(next.text) ||
+              !endsLiveSentence(following.text) ||
+              _question.hasMatch(t.text) != question ||
+              _question.hasMatch(next.text) == question ||
+              _question.hasMatch(following.text) == question) {
+            return false;
+          }
+        }
+      }
+      if (_references(next.text).intersection(target).isNotEmpty) return false;
+    }
     return target.isEmpty ||
         source.isEmpty ||
         source.intersection(target).isNotEmpty;
@@ -105,6 +184,7 @@ class GeminiTranscript {
   bool get needsReview => _atClosed
       ? _closed!.review
       : _speech.length - _shownSources > 1 ||
+            _speech.lastOrNull?.pendingBoundary == true ||
             _renderings.skip(_shownOutputs).any((r) => r.review) ||
             _asideOnly;
   // The audio track can keep playing well after both texts ended. This
@@ -141,10 +221,14 @@ class GeminiTranscript {
   // Retain a standalone hesitation verbatim. It must be a separate
   // utterance following useful text. Never waive an ordinary missing side.
   static final _aside = RegExp(
-    r'^(?:h+m+|u+h+|u+m+|嗯+|唔+)[\p{P}\s]*$',
+    r'^(?:a?h+m+|u+h+|u+m+|嗯+|唔+)[\p{P}\s]*$',
     caseSensitive: false,
     unicode: true,
   );
+  static bool _matchingAside(_Speech source, _Rendering target) =>
+      _aside.hasMatch(source.text.trim()) &&
+      _aside.hasMatch(target.text.trim());
+
   bool get _asideOnly =>
       _closed != null &&
       _renderings.isEmpty &&
@@ -187,32 +271,46 @@ class GeminiTranscript {
     return keys;
   }
 
-  void audio(
-    int start,
-    int end, {
-    required bool audible,
-    required int quietMs,
-  }) {
+  void audio(int start, int end, {required double rms, required int quietMs}) {
     _now = end;
-    if (audible) {
+    final rest = _floor.measure(end - start, rms, quietMs);
+    if (_floor.leadingNoise && !hasText && !_interim) {
+      _first = -1;
+    }
+    if (rest == 0) {
       if (_first < 0 || (_speech.isEmpty && _quiet >= 30000)) {
         _first = start;
         _nextRest = null;
       } else if (_quiet >= 300 || _afterBackground) {
         if (_speech.isNotEmpty && _resumed < 0) {
           _resumed = start;
-        } else if (_resumed >= 0 || _closed != null) {
-          _nextRest = (_voiceEnd, start);
+        } else {
+          final onset = _resumed >= 0 ? _resumed : _first;
+          // Only evidence received before this edge can corroborate the
+          // previous sound. An interim arriving later belongs to neither
+          // slot for certain and must not put every cue a turn behind.
+          _nextRest = (
+            end: _voiceEnd,
+            start: start,
+            supported:
+                _interim ||
+                (_renderings.lastOrNull?.afterVoice == true &&
+                    _textAt >= onset),
+          );
         }
       }
       _afterBackground = false;
       _voiceEnd = end;
     }
-    if (_quiet < 300 && quietMs >= 300 && _resumed < 0 && _speech.isNotEmpty) {
-      final last = _speech.last;
-      last.end = max(last.end, _voiceEnd);
+    if (_quiet < 300 && rest >= 300) {
+      // A stable room floor can only be recognized retrospectively.
+      if (quietMs == 0) _voiceEnd = min(_voiceEnd, end - rest);
+      if (_resumed < 0 && _speech.isNotEmpty) {
+        final last = _speech.last;
+        last.end = max(last.start, _voiceEnd);
+      }
     }
-    _quiet = quietMs;
+    _quiet = rest;
     if (_quiet >= 1000) _closeInPause();
   }
 
@@ -238,7 +336,7 @@ class GeminiTranscript {
   // This is a reading break, not an irrevocable assignment. An apparently
   // joint answer and a whole turn of lag can have the same packet order.
   // Keep the prefix editable until a literal anchor or the end of the call.
-  bool _isolated(int i, int j) {
+  bool _isolated(int i, int j, {bool reading = false}) {
     if (i < 0 || j < 0) return false;
     final source = _speech[i], target = _renderings[j];
     if (i == 0 || j == 0) {
@@ -256,8 +354,19 @@ class GeminiTranscript {
         target.review ||
         target.observed != source.number ||
         target.through != source.number ||
-        !before.rested ||
         before.through != source.number - 1) {
+      return false;
+    }
+    // In rapid single-packet exchanges, expose a reversible reading
+    // break even without a long rest. Do not certify the assignment.
+    if (!before.rested &&
+        !(reading &&
+            !before.afterVoice &&
+            before.last < source.first &&
+            before.endedPhrase &&
+            target.endedPhrase &&
+            endsLiveSentence(_speech[i - 1].text) &&
+            endsLiveSentence(source.text))) {
       return false;
     }
     final a = _references(source.text), b = _references(target.text);
@@ -268,11 +377,17 @@ class GeminiTranscript {
 
   // One message may finish a sentence and start the next one. A fresh
   // acoustic run can precede the words closing the previous sentence.
-  bool _newSpeech(String input) {
+  bool _newSpeech(String input, {required bool followedByWords}) {
     if (_speech.isEmpty || !_word.hasMatch(input)) return false;
     if (endsLiveSentence(_speech.last.text)) return true;
-    return _resumed >= 0 &&
-        (_renderings.lastOrNull?.rested == true || _ack || _settled);
+    // Generation/turn completion belongs to the output track. In particular
+    // the first part of "failed. We plan ..." closes an open source even
+    // if the next acoustic run and the prior receipt have already arrived.
+    return !followedByWords &&
+        !endsLiveSentence(input) &&
+        !_interim &&
+        _resumed >= 0 &&
+        _renderings.lastOrNull?.rested == true;
   }
 
   Iterable<String> _parts(String? prefix, String delta) sync* {
@@ -287,23 +402,48 @@ class GeminiTranscript {
   }
 
   void _source(String delta) {
-    for (final part in _parts(_speech.lastOrNull?.text, delta)) {
-      _sourcePart(part);
+    final parts = _parts(_speech.lastOrNull?.text, delta).toList();
+    for (final (i, part) in parts.indexed) {
+      _sourcePart(
+        part,
+        followedByWords: i < parts.length - 1 && _word.hasMatch(parts[i + 1]),
+      );
     }
   }
 
-  void _sourcePart(String input) {
-    if (_speech.isEmpty || _newSpeech(input)) {
+  void _sourcePart(String input, {required bool followedByWords}) {
+    if (_speech.isEmpty ||
+        _newSpeech(input, followedByWords: followedByWords)) {
       final separated = _resumed >= 0 || (_speech.isEmpty && _closed != null);
+      if (_speech.lastOrNull?.pendingBoundary == true) {
+        // The first words after the rest finished the prior input. If
+        // another rest intervened, keep the disputed span together.
+        final gap = _nextRest;
+        if (gap == null) {
+          _speech.last.pendingBoundary = false;
+        } else {
+          _speech.last.end = max(_speech.last.end, gap.end);
+          _resumed = gap.start;
+          _nextRest = null;
+        }
+      }
+      if (_speech.length > 1 &&
+          _renderings.length > 1 &&
+          separated &&
+          _renderings.last.afterVoice &&
+          _renderings.last.observed == _speech.last.number) {
+        // The next output can lead its input after a joint translation.
+        // Its observed source is a lower bound, not proof of ownership.
+        _renderings.last
+          ..through = _sequence + 1
+          ..crossed = true;
+      }
       if (_asideOnly && separated) {
         _commit(1, 0, review: true);
       } else if (_paired && !missingText) {
         final last = _renderings.last;
         final single = _speech.length == 1 && _renderings.length == 1;
-        if (single &&
-            (_ack ||
-                (endsLiveSentence(_speech.last.text) &&
-                    endsLiveSentence(last.text)))) {
+        if (single && endsLiveSentence(_speech.last.text) && last.endedPhrase) {
           _commitAll();
         } else if (separated &&
             last.rested &&
@@ -316,7 +456,7 @@ class GeminiTranscript {
           _renderings.last.endedPhrase) {
         _commitObservedPrefix();
       }
-      final start = _resumed >= 0
+      var start = _resumed >= 0
           ? _resumed
           : _speech.isNotEmpty
           ? _speech.last.end
@@ -324,13 +464,35 @@ class GeminiTranscript {
           ? _first
           : _closed?.end ?? 0;
       final gap = _nextRest;
-      final ahead = gap != null && gap.$1 > start;
-      final end = ahead ? gap.$1 : max(start, _voiceEnd);
+      // Discard an unclaimed acoustic edge, not text. A click or cough
+      // can otherwise permanently shift the source clock. Retain a
+      // separately heard hesitation or two sentences delivered together.
+      if (gap != null &&
+          gap.end > start &&
+          !gap.supported &&
+          !followedByWords &&
+          !_aside.hasMatch(input.trim())) {
+        start = gap.start;
+      }
+      final ahead = gap != null && gap.end > start;
+      final end = ahead ? gap.end : max(start, _voiceEnd);
       _speech.add(_Speech(++_sequence, start, end, input, separated, _packet));
-      _resumed = ahead ? gap.$2 : -1;
+      _resumed = ahead ? gap.start : -1;
       _nextRest = null;
     } else {
       final last = _speech.last;
+      if (_resumed >= 0 &&
+          !followedByWords &&
+          _word.hasMatch(input) &&
+          _renderings.lastOrNull?.endedPhrase == true &&
+          _renderings.last.through == last.number) {
+        if (!last.pendingBoundary &&
+            _latinEnd.hasMatch(last.text) &&
+            _latinStart.hasMatch(input)) {
+          last.text += ' ';
+        }
+        last.pendingBoundary = true;
+      }
       last.text += input;
       if (_word.hasMatch(input)) {
         last.last = _packet;
@@ -348,7 +510,11 @@ class GeminiTranscript {
     // An ambiguous prefix can still contain an outstanding translation.
     // Never close it just because the next source appeared.
     if (count > 0 && count < _speech.length && (finishing || count == 1)) {
-      _commit(count, _renderings.length);
+      _commit(
+        count,
+        _renderings.length,
+        review: !endsLiveSentence(_speech[count - 1].text),
+      );
     }
   }
 
@@ -383,7 +549,7 @@ class GeminiTranscript {
     return (first, last);
   }
 
-  void _resolveReferences() {
+  void _resolveReferences({bool finishing = false}) {
     if (_renderings.length <= _shownOutputs) return;
     final range = _referenceRange();
     if (range == null) return;
@@ -402,6 +568,12 @@ class GeminiTranscript {
         return;
       }
       _commit(first, _renderings.length - 1, review: true);
+    }
+    // A flight number identifies its source, not the end of ASR.
+    if (!finishing &&
+        last - first == _speech.length - 1 &&
+        !endsLiveSentence(_speech.last.text)) {
+      return;
     }
     _commit(
       last - first + 1,
@@ -432,7 +604,9 @@ class GeminiTranscript {
   // pause or the end of the recording also admits unpunctuated phrases.
   bool _separateLatest({required bool atRest}) {
     final i = _speech.length - 1, j = _renderings.length - 1;
-    if (i <= _shownSources || j <= _shownOutputs || !_isolated(i, j)) {
+    if (i <= _shownSources ||
+        j <= _shownOutputs ||
+        !_isolated(i, j, reading: true)) {
       return false;
     }
     if (!atRest &&
@@ -564,22 +738,65 @@ class GeminiTranscript {
     }
   }
 
+  // If both tracks have independently restarted and advance together,
+  // quarantine just the ambiguous prefix. A page is a reversible reading
+  // break; it must not block recovery for the remainder of the session.
+  bool _restartTogether() {
+    // Continuous speech may already have started *another* phrase before
+    // this rendering ends. Also inspect the preceding completed boundary.
+    for (final offset in [1, 2]) {
+      final i = _speech.length - offset, j = _renderings.length - offset;
+      if (i < 1 || j < 1 || i < _shownSources || j < _shownOutputs) continue;
+      if ((i == _shownSources) != (j == _shownOutputs)) continue;
+      final source = _speech[i], target = _renderings[j];
+      final prior = _renderings[j - 1];
+      if (!prior.endedPhrase ||
+          !endsLiveSentence(_speech[i - 1].text) ||
+          prior.last >= source.first ||
+          prior.through >= source.number ||
+          target.observed != source.number ||
+          target.afterVoice ||
+          !endsLiveSentence(source.text) ||
+          !target.endedPhrase ||
+          !_interleaved(source, target)) {
+        continue;
+      }
+      _commit(i, j, review: true);
+      return true;
+    }
+    return false;
+  }
+
   void _resolveOverlap() {
-    if (_pages.isNotEmpty) return;
     while (_speech.length > 1 && _renderings.length > 1) {
+      if (_pages.isNotEmpty) {
+        if (_restartTogether()) continue;
+        break;
+      }
       final s = _speech.first, t = _renderings.first;
-      if (!t.endedPhrase) return;
-      if (endsLiveSentence(s.text) && _interleaved(s, t)) {
+      if (!t.endedPhrase) break;
+      final following = _renderings[1];
+      if (endsLiveSentence(s.text) &&
+          _interleaved(s, t) &&
+          following.observed <= s.number + 1) {
         _commit(1, 1);
-      } else if (_speech.length == 2 &&
+        continue;
+      }
+      if (_restartTogether()) continue;
+      // A late suffix and a joint answer are indistinguishable here.
+      // Only offer two reading rows when both outputs have actually ended
+      // before any third source. Keep both editable and unconfirmed.
+      if (_speech.length == 2 &&
+          _renderings.length == 2 &&
           t.observed == s.number &&
           t.through == _speech.last.number &&
+          t.last >= _speech.last.last &&
+          following.endedPhrase &&
           _resumed < 0 &&
           !_references(t.text).any(_references(_speech.last.text).contains)) {
-        _commit(1, 1, review: true);
-      } else {
-        return;
+        _page(1, 1);
       }
+      break;
     }
   }
 
@@ -642,10 +859,8 @@ class GeminiTranscript {
                     (_paired && endsLiveSentence(_renderings.last.text))))) &&
         canStartWithOutput &&
         _paired &&
-        (_resumed >= 0 ||
-            (_ack &&
-                _voiceEnd > _inputAt &&
-                endsLiveSentence(_speech.last.text)))) {
+        endsLiveSentence(_speech.last.text) &&
+        (_resumed >= 0 || (_ack && _voiceEnd > _inputAt))) {
       _commitAll();
     }
     if (hasInput) {
@@ -720,6 +935,7 @@ class GeminiTranscript {
         _interleaved(_speech[from], _renderings[outputFrom]))) {
       review |= _renderings.getRange(outputFrom, outputs).any((r) => r.review);
     }
+    review |= _speech.getRange(from, sources).any((s) => s.pendingBoundary);
     final row = _row + page;
     final start = sources == 0 ? max(0, _first) : _speech[from].start;
     final end = sources == 0 ? _now : _speech[sources - 1].end;
@@ -779,7 +995,10 @@ class GeminiTranscript {
   void _commitAll() => _commit(_speech.length, _renderings.length);
 
   void finish() {
-    _resolveReferences();
+    if (_speech.lastOrNull?.pendingBoundary == true) {
+      _speech.last.end = max(_speech.last.end, _voiceEnd);
+    }
+    _resolveReferences(finishing: true);
     if (_paired) _commitObservedPrefix(finishing: true);
     if (_asideOnly && !_interim) _commit(1, 0, review: true);
     if (_paired && !_interim) {
