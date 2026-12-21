@@ -127,6 +127,7 @@
 "Videos from Photos" = "相册中的视频";
 "Speech Model and Language" = "语音模型和语言";
 "Needs Setup" = "需要设置";
-"Add %@ API Key…" = "填写 %@ 密钥…";
+"Translating line %@ of %@" = "正在翻译，第 %@ 段，共 %@ 段";
+"Add %@ API Key…" = "添加 %@ API 密钥…";
 "Allow Microphone…" = "允许使用麦克风…";
 "Download %@" = "下载%@";

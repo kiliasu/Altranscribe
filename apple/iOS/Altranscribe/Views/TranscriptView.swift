@@ -76,7 +76,12 @@ struct TranscriptView: View {
                 }
                 // Into another language: how far it has come; the translation it had stays until it is done.
                 if let progress = model.retranslating[id] {
-                    ProgressRow(text: T("Translating %@/%@", String(progress.done), String(progress.total)))
+                    // Spoken as the line it is at; it can be stopped — waiting for a connection, say — keeping the
+                    // translation it had.
+                    ProgressRow(text: T("Translating %@/%@", String(progress.done), String(progress.total)),
+                                spoken: T("Translating line %@ of %@", String(min(progress.done + 1, progress.total)),
+                                          String(progress.total)),
+                                action: (L("Stop"), { model.stopTranslation(id) }))
                 } else if AppModel.failedTranslation(record), model.activeRecordID != id, !model.sendsTranslations(id),
                    model.fileJobs[id] == nil {
                     ProblemRow(text: translationProblem(record), action: (T("Complete Translation"), { completeTranslation(record) }))
@@ -331,12 +336,29 @@ enum SummaryLine: Equatable {
 /// A transcript on its way into another language: how far it has come, in the place a problem would be said.
 struct ProgressRow: View {
     let text: String
+    /// How VoiceOver says it, where the shown words are figures it would read as a fraction.
+    var spoken: String?
+    /// What stops it, beside it.
+    var action: (title: String, run: () -> Void)?
 
     var body: some View {
-        Label {
-            Text(text).font(.subheadline).monospacedDigit()
-        } icon: {
-            ProgressView().controlSize(.small)
+        HStack(spacing: Space.x12) {
+            Label {
+                Text(text).font(.subheadline).monospacedDigit()
+            } icon: {
+                ProgressView().controlSize(.small)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(spoken ?? text)
+            if let action {
+                Spacer(minLength: .zero)
+                Button(action: action.run) {
+                    Text(action.title).frame(minHeight: Size.borderedLabel)
+                }
+                .font(.subheadline.weight(.semibold))
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+            }
         }
         .padding(Space.x16)
         .frame(maxWidth: .infinity, alignment: .leading)

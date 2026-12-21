@@ -73,14 +73,15 @@ struct RecordButton: View {
     }
 }
 
-/// What the next session runs on and gives, in words — "Gemini  Auto", "Gemini  → Chinese" — beside Record, where
-/// Translate puts its languages. It is a menu of the next session's choices: what stands in its way, as things to do,
-/// when anything does; the speech model; Translate To and Language as submenus; then the switches. Each speech model's
-/// own models, and the LLM, are chosen in Settings.
+/// What the next session runs on and gives, in words — "Gemini", "Gemini  → Chinese" — beside Record, where Translate
+/// puts its languages. It is a menu of the next session's choices: what stands in its way, as things to do, when
+/// anything does; the speech model; Translate To and Language as submenus; then the switches. Each speech model's own
+/// models, and the LLM, are chosen in Settings.
 struct PairMenu: View {
     @Environment(AppModel.self) private var model
     let vocabulary: () -> Void
-    /// The room its words have, where the bar around it doesn't say: a phone's bottom row.
+    /// The room its words have in a phone's bottom row, where the bar only asks how wide they'd like to be: there the
+    /// capsule is its own glass, as tall as the row's others.
     var room: CGFloat?
 
     var body: some View {
@@ -96,12 +97,14 @@ struct PairMenu: View {
                     }
                 }
             }
-            Section {
-                Picker(T("Speech Model"), selection: engine) {
-                    ForEach(model.speechEngines, id: \.self) { Text(speechServiceName($0)).tag($0) }
+            // Under a title of its own — a picker's group shows none in a menu — each checked when it is the one; one
+            // whose key isn't saved asks for it first, and stays unchosen if the key sheet is closed without one.
+            Section(T("Speech Model")) {
+                ForEach(model.speechEngines, id: \.self) { engine in
+                    Toggle(speechServiceName(engine), isOn: Binding { model.settings.speechProvider == engine } set: {
+                        if $0 { model.pick(engine: engine) }
+                    })
                 }
-                .pickerStyle(.inline)
-                .labelsHidden()
             }
             Menu {
                 Picker(L("Translate To"), selection: translation) {
@@ -145,9 +148,19 @@ struct PairMenu: View {
                 Button(L("Vocabulary") + "…", action: vocabulary)
             }
         } label: {
-            let label = PairLabel(engine: speechServiceName(model.settings.speechProvider), from: pair.from, to: pair.to,
-                                  warns: !model.setupIssues.isEmpty)
-            if let room { Capped(width: room) { label } } else { label }
+            // The language heard only when one is chosen by hand: "Auto" after a model's name reads as part of it.
+            let label = PairLabel(engine: speechServiceName(model.settings.speechProvider),
+                                  from: model.choosesSpokenLanguage && model.spokenLanguage != "auto" ? pair.from : nil,
+                                  to: pair.to, warns: !model.setupIssues.isEmpty, room: room.map { max(.zero, $0) })
+            if room != nil {
+                label
+                    .padding(.horizontal, Space.x12)
+                    .frame(minHeight: Size.barItem)
+                    .glassEffect(.regular.interactive(), in: .capsule)
+                    .contentShape(.capsule)
+            } else {
+                label
+            }
         }
         // Top to bottom as written, wherever it opens from: the languages from Off and Chinese down.
         .menuOrder(.fixed)
@@ -164,22 +177,8 @@ struct PairMenu: View {
         return parts.joined(separator: ", ")
     }
 
-    /// The speech model the next session runs on; one whose key isn't saved asks for it first, and stays unchosen if
-    /// the key sheet is closed without one.
-    private var engine: Binding<SpeechProvider> {
-        Binding { model.settings.speechProvider } set: { model.pick(engine: $0) }
-    }
-
     private var translation: Binding<String?> {
         Binding { model.translationTarget } set: { model.translate(to: $0) }
-    }
-
-    /// The longest language name in the interface's language, as the capsule could show it: one heard or translated
-    /// into, or Auto.
-    static var widestLanguage: String {
-        let font = UIFont.preferredFont(forTextStyle: .body)
-        return (AppSettings.languages.filter { $0.0 != "auto" }.map(\.1) + [T("Auto")])
-            .max { ($0 as NSString).size(withAttributes: [.font: font]).width < ($1 as NSString).size(withAttributes: [.font: font]).width } ?? ""
     }
 
     private var saveRecording: Binding<Bool> {
@@ -191,53 +190,180 @@ struct PairMenu: View {
     }
 }
 
-/// The capsule's words: the speech model, then what the next session listens for or translates into — the model in
-/// the primary colour, the language after it in the secondary one, a space between and no mark. Short of room the
-/// arrow goes, then the language; the model's name stays, on one line. A small orange mark before it when something
-/// needs setting up.
+/// The capsule's words: the speech model, then what the next session translates into, or the language it listens for
+/// when one is chosen by hand — the model in the primary colour, the language in the secondary one, a space between
+/// and no mark. Short of room the arrow goes, then the language; a language listened for goes with its symbol. The
+/// model's name stays, on one line, cut short only when nothing else is left. A small orange mark before it when
+/// something needs setting up.
 struct PairLabel: View {
     let engine: String
-    let from: String
+    /// The language listened for, when chosen rather than left to the model.
+    let from: String?
     let to: String?
     let warns: Bool
+    /// Where the room is known beforehand — a phone's bottom row — the forms are tried in that room, both when the
+    /// label is measured and when it is placed: a menu's button in a bar offers its label a room of its own choosing,
+    /// and not the same each time it asks. Elsewhere the label tries its forms in the room it is given.
+    var room: CGFloat?
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            line(to.map { Text("\(Image(systemName: "arrow.right")) \($0)") } ?? Text(from))
-            if let to { line(Text(to)) }
-            line(nil)
+        if let room {
+            Capped(width: room) { forms }
+                // Its own size, which the bar's button can't squeeze into another form.
+                .fixedSize()
+        } else {
+            forms
         }
+    }
+
+    private var forms: some View {
+        ViewThatFits(in: .horizontal) {
+            if let to {
+                line { Text("\(Image(systemName: "arrow.right")) \(to)") }
+                line { Text(to) }
+            } else if let from {
+                // A language alone after a model's name could read as part of it: the symbol says language, and goes
+                // only with it. Small, and the symbol itself the gap, so the pair fits where a phone's row leaves
+                // little room.
+                line(spacing: Space.x4) { Text("\(Text(Image(systemName: "translate")).font(.caption2)) \(from)") }
+            }
+            model
+        }
+        .font(.subheadline)
         // As tall as a target inside its glass.
         .frame(minHeight: Size.glassLabel)
     }
 
-    private func line(_ language: Text?) -> some View {
-        HStack(spacing: Space.x8) {
-            HStack(spacing: Space.x4) {
-                if warns {
-                    Image(systemName: "exclamationmark.circle.fill")
-                        .foregroundStyle(.orange)
-                        .accessibilityHidden(true)
-                }
-                Text(engine).foregroundStyle(.primary)
+    private func line<Language: View>(spacing: CGFloat = Space.x8, @ViewBuilder _ language: () -> Language) -> some View {
+        HStack(spacing: spacing) {
+            model
+            language().foregroundStyle(.secondary)
+        }
+    }
+
+    /// The mark, when there is one, and the model's name.
+    private var model: some View {
+        HStack(spacing: Space.x4) {
+            if warns {
+                Image(systemName: "exclamationmark.circle.fill")
+                    .foregroundStyle(.orange)
+                    .accessibilityHidden(true)
             }
-            if let language { language.foregroundStyle(.secondary) }
+            Text(engine).foregroundStyle(.primary)
         }
     }
 }
 
-/// Offers what it holds no more than a width, and takes the size it asks for then: a view that picks its form by the
-/// room it is given gets that room, also where its container only asks how wide it would like to be, as a bar does.
+/// Offers what it holds a width — when measured and when placed — and takes the size it asks for then: a view that
+/// picks its form by the room it is given gets that room, whatever its container offers.
 struct Capped: Layout {
     let width: CGFloat
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         guard let held = subviews.first else { return .zero }
-        return held.sizeThatFits(ProposedViewSize(width: min(proposal.width ?? width, width), height: proposal.height))
+        return held.sizeThatFits(ProposedViewSize(width: width, height: proposal.height))
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(width: width, height: bounds.height))
+    }
+}
+
+/// The language and Record in a phone's bottom row: one item, from where the row's glass starts to Record, which stands
+/// on the middle line of the screen — where the transcript's page has it, whatever the language says. The row says
+/// neither where it puts the item nor how far inside its glass edge: where the item is, measured, places Record, and
+/// the item reaches back over the row's own inset, so the language's glass starts as far from its side as search's
+/// ends from the other.
+struct BarDock: View {
+    let model: AppModel
+    let start: () -> Void
+    let vocabulary: () -> Void
+    let namespace: Namespace.ID
+    /// The phone on its side: Record as tall as the row's others.
+    let low: Bool
+    /// Under a sheet, through whose glass Record's red would show.
+    let covered: Bool
+    /// While the row may be drawn otherwise than at rest — a sheet over the page, search open above the keyboard —
+    /// where it puts the item isn't taken as where it puts it.
+    let unsettled: Bool
+    /// Where the row put this item, from the window's leading edge, once measured: for each width the window has had.
+    @Binding var placed: [CGFloat: CGFloat]
+    private var s = Scaled()
+
+    init(model: AppModel, start: @escaping () -> Void, vocabulary: @escaping () -> Void, namespace: Namespace.ID, low: Bool,
+         covered: Bool, unsettled: Bool, placed: Binding<[CGFloat: CGFloat]>) {
+        self.model = model; self.start = start; self.vocabulary = vocabulary; self.namespace = namespace
+        self.low = low; self.covered = covered; self.unsettled = unsettled; _placed = placed
+    }
+
+    var body: some View {
+        let window = Self.windowWidth
+        let middle = window / 2 - Self.edge(window: window, placed: placed)
+        // Record in its glass ring, and the capsule's own glass around its words.
+        let ring = max(Size.target, (low ? s.lowBarRecordDisc : s.barRecordDisc) + Size.recordGlass)
+        DockLayout(spacing: Space.x8, middle: middle) {
+            PairMenu(vocabulary: vocabulary, room: middle - ring / 2 - Space.x8 - Space.x12 * 2)
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .disabled(model.phase != .idle)
+                #if DEBUG
+                // On a device, with metrics on: where the capsule ends, read without a picture of the library.
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+                    DebugMetrics.note(String(format: "bar capsule %.1f–%.1f in %.0f", frame.minX, frame.maxX, Self.windowWidth))
+                }
+                #endif
+            // A size the bar holds, still the largest in its row; on its side, as tall as the row's others.
+            RecordButton(kind: low ? .lowBar : .bar, model: model, start: start)
+                .offset(y: low ? .zero : -Size.barRecordLift)
+                .opacity(covered ? .zero : 1)
+                .animation(.smooth(duration: 0.2), value: covered)
+                .matchedTransitionSource(id: SessionTransition.id, in: namespace)
+                #if DEBUG
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+                    DebugMetrics.note(String(format: "bar record %.1f–%.1f, middle %.1f of %.0f", frame.minX, frame.maxX, frame.midX,
+                                             Self.windowWidth))
+                }
+                #endif
+        }
+        .padding(.leading, -Size.barItemInset)
+        // Unseen for the moment before there is a window, rather than drawn without a middle.
+        .opacity(window > .zero ? 1 : .zero)
+        // Where the row put it — nothing it decides itself, as the item hugs the row's start — with the window's width
+        // as it is at that moment, so a turn's new place isn't filed under the old width. Only a place the row could
+        // have put it at rest, inside the window; read again once the row is at rest, after a sheet or search.
+        .onGeometryChange(for: Placement.self) { Placement(x: $0.frame(in: .global).minX, unsettled: unsettled) } action: { placement in
+            let width = Self.windowWidth
+            let x = placement.x
+            guard !placement.unsettled, width > .zero, x > .zero, x < width / 4,
+                  abs(x - (placed[width] ?? -.infinity)) >= 0.5 else { return }
+            placed[width] = x
+        }
+    }
+
+    private struct Placement: Equatable {
+        let x: CGFloat
+        let unsettled: Bool
+    }
+
+    /// The phone's window as it is now — the one in front: read when it is needed rather than after the page has heard
+    /// of a turn.
+    static var window: UIWindow? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        return (scenes.first { $0.activationState == .foregroundActive } ?? scenes.first)?.keyWindow
+    }
+
+    static var windowWidth: CGFloat { window?.bounds.width ?? .zero }
+
+    /// Where a phone's bottom row starts its glass, from the window's leading edge: as measured for this width, or
+    /// until then where a phone upright has it.
+    static func edge(window: CGFloat, placed: [CGFloat: CGFloat]) -> CGFloat {
+        placed[window].map { $0 - Size.barItemInset } ?? Size.bottomBarInset
+    }
+
+    /// The same for what may only be too narrow, never too wide, before it is measured — a running session's bar,
+    /// which the row would otherwise put away: inside the window's safe area.
+    static func safeEdge(window: CGFloat, placed: [CGFloat: CGFloat]) -> CGFloat {
+        placed[window].map { $0 - Size.barItemInset } ?? (Self.window?.safeAreaInsets.left ?? .zero) + Size.bottomBarInset
     }
 }
 
@@ -261,17 +387,6 @@ struct CaptureDock: View {
                     .disabled(model.phase != .idle)
                 RecordButton(kind: .large, model: model, start: start)
                     .matchedTransitionSource(id: SessionTransition.id, in: namespace)
-                // The capsule at its widest for this speech model in this language, a mark included, unseen: Record keeps
-                // its place whatever language it says, with a mark or without.
-                Button {} label: {
-                    PairLabel(engine: speechServiceName(model.settings.speechProvider), from: PairMenu.widestLanguage,
-                              to: PairMenu.widestLanguage, warns: true)
-                        .lineLimit(1)
-                }
-                .buttonStyle(.glass)
-                .hidden()
-                .accessibilityHidden(true)
-                .allowsHitTesting(false)
             }
             .padding(.horizontal, metrics.margin)
             .padding(.top, Space.x12)
@@ -281,26 +396,28 @@ struct CaptureDock: View {
     }
 }
 
-/// The language capsule at the leading edge and Record in the middle, where the thumb finds it: when the capsule at its
-/// widest — the third view, unseen — needs more room than the middle leaves, Record stands right of it, in the same
-/// place whatever the capsule says; only when even that is too wide does it go as far right as there is room.
-private struct DockLayout: Layout {
+/// The language capsule at the leading edge and Record on the middle line, where the thumb finds it and where the
+/// transcript's page has it too: the capsule has the room left of Record, whatever it says. Short of it, its words get
+/// shorter; Record never moves.
+struct DockLayout: Layout {
     let spacing: CGFloat
+    /// Where the middle line is, from this layout's leading edge, when the layout is only the leading part of the row it
+    /// is the middle of — a phone's bottom bar, whose row starts at its inset. Without it, the layout's own middle.
+    var middle: CGFloat?
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let sizes = subviews.prefix(2).map { $0.sizeThatFits(.unspecified) }
-        let natural = sizes.reduce(.zero) { $0 + $1.width } + spacing
-        return CGSize(width: proposal.width ?? natural, height: sizes.map(\.height).max() ?? .zero)
+        guard subviews.count == 2 else { return .zero }
+        let words = subviews[0].sizeThatFits(.unspecified)
+        let record = subviews[1].sizeThatFits(.unspecified)
+        let height = max(words.height, record.height)
+        if let middle { return CGSize(width: max(record.width, middle + record.width / 2), height: height) }
+        return CGSize(width: proposal.width ?? words.width + spacing + record.width, height: height)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        guard subviews.count >= 2 else { return }
-        let words = subviews[0].sizeThatFits(.unspecified)
+        guard subviews.count == 2 else { return }
         let record = subviews[1].sizeThatFits(.unspecified)
-        let widest = subviews.count > 2 ? max(words.width, subviews[2].sizeThatFits(.unspecified).width) : words.width
-        if subviews.count > 2 { subviews[2].place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading, proposal: .unspecified) }
-        let centred = bounds.midX - record.width / 2
-        let recordX = max(centred, min(bounds.minX + widest + spacing, bounds.maxX - record.width))
+        let recordX = (middle.map { bounds.minX + $0 } ?? bounds.midX) - record.width / 2
         let room = max(.zero, recordX - spacing - bounds.minX)
         let pair = subviews[0].sizeThatFits(ProposedViewSize(width: room, height: nil))
         subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading,

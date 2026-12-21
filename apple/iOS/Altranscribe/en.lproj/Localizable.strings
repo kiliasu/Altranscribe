@@ -127,6 +127,7 @@
 "Videos from Photos" = "Videos from Photos";
 "Speech Model and Language" = "Speech Model and Language";
 "Needs Setup" = "Needs Setup";
+"Translating line %@ of %@" = "Translating line %@ of %@";
 "Add %@ API Key…" = "Add %@ API Key…";
 "Allow Microphone…" = "Allow Microphone…";
 "Download %@" = "Download %@";

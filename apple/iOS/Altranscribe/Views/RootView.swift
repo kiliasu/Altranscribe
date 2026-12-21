@@ -41,6 +41,8 @@ struct RootView: View {
     @State private var sheet: AppSheet?
     /// What saving the key the sheet asks for leads to: a session when Record asked, a summary when Summarize did.
     @State private var afterKey = AppModel.KeyFollowUp.start
+    /// The window's width, read off the split view that spans it.
+    @State private var windowWidth: CGFloat = .zero
     @State private var importing = false
     @State private var pickingPhotos = false
     @State private var photoItems: [PhotosPickerItem] = []
@@ -73,7 +75,7 @@ struct RootView: View {
         NavigationSplitView(columnVisibility: $columns) {
             LibraryView(regular: regular, selection: $selection, reveal: $reveal, searchShown: $searchShown,
                         query: $query, findRequests: findRequests, dialogUp: $libraryDialog, sheet: $sheet,
-                        bottomControl: libraryBottom,
+                        bottomControl: libraryBottom, windowWidth: windowWidth, picking: importing || pickingPhotos,
                         start: start, vocabulary: showVocabulary, pickFiles: pickFiles, pickPhotos: pickPhotos,
                         openSession: showSession,
                         namespace: namespace)
@@ -82,6 +84,7 @@ struct RootView: View {
             NavigationStack { detail }
                 .readsLayoutMetrics()
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { windowWidth = $0 }
         // Made again when an iPad window changes between one column and two: the sidebar's search field and title
         // follow the width only when the split view is first made. What is shown and searched for is kept here. A
         // phone turned on its side keeps its split view: there the reading place matters more.

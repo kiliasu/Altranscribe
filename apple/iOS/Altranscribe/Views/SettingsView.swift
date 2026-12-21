@@ -295,7 +295,7 @@ private struct CustomServerFields: View {
         } else {
             // Titled like the menu it stands in for, the name typed on the trailing side.
             LabeledContent(L("Model")) {
-                TextField(L("Model"), text: $model.settings.textModel)
+                TextField(L("Model"), text: $model.settings.textModel, prompt: Text(verbatim: "llama3.2"))
                     .multilineTextAlignment(.trailing)
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
@@ -568,12 +568,13 @@ struct AppleSpeechSettings: View {
     }
 }
 
-/// A model's row: its name on one line, cut short when it is too long — the page it opens has it whole — and at the
-/// largest text sizes taking the lines it needs.
+/// A model's row: its name on one line, cut short in its middle when it is too long — its start and its end are where
+/// models of one family differ, and the page it opens has it whole — and at the largest text sizes taking the lines it
+/// needs.
 private struct ModelRow: ViewModifier {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     func body(content: Content) -> some View {
-        content.pickerStyle(.navigationLink).lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+        content.pickerStyle(.navigationLink).lineLimit(typeSize.isAccessibilitySize ? nil : 1).truncationMode(.middle)
     }
 }

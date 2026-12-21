@@ -158,6 +158,10 @@ struct LibraryView: View {
     @Binding var dialogUp: Bool
     @Binding var sheet: AppSheet?
     let bottomControl: LibraryBottom
+    /// The window's width, whose sidebar this may be: a narrower one's bar has less room.
+    let windowWidth: CGFloat
+    /// While the system's file or photo picker is up over the page.
+    let picking: Bool
     let start: () -> Void
     let vocabulary: () -> Void
     let pickFiles: () -> Void
@@ -180,6 +184,9 @@ struct LibraryView: View {
     @State private var renameText = ""
     @State private var deleting: UUID?
     @State private var barHeight: CGFloat = .zero
+    /// Where a phone's bottom row put the language and Record, once measured, for each width the window has had: Record
+    /// goes on the middle line from it, and a running session's bar starts there.
+    @State private var dockPlaced: [CGFloat: CGFloat] = [:]
     /// Choosing several transcripts at once, to share or delete them together.
     @State private var selecting = false
     @State private var picked: Set<UUID> = []
@@ -231,7 +238,8 @@ struct LibraryView: View {
                 let defaults = UserDefaults.standard
                 if let search = defaults.string(forKey: "AltranscribeDemoSearch") {
                     query = search
-                    // As if typed: the field in view, with its words.
+                    // As if typed: the field in view, with its words. An iPad's field stays a button: its pictures
+                    // are taken by tapping it.
                     try? await Task.sleep(for: .seconds(1))
                     searchShown = true
                 }
@@ -363,9 +371,9 @@ struct LibraryView: View {
 
     @ToolbarContentBuilder private var libraryBar: some ToolbarContent {
         ToolbarItemGroup(placement: .topBarTrailing) {
-            if regular {
-                // Beside a window's own controls a sidebar's bar holds little: one menu, never put away in another,
-                // importing first.
+            if regular && windowWidth > .zero && windowWidth < Size.roomyWindow {
+                // Beside a window's own controls a narrower window's sidebar bar holds little: one menu, never put
+                // away in another, importing first.
                 Menu {
                     Section(L("Import")) { importButtons }
                     Section { moreButtons }
@@ -378,42 +386,45 @@ struct LibraryView: View {
             }
         }
         if !ownsDock && bottomControl == .dock {
-            // One row at the foot, as in Notes: the language, Record in the middle, and search, which opens into a
-            // field above the keyboard.
+            // One row at the foot, as in Notes: the language, Record on the middle line — where the transcript's page
+            // has it, whatever the language says — and search, which opens into a field above the keyboard. The
+            // language and Record are one item, as wide as from the row's start to Record: the row puts the rest by
+            // search.
             ToolbarItem(placement: .bottomBar) {
-                PairMenu(vocabulary: vocabulary, room: Size.capsuleRoom(in: metrics.width))
-                    .disabled(model.phase != .idle)
+                BarDock(model: model, start: start, vocabulary: vocabulary, namespace: namespace,
+                        low: verticalSizeClass == .compact, covered: sheet != nil,
+                        unsettled: sheet != nil || picking || searchShown, placed: $dockPlaced)
                     .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-            }
-            ToolbarSpacer(.flexible, placement: .bottomBar)
-            ToolbarItem(placement: .bottomBar) {
-                // A size the bar holds, still the largest in its row; on its side, as tall as the row's others.
-                RecordButton(kind: verticalSizeClass == .compact ? .lowBar : .bar, model: model, start: start)
-                    .offset(y: verticalSizeClass == .compact ? .zero : -Size.barRecordLift)
-                    .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-                    // Under a sheet the red would show through its glass.
-                    .opacity(sheet == nil ? 1 : .zero)
-                    .animation(.smooth(duration: 0.2), value: sheet)
-                    .matchedTransitionSource(id: SessionTransition.id, in: namespace)
             }
             .sharedBackgroundVisibility(.hidden)
             ToolbarSpacer(.flexible, placement: .bottomBar)
             DefaultToolbarItem(kind: .search, placement: .bottomBar)
         } else if !ownsDock && bottomControl == .sessionBar {
-            // The session's bar stands in for the language and Record, in the same row as search.
+            // The session's bar stands in for the language and Record, in the same row as search: from where the
+            // language starts, search where it is without a session.
             ToolbarItem(placement: .bottomBar) {
                 SessionBar(model: model, open: { if selecting { endSelecting() }; openSession() }, namespace: namespace,
                            inset: false, inBar: true)
-                    // A width the bar centres with search beside it, which keeps search where it is without a session.
-                    .frame(width: Size.sessionBarWidth(in: metrics.width))
+                    .frame(width: sessionBarWidth)
+                    // Its glass starts where the language's does, over the row's own inset.
+                    .padding(.leading, -Size.barItemInset)
                     .dynamicTypeSize(...DynamicTypeSize.accessibility1)
             }
             .sharedBackgroundVisibility(.hidden)
+            ToolbarSpacer(.flexible, placement: .bottomBar)
             DefaultToolbarItem(kind: .search, placement: .bottomBar)
         } else if !ownsDock {
             ToolbarSpacer(.flexible, placement: .bottomBar)
             DefaultToolbarItem(kind: .search, placement: .bottomBar)
         }
+    }
+
+    /// A running session's bar in a phone's bottom row: from where the row's glass starts to a gap before search, as
+    /// wide as the row is on either side. A bar gives an item the room it asks for and puts away what no longer fits,
+    /// so the bar asks for no more.
+    private var sessionBarWidth: CGFloat {
+        let window = BarDock.windowWidth
+        return max(Size.target * 4, window - BarDock.safeEdge(window: window, placed: dockPlaced) * 2 - Size.barItem - Space.x24)
     }
 
     /// Sound and video from Files first; from Photos, its videos — the only thing there with sound.

@@ -232,6 +232,8 @@ enum AppAlert: Equatable {
             settings.speechProvider = .gemini
             translationTarget = target.isEmpty || target == "off" ? nil : target
         }
+        // Screenshots: the language listened for chosen by hand.
+        if let heard = UserDefaults.standard.string(forKey: "AltranscribeDemoLanguage") { settings.sourceLanguage = heard }
         seedDemoFiles()
         if UserDefaults.standard.object(forKey: "AltranscribeDemoSummary") != nil {
             settings.summarize = UserDefaults.standard.bool(forKey: "AltranscribeDemoSummary")
@@ -438,6 +440,11 @@ enum AppAlert: Equatable {
     func hasKey(_ service: KeyService) -> Bool { savedKeys.contains(service) }
 
     func refreshKeys() async {
+        let waitedForText = keysLooked && needsTextKey
+        defer {
+            // The LLM's key just saved: lines that waited for it go out.
+            if waitedForText, !needsTextKey { retryFailedTranslations() }
+        }
         var saved = Set<KeyService>()
         for service in KeyService.allCases where (try? await KeychainStore.contains(endpoint: service.endpoint)) == true {
             saved.insert(service)
@@ -1601,6 +1608,11 @@ enum AppAlert: Equatable {
     /// another language gives up: as long as the background retries wait, in all.
     private static let busyWaits: [Double] = [5, 15, 30, 60]
 
+    /// A service that took too long to answer: worth a few more tries, not as many as a lost connection.
+    private nonisolated static func timedOut(_ error: Error) -> Bool {
+        (error as? AppError)?.message.key == "The service timed out. The request was not retried; try again later or choose another model."
+    }
+
     /// Failures of one line's content alone — the model gave no translation of it, declined it, or ran out of room —
     /// which the next line doesn't share.
     private static let lineFailures: Set<String> = [
@@ -1612,16 +1624,30 @@ enum AppAlert: Equatable {
     /// Whether a finished transcript can be translated into a language now: not while it is heard, read from its file
     /// or being translated.
     func canTranslate(_ id: UUID) -> Bool {
-        id != activeRecordID && fileJobs[id] == nil && !translating.contains(id) && !retryingTranslations.contains(id)
+        // A retry that is only waiting for its turn holds nothing: it lets the transcript go when it finds it in
+        // another language, or going into one.
+        id != activeRecordID && fileJobs[id] == nil && !translating.contains(id)
+    }
+
+    /// Translations into another language stopped by hand while they were under way: the one each transcript had stays.
+    private var stoppedTranslations: Set<UUID> = []
+
+    /// Stops a translation into another language — one waiting for the connection, say; nothing it did is kept.
+    func stopTranslation(_ id: UUID) {
+        if retranslating[id] != nil { stoppedTranslations.insert(id) }
     }
 
     /// Translates a finished transcript into another language: every line with words again through the LLM, and only
-    /// once all of them are back do they take the place of the translation it had — which stays as it was when one
-    /// fails or the connection goes. A line that came back as a translation alone, with no words heard to translate
-    /// again, keeps the one it has.
+    /// once all of them are back do they take the place of the translation it had — which stays as it was when the
+    /// LLM turns it down. A connection that goes is waited for, and the lines go on from where they were. A line that
+    /// came back as a translation alone, with no words heard to translate again, keeps the one it has.
     func translate(_ id: UUID, into target: String) async {
         guard canTranslate(id), let index = index(of: id), records[index].targetLanguage != target,
               records[index].segments.contains(where: { $0.text.contains { !$0.isWhitespace } }) else { return }
+        // Taken from the start, so a retry waking meanwhile leaves it alone.
+        translating.insert(id)
+        stoppedTranslations.remove(id)
+        defer { translating.remove(id); stoppedTranslations.remove(id); retranslating[id] = nil; libraryChanged() }
         // The LLM is asked first: without a connection, or turned down, nothing is sent.
         var configuration = settings
         configuration.targetLanguage = target
@@ -1634,28 +1660,32 @@ enum AppAlert: Equatable {
             alert = .problem(LocalizedText(error: error))
             return
         }
-        guard canTranslate(id), let key = try? await Self.textKey(configuration),
-              KeyService.of(text: configuration) == nil || !key.isEmpty, canTranslate(id),
-              let index = self.index(of: id) else { return }
+        guard let key = try? await Self.textKey(configuration), KeyService.of(text: configuration) == nil || !key.isEmpty,
+              id != activeRecordID, fileJobs[id] == nil, let index = self.index(of: id) else { return }
         let segments = records[index].segments
         let language = records[index].language
         let lines = segments.indices.filter { segments[$0].text.contains { !$0.isWhitespace } }
-        translating.insert(id)
         retranslating[id] = LineProgress(done: 0, total: lines.count)
-        defer { translating.remove(id); retranslating[id] = nil; libraryChanged() }
         let hold = BackgroundHold("Translation")
         defer { hold.end() }
         var translated: [UUID: (source: String, translation: String)] = [:]
         var refused: [UUID: (source: String, error: LocalizedText)] = [:]
+        // Gone on with: not stopped by hand, not deleted.
+        func goesOn() -> Bool { !Task.isCancelled && !stoppedTranslations.contains(id) && self.index(of: id) != nil }
+        // A wait before another try, a second at a time, so Stop is heard during it.
+        func pause(_ seconds: Int) async {
+            for _ in 0..<seconds where goesOn() { try? await Task.sleep(for: .seconds(1)) }
+        }
         for (done, line) in lines.enumerated() {
             let text = segments[line].text
             // The lines heard before it, as a line of a session is sent.
             let context = segments[max(0, line - 3)..<line].map(\.text).joined(separator: "\n")
-            var tries = 0
+            // Each failure counted on its own, for this line: a busy service, a dropped request, one too slow.
+            var busy = 0, dropped = 0, slow = 0
             while true {
                 // Apple Intelligence is turned away out of sight: the lines wait until the app is in front.
-                while waitsForScreen(configuration), !Task.isCancelled { try? await Task.sleep(for: .seconds(1)) }
-                guard !Task.isCancelled, self.index(of: id) != nil else { return }
+                while waitsForScreen(configuration), goesOn() { try? await Task.sleep(for: .seconds(1)) }
+                guard goesOn() else { return }
                 do {
                     let translation = try await api.translate(text, sourceLanguage: language, context: context,
                                                               settings: configuration, key: key,
@@ -1665,33 +1695,56 @@ enum AppAlert: Equatable {
                 } catch is CancellationError {
                     return
                 } catch {
-                    tries += 1
-                    let reachable = online || configuration.textProvider == .apple
-                    // A busy service, or a limit by the minute, is waited out; a dropped request gets two more tries.
-                    if reachable, Self.passes(error) == true, tries <= Self.busyWaits.count {
-                        try? await Task.sleep(for: .seconds(Self.busyWaits[tries - 1]))
+                    // Stopped by hand while the request was out: nothing more is said.
+                    guard goesOn() else { return }
+                    let passing = Self.passes(error)
+                    // Without a connection the line waits for one, uncounted, and the lines go on from it: what came
+                    // back before isn't lost.
+                    if passing == false, !online, configuration.textProvider != .apple {
+                        while !online, goesOn() { try? await Task.sleep(for: .seconds(1)) }
                         continue
                     }
-                    if reachable, Self.passes(error) == false, tries < 3 {
-                        try? await Task.sleep(for: .seconds(2 * tries))
-                        continue
+                    // A busy service, or a limit by the minute, is waited out.
+                    if passing == true {
+                        busy += 1
+                        if busy <= Self.busyWaits.count {
+                            await pause(Int(Self.busyWaits[busy - 1]))
+                            continue
+                        }
+                    }
+                    // A dropped request is tried again where it is, as a file's part is: a lost connection for a few
+                    // minutes, a service that took too long three times.
+                    if passing == false, Self.timedOut(error) {
+                        slow += 1
+                        if slow <= 3 {
+                            await pause(min(10, 2 * slow))
+                            continue
+                        }
+                    } else if passing == false {
+                        dropped += 1
+                        // Kept off the local network by the system: no wait mends that.
+                        if dropped == 1, await localNetworkDenied(configuration) {
+                            alert = .problem(LocalizedText(AppAlert.localNetwork))
+                            return
+                        }
+                        if dropped <= 30 {
+                            await pause(min(10, 2 * dropped))
+                            continue
+                        }
                     }
                     // This line alone the model can't translate: it is said under the title, the others go on.
                     if let problem = error as? AppError, Self.lineFailures.contains(problem.message.key) {
                         refused[segments[line].id] = (text, LocalizedText(error: error))
                         break
                     }
-                    // Turned down, offline or tried out: the translation the transcript has stays.
-                    if Self.passes(error) == false, await localNetworkDenied(configuration) {
-                        alert = .problem(LocalizedText(AppAlert.localNetwork))
-                    } else {
-                        alert = .problem(LocalizedText(error: error))
-                    }
+                    // Turned down — the key, the model, the quota — or tried out: the translation it has stays.
+                    alert = .problem(LocalizedText(error: error))
                     return
                 }
             }
             retranslating[id] = LineProgress(done: done + 1, total: lines.count)
         }
+        guard goesOn() else { return }
         // Fewer lines came back than were turned down: not worth what it had.
         guard translated.count > refused.count else {
             if let first = refused.values.first { alert = .problem(first.error) }
@@ -1883,8 +1936,9 @@ enum AppAlert: Equatable {
             // translated line by line; one cut short, or translated as it was heard, sends again only what failed for a
             // while. Lines stopped by hand, or refused by a key or a model, wait for Complete Translation.
             let neverSent = record.status == .completed && record.preservesTranslationRanges != true
+            // Lines that waited for the LLM's key go out now that it is saved.
             guard !missing.isEmpty, neverSent || !failures.isEmpty,
-                  !failures.contains(where: { Self.passes(AppError($0)) == nil }) else { continue }
+                  !failures.contains(where: { $0.key != Self.missingTextKey && Self.passes(AppError($0)) == nil }) else { continue }
             retryTranslations(of: record.id)
         }
     }
@@ -1930,7 +1984,25 @@ enum AppAlert: Equatable {
         var configuration = base ?? settings
         configuration.targetLanguage = target
         configuration.translate = true
-        guard let key = try? await Self.textKey(configuration), KeyService.of(text: configuration) == nil || !key.isEmpty else { return }
+        // Nothing goes out without the LLM's key, or when its server's address can't be read: each line says why, for
+        // the page's row and the library's triangle, and waits for the key or Complete Translation.
+        let key: String
+        do { key = try await Self.textKey(configuration) } catch {
+            await markUntranslated(lines, in: id, LocalizedText(error: error))
+            return
+        }
+        if KeyService.of(text: configuration) != nil, key.isEmpty {
+            await markUntranslated(lines, in: id, LocalizedText(Self.missingTextKey))
+            return
+        }
+        // With the key at last, what lines said about its absence no longer holds: they are simply on their way.
+        if let index = index(of: id) {
+            let listed = Set(lines)
+            for line in records[index].segments.indices where listed.contains(records[index].segments[line].id)
+                && records[index].segments[line].translationError?.key == Self.missingTextKey {
+                records[index].segments[line].translationError = nil
+            }
+        }
         let translator = LineTranslator(configuration: configuration, key: key)
         // Written every few lines and at the end: a long transcript isn't written out again for each line.
         var unsaved = 0
@@ -1948,6 +2020,25 @@ enum AppAlert: Equatable {
             }
         }
         if unsaved > 0, let index = index(of: id) { await persist(index) }
+    }
+
+    /// What a line says when it waits for the LLM's key.
+    nonisolated static let missingTextKey = "Save an API key for the text service."
+
+    /// Lines that were to be translated and couldn't be sent: each still without a translation says why.
+    private func markUntranslated(_ lines: [UUID], in id: UUID, _ reason: LocalizedText) async {
+        guard let index = index(of: id) else { return }
+        let waiting = Set(lines)
+        var changed = false
+        for line in records[index].segments.indices where waiting.contains(records[index].segments[line].id) {
+            let segment = records[index].segments[line]
+            guard segment.translation?.isEmpty != false, segment.text.contains(where: { !$0.isWhitespace }),
+                  segment.translationError != reason else { continue }
+            records[index].segments[line].translationError = reason
+            records[index].segments[line].translationSource = segment.text
+            changed = true
+        }
+        if changed { await persist(index) }
     }
 
     /// Writes a transcript's summary and, unless its title was chosen by hand, a title from it. One the app asks for by
@@ -2854,7 +2945,7 @@ enum AppAlert: Equatable {
     private enum FileFailure: Hashable {
         case connection, service, timeout
         init?(_ error: Error) {
-            if (error as? AppError)?.message.key == "The service timed out. The request was not retried; try again later or choose another model." {
+            if AppModel.timedOut(error) {
                 self = .timeout
                 return
             }
