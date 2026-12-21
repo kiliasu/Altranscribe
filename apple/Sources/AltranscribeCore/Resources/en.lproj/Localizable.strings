@@ -226,7 +226,6 @@
 "Stop" = "Stop";
 "Stop and Quit" = "Stop and Quit";
 "Stop and Save" = "Stop and Save";
-"Stop the session to change these settings." = "Stop the session to change these settings.";
 "Stopped" = "Stopped";
 "Stopping…" = "Stopping…";
 "Subtitles (SRT)" = "Subtitles (SRT)";
@@ -266,7 +265,7 @@
 "The service did not accept the API key. Check it in Settings." = "Check the API key in Settings; the service didn't accept it.";
 "The service does not offer %@ to this API key. Choose another model in Settings." = "Choose another model; this API key can't use %@.";
 "The service timed out. The request was not retried; try again later or choose another model." = "Try again or choose another model; the service took too long.";
-"The text model did not return a translation of this line. The original text was saved; translate it again from Library." = "Translate the transcript again to fill in this line.";
+"The text model did not return a translation of this line. The original text was saved; translate it again from Library." = "Couldn’t translate this line.";
 "The text so far is kept." = "The text so far is kept.";
 "The transcript and its saved audio move to the Trash." = "The transcript and its recording move to the Trash.";
 "The transcript moves to the Trash." = "The transcript moves to the Trash.";
@@ -301,7 +300,7 @@
 "Translating" = "Translating";
 "Translating %@/%@" = "Translating %@/%@";
 "Translating…" = "Translating…";
-"Translation is falling behind. The original text was saved; translate it later from Library." = "Translate this transcript again after the session; translation fell behind.";
+"Translation is falling behind. The original text was saved; translate it later from Library." = "Translation pending.";
 "Translation Only" = "Translation Only";
 "Translation or summary is enabled. Configure a text model in Settings first." = "Choose a text model for translation and summaries.";
 "Translation or summary needs a text model." = "Choose a text model for translation and summaries.";
@@ -339,9 +338,9 @@
 "Waiting for translation…" = "Waiting for translation…";
 "Stop Download" = "Stop Download";
 "This server does not offer %@. Choose another model in Settings." = "This server does not offer %@. Choose another model in Settings.";
-"Transcript ready. Translation and summary incomplete." = "Transcript ready. Translation and summary incomplete.";
-"Transcript ready. Translation incomplete." = "Transcript ready. Translation incomplete.";
-"Transcript ready. Summary missing." = "Transcript ready. Summary missing.";
+"Transcript ready. Translation and summary incomplete." = "Translation and summary incomplete.";
+"Transcript ready. Translation incomplete." = "Translation incomplete.";
+"Transcript ready. Summary missing." = "Summary incomplete.";
 "Unconfirmed translations are omitted." = "Unconfirmed translations are omitted.";
 "Some lines have no translation." = "Some lines have no translation.";
 "A requested summary is missing." = "A requested summary is missing.";
@@ -361,3 +360,5 @@
 "Reconnecting…" = "Reconnecting…";
 "Translated %@ of %@ into %@." = "%@ of %@ lines translated into %@.";
 "The file or speech settings changed. Restore them or import the file again." = "The file or speech settings changed. Restore them or import the file again.";
+"Mark All Reviewed" = "Mark All Reviewed";
+"Translate This Line" = "Translate This Line";

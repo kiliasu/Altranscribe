@@ -226,7 +226,6 @@
 "Stop" = "停止";
 "Stop and Quit" = "停止并退出";
 "Stop and Save" = "停止并保存";
-"Stop the session to change these settings." = "结束当前转写后才能更改这些设置。";
 "Stopped" = "已停止";
 "Stopping…" = "正在停止…";
 "Subtitles (SRT)" = "字幕 (SRT)";
@@ -266,7 +265,7 @@
 "The service did not accept the API key. Check it in Settings." = "服务未接受此 API 密钥，请在设置中检查。";
 "The service does not offer %@ to this API key. Choose another model in Settings." = "此 API 密钥无法使用 %@，请换一个模型。";
 "The service timed out. The request was not retried; try again later or choose another model." = "服务响应超时，请重试或换一个模型。";
-"The text model did not return a translation of this line. The original text was saved; translate it again from Library." = "此句未能翻译，请重新翻译这份记录。";
+"The text model did not return a translation of this line. The original text was saved; translate it again from Library." = "此句翻译失败。";
 "The text so far is kept." = "已有文字会保留。";
 "The transcript and its saved audio move to the Trash." = "记录和录音将移到废纸篓。";
 "The transcript moves to the Trash." = "记录将移到废纸篓。";
@@ -301,7 +300,7 @@
 "Translating" = "正在翻译";
 "Translating %@/%@" = "正在翻译 %@/%@";
 "Translating…" = "正在翻译…";
-"Translation is falling behind. The original text was saved; translate it later from Library." = "翻译没有跟上，请在结束后重新翻译这份记录。";
+"Translation is falling behind. The original text was saved; translate it later from Library." = "待补译。";
 "Translation Only" = "仅显示译文";
 "Translation or summary is enabled. Configure a text model in Settings first." = "请选择用于翻译和摘要的文本模型。";
 "Translation or summary needs a text model." = "请选择用于翻译和摘要的文本模型。";
@@ -339,9 +338,9 @@
 "Waiting for translation…" = "正在等待译文…";
 "Stop Download" = "停止下载";
 "This server does not offer %@. Choose another model in Settings." = "此服务器未提供 %@，请在设置中选择其他模型。";
-"Transcript ready. Translation and summary incomplete." = "转写完成，翻译和摘要尚未完成。";
-"Transcript ready. Translation incomplete." = "转写完成，译文不完整。";
-"Transcript ready. Summary missing." = "转写完成，缺少摘要。";
+"Transcript ready. Translation and summary incomplete." = "翻译和摘要未完成。";
+"Transcript ready. Translation incomplete." = "翻译未完成。";
+"Transcript ready. Summary missing." = "摘要未完成。";
 "Unconfirmed translations are omitted." = "未确认的译文不会导出。";
 "Some lines have no translation." = "部分原文缺少译文。";
 "A requested summary is missing." = "已请求的摘要尚未生成。";
@@ -361,3 +360,5 @@
 "Reconnecting…" = "正在重连…";
 "Translated %@ of %@ into %@." = "已翻译 %@/%@ 句（%@）。";
 "The file or speech settings changed. Restore them or import the file again." = "文件或识别设置已更改。请还原后重试，或重新导入。";
+"Mark All Reviewed" = "全部已核对";
+"Translate This Line" = "补译此句";

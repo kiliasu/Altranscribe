@@ -113,7 +113,7 @@ final class CoreTests: XCTestCase {
         let file = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: store.paths.settings)) as? [String: Any])
         XCTAssertNotNil(file["geminiSpeechModel"], "Versions up to 1.0.1 read this one")
 
-        XCTAssertEqual(GeminiSpeechModels.title(older[2]), L("%@ (legacy)", older[2]))
+        XCTAssertEqual(older.map(GeminiSpeechModels.title), older)
         XCTAssertTrue(settings.liveSpeechModelChoices(direct: true).contains(older[2]))
         settings.translate = true
         let setup = try XCTUnwrap(settings.cloudSetup()["setup"] as? [String: Any])
