@@ -60,7 +60,7 @@ Recognition and translation can contain errors, timestamps marked "≈" are esti
 
 ## macOS
 
-> The `devMacAstra` development build (1.4.4) uses the Mac interface shown here. The current download (1.0.0) uses the earlier interface.
+> The `devMacAstra` development build (1.4.5) uses the Mac interface shown here. The current download (1.0.0) uses the earlier interface.
 
 Altranscribe for Mac is a native app with live transcription, translation, floating captions and a searchable library. Follow each line as it arrives, then open a recent transcript to review its summary or export subtitles.
 
