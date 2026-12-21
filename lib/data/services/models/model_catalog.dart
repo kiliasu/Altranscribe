@@ -1,5 +1,8 @@
 import 'dart:async';
 import 'dart:io';
+
+import 'package:altranscribe/shared/platform/windows_proxy.dart';
+
 import 'dart:isolate';
 import 'dart:math';
 
@@ -594,7 +597,7 @@ class ModelCatalog extends ChangeNotifier {
     downloadError = null;
     _cancelled = false;
     _cancel = Completer<void>();
-    final client = HttpClient()
+    final client = WindowsProxy.client()
       ..connectionTimeout = const Duration(seconds: 30);
     _client = client;
     final clock = Stopwatch()..start();

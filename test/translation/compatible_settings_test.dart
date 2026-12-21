@@ -162,7 +162,7 @@ void main() {
       key: 'replacement-test-key',
       model: 'manual-model',
     );
-    expect(credentials.values[name], 'replacement-test-key');
+    expect(credentials.values[name], 'current-test-key');
     expect(translator.prepared, 0);
     expect(translator.calls, isEmpty);
     await tester.ensureVisible(find.byKey(const Key('llm-address')));

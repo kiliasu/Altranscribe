@@ -81,6 +81,7 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
         (service, task): controller.cloudModel(task, service),
   };
   late bool autoLanguage = controller.cloudAutoLanguage;
+  final keyEditor = GlobalKey<CloudKeyEditorState>();
   List<String>? cloudModels;
   late String? selected = ModelCatalog.models
       .where(
@@ -704,11 +705,12 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
     ] else if (provider.isCloud) ...[
       Text(t('cloudAudioNotice')),
       CloudKeyEditor(
-        key: ValueKey(provider.cloud),
+        key: keyEditor,
         provider: provider.cloud,
         credentials: controller.credentials,
         english: widget.english,
-        enabled: editable,
+        enabled: canSave,
+        onChanged: () => setState(() => cloudModels = null),
       ),
       pageGroupTitle(context, t('cloudLiveMode')),
       RadioGroup<bool>(
@@ -764,7 +766,9 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
           key: const Key('cloud-load-models'),
           onPressed: editable
               ? () => run(() async {
-                  final api = CloudApi(controller.credentials);
+                  final api = CloudApi(
+                    keyEditor.currentState?.preview ?? controller.credentials,
+                  );
                   try {
                     final values = await api.models(provider.cloud);
                     if (mounted) setState(() => cloudModels = values);
@@ -782,7 +786,7 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
           for (final model in provider.models(task))
             Row(
               children: [
-                Expanded(child: Text(model.id)),
+                Expanded(child: Text(model.label)),
                 const SizedBox(width: 12),
                 Text(
                   t(
@@ -914,6 +918,8 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
       return;
     }
     if (provider.isCloud) {
+      await keyEditor.currentState?.savePending();
+      if (!mounted) return;
       controller.useRemote = false;
       controller.speechProvider = provider;
       controller.cloudDirectTranslation = direct;

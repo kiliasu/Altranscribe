@@ -144,6 +144,7 @@ void main() {
       final keyField = find.byKey(const Key('api-key-gemini'));
       await tester.ensureVisible(keyField);
       await tester.enterText(keyField, 'replacement-test-key');
+      await tester.pump();
       await tester.ensureVisible(find.text('Save key'));
       await tester.tap(find.text('Save key'));
       await tester.pumpAndSettle();
@@ -153,11 +154,13 @@ void main() {
       );
       expect(tester.widget<TextField>(keyField).controller!.text, isEmpty);
       expect(tester.widget<TextField>(keyField).obscureText, isTrue);
+      await tester.enterText(keyField, 'second-draft');
       await tester.ensureVisible(find.byKey(const Key('cloud-live-false')));
       await tester.tap(find.byKey(const Key('cloud-live-false')));
       await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
       expect(controller.speechProvider, SpeechProvider.gemini);
+      expect(await credentials.read(CloudProvider.gemini), 'second-draft');
       expect(controller.cloudDirectTranslation, isFalse);
       expect(controller.cloudAutoLanguage, isTrue);
       expect(tester.takeException(), isNull);

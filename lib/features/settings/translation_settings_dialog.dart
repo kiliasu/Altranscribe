@@ -58,7 +58,7 @@ class _TranslationSettingsState
   late int contextCount = controller.translationContext.count;
   String get selected => modelInput.text.trim();
   set selected(String value) => modelInput.text = value;
-  final compatibleEditor = GlobalKey<CloudKeyEditorState>();
+  final keyEditor = GlobalKey<CloudKeyEditorState>();
   String? get credentialName {
     try {
       return LocalLlmService.compatibleCredentialName(address.text);
@@ -71,18 +71,18 @@ class _TranslationSettingsState
   int _listRequest = 0;
   LocalLlmService? _connectionCheck;
   bool connected = false;
+  bool _listedDraft = false;
   bool verified = false;
 
   // A previous successful list or test cannot describe the current request
   // while it is pending or after it failed. Keep the choices for a retry.
   String? get connectionLabel {
-    if (busy ||
-        error != null ||
-        compatibleEditor.currentState?.hasDraft == true) {
+    if (busy || error != null) return null;
+    if (verified) return t('llmConnectionVerified');
+    if (!connected ||
+        (keyEditor.currentState?.hasDraft == true) != _listedDraft) {
       return null;
     }
-    if (verified) return t('llmConnectionVerified');
-    if (!connected) return null;
     return t(models.isEmpty ? 'llmNoModels' : 'llmConnected');
   }
 
@@ -106,13 +106,24 @@ class _TranslationSettingsState
   @override
   Future<void> load() => listModels(automatic: true);
 
-  Future<void> _saveCompatibleKey() async {
-    if (usingHost || provider != LlmProvider.openAICompatible) return;
-    final editor = compatibleEditor.currentState;
-    if (editor != null && editor.widget.credentialName == credentialName) {
-      await editor.savePending();
-    }
+  CloudKeyEditorState? get _editor {
+    if (usingHost) return null;
+    final expected = provider.isCloud
+        ? provider.cloud.name
+        : provider == LlmProvider.openAICompatible
+        ? credentialName
+        : null;
+    final editor = keyEditor.currentState;
+    return editor?.widget.credentialName == expected ? editor : null;
   }
+
+  void _keyChanged() => setState(() {
+    verified = false;
+    if (_listedDraft) {
+      models = [];
+      connected = false;
+    }
+  });
 
   Future<void> listModels({bool automatic = false}) async {
     final request = ++_listRequest;
@@ -139,17 +150,20 @@ class _TranslationSettingsState
       return;
     }
     try {
-      if (!automatic) {
-        await _saveCompatibleKey();
-        if (!current()) return;
+      final draft = automatic ? null : _editor?.preview;
+      final reader = draft == null
+          ? controller.localTranslator
+          : LocalLlmService(cloudApi: CloudApi(draft));
+      final List<String> result;
+      try {
+        result = await reader.models(endpoint, provider: service);
+      } finally {
+        if (draft != null) reader.stop();
       }
-      final result = await controller.localTranslator.models(
-        endpoint,
-        provider: service,
-      );
       if (current()) {
         setState(() {
           models = result;
+          _listedDraft = draft != null;
           connected = true;
         });
       }
@@ -174,7 +188,6 @@ class _TranslationSettingsState
         provider == LlmProvider.openAICompatible &&
         address.text == endpoint &&
         selected == model;
-    await _saveCompatibleKey();
     if (!current()) return;
     if (model.isEmpty) {
       throw const FormatException('translationModelMissing');
@@ -182,7 +195,7 @@ class _TranslationSettingsState
     // Closing the dialog can overlap a new session. Never prepare or stop
     // the session's translator here. The test sentence itself warms the model.
     final service = _connectionCheck = LocalLlmService(
-      cloudApi: CloudApi(controller.credentials),
+      cloudApi: CloudApi(_editor?.preview ?? controller.credentials),
     );
     try {
       await service.prepare(endpoint, model, provider: provider);
@@ -298,11 +311,12 @@ class _TranslationSettingsState
     if (provider.isCloud) ...[
       Text(t('cloudTextNotice')),
       CloudKeyEditor(
-        key: ValueKey(provider.cloud),
+        key: keyEditor,
         provider: provider.cloud,
         credentials: controller.credentials,
         english: widget.english,
-        enabled: editable,
+        enabled: canSave,
+        onChanged: _keyChanged,
         onSaved: () => run(load),
       ),
     ] else ...[
@@ -325,13 +339,13 @@ class _TranslationSettingsState
         gap(),
         if (credentialName != null)
           CloudKeyEditor(
-            key: compatibleEditor,
+            key: keyEditor,
             name: credentialName,
-            onChanged: () => setState(() => verified = false),
+            onChanged: _keyChanged,
             label: t('compatibleKeyLabel'),
             credentials: controller.credentials,
             english: widget.english,
-            enabled: editable,
+            enabled: canSave,
             onSaved: () => run(load),
           ),
         AltField(
@@ -482,8 +496,9 @@ class _TranslationSettingsState
 
   @override
   Future<void> save() async {
+    await _editor?.savePending();
+    if (!mounted) return;
     if (!serviceChanged) {
-      await _saveCompatibleKey();
       saveTranslationChoices();
       await controller.saveSettings();
       return;
@@ -501,7 +516,6 @@ class _TranslationSettingsState
     }
     if (provider == LlmProvider.openAICompatible) {
       final base = LocalLlmService.serviceAddress(address.text, provider);
-      await _saveCompatibleKey();
       if (selected.isEmpty) {
         throw const FormatException('translationModelMissing');
       }
@@ -519,7 +533,11 @@ class _TranslationSettingsState
       } on SocketException {
         throw const FormatException('llmUnavailable');
       }
+      if (!mounted) return;
       if (!currentModels.contains(selected)) {
+        models = currentModels;
+        _listedDraft = false;
+        connected = true;
         throw const FormatException('translationModelMissing');
       }
     }

@@ -6,6 +6,18 @@ import 'package:altranscribe/data/services/cloud/cloud_provider.dart';
 import 'package:altranscribe/data/services/cloud/credential_store.dart';
 import 'package:altranscribe/shared/ui/controls.dart';
 
+/// A single explicitly requested preview can use a draft without altering
+/// saved credentials or exposing the value to another service.
+class _DraftCredential extends CredentialStore {
+  _DraftCredential(this._name, this._draft);
+  final String _name, _draft;
+  @override
+  Future<String> readNamed(String name) async => name == _name ? _draft : '';
+  @override
+  Future<void> writeNamed(String name, String key) =>
+      throw StateError('readOnly');
+}
+
 /// Saves one API key: a fixed cloud provider's, or a named key such as the one
 /// for an OpenAI-compatible service.
 class CloudKeyEditor extends StatefulWidget {
@@ -37,8 +49,11 @@ class CloudKeyEditorState extends State<CloudKeyEditor> {
   int _readRequest = 0;
   bool configured = false, busy = false;
   bool get hasDraft => input.text.trim().isNotEmpty;
-  String get keyHint {
-    if (!configured) return t('cloudKeyNotSaved');
+  CredentialStore? get preview => hasDraft
+      ? _DraftCredential(widget.credentialName, input.text.trim())
+      : null;
+  String? get keyHint {
+    if (!configured) return hasDraft ? t('cloudKeyNotSaved') : null;
     return t(hasDraft ? 'cloudKeyDraft' : 'cloudKeySaved');
   }
 
@@ -74,17 +89,24 @@ class CloudKeyEditorState extends State<CloudKeyEditor> {
     }
   }
 
-  /// Used by the containing dialog before saving or checking its configuration.
+  /// Only an explicit Save (including the parent dialog) persists a draft.
   Future<void> savePending() async {
-    if (!hasDraft) return;
     if (busy) throw StateError('cloudKeySavePending');
-    await persist(input.text);
+    if (!hasDraft) return;
+    setState(() => busy = true);
+    try {
+      await persist(input.text);
+    } catch (_) {
+      throw StateError('cloudKeySaveFailed');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
   }
 
   Future<void> persist(String value) async {
     final name = widget.credentialName;
     _readRequest++;
-    await widget.credentials.writeNamed(name, value);
+    await widget.credentials.writeNamed(name, value.trim());
     if (!mounted || name != widget.credentialName) return;
     input.clear();
     await load();
@@ -134,6 +156,7 @@ class CloudKeyEditorState extends State<CloudKeyEditor> {
               setState(() {});
               widget.onChanged?.call();
             },
+            onSubmitted: (_) => save(),
             obscureText: true,
             enableSuggestions: false,
             autocorrect: false,
@@ -144,9 +167,8 @@ class CloudKeyEditorState extends State<CloudKeyEditor> {
         Wrap(
           spacing: 8,
           children: [
-            TextButton(
-              clipBehavior: Clip.none,
-              onPressed: widget.enabled && !busy ? save : null,
+            OutlinedButton(
+              onPressed: widget.enabled && !busy && hasDraft ? save : null,
               child: Text(t('cloudSaveKey')),
             ),
             if (configured)

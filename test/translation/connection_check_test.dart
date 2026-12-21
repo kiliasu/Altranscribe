@@ -157,6 +157,10 @@ void main() {
           );
           failed();
           final load = find.byKey(const Key('llm-load-models'));
+          final name = LocalLlmService.compatibleCredentialName(
+            live.translationAddress,
+          );
+          await tester.enterText(find.byKey(Key('api-key-$name')), 'draft');
           await tap(load);
           failed();
           unavailable = false;
@@ -174,6 +178,7 @@ void main() {
           expect(find.text(error), findsNothing);
           expect(find.text(t('llmConnectionVerified')), findsOneWidget);
 
+          expect(credentials.values[name], isNull);
           // Only a changed, listed service rechecks the model on Save.
           await tap(find.byKey(const Key('provider-ollama')));
           await tap(find.byKey(const Key('llm-model-second')));

@@ -84,7 +84,7 @@ void main() {
     String? hint() => tester.widget<TextField>(keyField).decoration!.helperText;
     await tester.enterText(keyField, 'draft');
     await tester.pumpAndSettle();
-    expect(hint(), 'New key unsaved. Still using the saved key.');
+    expect(hint(), strings['cloudKeyDraft']![1]);
     expect(find.text(strings['llmConnected']![1]), findsNothing);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     await tester.pumpAndSettle();
@@ -133,57 +133,54 @@ void main() {
     expect(find.byKey(const Key('llm-model-stale-model')), findsNothing);
   });
 
-  testWidgets('model listing and Save each use the current draft key', (
+  testWidgets('text provider saves a draft only on dialog Save', (
     tester,
   ) async {
     final store = NamedCredentials()..values[_id] = 'saved';
-    final service = await _open(tester, store);
-    final field = find.byKey(Key('api-key-$_id'));
-    await tester.enterText(field, 'updated');
-    final load = find.byKey(const Key('llm-load-models'));
-    await tester.ensureVisible(load);
-    await tester.tap(load);
+    await _open(tester, store);
+    await tester.tap(find.byKey(const Key('provider-gemini')));
     await tester.pumpAndSettle();
-    expect(service.listed, ['saved', 'updated']);
-    expect(store.values, {_id: 'updated'});
-    expect(find.text(strings['llmConnected']![1]), findsOneWidget);
-
-    await tester.enterText(field, 'final');
+    await tester.enterText(find.byKey(const Key('api-key-gemini')), 'draft');
+    final model = find.byKey(const Key('llm-model-example-model'));
+    await tester.ensureVisible(model);
+    await tester.tap(model);
+    await tester.pumpAndSettle();
+    expect(store.values, {_id: 'saved'});
     await tester.tap(find.text('Save').last);
     await tester.pumpAndSettle();
     expect(find.byType(TranslationSettingsDialog), findsNothing);
-    expect(store.values, {_id: 'final'});
+    expect(store.values, {_id: 'saved', 'gemini': 'draft'});
   });
 
-  testWidgets('closing during an explicit key save skips the pending check', (
-    tester,
-  ) async {
-    final store = _DelayedWrite()..values[_id] = 'saved';
-    final service = await _open(tester, store);
-    await tester.enterText(find.byKey(Key('api-key-$_id')), 'checked');
-    final check = find.byKey(const Key('llm-check-connection'));
-    await tester.ensureVisible(check);
-    var opened = false;
-    await HttpOverrides.runZoned(
-      () async {
-        await tester.tap(check);
-        await tester.pump();
-        await tester.tap(find.text('Cancel').last);
-        await tester.pumpAndSettle();
-        expect(find.byType(TranslationSettingsDialog), findsNothing);
-        store.release.complete();
-        await tester.pumpAndSettle();
-      },
-      createHttpClient: (_) {
-        opened = true;
-        throw StateError('Unexpected connection after cancellation');
-      },
-    );
-    expect(store.values, {_id: 'checked'});
-    expect(service.prepared, 0);
-    expect(opened, isFalse);
-    expect(tester.takeException(), isNull);
-  });
+  testWidgets(
+    'closing during an explicit save skips the pending service change',
+    (tester) async {
+      final store = _DelayedWrite()..values[_id] = 'saved';
+      final service = await _open(tester, store);
+      await tester.enterText(find.byKey(Key('api-key-$_id')), 'checked');
+      final check = find.text('Save').last;
+      var opened = false;
+      await HttpOverrides.runZoned(
+        () async {
+          await tester.tap(check);
+          await tester.pump();
+          await tester.tap(find.text('Cancel').last);
+          await tester.pumpAndSettle();
+          expect(find.byType(TranslationSettingsDialog), findsNothing);
+          store.release.complete();
+          await tester.pumpAndSettle();
+        },
+        createHttpClient: (_) {
+          opened = true;
+          throw StateError('Unexpected connection after cancellation');
+        },
+      );
+      expect(store.values, {_id: 'checked'});
+      expect(service.prepared, 0);
+      expect(opened, isFalse);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets(
     'A key read that fails late cannot mark a different address as broken',

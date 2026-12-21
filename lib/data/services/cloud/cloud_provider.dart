@@ -77,6 +77,18 @@ extension SpeechProviderInfo on SpeechProvider {
     _ => const [],
   };
 
+  /// Map only known speech model IDs. Free-form text model names are kept.
+  static String displayName(String id) {
+    for (final provider in SpeechProvider.values.where((p) => p.isCloud)) {
+      for (final task in CloudTask.values) {
+        for (final model in provider.models(task)) {
+          if (model.id == id) return model.label;
+        }
+      }
+    }
+    return id;
+  }
+
   /// The model named [id] for [task], or the default when there is no such
   /// choice: none was made, or the app no longer offers it.
   CloudSpeechModel modelFor(CloudTask task, [String? id]) {

@@ -77,11 +77,11 @@ void main() {
     expect(errors, [issue]);
     expect(
       localizedIssue(errors.single, false),
-      startsWith('云端模型 gemini-transcribe-live-1 不可用'),
+      startsWith('云端模型 Transcribe Live 1 不可用'),
     );
     expect(
       localizedIssue(errors.single, true),
-      startsWith('Cloud model gemini-transcribe-live-1 is unavailable'),
+      startsWith('Cloud model Transcribe Live 1 is unavailable'),
     );
   });
 

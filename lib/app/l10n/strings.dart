@@ -143,6 +143,19 @@ const strings = <String, List<String>>{
   'palette': ['配色方案', 'Color palette'],
   'amber': ['琥珀', 'Amber'],
   'baseline': ['基线', 'Baseline'],
+  'exitActive': ['仍在录制或处理', 'Work in progress'],
+  'exitRisk': [
+    '立即退出可能丢失末尾内容和未保存的结果。',
+    'Exiting now can lose the end of the recording and unsaved results.',
+  ],
+  'exitNow': ['立即退出', 'Exit now'],
+  'exitFinish': ['完成后退出', 'Exit when finished'],
+  'exitStop': ['停止并保存后退出', 'Stop, save and exit'],
+  'exitSaving': ['正在等待保存…', 'Waiting for work to finish…'],
+  'exitFailed': [
+    '部分工作未完成，请返回查看。',
+    'Some work did not finish. Return to review it.',
+  ],
   'discardSession': ['直接遗弃', 'Discard recording'],
   'discardSessionHint': [
     "本次转录与译文将被删除，无法恢复。",
@@ -199,8 +212,8 @@ const strings = <String, List<String>>{
   'cloudKeySaved': ["已保存", "Saved"],
   'cloudKeyNotSaved': ['尚未保存', 'Not saved yet'],
   'cloudKeyDraft': [
-    '新密钥尚未保存，仍使用原密钥。',
-    'New key unsaved. Still using the saved key.',
+    '新密钥未保存，录制仍用原密钥。',
+    'New key unsaved. Recording still uses the saved key.',
   ],
   'cloudSaveKey': ['保存 Key', 'Save key'],
   'cloudKeySavePending': [
@@ -294,8 +307,8 @@ const strings = <String, List<String>>{
     'The cloud session is expiring. Saving received content.',
   ],
   'cloudSessionRenewalFailed': [
-    "Gemini 续接未能及时完成，采集已停止；请重新开始。",
-    "Gemini could not reconnect in time, and capture stopped; please start again.",
+    "重连超时，采集已停止。请检查网络。",
+    "Reconnection timed out. Capture stopped. Check your network.",
   ],
   'cloudContinuous': [
     "连续口译的原文和译文可能分句不同",
@@ -457,6 +470,21 @@ const strings = <String, List<String>>{
     "Could not save the transcript. Please try again.",
   ],
   "waitingSpeech": ["等待语音…", "Waiting for speech…"],
+  'cloudRecovering': ['正在重新连接', 'Reconnecting'],
+  'cloudGap': ['网络中断，可能缺字', 'Connection lost. Some text may be missing.'],
+  'captureGaps': ['已保存，采集有间断', 'Saved with capture interruptions'],
+  'audioSwitched': [
+    '默认设备切换，声音可能有间断',
+    'Default device changed. Audio may have a gap.',
+  ],
+  'audioDeviceUnavailable': ['请检查音频设备', 'Check your audio devices.'],
+  'systemAudioLost': ['系统音频设备不可用', 'System audio device unavailable.'],
+  'microphoneLost': ['麦克风不可用', 'Microphone unavailable.'],
+  'audioPermissionDenied': ['请允许访问音频设备', 'Allow access to the audio device.'],
+  'audioProcessingFailed': [
+    '音频处理失败，请检查设备',
+    'Audio processing failed. Check the device.',
+  ],
   "audioGap": [
     "音频设备报告了采集间断，部分声音可能缺失。",
     "The audio device reported a capture gap. Some audio may be missing.",
@@ -502,6 +530,12 @@ const strings = <String, List<String>>{
   ],
   "translating": ["正在翻译…", "Translating…"],
   "translationInterrupted": ["翻译中断", "Translation interrupted"],
+  'fillTranslations': ['补译缺失内容', 'Translate missing lines'],
+  'fillTranslationsHint': [
+    '使用 {model} 补译空缺，可能发送上下文并产生费用。已有译文不变。',
+    'Use {model} for missing lines? Context may be sent and charges may apply. Existing translations are kept.',
+  ],
+  'translationsFilled': ['已补译缺失内容', 'Missing lines translated'],
   "translationFailed": ["翻译失败", "Translation failed"],
   "translationTooSlow": [
     "翻译积压过多，此段未翻译。",
@@ -514,6 +548,22 @@ const strings = <String, List<String>>{
   "computeBackend": ["计算后端", "Compute backend"],
   "programAndBackend": ["程序与后端", "Program and backend"],
   "automatic": ["自动", "Auto"],
+  'speechUnavailable': [
+    '转录引擎无法运行，请检查程序和模型。',
+    'The speech engine could not run. Check the program and model.',
+  ],
+  'speechTimeout': [
+    '加载转录模型超时，请检查设备或换用较小的模型。',
+    'Loading the speech model timed out. Check your device or use a smaller model.',
+  ],
+  'speechMemory': [
+    '内存或显存不足，请关闭其他程序或换用较小的模型。',
+    'Not enough memory or GPU memory. Close other apps or use a smaller model.',
+  ],
+  'serviceUnavailable': [
+    '无法连接服务，请检查地址和网络。',
+    'Cannot reach the service. Check the address and network.',
+  ],
   "gpuUnavailable": [
     "Whisper 程序不支持 GPU，请换用 GPU 版本或改为自动。",
     "This Whisper program has no GPU support; use the GPU build or Automatic.",

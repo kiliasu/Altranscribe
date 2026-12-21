@@ -1,6 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+
+import 'package:altranscribe/shared/platform/windows_proxy.dart';
+
 import 'dart:typed_data';
 
 import 'package:altranscribe/data/services/cloud/cloud_provider.dart';
@@ -31,7 +34,7 @@ Future<String> consumeErrorResponse(
 /// test clients can redirect the transport without changing production URLs.
 class CloudApi {
   CloudApi(this.credentials, {HttpClient Function()? clientFactory})
-    : clientFactory = clientFactory ?? HttpClient.new;
+    : clientFactory = clientFactory ?? WindowsProxy.client;
   final CredentialStore credentials;
   final HttpClient Function() clientFactory;
   HttpClient? _client;

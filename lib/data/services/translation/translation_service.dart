@@ -1,6 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+
+import 'package:altranscribe/shared/platform/windows_proxy.dart';
+
 import 'dart:math';
 
 import 'package:crypto/crypto.dart';
@@ -402,7 +405,8 @@ class LocalLlmService implements TranslationService {
       throw const FormatException('mobileRemoteOnly');
     }
     final key = await _compatibleKey(provider, base);
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 3);
+    final client = WindowsProxy.client()
+      ..connectionTimeout = const Duration(seconds: 3);
     try {
       return await _models(client, base, provider, key);
     } on LlmHttpException catch (error) {
@@ -463,7 +467,7 @@ class LocalLlmService implements TranslationService {
       throw const FormatException('translationModelMissing');
     }
     final key = await _compatibleKey(provider, base);
-    final client = HttpClient()
+    final client = WindowsProxy.client()
       ..connectionTimeout = const Duration(seconds: 3)
       ..idleTimeout = const Duration(minutes: 2);
     _client = client;
