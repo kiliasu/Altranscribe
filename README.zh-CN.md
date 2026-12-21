@@ -8,7 +8,7 @@ Windows、Android 和 macOS 上的实时转录与翻译应用：把麦克风、�
 
 ![Windows 版 Altranscribe 正在转录英文天文课，并将内容翻译成中文](docs/images/windows/live-zh.png)
 
-> `devWinAstra` 分支的 Windows 构建版本为 1.4.6+19。Windows 截图来自 1.4.2 预览版，当前可下载的 1.0.0 仍使用旧版界面。
+> `devWinAstra` 分支的 Windows 构建版本为 1.4.7+20。Windows 截图来自 1.4.2 预览版，当前可下载的 1.0.0 仍使用旧版界面。
 
 ## 下载使用
 
