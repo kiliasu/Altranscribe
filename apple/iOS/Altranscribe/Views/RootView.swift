@@ -440,7 +440,7 @@ struct AlertPresenter: ViewModifier {
 
     func body(content: Content) -> some View {
         content.alert(model.alert?.title ?? "", isPresented: shown) {
-            if model.alert == .microphone {
+            if model.alert?.opensSettings == true {
                 Button(T("Open Settings")) {
                     model.alert = nil
                     if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }

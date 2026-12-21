@@ -35,6 +35,9 @@ struct SettingsView: View {
                     }
                 }
                 Section {
+                    NavigationLink(L("Advanced")) { AdvancedSettings() }
+                }
+                Section {
                     LabeledContent(T("Version"), value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
                 }
             }
@@ -337,6 +340,23 @@ struct APIKeySheet: View {
             if picks { model.pickTextService(service) }
             done()
         }
+    }
+}
+
+/// What most never change: plain HTTP to Tailscale's numbered addresses, not only to their ts.net names.
+private struct AdvancedSettings: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Form {
+            Toggle(T("Allow HTTP to Tailscale IPs"), isOn: allowed)
+        }
+        .navigationTitle(L("Advanced"))
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var allowed: Binding<Bool> {
+        Binding { model.settings.allowsTailscaleHTTP == true } set: { model.settings.allowsTailscaleHTTP = $0 ? true : nil }
     }
 }
 

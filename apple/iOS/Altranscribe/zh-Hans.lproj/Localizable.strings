@@ -86,3 +86,5 @@
 "Close" = "关闭";
 "Translation stopped" = "已停止翻译";
 "Stop Recording" = "停止录音";
+"Allow HTTP to Tailscale IPs" = "允许以 HTTP 连接 Tailscale IP";
+"Allow Local Network access in Settings." = "请在“设置”中允许访问本地网络。";

@@ -23,7 +23,7 @@ struct RowInfo: Identifiable, Equatable {
         self.found = found
         // A file still on its way isn't missing anything yet: its lines are translated last.
         attention = record.status == .interrupted || record.status == .failed
-            || (record.status != .inProgress && AppModel.missesTranslations(record))
+            || (record.status != .inProgress && AppModel.failedTranslation(record))
     }
 
     /// How a transcript answers a search: not at all (nil), by its title (a row with no line), or by its words or its
@@ -233,6 +233,8 @@ struct LibraryView: View {
             #endif
             .onChange(of: model.activeRecordID) { rebuild() }
             .onChange(of: model.fileOrder) { withAnimation(.smooth(duration: 0.3)) { rebuild() } }
+            // On a narrow screen nothing stands at the foot but the system's own bar once the session's bar is gone.
+            .onChange(of: bottomControl) { _, bottom in if !regular && bottom != .sessionBar { barHeight = .zero } }
             .task(id: query) {
                 // Typing settles before the library is searched again.
                 try? await Task.sleep(for: .milliseconds(150))
@@ -244,7 +246,7 @@ struct LibraryView: View {
 
     @ViewBuilder private var bottom: some View {
         switch bottomControl {
-        case .dock: CaptureDock(model: model, start: start, vocabulary: vocabulary, namespace: namespace)
+        case .dock: if regular { CaptureDock(model: model, start: start, vocabulary: vocabulary, namespace: namespace) }
         case .sessionBar: SessionBar(model: model, open: openSession, namespace: namespace, inset: false)
         case .none: EmptyView()
         }
@@ -315,6 +317,32 @@ struct LibraryView: View {
             } label: {
                 Label(L("More"), systemImage: "ellipsis")
             }
+        }
+        if !regular && bottomControl == .dock {
+            // One row at the foot, as in Notes: the language, Record in the middle, and search, which opens into a
+            // field above the keyboard.
+            ToolbarItem(placement: .bottomBar) {
+                PairMenu(vocabulary: vocabulary)
+                    .disabled(model.phase != .idle)
+                    .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+            }
+            ToolbarSpacer(.flexible, placement: .bottomBar)
+            ToolbarItem(placement: .bottomBar) {
+                RecordButton(kind: .large, model: model, start: start)
+                    .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+                    // Under a sheet the red would show through its glass.
+                    .opacity(sheet == nil ? 1 : .zero)
+                    .animation(.smooth(duration: 0.2), value: sheet)
+            }
+            .sharedBackgroundVisibility(.hidden)
+            // The session's page grows out of Record and goes back into it.
+            .matchedTransitionSource(id: SessionTransition.id, in: namespace)
+            ToolbarSpacer(.flexible, placement: .bottomBar)
+            DefaultToolbarItem(kind: .search, placement: .bottomBar)
+        } else if !regular {
+            // While a session's bar stands in for Record, search stays at the foot on its own.
+            ToolbarSpacer(.flexible, placement: .bottomBar)
+            DefaultToolbarItem(kind: .search, placement: .bottomBar)
         }
     }
 
@@ -417,7 +445,7 @@ struct LibraryView: View {
     }
 
     private func finished(_ row: RowInfo) -> some View {
-        LibraryRow(row: row, missingStretch: model.gapRecords.contains(row.id))
+        LibraryRow(row: row, missingStretch: model.gapRecords.contains(row.id), sending: model.sendsTranslations(row.id))
             .tag(row.id)
             // Dragged out — to Files, Mail, Notes, another app beside it — a transcript goes as a text file.
             .draggable(export(row, as: .text))
@@ -506,6 +534,10 @@ struct LibraryRow: View {
     var progress: Double?
     var running = false
     var indeterminate = false
+    /// Lines of it are being sent to be translated: a failure among them isn't one yet.
+    var sending = false
+
+    private var attention: Bool { row.attention && !(sending && row.status == .completed) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.x4) {
@@ -516,7 +548,7 @@ struct LibraryRow: View {
                 Spacer(minLength: .zero)
                 if missingStretch {
                     Image(systemName: "wifi.slash").font(.subheadline).foregroundStyle(.secondary)
-                } else if row.attention {
+                } else if attention {
                     Image(systemName: "exclamationmark.triangle.fill").font(.subheadline).foregroundStyle(.orange)
                 }
             }
@@ -554,7 +586,7 @@ struct LibraryRow: View {
         switch row.status {
         case .interrupted: return L("Interrupted")
         case .failed: return T("Failed")
-        default: return row.attention ? T("Not translated") : ""
+        default: return attention ? T("Not translated") : ""
         }
     }
 }
@@ -568,8 +600,9 @@ private struct LibraryListStyle: ViewModifier {
     }
 }
 
-/// Search where the system puts it, which keeps the large title: on a narrow screen at the bottom, under Record, as
-/// Contacts has it — one kept under the title would fold the title away; at the top of a wide screen's sidebar.
+/// Search where the system puts it, which keeps the large title — one kept under the title would fold it away: on a
+/// narrow screen a button in the foot's one row beside Record, opening into a field above the keyboard, as in Notes;
+/// at the top of a wide screen's sidebar.
 private struct LibrarySearch: ViewModifier {
     let regular: Bool
     @Binding var query: String
@@ -577,8 +610,15 @@ private struct LibrarySearch: ViewModifier {
     var focused: FocusState<Bool>.Binding
 
     func body(content: Content) -> some View {
-        content.searchable(text: $query, isPresented: $shown, placement: regular ? .sidebar : .automatic, prompt: L("Search"))
-            .searchFocused(focused)
+        if regular {
+            content.searchable(text: $query, isPresented: $shown, placement: .sidebar, prompt: L("Search"))
+                .searchFocused(focused)
+        } else {
+            // A button in the foot's one row, opening into a field above the keyboard.
+            content.searchable(text: $query, isPresented: $shown, prompt: L("Search"))
+                .searchFocused(focused)
+                .searchToolbarBehavior(.minimize)
+        }
     }
 }
 

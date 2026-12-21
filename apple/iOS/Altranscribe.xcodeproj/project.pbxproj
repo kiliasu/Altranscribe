@@ -26,6 +26,7 @@
 		5A93EDB9FB4551FC05EDC5F5 /* AltranscribeCore in Frameworks */ = {isa = PBXBuildFile; productRef = ACD2A964D757B116B14323E0 /* AltranscribeCore */; };
 		6261D4F5C5BA78B7F7F4D66E /* LiveActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = AECEB4E63BBE5D56B3DBE882 /* LiveActivity.swift */; };
 		654EA593A706F055F1400DA8 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A04F0E981F729CF88068AE5 /* AppModel.swift */; };
+		6C0EF15B1857FFDCDE4C0F18 /* LocalNetwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28343A4F4E6A2475C42D567E /* LocalNetwork.swift */; };
 		6E10662CED2D3DAA221FDE99 /* Shortcuts.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC53B78B7B8844832CD03CB0 /* Shortcuts.swift */; };
 		749E31D39196D352C39DDDBE /* SessionActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2385C4524F3E32466C37C6BD /* SessionActivity.swift */; };
 		8B8BCBC1A8D5B4418B1ADCC7 /* OfflineGapsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A8AFABD91AC72BA181F77B5 /* OfflineGapsTests.swift */; };
@@ -92,6 +93,7 @@
 		1F04492B72FF4A6105E8C83A /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		2385C4524F3E32466C37C6BD /* SessionActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionActivity.swift; sourceTree = "<group>"; };
 		263B28E59A0D6EEF61FF2C96 /* apple */ = {isa = PBXFileReference; lastKnownFileType = folder; name = apple; path = ..; sourceTree = SOURCE_ROOT; };
+		28343A4F4E6A2475C42D567E /* LocalNetwork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalNetwork.swift; sourceTree = "<group>"; };
 		29FB2E1128330EB6D8489E23 /* OfflineGaps.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfflineGaps.swift; sourceTree = "<group>"; };
 		2A8AFABD91AC72BA181F77B5 /* OfflineGapsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfflineGapsTests.swift; sourceTree = "<group>"; };
 		2E6D61EA7C60014FE9A3A5C4 /* AltranscribeAppTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = AltranscribeAppTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -204,6 +206,7 @@
 				EA7378AF158A365CF997DF27 /* FileProcessing.swift */,
 				AECEB4E63BBE5D56B3DBE882 /* LiveActivity.swift */,
 				C2EA7FF8EBAA7C47FFF74B3D /* LiveTranscript.swift */,
+				28343A4F4E6A2475C42D567E /* LocalNetwork.swift */,
 				29FB2E1128330EB6D8489E23 /* OfflineGaps.swift */,
 				50ED7162B206D19D82D056C7 /* Recorder.swift */,
 				18270CF0E6E9CD527046E0DC /* Services.swift */,
@@ -431,6 +434,7 @@
 				4D48D5F4EA8A627CAE55B571 /* LibraryView.swift in Sources */,
 				6261D4F5C5BA78B7F7F4D66E /* LiveActivity.swift in Sources */,
 				4F2CBF3BEA4D01D8E1FF8794 /* LiveTranscript.swift in Sources */,
+				6C0EF15B1857FFDCDE4C0F18 /* LocalNetwork.swift in Sources */,
 				EB4C2D312A9D161D41F060E9 /* Metrics.swift in Sources */,
 				F67E236C38C700F3CD41B387 /* OfflineGaps.swift in Sources */,
 				12F49C9535B245490D1B937C /* Paragraphs.swift in Sources */,

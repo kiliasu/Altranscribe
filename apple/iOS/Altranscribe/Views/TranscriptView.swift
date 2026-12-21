@@ -74,7 +74,7 @@ struct TranscriptView: View {
                 if let error = record.error {
                     ProblemRow(text: T(error))
                 }
-                if AppModel.missesTranslations(record), model.activeRecordID != id, !model.translating.contains(id),
+                if AppModel.failedTranslation(record), model.activeRecordID != id, !model.sendsTranslations(id),
                    model.fileJobs[id] == nil {
                     ProblemRow(text: T("Some lines weren't translated"), action: (T("Complete Translation"), { completeTranslation(record) }))
                 }

@@ -116,12 +116,16 @@ struct PairMenu: View {
                 Button(L("Vocabulary") + "…", action: vocabulary)
             }
         } label: {
-            if let to = pair.to {
-                // Only where it goes: the full pair would crowd the bar, and the menu says the rest.
-                Text("\(Image(systemName: "arrow.right")) \(to)")
-            } else {
-                // One word alone says nothing about what it is; the symbol says language.
-                Text("\(Image(systemName: "translate")) \(pair.from)")
+            // The words while they fit — only where it goes, the menu says the rest — and the symbol alone when
+            // they don't: never a word cut short.
+            ViewThatFits(in: .horizontal) {
+                if let to = pair.to {
+                    Text("\(Image(systemName: "arrow.right")) \(to)")
+                } else {
+                    // One word alone says nothing about what it is; the symbol says language.
+                    Text("\(Image(systemName: "translate")) \(pair.from)")
+                }
+                Image(systemName: "translate")
             }
         }
         .lineLimit(1)

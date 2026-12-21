@@ -130,6 +130,8 @@ private actor RecordWriter {
         didSet {
             // Permission is tied to the exact session configuration shown in Options.
             if settings != oldValue { useVocabularyForNextTranslation = false }
+            // Every address the app reaches is checked by the core, with Tailscale numbers as Advanced allows.
+            APIEndpoint.tailscaleHTTP = settings.allowsTailscaleHTTP == true
         }
     }
     var useVocabularyForNextTranslation = false
@@ -273,13 +275,15 @@ private actor RecordWriter {
     var captions: CaptionWindow?
     private var preparedRecordingLocation = false
 
-    init(paths: AppPaths = AppPaths(), api: APIClient = APIClient(), serviceKeys: ServiceKeys = ServiceKeys()) {
+    init(paths: AppPaths = AppPaths(), api: APIClient = APIClient(keylessServers: true), serviceKeys: ServiceKeys = ServiceKeys()) {
         self.api = api
         self.serviceKeys = serviceKeys
         self.paths = paths; store = RecordStore(paths: paths)
         writer = RecordWriter(store: store)
         do { settings = try store.loadSettings() }
         catch { self.error = LocalizedText("Settings could not be read. Defaults are in use; the original settings file was retained.") }
+        // Observers don't run in init: the address rule takes the saved switch here.
+        APIEndpoint.tailscaleHTTP = settings.allowsTailscaleHTTP == true
         do {
             let loaded = try store.load()
             records = loaded.records
@@ -450,10 +454,11 @@ private actor RecordWriter {
     }
     /// A service the next session needs that has no key saved, and the settings page to add one on.
     func keyIssue(live: Bool) -> (text: LocalizedText, page: SettingsPage)? {
-        if !settings.speechProvider.isLocal, savedKeys[settings.speechEndpoint] == false {
+        if !settings.speechProvider.isLocal, savedKeys[settings.speechEndpoint] == false, !settings.speechKeyOptional {
             return (LocalizedText("No API key is saved for %@. Add one in Settings.", settings.speechServiceTitle), .speech)
         }
         if settings.needsTextModel(live: live), settings.textProvider != .apple, savedKeys[settings.textEndpoint] == false,
+           !settings.textKeyOptional,
            !(live && settings.usesDirectSpeechTranslation && !settings.summarize) {
             return (LocalizedText("No API key is saved for %@. Add one in Settings.", settings.textServiceTitle), .text)
         }
@@ -632,7 +637,9 @@ private actor RecordWriter {
             } else {
                 let endpoint = try APIEndpoint(configuration.textEndpoint)
                 textKey = try await serviceKeys.read(configuration.textEndpoint)
-                if textKey.isEmpty && !endpoint.isLoopback { throw AppError("Save an API key for the text service.") }
+                if textKey.isEmpty && !endpoint.isLoopback && !configuration.textKeyOptional {
+                    throw AppError("Save an API key for the text service.")
+                }
             }
         }
         if configuration.speechProvider == .whisper {
@@ -649,7 +656,9 @@ private actor RecordWriter {
         } else {
             let endpoint = try APIEndpoint(configuration.speechEndpoint)
             speechKey = try await serviceKeys.read(configuration.speechEndpoint)
-            if speechKey.isEmpty && !endpoint.isLoopback { throw AppError("Save an API key for the speech service.") }
+            if speechKey.isEmpty && !endpoint.isLoopback && !configuration.speechKeyOptional {
+                throw AppError("Save an API key for the speech service.")
+            }
         }
         try Task.checkCancellation()
         return (speechKey, textKey)
@@ -1774,7 +1783,8 @@ private actor RecordWriter {
             }
             do {
                 let key = configuration.textProvider == .apple ? "" : try await serviceKeys.read(configuration.textEndpoint)
-                if key.isEmpty, configuration.textProvider != .apple, try !APIEndpoint(configuration.textEndpoint).isLoopback {
+                if key.isEmpty, configuration.textProvider != .apple, !configuration.textKeyOptional,
+                   try !APIEndpoint(configuration.textEndpoint).isLoopback {
                     throw AppError("Save an API key for the text service.")
                 }
                 var missed: LocalizedText?

@@ -17,6 +17,8 @@ struct CaptionsView: View {
     /// Pause and Stop answer only once they have faded in, so a double tap can't reveal Stop and press it.
     @State private var controlsReady = true
     @State private var hiding: Task<Void, Never>?
+    /// The captions' width, for how many words of a line still waiting fit in its two lines.
+    @State private var width: CGFloat = .zero
     @GestureState private var pinch = 1.0
     @ScaledMetric(relativeTo: .largeTitle) private var base = Size.captionText
     private var s = Scaled()
@@ -124,6 +126,7 @@ struct CaptionsView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             .mask {
                 VStack(spacing: .zero) {
                     LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: Space.x44)
@@ -142,11 +145,12 @@ struct CaptionsView: View {
         let translation = Self.hasTranslation(segment) ? segment.translation : nil
         VStack(alignment: .leading, spacing: s.x8) {
             if role == .waiting {
-                // Its latest words: it gives way to the sentences that are settled.
-                Text(segment.text)
+                // Its latest whole words: it gives way to the sentences that are settled.
+                Text(Self.latestWords(segment.text, fitting: Self.room(width: width, size: size * Self.originalScale)))
                     .font(.system(size: size * Self.originalScale, weight: .medium))
                     .foregroundStyle(.white.opacity(Emphasis.older))
                     .lineLimit(2)
+                    // Should the guess at their width fall short, it is still the newest words that show.
                     .truncationMode(.head)
             } else if let translation {
                 if original && !translationOnly && segment.text.contains(where: { !$0.isWhitespace }) {
@@ -167,6 +171,29 @@ struct CaptionsView: View {
         .lineSpacing(Space.x4)
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// How much text two lines hold, in half-widths — a Chinese or Japanese character takes two — with some to spare.
+    private nonisolated static func room(width: CGFloat, size: CGFloat) -> Int {
+        guard width > .zero, size > .zero else { return .max }
+        return Int(2 * width / (size * 0.55) * 0.85)
+    }
+
+    private nonisolated static func halfWidths(_ text: Substring) -> Int { text.reduce(0) { $0 + ($1.utf8.count >= 3 ? 2 : 1) } }
+
+    /// The last whole words that fit, after an ellipsis when some went: a word is never cut.
+    nonisolated static func latestWords(_ text: String, fitting room: Int) -> String {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard halfWidths(text[...]) > room else { return text }
+        var start = text.endIndex
+        text.enumerateSubstrings(in: text.startIndex..<text.endIndex, options: [.byWords, .reverse, .substringNotRequired]) { _, word, _, stop in
+            if halfWidths(text[word.lowerBound...]) > room { stop = true } else { start = word.lowerBound }
+        }
+        guard start < text.endIndex else {
+            // One word longer than both lines: it shows from its start.
+            return String(text.split(whereSeparator: \.isWhitespace).last ?? text[...])
+        }
+        return "…" + text[start...]
     }
 
     // MARK: Controls

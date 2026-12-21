@@ -357,3 +357,5 @@
 "Check translation alignment." = "Check translation alignment.";
 "Some input and translation boundaries could not be matched." = "Some input and translation boundaries could not be matched.";
 "Mark Reviewed" = "Mark Reviewed";
+"Use the server's ts.net name for HTTP over Tailscale, or allow Tailscale IPs in Advanced settings." = "Use the server's ts.net name for HTTP over Tailscale, or allow Tailscale IPs in Advanced settings.";
+"Allow HTTP to Tailscale IPs" = "Allow HTTP to Tailscale IPs";

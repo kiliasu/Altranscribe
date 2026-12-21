@@ -1,11 +1,22 @@
 import Foundation
+import Synchronization
 
 public struct APIEndpoint: Sendable {
     public let base: URL
     public let isLoopback: Bool
     /// On this computer or phone, a local network or Tailscale: the only places plain HTTP is accepted.
     public let isPrivate: Bool
-    public init(_ value: String) throws {
+    /// Whether plain HTTP may reach a Tailscale address by its number. Off, it needs the machine's ts.net name, which
+    /// App Transport Security lets through where the numbers are not.
+    public static var tailscaleHTTP: Bool {
+        get { tailscaleNumbers.withLock { $0 } }
+        set { tailscaleNumbers.withLock { $0 = newValue } }
+    }
+    private static let tailscaleNumbers = Mutex(false)
+    public init(_ value: String) throws { try self.init(value, tailscaleHTTP: Self.tailscaleHTTP) }
+
+    /// `tailscaleHTTP` says whether plain HTTP may reach a Tailscale number, as the switch does for the whole app.
+    public init(_ value: String, tailscaleHTTP: Bool) throws {
         guard var parts = URLComponents(string: value.trimmingCharacters(in: .whitespacesAndNewlines)),
               var host = parts.host?.lowercased(), !host.isEmpty,
               parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil else {
@@ -15,6 +26,9 @@ public struct APIEndpoint: Sendable {
         if host.hasSuffix("."), host.count > 1 { host.removeLast() }
         isLoopback = ["localhost", "127.0.0.1", "::1", "[::1]"].contains(host)
         isPrivate = isLoopback || Self.isPrivate(host)
+        if parts.scheme == "http", Self.isTailscaleNumber(host), !tailscaleHTTP {
+            throw AppError("Use the server's ts.net name for HTTP over Tailscale, or allow Tailscale IPs in Advanced settings.")
+        }
         guard parts.scheme == "https" || (parts.scheme == "http" && isPrivate) else {
             throw AppError("Online APIs require HTTPS. HTTP is allowed only for loopback addresses.")
         }
@@ -26,13 +40,11 @@ public struct APIEndpoint: Sendable {
     public func url(_ path: String) -> URL { base.appendingPathComponent(path) }
 
     /// A host on a local network or Tailscale, told by its address as written, never by what a name resolves to: the
-    /// private IPv4 ranges, link-local and unique-local IPv6, and Tailscale's 100.64.0.0/10; or a name ending in
-    /// `.local` or `.ts.net`. `10.example.com` and `evil-ts.net` are not.
+    /// private IPv4 ranges, link-local and unique-local IPv6, and Tailscale's 100.64.0.0/10; or a name that only a local
+    /// network or Tailscale answers — one without a dot (`nas`, a Tailscale short name), or one ending in `.local`,
+    /// `.home.arpa`, `.lan` or `.ts.net`. `10.example.com` and `evil-ts.net` are not.
     static func isPrivate(_ host: String) -> Bool {
-        var name = host.lowercased()
-        if name.hasPrefix("["), name.hasSuffix("]") { name = String(name.dropFirst().dropLast()) }
-        if let zone = name.firstIndex(of: "%") { name = String(name[..<zone]) }
-        if name.hasSuffix(".") { name.removeLast() }
+        let name = bare(host)
         var v4 = in_addr()
         if inet_pton(AF_INET, name, &v4) == 1 {
             let octets = withUnsafeBytes(of: v4.s_addr) { Array($0) }
@@ -53,7 +65,37 @@ public struct APIEndpoint: Sendable {
             let loopback = bytes.dropLast().allSatisfy { $0 == 0 } && bytes.last == 1
             return loopback || bytes[0] & 0xFE == 0xFC || (bytes[0] == 0xFE && bytes[1] & 0xC0 == 0x80)
         }
-        return name.hasSuffix(".local") || name.hasSuffix(".ts.net")
+        guard !name.isEmpty, name.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == ".") }) else { return false }
+        // A name of one label: with a letter, and not a number in hex — `134744072` and `0x8080808` are addresses
+        // (8.8.8.8) to the system that loads them.
+        if !name.contains(".") { return name.contains(where: \.isLetter) && !name.hasPrefix("0x") }
+        return [".local", ".home.arpa", ".lan", ".ts.net"].contains { name.hasSuffix($0) }
+    }
+
+    /// A Tailscale address by its number: 100.64.0.0/10, written as IPv4 or as IPv6 (::ffff:), or fd7a:115c:a1e0::/48.
+    static func isTailscaleNumber(_ host: String) -> Bool {
+        let name = bare(host)
+        var v4 = in_addr()
+        if inet_pton(AF_INET, name, &v4) == 1 {
+            let octets = withUnsafeBytes(of: v4.s_addr) { Array($0) }
+            return octets[0] == 100 && (64...127).contains(octets[1])
+        }
+        var v6 = in6_addr()
+        guard inet_pton(AF_INET6, name, &v6) == 1 else { return false }
+        let bytes = withUnsafeBytes(of: v6) { Array($0) }
+        if bytes[0..<10].allSatisfy({ $0 == 0 }), bytes[10] == 0xFF, bytes[11] == 0xFF {
+            return bytes[12] == 100 && (64...127).contains(bytes[13])
+        }
+        return Array(bytes[0..<6]) == [0xFD, 0x7A, 0x11, 0x5C, 0xA1, 0xE0]
+    }
+
+    /// A host as its address is read: no brackets, no zone, no final dot, in lowercase.
+    private static func bare(_ host: String) -> String {
+        var name = host.lowercased()
+        if name.hasPrefix("["), name.hasSuffix("]") { name = String(name.dropFirst().dropLast()) }
+        if let zone = name.firstIndex(of: "%") { name = String(name[..<zone]) }
+        if name.hasSuffix(".") { name.removeLast() }
+        return name
     }
 }
 

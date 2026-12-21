@@ -42,6 +42,15 @@ enum AppAlert: Equatable {
         case .problem(let text): T(text)
         }
     }
+    /// What only Settings can mend: the microphone, the local network.
+    var opensSettings: Bool {
+        switch self {
+        case .microphone: true
+        case .problem(let text): text.key == Self.localNetwork
+        }
+    }
+    /// The sentence for a server on the local network the system keeps the app from.
+    static let localNetwork = "Allow Local Network access in Settings."
 }
 
 /// The app's state: settings, the library of transcripts, and the live session that adds to it.
@@ -129,7 +138,7 @@ enum AppAlert: Equatable {
     /// Whether the running session's lines can't reach the text service just now.
     private(set) var translationOffline = false
     /// Transcripts whose failed lines are being tried again in the background.
-    @ObservationIgnored private var retryingTranslations: Set<UUID> = []
+    private var retryingTranslations: Set<UUID> = []
     /// The key the text service last accepted, so it is looked at once, not before every session.
     @ObservationIgnored private var acceptedTextKey: String?
     @ObservationIgnored private let network = NWPathMonitor()
@@ -162,7 +171,10 @@ enum AppAlert: Equatable {
         self.paths = paths
         store = RecordStore(paths: paths)
         writer = RecordWriter(store: store)
-        settings = Self.adapted((try? store.loadSettings()) ?? AppSettings())
+        let saved = (try? store.loadSettings()) ?? AppSettings()
+        // Before the saved addresses are read back: whether a Tailscale number may be one of them.
+        APIEndpoint.tailscaleHTTP = saved.allowsTailscaleHTTP == true
+        settings = Self.adapted(saved)
         try? paths.prepare()
         records = (try? store.load().records) ?? []
         #if DEBUG
@@ -252,6 +264,7 @@ enum AppAlert: Equatable {
     }
 
     private func settingsChanged(from old: AppSettings) {
+        APIEndpoint.tailscaleHTTP = settings.allowsTailscaleHTTP == true
         let locale = Self.appleLocale(for: settings)
         if settings.appleSpeechLocaleID != locale { settings.appleSpeechLocaleID = locale; return }
         saveSettingsIfNeeded()
@@ -1199,6 +1212,7 @@ enum AppAlert: Equatable {
         } catch is CancellationError {
             // Too slow to tell: the session goes ahead.
         } catch {
+            if Self.passes(error) == false, await localNetworkDenied(configuration) { throw AppError(AppAlert.localNetwork) }
             if Self.passes(error) != nil { return }
             throw error
         }
@@ -1282,7 +1296,12 @@ enum AppAlert: Equatable {
         }
     }
 
-    /// Whether lines of a transcript failed to translate and are still without one.
+    /// Whether a transcript's lines are going out to be translated, or waiting to be tried again: what failed among them
+    /// isn't shown as failed yet.
+    func sendsTranslations(_ id: UUID) -> Bool { translating.contains(id) || retryingTranslations.contains(id) }
+
+    /// Whether lines of a transcript failed to translate and are still without one: what the library's triangle and
+    /// the page's "Some lines weren't translated" both say, once nothing is being sent for them.
     nonisolated static func failedTranslation(_ record: TranscriptRecord) -> Bool {
         record.targetLanguage != nil && record.segments.contains { $0.translationError != nil && $0.translation?.isEmpty != false }
     }
@@ -1369,10 +1388,22 @@ enum AppAlert: Equatable {
             libraryChanged()
         } catch is CancellationError {
         } catch {
+            guard self.index(of: id) != nil else { return }
+            if automatic, waitsForScreen(configuration) { return }
+            // Kept off the local network by the system: said once, with Settings beside it; one the app asked for by
+            // itself stops waiting, so the next return to the app doesn't say it again.
+            if Self.passes(error) == false, await localNetworkDenied(configuration) {
+                summaryTries[id] = nil
+                if automatic, let index = self.index(of: id) {
+                    records[index].summaryRequested = nil
+                    await persist(index)
+                }
+                alert = .problem(LocalizedText(AppAlert.localNetwork))
+                return
+            }
             guard let index = self.index(of: id) else { return }
             // Asked for by the app itself, a connection or a busy model gets three tries — the next one soon while
             // the app is in front, or when it comes back — before the summary is shown as failed.
-            if automatic, waitsForScreen(configuration) { return }
             if automatic, Self.passes(error) != nil {
                 let tries = (summaryTries[id] ?? 0) + 1
                 summaryTries[id] = tries
@@ -1500,6 +1531,14 @@ enum AppAlert: Equatable {
         if configuration.usesCloudLive && configuration.translate { configuration.sourceLanguage = "auto" }
         configuration.cloudDirectTranslation = false
         return configuration
+    }
+
+    /// Whether a text model on the local network failed to answer because the system keeps the app off that network:
+    /// it fails the way any server out of reach does, so a connection is asked.
+    private func localNetworkDenied(_ configuration: AppSettings) async -> Bool {
+        guard let endpoint = try? APIEndpoint(configuration.textEndpoint), endpoint.isPrivate, !endpoint.isLoopback,
+              let host = endpoint.base.host else { return false }
+        return await LocalNetwork.denied(host: host, port: endpoint.base.port ?? (endpoint.base.scheme == "https" ? 443 : 80))
     }
 
     /// The key of a configuration's text model: none for Apple Intelligence, perhaps none for a server of one's own.

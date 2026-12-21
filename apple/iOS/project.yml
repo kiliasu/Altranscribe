@@ -58,13 +58,11 @@ targets:
         NSMicrophoneUsageDescription: Altranscribe transcribes what the microphone hears.
         NSSpeechRecognitionUsageDescription: Altranscribe uses Apple Speech to transcribe on this device.
         NSLocalNetworkUsageDescription: Altranscribe reaches the servers you add on your local network.
-        # Plain HTTP only where the core accepts it: the local network, and Tailscale's names.
+        # The core's address rule is the gate — HTTPS, and plain HTTP only on a local network and to Tailscale's names,
+        # or its numbers when Settings › Advanced allows them. App Transport Security can't follow a setting made at
+        # run time, so it leaves the choice to that rule. (NSAllowsLocalNetworking beside it would turn this off.)
         NSAppTransportSecurity:
-          NSAllowsLocalNetworking: true
-          NSExceptionDomains:
-            ts.net:
-              NSIncludesSubdomains: true
-              NSExceptionAllowsInsecureHTTPLoads: true
+          NSAllowsArbitraryLoads: true
         ITSAppUsesNonExemptEncryption: false
     settings:
       base:

@@ -286,8 +286,11 @@ struct TranslationMarkTests {
         record.segments[0].translation = "你好。"
         #expect(!AppModel.failedTranslation(record))
         #expect(!RowInfo(record).attention)
-        // A line not translated yet, failed or not, is marked the same way on the page and in the library.
+        // Only lines that failed are marked: one simply not translated yet — a live translation's gap, a line still
+        // to go out — is not.
         record.segments.append(TranscriptSegment(start: 1, end: 2, text: "Welcome."))
+        #expect(!RowInfo(record).attention)
+        record.segments[1].translationError = LocalizedText("Connect to the internet and try again.")
         #expect(RowInfo(record).attention)
         // A file still on its way isn't marked: its lines are translated last.
         record.status = .inProgress
@@ -311,13 +314,18 @@ struct TranslationMarkTests {
 struct AddressTests {
     @Test func plainHTTPOnlyForLocalNetworksAndTailscale() {
         let allowed = ["http://10.0.0.5:11434/v1", "http://172.16.0.1/v1", "http://172.31.255.1/v1", "http://192.168.1.20:8080/v1",
-                       "http://169.254.3.4/v1", "http://100.64.0.1/v1", "http://100.127.255.254/v1", "http://[fd7a:115c:a1e0::1]:8080/v1",
+                       "http://169.254.3.4/v1", "http://[fd12:3456::1]:8080/v1",
                        "http://[fe80::1]/v1", "http://studio.local:1234/v1", "http://box.tail1234.ts.net/v1", "http://127.0.0.1:11434/v1",
                        "http://localhost:8080/v1", "https://api.example.com/v1", "https://8.8.8.8/v1"]
         for address in allowed { #expect((try? APIEndpoint(address)) != nil, "\(address)") }
         let refused = ["http://172.32.0.1/v1", "http://172.15.0.1/v1", "http://100.128.0.1/v1", "http://100.63.0.1/v1",
                        "http://10.example.com/v1", "http://192.168.1.1.example.com/v1", "http://evil-ts.net/v1", "http://ts.net/v1",
-                       "http://example.com/v1", "http://8.8.8.8/v1", "http://[2001:db8::1]/v1", "http://local/v1", "http://nas/v1"]
+                       "http://example.com/v1", "http://8.8.8.8/v1", "http://[2001:db8::1]/v1", "http://134744072/v1",
+                       "http://0x8080808/v1", "http://10.1/v1", "http://printer.home.arpa.example.com/v1"]
+        // Names only a local network or Tailscale answers.
+        for address in ["http://nas/v1", "http://mac-mini:8080/v1", "http://studio.home.arpa/v1", "http://box.lan/v1"] {
+            #expect((try? APIEndpoint(address)) != nil, "\(address)")
+        }
         for address in refused { #expect((try? APIEndpoint(address)) == nil, "\(address)") }
     }
 }
@@ -328,5 +336,35 @@ extension AddressTests {
         #expect((try? APIEndpoint("http://[::ffff:8.8.8.8]/v1")) == nil)
         #expect((try? APIEndpoint("http://box.tail1234.ts.net./v1"))?.base.host == "box.tail1234.ts.net")
         #expect((try? APIEndpoint("http://localhost./v1"))?.isLoopback == true)
+    }
+}
+
+extension AddressTests {
+    @Test func tailscaleNumbersNeedTheirNameUnlessAllowed() {
+        let numbers = ["http://100.64.0.1/v1", "http://100.127.255.254/v1", "http://[fd7a:115c:a1e0::1]:8080/v1",
+                       "http://[::ffff:100.100.1.1]/v1"]
+        // Given the switch, rather than through the app-wide one other tests share.
+        for address in numbers { #expect((try? APIEndpoint(address, tailscaleHTTP: false)) == nil, "\(address)") }
+        #expect((try? APIEndpoint("https://100.64.0.1/v1", tailscaleHTTP: false)) != nil)
+        #expect((try? APIEndpoint("http://box.tail1234.ts.net/v1", tailscaleHTTP: false)) != nil)
+        for address in numbers { #expect((try? APIEndpoint(address, tailscaleHTTP: true)) != nil, "\(address)") }
+        #expect((try? APIEndpoint("http://100.128.0.1/v1", tailscaleHTTP: true)) == nil)
+    }
+}
+
+struct CaptionWordsTests {
+    @Test func aLineStillWaitingShowsItsLastWholeWords() {
+        let line = "Each panel is made of many small cells, and every"
+        let shown = CaptionsView.latestWords(line, fitting: 24)
+        #expect(shown.hasPrefix("…"))
+        #expect(line.hasSuffix(shown.dropFirst()))
+        // It starts at a word: what follows the ellipsis begins where a word of the line begins.
+        let rest = String(shown.dropFirst())
+        #expect(line.contains(" " + rest))
+        #expect(CaptionsView.latestWords("Short line.", fitting: 24) == "Short line.")
+        // Chinese counts two half-widths a character, and keeps whole words too.
+        let chinese = CaptionsView.latestWords("每个电池板都由许多小单元组成，每个单元都包含一层薄薄的硅", fitting: 16)
+        #expect(chinese.hasPrefix("…"))
+        #expect(chinese.dropFirst().count <= 8)
     }
 }

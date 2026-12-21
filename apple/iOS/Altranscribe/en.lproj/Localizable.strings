@@ -86,3 +86,5 @@
 "Close" = "Close";
 "Translation stopped" = "Translation stopped";
 "Stop Recording" = "Stop Recording";
+"Allow HTTP to Tailscale IPs" = "Allow HTTP to Tailscale IPs";
+"Allow Local Network access in Settings." = "Allow Local Network access in Settings.";
