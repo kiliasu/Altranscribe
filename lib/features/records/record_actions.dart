@@ -3,6 +3,7 @@ import 'package:altranscribe/shared/ui/motion.dart';
 import 'package:altranscribe/app/l10n/strings.dart';
 import 'package:altranscribe/app/l10n/localized_issue.dart';
 import 'package:altranscribe/data/models/transcript_record.dart';
+import 'package:altranscribe/data/services/translation/translation_service.dart';
 import 'package:altranscribe/features/transcription/realtime_controller.dart';
 import 'package:altranscribe/shared/ui/controls.dart';
 import 'package:altranscribe/shared/ui/confirmation_dialog.dart';
@@ -20,6 +21,51 @@ Future<void> summarizeRecord(
   try {
     await live.generateRecordSummary(record.id, english ? 'en' : 'zh');
     messenger.showSnackBar(SnackBar(content: Text(t('recordSummaryReady'))));
+  } catch (e) {
+    messenger.showSnackBar(
+      SnackBar(content: Text(localizedIssue(e.toString(), english))),
+    );
+  }
+}
+
+Future<void> fillRecordTranslations(
+  BuildContext context,
+  RealtimeController live,
+  TranscriptRecord record,
+  bool english,
+) async {
+  String t(String key) => strings[key]![english ? 1 : 0];
+  final messenger = ScaffoldMessenger.of(context);
+  final provider = live.remoteLlm ? t('remoteHost') : live.llmProvider.label;
+  final model = live.sessionLlmModel;
+  final confirmed = await showAltDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      constraints: const BoxConstraints(maxWidth: 460),
+      title: Text(t('fillTranslations')),
+      content: Text(
+        t('fillTranslationsHint').replaceFirst(
+          '{model}',
+          model.isEmpty ? provider : '$provider · $model',
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, false),
+          child: Text(t('cancel')),
+        ),
+        FilledButton(
+          key: const Key('confirm-fill'),
+          onPressed: () => Navigator.pop(context, true),
+          child: Text(t('fillTranslations')),
+        ),
+      ],
+    ),
+  );
+  if (confirmed != true || !context.mounted) return;
+  try {
+    await live.fillTranslations(record.id);
+    messenger.showSnackBar(SnackBar(content: Text(t('translationsFilled'))));
   } catch (e) {
     messenger.showSnackBar(
       SnackBar(content: Text(localizedIssue(e.toString(), english))),

@@ -16,75 +16,63 @@ Future<void> after(WidgetTester tester, int milliseconds) async {
 }
 
 void main() {
-  testWidgets(
-    'Stop fits beside the sidebar and Start waits for background work',
-    (tester) async {
-      useWindow(tester, const Size(860, 640));
-      final summary = Completer<RecordSummary>();
-      final live =
-          testController(
-              translator: FakeTranslator()..summaryResponse = summary,
-              recordSummarizer: FakeTranslator(),
-              catalog: FakeModelCatalog(),
-            )
-            ..initialized = true
-            ..model = r'C:\models\ggml-large-v3-turbo.bin';
-      addTearDown(live.dispose);
-      await tester.pumpWidget(AltranscribeApp(realtime: live));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('start')));
-      await tester.pump();
-      await after(tester, 60);
-      expect(find.byKey(const Key('start')).hitTestable(), findsNothing);
-      await after(tester, 600);
-      final stop = tester.getRect(find.byKey(const Key('stop')));
-      expect(stop.left, greaterThan(240));
-      expect(stop.right, lessThanOrEqualTo(860));
-      expect(find.byKey(const Key('stop')).hitTestable(), findsOneWidget);
-      (live.engine as FakeEngine).response = Completer<String>()
-        ..complete('A sentence to keep.');
-      (live.audio as FakeAudio).events.add(chunk('microphone', 0));
-      await after(tester, 400);
-      await tester.tap(find.byKey(const Key('stop')));
-      await tester.pump();
-      for (var i = 0; i < 40 && !live.backgroundFinishing; i++) {
-        await after(tester, 50);
-      }
-      expect(live.backgroundFinishing, isTrue);
-      await after(tester, 600);
-      final start = find.byKey(const Key('start'));
-      final reason = find.byKey(const Key('speech-status'));
-      final saved = find.byKey(const Key('session-saved'));
-      expect(start.hitTestable(), findsOneWidget);
-      expect(tester.widget<FilledButton>(start).onPressed, isNull);
-      expect(
-        find.descendant(of: reason, matching: find.text('正在后台收尾')),
-        findsOneWidget,
-      );
-      expect(
-        tester.getBottomLeft(reason).dy,
-        lessThanOrEqualTo(tester.getTopLeft(start).dy),
-      );
-
-      summary.complete(const RecordSummary('标题', '摘要'));
-      for (var i = 0; i < 40 && live.active; i++) {
-        await after(tester, 50);
-      }
-      await after(tester, 600);
-      expect(tester.widget<FilledButton>(start).onPressed, isNotNull);
-      expect(reason, findsNothing);
-      expect(
-        tester.getBottomLeft(saved).dy,
-        lessThanOrEqualTo(tester.getTopLeft(start).dy),
-      );
-      await tester.tap(find.byKey(const Key('open-saved')));
-      await tester.pumpAndSettle();
-      expect(find.text('A sentence to keep.'), findsWidgets);
-      expect(saved, findsNothing);
-      expect(tester.takeException(), isNull);
-      await tester.pumpWidget(const SizedBox());
-    },
-  );
+  testWidgets('Stop saves and the next recording can start during summary', (
+    tester,
+  ) async {
+    useWindow(tester, const Size(860, 640));
+    final summary = Completer<RecordSummary>();
+    final live =
+        testController(
+            translator: FakeTranslator(),
+            recordSummarizer: FakeTranslator()..summaryResponse = summary,
+            catalog: FakeModelCatalog(),
+          )
+          ..initialized = true
+          ..model = r'C:\models\ggml-large-v3-turbo.bin';
+    addTearDown(live.dispose);
+    await tester.pumpWidget(AltranscribeApp(realtime: live));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('start')));
+    await tester.pump();
+    await after(tester, 60);
+    expect(find.byKey(const Key('start')).hitTestable(), findsNothing);
+    await after(tester, 600);
+    final stop = tester.getRect(find.byKey(const Key('stop')));
+    expect(stop.left, greaterThan(240));
+    expect(stop.right, lessThanOrEqualTo(860));
+    expect(find.byKey(const Key('stop')).hitTestable(), findsOneWidget);
+    (live.engine as FakeEngine).response = Completer<String>()
+      ..complete('A sentence to keep.');
+    (live.audio as FakeAudio).events.add(chunk('microphone', 0));
+    await after(tester, 400);
+    await tester.tap(find.byKey(const Key('stop')));
+    await tester.pump();
+    for (var i = 0; i < 40 && live.active; i++) {
+      await after(tester, 50);
+    }
+    await after(tester, 600);
+    final start = find.byKey(const Key('start'));
+    final saved = find.byKey(const Key('session-saved'));
+    expect(tester.widget<FilledButton>(start).onPressed, isNotNull);
+    expect(
+      tester.getBottomLeft(saved).dy,
+      lessThanOrEqualTo(tester.getTopLeft(start).dy),
+    );
+    final original = live.record!.id;
+    expect(live.hasUnfinishedWork, isTrue);
+    await tester.tap(start);
+    await after(tester, 600);
+    expect(live.record!.id, isNot(original));
+    summary.complete(const RecordSummary('标题', '摘要'));
+    await after(tester, 500);
+    expect(live.records.single.summary, '摘要');
+    expect(live.record!.summary, isNull);
+    expect(live.active, isTrue);
+    await live.stop();
+    await after(tester, 500);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
 
   testWidgets('on a phone the bar keeps Cancel and Stop whole, with '
       'discarding at the top of the page', (tester) async {

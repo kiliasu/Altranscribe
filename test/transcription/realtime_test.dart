@@ -166,9 +166,14 @@ void main() {
       expect(audio.options!['systemDenoise'], false);
       expect(audio.options!['systemAutoGain'], false);
       engine.response = Completer<String>();
-      audio.events.add(chunk('system', 2000));
+      audio.events.addAll([
+        chunk('microphone', 500),
+        {'type': 'sourceEnded', 'source': 'microphone', 'endMs': 1750},
+      ]);
       await until(() => controller.recognizing);
-      audio.finalEvents.add(chunk('microphone', 500));
+      expect(controller.phase, SessionPhase.listening);
+      expect(controller.readySources, {'system'});
+      audio.finalEvents.add(chunk('system', 2000));
       final stopped = controller.stop();
       expect(controller.phase, SessionPhase.stopping);
       expect(engine.stops, 0);
@@ -183,6 +188,9 @@ void main() {
       ]);
       expect(controller.records.single.status, 'completed');
       expect(controller.pending, 0);
+      final gap =
+          (await controller.store.loadRecords()).single.captureGaps.single;
+      expect((gap.issue, gap.atMs), ('microphoneLost', 1750));
 
       // A new capture must not inherit the previous microphone selection.
       await controller.start(microphone: false, system: true, language: 'en');

@@ -181,7 +181,10 @@ class _RecordsScreenState extends State<RecordsScreen> {
               IconButton(
                 key: ValueKey('summarize-${record.id}'),
                 tooltip: t('generateSummary'),
-                onPressed: editable && record.lines.isNotEmpty
+                onPressed:
+                    editable &&
+                        live.recordTextAvailable &&
+                        record.lines.isNotEmpty
                     ? () => generateRecordSummary(record)
                     : null,
                 icon: summarizing
@@ -217,7 +220,9 @@ class _RecordsScreenState extends State<RecordsScreen> {
             tooltip: t('moreActions'),
             enabled: editable,
             items: [
-              if (record.needsSummary && record.lines.isNotEmpty)
+              if (record.needsSummary &&
+                  live.recordTextAvailable &&
+                  record.lines.isNotEmpty)
                 (t('generateSummary'), () => generateRecordSummary(record)),
               (t('renameTitle'), () => renameRecord(record)),
               (t('deleteRecord'), () => deleteRecord(record)),

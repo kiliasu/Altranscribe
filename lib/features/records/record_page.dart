@@ -9,6 +9,7 @@ import 'package:altranscribe/shared/platform/mobile_platform.dart';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:altranscribe/shared/ui/notice.dart';
+import 'package:altranscribe/shared/ui/elapsed_text.dart';
 
 import 'package:altranscribe/app/l10n/strings.dart';
 import 'package:altranscribe/shared/ui/alt_icons.dart';
@@ -87,6 +88,15 @@ class _RecordPageState extends State<RecordPage> {
           key: const Key('record-meta'),
           style: failed ? secondary?.copyWith(color: colors.error) : secondary,
         ),
+        if (record.captureGaps.isNotEmpty) ...[
+          const SizedBox(height: AltGap.s),
+          AltNotice.warning(
+            [
+              for (final gap in record.captureGaps)
+                '${durationLabel(Duration(milliseconds: gap.atMs))} ${t(gap.source == 'system' ? 'systemAudio' : 'microphone')}  ${recordStateLabel(gap.issue, widget.english)}',
+            ].join('\n'),
+          ),
+        ],
         if (record.translationTermsError case final error?) ...[
           const SizedBox(height: AltGap.s),
           Text(t('fileTermsFailed'), style: secondary),
@@ -217,14 +227,26 @@ class RecordActions extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final editable = live.canEditRecord(record);
-    final summarizing = live.updatingRecordId == record.id;
+    final writing = live.updatingRecordId == record.id;
+    final busyAction = live.fillingTranslations(record.id)
+        ? 'fill-translations'
+        : 'summarize-record';
     final actions = <(String, IconData, String, VoidCallback?)>[
+      if (record.canFillTranslations)
+        (
+          'fill-translations',
+          AltIcons.translate,
+          t('fillTranslations'),
+          editable && live.recordTextAvailable
+              ? () => fillRecordTranslations(context, live, record, english)
+              : null,
+        ),
       if (record.needsSummary)
         (
           'summarize-record',
           AltIcons.autoAwesome,
           t('generateSummary'),
-          editable && lines && !summarizing
+          editable && live.recordTextAvailable && lines && !writing
               ? () => summarizeRecord(context, live, record, english)
               : null,
         ),
@@ -269,7 +291,7 @@ class RecordActions extends StatelessWidget {
       return Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (summarizing)
+          if (writing)
             const Padding(
               padding: EdgeInsets.all(8),
               child: AltLoading(size: AltIconSize.control),
@@ -291,7 +313,7 @@ class RecordActions extends StatelessWidget {
             key: Key(key),
             tooltip: label,
             onPressed: action,
-            icon: summarizing && key == 'summarize-record'
+            icon: writing && key == busyAction
                 ? const AltLoading(size: AltIconSize.control)
                 : Icon(icon),
           ),

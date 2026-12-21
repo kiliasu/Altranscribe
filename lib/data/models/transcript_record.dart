@@ -40,6 +40,15 @@ class TranscriptLine {
   List<CleanupEdit> translationEdits;
   String get displayText => revisedText ?? text;
   String? get displayTranslation => revisedTranslation ?? translation;
+
+  /// Missing text can be filled. A provisional pairing or an existing
+  /// translation (including a corrected one) must never be replaced.
+  bool get needsTranslation =>
+      displayText.trim().isNotEmpty &&
+      translation?.trim().isNotEmpty != true &&
+      revisedTranslation?.trim().isNotEmpty != true &&
+      translationStatus != 'pending' &&
+      translationStatus != 'unaligned';
   Map<String, Object?> toJson() => {
     'source': source,
     'startMs': startMs,
@@ -98,6 +107,8 @@ class TranscriptLine {
   );
 }
 
+typedef CaptureGap = ({String source, String issue, int atMs});
+
 class TranscriptRecord {
   TranscriptRecord({
     required this.id,
@@ -107,6 +118,7 @@ class TranscriptRecord {
     required this.lines,
     this.status = 'recording',
     this.hasUnansweredAudio = false,
+    List<CaptureGap>? captureGaps,
     this.error,
     this.targetLanguage,
     this.translationModel,
@@ -129,7 +141,7 @@ class TranscriptRecord {
     this.translationRules = defaultTranslationRules,
     this.translationTerms = const [],
     this.translationTermsError,
-  });
+  }) : captureGaps = captureGaps ?? [];
   final String id;
   final DateTime createdAt;
   final String language;
@@ -168,6 +180,7 @@ class TranscriptRecord {
 
   // Saving, receiving text and assigning it to individual phrases are
   // independent. Older records named a single warning in their status.
+  final List<CaptureGap> captureGaps;
   bool hasUnansweredAudio;
   bool get needsTranslationReview =>
       status == 'reviewTranslation' ||
@@ -183,6 +196,9 @@ class TranscriptRecord {
             line.displayText.trim().isNotEmpty &&
             (line.displayTranslation?.trim().isEmpty ?? true),
       );
+
+  bool get canFillTranslations =>
+      targetLanguage != null && lines.any((line) => line.needsTranslation);
 
   bool get hasIncompleteText =>
       summaryStatus == 'failed' ||
@@ -239,37 +255,39 @@ class TranscriptRecord {
   }
 
   // Edit a saved snapshot without changing the visible record before disk succeeds.
-  TranscriptRecord copy() => TranscriptRecord(
-    id: id,
-    createdAt: createdAt,
-    language: language,
-    speechProvider: speechProvider,
-    speechModel: speechModel,
-    directTranslation: directTranslation,
-    sources: sources,
-    lines: lines,
-    status: status,
-    hasUnansweredAudio: hasUnansweredAudio,
-    error: error,
-    targetLanguage: targetLanguage,
-    translationModel: translationModel,
-    translationRules: translationRules,
-    translationTerms: [...translationTerms],
-    translationTermsError: translationTermsError,
-    title: title,
-    summary: summary,
-    summaryStatus: summaryStatus,
-    summaryError: summaryError,
-    summaryLanguage: summaryLanguage,
-    llmProvider: llmProvider,
-    llmModel: llmModel,
-    summaryProvider: summaryProvider,
-    summaryModel: summaryModel,
-    inputFile: inputFile,
-    cleanupOptions: cleanupOptions,
-    cleanupStatus: cleanupStatus,
-    cleanupError: cleanupError,
-  );
+  TranscriptRecord copy({List<TranscriptLine>? editedLines}) =>
+      TranscriptRecord(
+        id: id,
+        createdAt: createdAt,
+        language: language,
+        speechProvider: speechProvider,
+        speechModel: speechModel,
+        directTranslation: directTranslation,
+        sources: sources,
+        lines: editedLines ?? lines,
+        status: status,
+        captureGaps: [...captureGaps],
+        hasUnansweredAudio: hasUnansweredAudio,
+        error: error,
+        targetLanguage: targetLanguage,
+        translationModel: translationModel,
+        translationRules: translationRules,
+        translationTerms: [...translationTerms],
+        translationTermsError: translationTermsError,
+        title: title,
+        summary: summary,
+        summaryStatus: summaryStatus,
+        summaryError: summaryError,
+        summaryLanguage: summaryLanguage,
+        llmProvider: llmProvider,
+        llmModel: llmModel,
+        summaryProvider: summaryProvider,
+        summaryModel: summaryModel,
+        inputFile: inputFile,
+        cleanupOptions: cleanupOptions,
+        cleanupStatus: cleanupStatus,
+        cleanupError: cleanupError,
+      );
   Map<String, Object?> toJson() => {
     'version': 6,
     'id': id,
@@ -299,6 +317,11 @@ class TranscriptRecord {
     'cleanupError': cleanupError,
     'sources': sources,
     'status': status,
+    if (captureGaps.isNotEmpty)
+      'captureGaps': [
+        for (final gap in captureGaps)
+          {'source': gap.source, 'issue': gap.issue, 'atMs': gap.atMs},
+      ],
     if (hasUnansweredAudio) 'hasUnansweredAudio': true,
     'error': error,
     'lines': lines.map((line) => line.toJson()).toList(),
@@ -350,6 +373,15 @@ class TranscriptRecord {
         status: value['status'] == 'recording' || value['status'] == 'finishing'
             ? 'interrupted'
             : value['status'] as String,
+        captureGaps: [
+          for (final gap in value['captureGaps'] as List? ?? const [])
+            if (gap case {
+              'source': String source,
+              'issue': String issue,
+              'atMs': int atMs,
+            })
+              (source: source, issue: issue, atMs: atMs),
+        ],
         hasUnansweredAudio: value['hasUnansweredAudio'] == true,
         error: value['error'] as String?,
       );

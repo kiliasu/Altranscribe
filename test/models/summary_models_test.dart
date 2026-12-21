@@ -92,8 +92,7 @@ void main() {
         language: 'en',
         summaryLanguage: 'zh',
       );
-      expect(translator.prepared, 1);
-      expect(translator.provider, LlmProvider.openAICompatible);
+      expect(translator.prepared, 0);
       (controller.audio as FakeAudio).finalEvents.add(chunk('microphone', 0));
       final stopping = controller.stop();
       await until(() => controller.generatingSummary);
@@ -104,6 +103,7 @@ void main() {
       expect(savedBeforeSummary.summaryStatus, 'interrupted');
       expect(controller.phase, SessionPhase.stopping);
       expect(translator.calls, isEmpty);
+      expect(translator.provider, LlmProvider.openAICompatible);
       expect(translator.summaryCalls.single.$2, 'zh');
       translator.summaryResponse!.complete(const RecordSummary('独立标题', '独立摘要'));
       await stopping;
@@ -144,18 +144,28 @@ void main() {
   });
 
   test(
-    'unavailable LLM blocks summary session before starting audio or Whisper',
+    'unavailable text model keeps speech and makes missing text retryable',
     () async {
       final controller = fakeController()..generateSummary = true;
       addTearDown(controller.dispose);
       (controller.translator as FakeTranslator).prepareFailure =
           'llmUnavailable';
-      await controller.start(microphone: true, system: false, language: 'en');
-      await until(() => !controller.active);
-      expect(controller.error, contains('llmUnavailable'));
-      expect((controller.audio as FakeAudio).options, isNull);
-      expect((controller.engine as FakeEngine).starts, 0);
-      expect(controller.records, isEmpty);
+      await controller.start(
+        microphone: true,
+        system: false,
+        language: 'en',
+        targetLanguage: 'zh',
+      );
+      expect(controller.active, isTrue);
+      (controller.audio as FakeAudio).finalEvents.add(chunk('microphone', 0));
+      await controller.stop();
+      final saved = (await controller.store.loadRecords()).single;
+      expect(saved.status, 'completed');
+      expect(saved.summaryStatus, 'failed');
+      expect(saved.lines.single.text, isNotEmpty);
+      expect(saved.lines.single.translationError, contains('llmUnavailable'));
+      expect(saved.canFillTranslations, isTrue);
+      expect((controller.translator as FakeTranslator).calls, isEmpty);
     },
   );
 

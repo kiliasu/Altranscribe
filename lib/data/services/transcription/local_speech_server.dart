@@ -88,17 +88,21 @@ abstract class LocalSpeechServer implements TimedSpeechEngine {
       (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
     ).join();
     _base = Uri.parse('http://127.0.0.1:$port');
-    final process = await Process.start(
-      executable,
-      arguments(model, port),
-      workingDirectory: directory.path,
-      environment: {
-        keyVariable: _key,
-        'CUDA_CACHE_PATH': Directory(
-          environmentValue('CUDA_CACHE_PATH') ?? '${directory.path}/cuda-cache',
-        ).absolute.path,
-      },
-    );
+    final process =
+        await Process.start(
+          executable,
+          arguments(model, port),
+          workingDirectory: directory.path,
+          environment: {
+            keyVariable: _key,
+            'CUDA_CACHE_PATH': Directory(
+              environmentValue('CUDA_CACHE_PATH') ??
+                  '${directory.path}/cuda-cache',
+            ).absolute.path,
+          },
+        ).onError<ProcessException>(
+          (_, _) => throw const FormatException('speechUnavailable'),
+        );
     if (generation != _generation) {
       process.kill();
       await process.exitCode;
@@ -127,13 +131,7 @@ abstract class LocalSpeechServer implements TimedSpeechEngine {
       while (DateTime.now().isBefore(deadline)) {
         stillWanted();
         if (_exitCode != null) {
-          if (RegExp(
-            'out of (device )?memory|cudaMalloc',
-            caseSensitive: false,
-          ).hasMatch(_log)) {
-            throw FormatException(outOfMemory);
-          }
-          throw ProcessException(executable, [], _log, _exitCode!);
+          throw speechFailure(_log, memory: outOfMemory);
         }
         try {
           final request = await client.getUrl(Uri.parse('$_base$readyPath'));
@@ -157,9 +155,7 @@ abstract class LocalSpeechServer implements TimedSpeechEngine {
         }
         await Future<void>.delayed(const Duration(milliseconds: 500));
       }
-      throw TimeoutException(
-        '$name model startup exceeded ${startupLimit.inMinutes} minutes. $_log',
-      );
+      throw speechFailure(_log, memory: outOfMemory, fallback: 'speechTimeout');
     } catch (_) {
       await stop();
       rethrow;
@@ -180,7 +176,7 @@ abstract class LocalSpeechServer implements TimedSpeechEngine {
     required bool timed,
   }) async {
     if (_process == null || _client == null || _exitCode != null) {
-      throw StateError('$name is not running. $_log');
+      throw speechFailure(_log, memory: outOfMemory);
     }
     final boundary = 'altranscribe-${DateTime.now().microsecondsSinceEpoch}';
     final head = StringBuffer();
@@ -222,7 +218,7 @@ abstract class LocalSpeechServer implements TimedSpeechEngine {
           .join()
           .timeout(const Duration(seconds: 30));
       if (response.statusCode != 200) {
-        throw HttpException('$name ${response.statusCode}: $result');
+        throw speechFailure(result, memory: outOfMemory);
       }
       return decodeTranscript(
         jsonDecode(result) as Map<String, dynamic>,

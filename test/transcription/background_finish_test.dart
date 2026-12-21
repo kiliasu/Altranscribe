@@ -43,7 +43,8 @@ void main() {
       engine: FakeEngine(),
       store: store,
       catalog: FakeModelCatalog(),
-      translator: translator,
+      translator: FakeTranslator(),
+      recordSummarizer: translator,
       credentials: MemoryCredentials(),
       cloudSocketConnector: fixture.connect,
     );
@@ -85,7 +86,9 @@ void main() {
     send(socket, {'type': 'session.output_transcript.delta', 'delta': '最后一句。'});
     send(socket, {'type': 'session.closed'});
     await until(() => translator.summaryCalls.isNotEmpty);
-    expect(controller.backgroundFinishing, isTrue);
+    await until(() => !controller.active);
+    expect(controller.hasUnfinishedWork, isTrue);
+    expect(controller.canEditRecord(controller.records.single), isFalse);
     translator.summaryResponse!.complete(const RecordSummary('标题', '摘要'));
     await controller.stop();
     final completed = (await store.loadRecords()).single;

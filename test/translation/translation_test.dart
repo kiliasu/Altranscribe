@@ -25,7 +25,7 @@ class GatedStore extends MemoryStore {
 
 void main() {
   test(
-    'translation overload marks skipped translations while ASR continues',
+    'overload queues no duplicate work and recovers skipped rows on stop',
     () async {
       final controller = fakeController();
       addTearDown(controller.dispose);
@@ -58,9 +58,10 @@ void main() {
         controller.record!.lines
             .where((line) => line.translationStatus == 'done')
             .length,
-        windows - 1,
+        windows,
       );
-      expect(controller.record!.lines.last.text, isNotEmpty);
+      expect(translator.calls, hasLength(windows));
+      expect(controller.record!.lines.last.translationError, isNull);
     },
   );
 
@@ -165,11 +166,29 @@ void main() {
       );
       expect(controller.phase, SessionPhase.listening);
       expect(controller.error, isNull);
+      final translator = controller.translator as FakeTranslator;
+      translator.failure = null;
+      (controller.audio as FakeAudio).finalEvents.add(
+        chunk('microphone', 3200),
+      );
       await controller.stop();
-      final line = controller.records.single.lines.single;
-      expect(line.text, isNotEmpty);
-      expect(line.translation, isNull);
-      expect(line.translationError, contains('Service unavailable'));
+      final saved = controller.records.single;
+      expect(saved.lines, hasLength(2));
+      expect(saved.lines.first.text, isNotEmpty);
+      expect(saved.lines.first.translation, isNull);
+      expect(
+        saved.lines.first.translationError,
+        contains('Service unavailable'),
+      );
+      expect(translator.calls, hasLength(2), reason: 'no automatic re-billing');
+      final recovered = controller.recordSummarizer as FakeTranslator;
+      recovered.response = Completer<String>()..complete('补回首句');
+      await controller.fillTranslations(saved.id);
+      await controller.fillTranslations(saved.id);
+      final lines = (await controller.store.loadRecords()).single.lines;
+      expect(recovered.calls.single.$1, saved.lines.first.text);
+      expect(lines.map((line) => line.translation), ['补回首句', '测试译文']);
+      expect(lines.first.translationError, isNull);
     },
   );
 

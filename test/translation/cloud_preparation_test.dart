@@ -8,6 +8,7 @@ import 'package:altranscribe/features/transcription/realtime_controller.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../cloud/cloud_test.dart' show FixtureHttpClient, MemoryCredentials;
+import '../files/file_transcription_test.dart' show FileDecoderFake;
 import '../support/fakes.dart';
 
 const _models = '{"data":[{"id":"gpt-test"}]}';
@@ -102,7 +103,10 @@ void main() {
       final service = await _service(entered, release);
       final engine = FakeEngine();
       final controller =
-          testController(
+          RealtimeController(
+              audio: FakeAudio(),
+              store: MemoryStore(),
+              fileDecoder: FileDecoderFake(),
               engine: engine,
               translator: service,
               credentials: MemoryCredentials(),

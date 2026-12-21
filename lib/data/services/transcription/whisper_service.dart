@@ -13,6 +13,21 @@ import 'package:altranscribe/data/services/transcription/chinese_script.dart';
 
 enum ComputeMode { automatic, gpu, cpu }
 
+/// Child-process output can contain paths, request data or session details.
+/// Return a stable, actionable cause before an error reaches records or UI.
+FormatException speechFailure(
+  String log, {
+  String memory = 'speechMemory',
+  String fallback = 'speechUnavailable',
+}) => FormatException(
+  RegExp(
+        'out of (device )?memory|cudaMalloc|failed to allocate .*buffer|VK_ERROR_OUT_OF_',
+        caseSensitive: false,
+      ).hasMatch(log)
+      ? memory
+      : fallback,
+);
+
 abstract class SpeechEngine {
   String get backend;
   Future<void> start(
@@ -174,7 +189,7 @@ class WhisperService implements SpeechEngine {
       throw const FormatException('whisperProgramMissing');
     }
     if (!File(model).existsSync()) {
-      throw const FileSystemException('Whisper model was not found');
+      throw const FormatException('whisperModelMissing');
     }
     final generation = _generation + 1;
     await stop();
@@ -197,48 +212,51 @@ class WhisperService implements SpeechEngine {
     final prefix =
         '/altranscribe-${List.generate(16, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0')).join()}';
     _base = Uri.parse('http://127.0.0.1:$port$prefix');
-    final process = await Process.start(
-      executable,
-      [
-        '--model',
-        model,
-        '--host',
-        '127.0.0.1',
-        '--port',
-        '$port',
-        '--request-path',
-        prefix,
-        '--public',
-        Directory('${directory.path}/public').path,
-        '--threads',
-        '${min(8, max(1, Platform.numberOfProcessors ~/ 2))}',
-        '--language',
-        'auto',
-        '--suppress-nst',
-        '--vad',
-        '--vad-model',
-        vadModel,
-        '--vad-threshold',
-        // The default .5 also accepts Windows mail chimes as speech. This
-        // threshold is checked against notification, short and quiet speech fixtures.
-        '0.85',
-        '--vad-min-speech-duration-ms',
-        '250',
-        '--vad-min-silence-duration-ms',
-        '500',
-        '--vad-speech-pad-ms',
-        '200',
-        '--no-language-probabilities',
-        '--no-fallback',
-        '--best-of',
-        '1',
-        '--beam-size',
-        '1',
-        if (compute == ComputeMode.cpu) '--no-gpu',
-      ],
-      workingDirectory: directory.path,
-      environment: {'CUDA_CACHE_PATH': cudaCache.absolute.path},
-    );
+    final process =
+        await Process.start(
+          executable,
+          [
+            '--model',
+            model,
+            '--host',
+            '127.0.0.1',
+            '--port',
+            '$port',
+            '--request-path',
+            prefix,
+            '--public',
+            Directory('${directory.path}/public').path,
+            '--threads',
+            '${min(8, max(1, Platform.numberOfProcessors ~/ 2))}',
+            '--language',
+            'auto',
+            '--suppress-nst',
+            '--vad',
+            '--vad-model',
+            vadModel,
+            '--vad-threshold',
+            // The default .5 also accepts Windows mail chimes as speech. This
+            // threshold is checked against notification, short and quiet speech fixtures.
+            '0.85',
+            '--vad-min-speech-duration-ms',
+            '250',
+            '--vad-min-silence-duration-ms',
+            '500',
+            '--vad-speech-pad-ms',
+            '200',
+            '--no-language-probabilities',
+            '--no-fallback',
+            '--best-of',
+            '1',
+            '--beam-size',
+            '1',
+            if (compute == ComputeMode.cpu) '--no-gpu',
+          ],
+          workingDirectory: directory.path,
+          environment: {'CUDA_CACHE_PATH': cudaCache.absolute.path},
+        ).onError<ProcessException>(
+          (_, _) => throw const FormatException('speechUnavailable'),
+        );
     if (generation != _generation) {
       process.kill();
       await process.exitCode;
@@ -278,7 +296,7 @@ class WhisperService implements SpeechEngine {
           throw const HttpException('Whisper startup cancelled');
         }
         if (_exitCode != null) {
-          throw ProcessException(executable, [], _log, _exitCode!);
+          throw speechFailure(_log);
         }
         try {
           final request = await client.getUrl(Uri.parse('$_base/health'));
@@ -305,7 +323,7 @@ class WhisperService implements SpeechEngine {
         }
         await Future<void>.delayed(const Duration(milliseconds: 250));
       }
-      throw TimeoutException('Whisper model startup exceeded 3 minutes. $_log');
+      throw speechFailure(_log, fallback: 'speechTimeout');
     } catch (_) {
       await stop();
       rethrow;
@@ -315,7 +333,7 @@ class WhisperService implements SpeechEngine {
   @override
   Future<String> transcribe(Uint8List wave, String language) async {
     if (_process == null || _client == null || _exitCode != null) {
-      throw StateError('Whisper is not running. $_log');
+      throw speechFailure(_log);
     }
     final boundary = 'altranscribe-${DateTime.now().microsecondsSinceEpoch}';
     final bytes = BytesBuilder();
@@ -354,7 +372,7 @@ class WhisperService implements SpeechEngine {
           .join()
           .timeout(const Duration(seconds: 10));
       if (response.statusCode != 200) {
-        throw HttpException('Whisper ${response.statusCode}: $result');
+        throw speechFailure(result);
       }
       final decoded = jsonDecode(result) as Map<String, dynamic>;
       return decodeTranscript(decoded, language);

@@ -17,6 +17,7 @@ import 'package:altranscribe/features/settings/settings_screen.dart';
 import 'package:altranscribe/data/models/transcript_record.dart';
 
 import 'dart:async';
+import 'dart:ui' show AppExitResponse;
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart' show kBackMouseButton;
@@ -188,9 +189,90 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
   int transcriptRevision = -1;
   String? anchorRecord;
 
+  AppLifecycleListener? _lifecycle;
+  bool _exitPrompt = false;
+
+  Future<AppExitResponse> _requestExit() async {
+    if (_exitPrompt) return AppExitResponse.cancel;
+    if (!live.hasUnfinishedWork) return AppExitResponse.exit;
+    _exitPrompt = true;
+    var waiting = false;
+    var failed = false;
+    try {
+      final exit = await showAltDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (context) => StatefulBuilder(
+          builder: (context, update) {
+            final recording =
+                live.active &&
+                !live.processingFiles &&
+                live.phase != SessionPhase.stopping;
+            Future<void> finish() async {
+              update(() => waiting = true);
+              var saved = false;
+              try {
+                saved = await live.finishForExit();
+              } catch (_) {
+                // Stay open on failure so the user can inspect the result.
+              }
+              if (!context.mounted ||
+                  ModalRoute.of(context)?.isCurrent != true) {
+                return;
+              }
+              if (saved) {
+                Navigator.pop(context, true);
+              } else {
+                update(() {
+                  waiting = false;
+                  failed = true;
+                });
+              }
+            }
+
+            return AlertDialog(
+              constraints: const BoxConstraints(maxWidth: 480),
+              title: Text(t(waiting ? 'exitSaving' : 'exitActive')),
+              content: Text(t(failed ? 'exitFailed' : 'exitRisk')),
+              actions: [
+                TextButton(
+                  key: const Key('exit-now'),
+                  onPressed: () => Navigator.pop(context, true),
+                  child: Text(
+                    t('exitNow'),
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
+                ),
+                TextButton(
+                  key: const Key('exit-cancel'),
+                  onPressed: () => Navigator.pop(context, false),
+                  child: Text(t('cancel')),
+                ),
+                if (!failed)
+                  FilledButton(
+                    key: const Key('exit-finish'),
+                    onPressed: waiting ? null : finish,
+                    child: Text(t(recording ? 'exitStop' : 'exitFinish')),
+                  ),
+              ],
+            );
+          },
+        ),
+      );
+      return exit == true ? AppExitResponse.exit : AppExitResponse.cancel;
+    } finally {
+      _exitPrompt = false;
+    }
+  }
+
   @override
   void initState() {
     super.initState();
+    if (altWindowFrame) {
+      _lifecycle = AppLifecycleListener(onExitRequested: _requestExit);
+    }
     restoreChoices();
     live.addListener(refresh);
     live.sharedHost.addListener(refresh);
@@ -269,7 +351,15 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
     }
     setState(() {});
     if (contentChanged) scheduleFollow();
-    if (ended) acknowledgeSession();
+    if (ended) {
+      final completed = live.fileResult?.transcribedPaths;
+      if (completed != null) {
+        filePaths = filePaths
+            .where((path) => !completed.contains(path))
+            .toList();
+      }
+      acknowledgeSession();
+    }
     // Following moves the view during layout, which reports no scroll.
     WidgetsBinding.instance.addPostFrameCallback((_) => checkPanel());
   }
@@ -462,6 +552,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
 
   @override
   void dispose() {
+    _lifecycle?.dispose();
     live.removeListener(refresh);
     live.sharedHost.removeListener(refresh);
     MobilePlatform.importedFiles.removeListener(importMobileFiles);
@@ -1958,7 +2049,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
         IconData icon,
         Color tint,
         String message,
-      ) = live.backgroundFinishing
+      ) = live.backgroundFinishing || live.waitingForGpu
           ? (
               AltIcons.schedule,
               colors.onSurfaceVariant,
@@ -2187,6 +2278,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
       !session &&
       live.initialized &&
       !live.removingModel &&
+      !live.waitingForGpu &&
       !live.remoteHostMissing &&
       !modelUnconfigured &&
       !localModelMissing &&
@@ -2346,10 +2438,21 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
         key: const ValueKey('capturing'),
         mainAxisSize: MainAxisSize.min,
         children: [
-          PulsingDot(
-            color: paused ? colors.onSurfaceVariant : recordingRed,
-            pulsing: !paused,
-          ),
+          if (live.reconnecting || live.record?.captureGaps.isNotEmpty == true)
+            Tooltip(
+              message: live.reconnecting
+                  ? t('cloudRecovering')
+                  : issue(live.record!.captureGaps.last.issue),
+              child: Icon(
+                live.reconnecting ? AltIcons.refresh : AltIcons.warning,
+                size: 14,
+              ),
+            )
+          else
+            PulsingDot(
+              color: paused ? colors.onSurfaceVariant : recordingRed,
+              pulsing: !paused,
+            ),
           const SizedBox(width: 10),
           // A clock that ticks every second stays still between ticks;
           // only counts that change now and then roll.
@@ -3183,9 +3286,8 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
             ],
           ),
           for (final source in [
-            if (live.record?.sources.contains('microphone') == true)
-              'microphone',
-            if (live.record?.sources.contains('system') == true) 'system',
+            for (final source in live.record?.sources ?? const <String>[])
+              if (!live.sourceEnded(source)) source,
           ])
             Row(
               children: [
@@ -3218,11 +3320,15 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
         ], gap: 12),
       ),
       AltReveal(
-        child: live.warning == null
+        child: live.warning == null && !live.reconnecting
             ? null
             : Padding(
                 padding: const EdgeInsets.only(top: 12),
-                child: AltNotice.warning(issue(live.warning!)),
+                child: AltNotice.warning(
+                  live.reconnecting
+                      ? t('cloudRecovering')
+                      : issue(live.warning!),
+                ),
               ),
       ),
       AltReveal(

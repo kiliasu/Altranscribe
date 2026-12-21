@@ -142,7 +142,8 @@ void main() {
       expect(decoder.paths, hasLength(1));
       expect(tester.widget<DropTarget>(drop).enable, isTrue);
       expect(tester.widget<TextButton>(choose).onPressed, isNotNull);
-      expect(tester.widget<IconButton>(remove).onPressed, isNotNull);
+      expect(remove, findsNothing);
+      expect(tester.widget<FilledButton>(start).onPressed, isNull);
     },
     variant: TargetPlatformVariant.only(TargetPlatform.windows),
   );

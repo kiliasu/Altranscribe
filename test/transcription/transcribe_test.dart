@@ -267,7 +267,9 @@ void main() {
     final record = (await controller.store.loadRecords()).single;
     expect(record.status, 'completed');
     expect(record.lines.single.text, 'One sentence here.');
-    expect(controller.error, contains('llmUnavailable'));
+    expect(controller.error, isNull);
+    expect(record.lines.single.translationError, contains('llmUnavailable'));
+    expect(translator.calls, isEmpty);
   });
 
   Future<RealtimeController> liveSession(

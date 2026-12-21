@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -58,6 +57,33 @@ class FfmpegAudioDecoder extends AudioFileDecoder {
   final String executable;
   Process? _process;
   int _generation = 0;
+
+  /// Check once per batch before loading speech or creating any records.
+  Future<void> checkAvailable() async {
+    final generation = _generation;
+    try {
+      final process = await Process.start(executable, ['-nostdin', '-version']);
+      _process = process;
+      try {
+        if (generation != _generation) process.kill();
+        await Future.wait<void>([
+          process.exitCode,
+          process.stdout.drain<void>(),
+          process.stderr.drain<void>(),
+        ]).timeout(const Duration(seconds: 5));
+        if (await process.exitCode != 0) {
+          throw const FormatException('ffmpegMissing');
+        }
+      } finally {
+        process.kill();
+        if (identical(_process, process)) _process = null;
+      }
+    } on ProcessException {
+      throw const FormatException('ffmpegMissing');
+    } on TimeoutException {
+      throw const FormatException('ffmpegMissing');
+    }
+  }
 
   @override
   Future<int?> durationMs(String path) async {
@@ -131,15 +157,7 @@ class FfmpegAudioDecoder extends AudioFileDecoder {
       throw const FormatException('ffmpegMissing');
     }
     _process = process;
-    var diagnostics = '';
-    final errors = process.stderr
-        .transform(const Utf8Decoder(allowMalformed: true))
-        .listen((text) {
-          diagnostics += text;
-          if (diagnostics.length > 4000) {
-            diagnostics = diagnostics.substring(diagnostics.length - 4000);
-          }
-        });
+    final errors = process.stderr.listen((_) {});
     final buffer = BytesBuilder(copy: false);
     var consumed = 0;
     var decoded = false;
@@ -184,7 +202,7 @@ class FfmpegAudioDecoder extends AudioFileDecoder {
       }
       final code = await process.exitCode;
       if (generation != _generation) return;
-      if (code != 0) throw FormatException('fileDecodeFailed: $diagnostics');
+      if (code != 0) throw const FormatException('fileDecodeFailed');
       if (buffer.length >= 2) {
         final remaining = buffer.takeBytes();
         decoded = true;

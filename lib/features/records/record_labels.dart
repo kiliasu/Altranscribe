@@ -50,6 +50,9 @@ String recordStateLabel(String key, bool english) =>
 /// concise warning. Do not make a warning mask an actual session failure.
 String? recordingNotice(TranscriptRecord record, bool english) {
   if (record.status != 'completed') return null;
+  if (record.captureGaps.isNotEmpty) {
+    return recordStateLabel('captureGaps', english);
+  }
   final review = record.needsTranslationReview;
   if (record.hasUnansweredAudio) {
     return recordStateLabel(
