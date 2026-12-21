@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show kDebugMode;
@@ -16,8 +17,9 @@ abstract interface class GeminiTrace {
   Future<void> close();
 }
 
-/// Keeps one recording across Gemini connection limits. Each captured frame is
-/// sent to exactly one connection; the retiring connection only drains its tail.
+/// Owns the connections for one recording source. Only frames not handed to
+/// a socket may cross a connection boundary. A submitted frame might already
+/// have been accepted and billed, even if no text reached us.
 ///
 /// Google also closes a connection that has had no audio for 120 seconds, as
 /// in a long pause, without a notice. Such a connection is ended here before
@@ -34,6 +36,8 @@ class CloudLiveSession {
     required this.onError,
     this.model,
     this.onRenewed,
+    this.onGap,
+    this.onRecovering,
     this.connect,
     this.speechDetector,
     this._renewAfter,
@@ -50,6 +54,8 @@ class CloudLiveSession {
   final void Function(CloudLiveText) onText;
   final void Function(String) onError;
   final void Function()? onRenewed;
+  final void Function(int atMs)? onGap;
+  final void Function(bool waiting)? onRecovering;
   final CloudSocketConnector? connect;
   final SpeechDetector? speechDetector;
 
@@ -81,19 +87,18 @@ class CloudLiveSession {
   final _retiring = <CloudLive, Future<void>>{};
   Timer? _prepareTimer, _switchTimer, _expiryTimer, _restTimer;
 
-  /// A quiet connection closing is expected. Remember an actual missing
-  /// translation across rests without interrupting the next capture.
-  final _rested = <CloudLive>{};
-  String? _restFailure;
-  // Audio-only intervals may be harmless on a quiet second microphone.
-  // The recording assesses them across all its sources.
+  String? _tailFailure;
   bool _unansweredAudio = false;
   bool get hasUnansweredAudio => _unansweredAudio;
 
-  /// Audio that arrived while no connection was open, and the one being
-  /// opened for it.
-  final _held = <(Uint8List, int, int)>[];
-  Future<void>? _waking;
+  // The buffer is memory-only and limited independently for each source.
+  // Empty packets are OpenAI commit boundaries, not captured samples.
+  static const _recoveryLimit = Duration(seconds: 30);
+  final _held = Queue<(Uint8List, int, int)>();
+  int _heldBytes = 0, _lastEnd = -1, _failures = 0, _shortDrops = 0;
+  Timer? _retry, _deadline, _pump;
+  Completer<void>? _pending;
+  bool _started = false, _waiting = false;
   Duration? _expiryAt;
   bool _candidateReady = false, _urgent = false;
   bool _stopping = false, _cancelled = false;
@@ -144,39 +149,39 @@ class CloudLiveSession {
           ),
         );
       },
-      onError: (message) {
-        if (!_rested.contains(connection)) {
-          _fail(message);
-        } else if (provider == SpeechProvider.gemini && directTranslation) {
-          _restFailure ??= message;
-        }
-      },
+      onError: (message) => _connectionError(connection, message),
       // Closed by the provider during a pause, before it was ended here.
       onIdleClosed: () {
         if (connection == _active) _rest();
+        if (connection == _candidate && _candidateReady) {
+          _replaceFailed(connection, 'cloudDisconnected');
+        }
       },
       idleAfter: restAfter * 2 ~/ 3,
       onExpiring: (remaining) {
         if (_stopping || _cancelled || _retiring.containsKey(connection)) {
           return;
         }
-        // An already expiring replacement must not cause an endless retry loop.
-        if (connection != _active || remaining == null) {
-          _fail('cloudSessionExpiring');
+        if (connection == _candidate) {
+          // Never promote a replacement already being retired by the provider.
+          _replaceFailed(connection, 'cloudSessionExpiring');
           return;
         }
-        final budget = remaining - drainTimeout - const Duration(seconds: 4);
-        if (budget <= Duration.zero) {
-          _fail('cloudSessionExpiring');
-          return;
-        }
+        if (connection != _active) return;
         _urgent = true;
-        // Repeated GoAway messages can only shorten the existing deadline.
+        final budget =
+            (remaining ?? Duration.zero) -
+            drainTimeout -
+            const Duration(seconds: 4);
+        if (budget <= Duration.zero) {
+          _handoff();
+          return;
+        }
         final deadline = _age.elapsed + budget;
         if (_expiryAt == null || deadline < _expiryAt!) {
           _expiryAt = deadline;
           _expiryTimer?.cancel();
-          _expiryTimer = Timer(budget, () => _fail('cloudSessionExpiring'));
+          _expiryTimer = Timer(budget, _handoff);
         }
         unawaited(_prepare());
         _switchIfReady();
@@ -193,6 +198,7 @@ class CloudLiveSession {
     _active = _create();
     await _active!.start();
     if (_failure != null) throw StateError(_failure!);
+    _started = true;
     if (!_stopping && !_cancelled) _schedule();
   }
 
@@ -204,14 +210,7 @@ class CloudLiveSession {
       renewAfter - _age.elapsed,
       () => unawaited(_prepare()),
     );
-    _switchTimer = Timer(renewBy - _age.elapsed, () {
-      _urgent = true;
-      if (!_candidateReady) {
-        _fail('cloudSessionRenewalFailed');
-      } else {
-        _switchIfReady();
-      }
-    });
+    _switchTimer = Timer(renewBy - _age.elapsed, _handoff);
     _watchIdle();
   }
 
@@ -226,97 +225,234 @@ class CloudLiveSession {
   }
 
   void _rest() {
-    if (_stopping || _cancelled || _failure != null) return;
-    final previous = _active!;
+    if (_stopping || _cancelled || _failure != null || _active == null) return;
+    _cancelCandidate();
+    _retire(_active!);
+  }
+
+  void _retire(CloudLive previous, {bool disconnected = false}) {
     _active = null;
     _cancelTimers();
-    _candidate?.cancel();
-    _candidate = null;
-    _candidateReady = _urgent = false;
-    _rested.add(previous);
+    // Keep accepting the old stream's text with its own generation ID.
+    // Losing its last answer must not cancel the new microphone session.
     _retiring[previous] = Future<void>.microtask(previous.finish)
-        .catchError((Object _) {
-          // An idle interpreter can finish after a new connection has
-          // opened. Keep its failure without interrupting resumed capture.
-          if (provider == SpeechProvider.gemini && directTranslation) {
-            _restFailure ??= 'cloudIncomplete';
-          }
+        .catchError((Object error) {
+          if (disconnected || _cancelled) return;
+          _tailFailure ??= error is StateError
+              ? error.message
+              : 'cloudIncomplete';
+          onGap?.call(previous.endMs);
         })
         .whenComplete(() {
           _unansweredAudio |= previous.hasUnansweredAudio;
           _retiring.remove(previous);
-          _rested.remove(previous);
         });
   }
 
-  /// Opens a connection for audio that came after a rest. What is captured
-  /// meanwhile is held, so the first words are not lost.
-  Future<void> _wake() async {
-    final age = Stopwatch()..start();
-    final next = _candidate = _create();
-    try {
-      await next.start();
-    } catch (e) {
-      if (!_cancelled) {
-        _fail(e is StateError ? e.message : 'cloudConnectionFailed');
-      }
+  static bool _transient(String message) =>
+      message == 'cloudConnectionFailed' ||
+      message == 'cloudDisconnected' ||
+      message == 'cloudSessionExpiring' ||
+      message == 'cloudHttp408' ||
+      message.startsWith('cloudHttp5');
+
+  void _connectionError(CloudLive connection, String message) {
+    if (_cancelled || _failure != null) return;
+    if (connection == _candidate) {
+      // start() handles setup failures. A prepared socket may also be
+      // closed before the old stream reaches a hand-off point.
+      if (_candidateReady) _replaceFailed(connection, message);
       return;
     }
-    if (_cancelled || _failure != null) {
-      next.cancel();
+    if (connection != _active) return;
+    if (!_started || !_transient(message) || _stopping && _held.isEmpty) {
+      _fail(message);
       return;
     }
-    _candidate = null;
-    _active = next;
-    _age = age;
-    for (final (pcm, startMs, endMs) in _held) {
-      next.add(pcm, startMs, endMs);
+    if (_age.elapsed >= const Duration(seconds: 10)) _shortDrops = 0;
+    if (++_shortDrops > 5) {
+      _fail('cloudSessionRenewalFailed');
+      return;
     }
-    _held.clear();
-    if (!_stopping) _schedule();
+    if (connection.hasSentAudio) onGap?.call(connection.endMs);
+    _retire(connection, disconnected: true);
+    if (_candidateReady) {
+      _switchIfReady();
+    } else if (_held.isNotEmpty) {
+      _recover();
+    }
+    // If capture is paused there is nothing to upload. Connect only on
+    // the next frame; a pause never consumes the recovery budget.
+  }
+
+  void _setWaiting(bool value) {
+    if (value == _waiting) return;
+    _waiting = value;
+    onRecovering?.call(value);
+  }
+
+  void _recover() {
+    if (_cancelled || _failure != null) return;
+    _setWaiting(true);
+    _deadline ??= Timer(
+      _recoveryLimit,
+      () => _fail('cloudSessionRenewalFailed'),
+    );
+    if (_candidate == null && _retry == null) unawaited(_prepare());
+  }
+
+  void _replaceFailed(CloudLive next, String message) {
+    if (_cancelled || _failure != null || _candidate != next) return;
+    _cancelCandidate();
+    if (!_transient(message)) {
+      _fail(message);
+      return;
+    }
+    if (_held.isEmpty && _active == null) return;
+    // With a healthy old connection, continue sending there until the
+    // switch deadline. A cold start is bounded by time and PCM size.
+    final delay = Duration(milliseconds: 500 << _failures.clamp(0, 3));
+    _failures++;
+    _retry = Timer(delay, () {
+      _retry = null;
+      unawaited(_prepare());
+    });
   }
 
   Future<void> _prepare() async {
-    if (_stopping || _cancelled || _failure != null || _candidate != null) {
-      return;
-    }
-    if (_retiring.isNotEmpty) {
-      _fail('cloudSessionRenewalFailed');
+    if (_cancelled ||
+        _failure != null ||
+        _candidate != null ||
+        _retry != null ||
+        _stopping && _held.isEmpty) {
       return;
     }
     final next = _candidate = _create();
     _candidateAge = Stopwatch()..start();
     try {
       await next.start();
-      if (_stopping || _cancelled || _failure != null) {
-        next.cancel();
-        return;
-      }
-      _candidateReady = true;
-      _switchIfReady();
-    } catch (_) {
-      // One given up for a rest is no failed renewal.
-      if (!_stopping && !_cancelled && _candidate == next) {
-        _fail('cloudSessionRenewalFailed');
-      }
+    } catch (e) {
+      _replaceFailed(
+        next,
+        e is StateError ? e.message : 'cloudConnectionFailed',
+      );
+      return;
     }
+    if (_candidate != next || _cancelled || _failure != null) {
+      next.cancel();
+      return;
+    }
+    if (!next.writable) {
+      _replaceFailed(next, 'cloudDisconnected');
+      return;
+    }
+    _candidateReady = true;
+    _switchIfReady();
+  }
+
+  void _handoff() {
+    if (_stopping || _cancelled || _failure != null || _active == null) return;
+    _urgent = true;
+    if (_candidateReady) {
+      _switchIfReady();
+    } else {
+      // Let the provider finish what was already sent. From this point all
+      // new frames wait for a fresh connection just like a resumed capture.
+      _retire(_active!);
+      if (_held.isNotEmpty) _recover();
+    }
+  }
+
+  void _switchIfReady() {
+    if (_cancelled || _failure != null || !_candidateReady) return;
+    if (!_candidate!.writable) {
+      _replaceFailed(_candidate!, 'cloudDisconnected');
+      return;
+    }
+    final previous = _active;
+    if (previous != null) {
+      if (_stopping || !_urgent && !previous.atQuietBoundary) return;
+      _retire(previous);
+    }
+    _active = _candidate;
+    _candidate = null;
+    _failures = 0;
+    _candidateReady = _urgent = false;
+    _age = _candidateAge!;
+    _deadline?.cancel();
+    _deadline = null;
+    _setWaiting(false);
+    if (!_stopping) _schedule();
+    if (previous != null) onRenewed?.call();
+    _pumpHeld();
   }
 
   void add(Uint8List pcm, int startMs, int endMs) {
     if (_stopping || _cancelled || _failure != null) return;
+    _lastEnd = endMs;
     final active = _active;
-    if (active == null) {
-      _held.add((pcm, startMs, endMs));
-      _waking ??= _wake().whenComplete(() => _waking = null);
+    if (active != null && _held.isEmpty && active.writable) {
+      active.add(pcm, startMs, endMs);
+      _switchIfReady();
       return;
     }
-    active.add(pcm, startMs, endMs);
-    _switchIfReady();
+    if (_heldBytes + pcm.length > sampleRate * 2 * _recoveryLimit.inSeconds) {
+      onGap?.call(startMs);
+      _fail('cloudSessionRenewalFailed');
+      return;
+    }
+    _pending ??= Completer<void>();
+    _held.add((pcm, startMs, endMs));
+    _heldBytes += pcm.length;
+    if (active != null && !active.writable) {
+      _connectionError(active, 'cloudDisconnected');
+    } else if (active == null) {
+      _recover();
+    }
+  }
+
+  // Catch up in order at up to 3x real time without dumping a whole outage
+  // into the socket. Once removed, a packet is never put back on failure.
+  void _pumpHeld() {
+    _pump?.cancel();
+    final active = _active;
+    if (_cancelled || _failure != null || active == null) return;
+    var bytes = 0;
+    while (_held.isNotEmpty && bytes < sampleRate ~/ 2) {
+      if (!active.writable) {
+        _connectionError(active, 'cloudDisconnected');
+        return;
+      }
+      final (pcm, start, end) = _held.removeFirst();
+      _heldBytes -= pcm.length;
+      bytes += pcm.length;
+      if (pcm.isEmpty) {
+        active.gap();
+      } else {
+        active.add(pcm, start, end);
+      }
+      if (_active != active || _failure != null) break;
+    }
+    if (_held.isEmpty) {
+      _settled();
+    } else if (_active == active) {
+      _pump = Timer(
+        Duration(microseconds: bytes * 1000000 ~/ (sampleRate * 6)),
+        _pumpHeld,
+      );
+    }
+  }
+
+  void _settled() {
+    _pending?.complete();
+    _pending = null;
   }
 
   /// Native sends this after its final frame. OpenAI transcription has
   /// explicit commits. The other streams need silence to end the turn.
   void pause(int endMs) {
+    // A padding-only frame must not wake an offline or retired stream.
+    if (_held.isEmpty && _active?.writable != true) return;
     if (provider == SpeechProvider.openAI && !directTranslation) {
       gap();
     } else {
@@ -324,34 +460,39 @@ class CloudLiveSession {
     }
   }
 
-  void gap() => _active?.gap();
+  void gap() {
+    if (_held.isNotEmpty) {
+      if (_held.last.$1.isNotEmpty) {
+        _held.add((Uint8List(0), _lastEnd, _lastEnd));
+      }
+    } else {
+      _active?.gap();
+    }
+  }
 
-  void _switchIfReady() {
-    if (_stopping || _cancelled || _failure != null || !_candidateReady) return;
-    if (!_urgent && !_active!.atQuietBoundary) return;
-    final previous = _active!;
-    _active = _candidate;
+  void _cancelCandidate() {
+    _retry?.cancel();
+    _retry = null;
+    _candidate?.cancel();
     _candidate = null;
     _candidateReady = _urgent = false;
-    _age = _candidateAge!;
-    _schedule();
-    // Register before finish can emit text, including synchronous completions.
-    _retiring[previous] = Future<void>.microtask(previous.finish)
-        .catchError((Object _) {
-          _fail('cloudIncomplete');
-        })
-        .whenComplete(() {
-          _unansweredAudio |= previous.hasUnansweredAudio;
-          _retiring.remove(previous);
-        });
-    onRenewed?.call();
+  }
+
+  void _clearBacklog() {
+    _cancelCandidate();
+    _pump?.cancel();
+    _deadline?.cancel();
+    _held.clear();
+    _heldBytes = 0;
+    _settled();
+    _setWaiting(false);
   }
 
   void _fail(String message) {
     if (_cancelled || _failure != null) return;
     _failure = message;
     _cancelTimers();
-    _candidate?.cancel();
+    _clearBacklog();
     onError(message);
   }
 
@@ -361,12 +502,17 @@ class CloudLiveSession {
     if (_cancelled) return;
     _stopping = true;
     _cancelTimers();
-    // A connection still opening has audio waiting for it.
-    if (_waking != null) {
-      await _waking;
-    } else {
-      _candidate?.cancel();
+    if (_held.isNotEmpty) {
+      // Stopping while offline must neither silently drop queued speech
+      // nor block indefinitely on a handshake.
+      try {
+        await _pending?.future.timeout(const Duration(seconds: 12));
+      } on TimeoutException {
+        onGap?.call(_lastEnd);
+        _fail('cloudSessionRenewalFailed');
+      }
     }
+    _cancelCandidate();
     try {
       await Future.wait([
         if (_active != null) _active!.finish(),
@@ -374,7 +520,7 @@ class CloudLiveSession {
       ]);
       _unansweredAudio |= _active?.hasUnansweredAudio ?? false;
       if (_failure != null) throw StateError(_failure!);
-      if (_restFailure != null) throw StateError(_restFailure!);
+      if (_tailFailure != null) throw StateError(_tailFailure!);
     } finally {
       cancel();
       if (_flushing != null) await _flushing;
@@ -394,7 +540,7 @@ class CloudLiveSession {
     _cancelled = true;
     _cancelTimers();
     _active?.cancel();
-    _candidate?.cancel();
+    _clearBacklog();
     for (final connection in _retiring.keys) {
       connection.cancel();
     }
