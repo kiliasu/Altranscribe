@@ -668,8 +668,9 @@ private struct FileRunSummary: View {
     /// The time left, once there is enough to go on.
     private func timeLeft(at now: Date) -> String? {
         let measured = run.updated.timeIntervalSince(run.started)
-        guard run.duration > 0, run.stage != .summarizing, run.processed >= 5, measured >= 1 else { return nil }
-        let speed = run.processed / measured
+        let advanced = run.processed - run.resumedAt
+        guard run.duration > 0, run.stage != .summarizing, advanced >= 5, measured >= 1 else { return nil }
+        let speed = advanced / measured
         let left = max(0, run.duration - run.processed) / speed - now.timeIntervalSince(run.updated)
         return left >= 1 ? L("About %@ left", durationText(left)) : nil
     }

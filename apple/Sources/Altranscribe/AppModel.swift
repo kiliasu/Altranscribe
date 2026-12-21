@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import CryptoKit
 import Observation
 import UniformTypeIdentifiers
 import AltranscribeCore
@@ -45,6 +46,7 @@ struct FileRun: Equatable {
     let fileName: String
     let duration: Double
     let configuration: AppSettings
+    var resumedAt = 0.0
     var processed = 0.0 { didSet { updated = .now } }
     var stage = Stage.transcribing
     var textFailure: AppError?
@@ -78,6 +80,55 @@ enum SourceChoice: Hashable {
     case system
 }
 
+/// A receipt describes exactly what this queue item already recognized.
+/// It lives only as long as the queue. No PCM or credential is retained.
+private struct FileCheckpoint {
+    struct Plan: Equatable {
+        let provider: SpeechProvider
+        let model, endpoint, language, vocabulary: String
+        let target: String?
+        let boost: Bool
+        let size: UInt64?
+        let modified: Date?
+
+        init?(_ settings: AppSettings, url: URL) {
+            provider = settings.speechProvider
+            switch provider {
+            // These engines carry audio and uncommitted hypotheses between
+            // calls. A fresh decoder cannot resume their hidden state.
+            case .nemotron, .cohere: return nil
+            case .whisper: model = settings.effectiveModelPath
+            case .fluidAudio: model = settings.fluidAudioModel.id
+            case .appleSpeech: model = settings.appleSpeechLocale
+            case .compatible: model = settings.effectiveSpeechModel
+            case .gemini: model = settings.effectiveGeminiSpeechModel
+            }
+            endpoint = provider.isLocal ? "" : settings.speechEndpoint
+            language = settings.recognitionLanguage
+            vocabulary = settings.supportsVocabulary ? settings.vocabulary : ""
+            target = settings.translate ? settings.targetLanguage : nil
+            boost = provider.isLocal && settings.boostQuietFiles == true
+            let info = try? FileManager.default.attributesOfItem(atPath: url.resolvingSymlinksInPath().path)
+            size = info?[.size] as? UInt64
+            modified = info?[.modificationDate] as? Date
+        }
+    }
+
+    struct Block: Equatable, Sendable {
+        let start: Double, end: Double
+        let digest: SHA256.Digest
+
+        @concurrent static func identify(_ chunk: AudioChunk) async -> Self {
+            var hash = SHA256()
+            chunk.samples.withUnsafeBytes { hash.update(bufferPointer: $0) }
+            return Self(start: chunk.start, end: chunk.start + chunk.duration, digest: hash.finalize())
+        }
+    }
+
+    let plan: Plan
+    var blocks: [Block] = []
+}
+
 struct QueuedFile: Identifiable {
     let id = UUID()
     let url: URL
@@ -94,6 +145,7 @@ struct QueuedFile: Identifiable {
     var progress = 0.0
     var error: LocalizedText?
     var recordID: UUID?
+    fileprivate var checkpoint: FileCheckpoint?
     /// The file's length, once it has been read.
     var duration: Double?
 }
@@ -884,8 +936,12 @@ private actor RecordWriter {
     }
 
     private func process(_ chunk: AudioChunk, recordID: UUID, configuration: AppSettings,
-                         keys: (speechKey: String, textKey: String), endOfFile: Bool = false) async throws {
-        if configuration.usesBatchLiveAudio && !configuration.speechProvider.isLocal && !chunk.containsSpeech { return }
+                         keys: (speechKey: String, textKey: String), endOfFile: Bool = false,
+                         fileAccepted: (() -> Void)? = nil) async throws {
+        if configuration.usesBatchLiveAudio && !configuration.speechProvider.isLocal && !chunk.containsSpeech {
+            fileAccepted?()
+            return
+        }
         let segments: [TranscriptSegment]
         var partial: TranscriptSegment?
         if configuration.speechProvider == .whisper {
@@ -900,13 +956,18 @@ private actor RecordWriter {
         } else if configuration.speechProvider == .appleSpeech {
             segments = try await appleSpeech.transcribe(chunk, vocabulary: configuration.vocabulary)
         } else {
-            segments = try await api.transcribe(chunk, settings: configuration, key: keys.speechKey) { [weak self] warning in
+            let note: @Sendable (AppError) -> Void = { [weak self] warning in
                 Task { @MainActor in self?.error = warning.message }
+            }
+            if fileAccepted != nil {
+                segments = try await api.transcribeFileChunk(chunk, settings: configuration, key: keys.speechKey, onWarning: note)
+            } else {
+                segments = try await api.transcribe(chunk, settings: configuration, key: keys.speechKey, onWarning: note)
             }
         }
         let hasTail = configuration.speechProvider == .nemotron || configuration.speechProvider == .cohere
         try await saveSegments(segments, partial: partial, recordID: recordID, configuration: configuration, textKey: keys.textKey,
-                               completesSpeech: endOfFile && !hasTail)
+                               completesSpeech: endOfFile && !hasTail, fileAccepted: fileAccepted)
     }
 
     func saveSpeechUpdate(_ update: CloudSpeechUpdate, recordID: UUID, configuration: AppSettings, textKey: String) async throws {
@@ -918,8 +979,11 @@ private actor RecordWriter {
 
     func saveSegments(_ segments: [TranscriptSegment], partial: TranscriptSegment? = nil,
                       recordID: UUID, configuration: AppSettings, textKey: String, completesSpeech: Bool = false,
-                      directLine: CloudSpeechUpdate.DirectLine? = nil, supersededIDs: [UUID] = []) async throws {
-        try Task.checkCancellation()
+                      directLine: CloudSpeechUpdate.DirectLine? = nil, supersededIDs: [UUID] = [],
+                      fileAccepted: (() -> Void)? = nil) async throws {
+        // A valid file response that won the race with Stop has already
+        // been processed by the service. Keep that result before stopping.
+        if fileAccepted == nil { try Task.checkCancellation() }
         guard let index = records.firstIndex(where: { $0.id == recordID }) else { return }
         var segments = segments, partial = partial
         // Direct speech protocols supply bilingual boundaries themselves. A monolingual merge
@@ -1021,12 +1085,14 @@ private actor RecordWriter {
         }
         // Commit the speech result before a cancellable text request. Retrying after EOF must not
         // retranscribe or re-upload the file. Streaming recognizers reach this point after their tail.
+        fileAccepted?()
         let complete = completesSpeech && records[index].source == .file
         if changed || complete {
             if needsSort { records[index].segments.sort { $0.start < $1.start } }
             if !complete, segments.isEmpty, partial != nil, supersededIDs.isEmpty { scheduleSave(recordID) }
             else { try await persistNow(index, completingSpeech: complete) }
         }
+        if fileAccepted != nil { try Task.checkCancellation() }
         if configuration.translate && !direct && !finishWithoutText {
             if records[index].source == .file {
                 let snapshot = records[index], incoming = Set(segments.map(\.id))
@@ -1472,14 +1538,23 @@ private actor RecordWriter {
     // The running queue addresses items by index, so it is only edited while idle.
     func retryQueued(_ id: UUID) {
         guard !queueRunning, let index = queue.firstIndex(where: { $0.id == id }) else { return }
-        guard !queue[index].isPending else { return }
-        if queue.contains(where: { $0.isPending && $0.location == queue[index].location }) {
-            // A second import already scheduled this retry. Its interrupted transcript stays in Library.
+        guard queue[index].status == .failed || queue[index].status == .cancelled else { return }
+        if let pending = queue.firstIndex(where: { $0.isPending && $0.location == queue[index].location }) {
+            // A second import already scheduled this retry. Keep one job
+            // without accidentally losing the paid prefix of the first.
+            if queue[pending].checkpoint == nil, let checkpoint = queue[index].checkpoint {
+                queue[pending].checkpoint = checkpoint
+                queue[pending].recordID = queue[index].recordID
+                queue[pending].progress = queue[index].progress
+            }
             queue.remove(at: index)
             return
         }
-        queue[index].status = .waiting; queue[index].error = nil; queue[index].progress = 0
-        queue[index].recordID = nil
+        queue[index].status = .waiting; queue[index].error = nil
+        if queue[index].checkpoint == nil {
+            queue[index].progress = 0
+            queue[index].recordID = nil
+        }
         queue[index].gaps = []
     }
     func removeQueued(_ id: UUID) {
@@ -1490,6 +1565,40 @@ private actor RecordWriter {
         guard !queueRunning else { return }
         queue.removeAll { $0.isClearable }
     }
+    /// Verify the already recognized prefix locally before modifying the
+    /// transcript or sending any requests. Presentation timestamps can
+    /// jump, and silence may have produced no line to infer an offset from.
+    private func openFileRecord(_ index: Int, decoder: MediaDecoder, duration: Double,
+                                configuration: AppSettings) async throws -> UUID {
+        let item = queue[index]
+        let plan = FileCheckpoint.Plan(configuration, url: item.url)
+        if let saved = item.checkpoint, let id = item.recordID,
+           !saved.blocks.isEmpty || saved.plan == plan {
+            let mismatch = AppError("The file or speech settings changed. Restore them or import the file again.")
+            guard saved.plan == plan, let position = records.firstIndex(where: { $0.id == id }),
+                  records[position].status != .completed,
+                  records[position].targetLanguage == saved.plan.target,
+                  records[position].replacementLanguage == nil else { throw mismatch }
+            for block in saved.blocks {
+                guard let decoded = try await decoder.next(),
+                      await FileCheckpoint.Block.identify(decoded) == block else { throw mismatch }
+            }
+            try Task.checkCancellation()
+            var resumed = records[position]
+            resumed.status = .inProgress
+            resumed.error = nil
+            resumed.summaryRequested = configuration.summarize ? true : nil
+            try await writeSnapshot(resumed)
+            records[position] = resumed
+            activeRecordID = id
+            return id
+        }
+        let id = try createRecord(source: .file, file: item.url, duration: duration > 0 ? duration : nil, configuration: configuration)
+        queue[index].checkpoint = plan.map { FileCheckpoint(plan: $0) }
+        queue[index].recordID = id
+        return id
+    }
+
     func startQueue() {
         guard !busy, queue.contains(where: { $0.status == .waiting }) else { return }
         queueRunning = true
@@ -1511,16 +1620,22 @@ private actor RecordWriter {
                         let duration = try await decoder.open(queue[index].url)
                         if configuration.speechProvider == .nemotron { await nemotron.beginStream() }
                         if configuration.speechProvider == .cohere { await cohere.beginStream() }
-                        let id = try createRecord(source: .file, file: queue[index].url, duration: duration > 0 ? duration : nil,
-                                                  configuration: configuration)
-                        recordID = id; queue[index].recordID = id
-                        fileRun = FileRun(recordID: id, fileName: queue[index].url.lastPathComponent, duration: duration, configuration: configuration)
+                        let id = try await openFileRecord(index, decoder: decoder, duration: duration, configuration: configuration)
+                        recordID = id
+                        let offset = queue[index].checkpoint?.blocks.last?.end ?? 0
+                        fileRun = FileRun(recordID: id, fileName: queue[index].url.lastPathComponent, duration: duration,
+                                          configuration: configuration, resumedAt: offset, processed: offset)
                         while let chunk = try await decoder.next() {
                             fileRun?.stage = .transcribing
+                            let block = queue[index].checkpoint == nil ? nil : await FileCheckpoint.Block.identify(chunk)
+                            let end = chunk.start + chunk.duration
+                            try Task.checkCancellation()
                             try await process(chunk, recordID: id, configuration: configuration, keys: keys,
-                                              endOfFile: await decoder.reachedEnd)
-                            queue[index].progress = duration > 0 ? min(0.99, (chunk.start + chunk.duration) / duration) : 0
-                            fileRun?.processed = duration > 0 ? min(duration, chunk.start + chunk.duration) : chunk.start + chunk.duration
+                                              endOfFile: await decoder.reachedEnd) {
+                                if let block { self.queue[index].checkpoint?.blocks.append(block) }
+                                self.queue[index].progress = duration > 0 ? min(0.99, end / duration) : 0
+                                self.fileRun?.processed = duration > 0 ? min(duration, end) : end
+                            }
                         }
                         try Task.checkCancellation()
                         if duration == 0, let end = fileRun?.processed, end > 0,
@@ -1546,7 +1661,10 @@ private actor RecordWriter {
                             if let recordID { await failRecord(recordID, error: error) }
                         }
                     }
-                    if let recordID, queue[index].status == .completed { refreshQueueResult(for: recordID) }
+                    if let recordID, queue[index].status == .completed {
+                        queue[index].checkpoint = nil
+                        refreshQueueResult(for: recordID)
+                    }
                     await decoder.cancel()
                 }
             } catch is CancellationError { /* Nothing was captured. */ }
