@@ -48,13 +48,13 @@ struct LevelBars: UIViewRepresentable {
         override func layoutSubviews() {
             super.layoutSubviews()
             CATransaction.begin(); CATransaction.setDisableActions(true)
-            let width: CGFloat = 3, gap = (bounds.width - width * 4) / 3
+            let width = Size.levelBarWidth, gap = (bounds.width - width * 4) / 3
             let color = UIColor.label.resolvedColor(with: traitCollection)
             for (index, bar) in bars.enumerated() {
                 let threshold = Float(index) / 4.5
                 let lit = shown > threshold
                 let tallest = bounds.height * (0.45 + 0.55 * CGFloat(index + 1) / 4)
-                let height = lit ? max(4, tallest * CGFloat(min(1, 0.35 + (shown - threshold) * 2))) : 4
+                let height = lit ? max(Size.levelBarRest, tallest * CGFloat(min(1, 0.35 + (shown - threshold) * 2))) : Size.levelBarRest
                 bar.frame = CGRect(x: CGFloat(index) * (width + gap), y: (bounds.height - height) / 2, width: width, height: height)
                 bar.cornerRadius = width / 2
                 bar.backgroundColor = color.withAlphaComponent(lit ? 0.9 : 0.25).cgColor

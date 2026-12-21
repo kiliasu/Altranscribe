@@ -47,7 +47,12 @@ struct RootView: View {
     /// The words a search found, for the transcript opened from its results.
     @State private var reveal: SearchReveal?
     @State private var searchShown = false
+    /// The words in the library's search field, kept here so they outlast the split view being made again.
+    @State private var query = ""
+    /// The transcript opened only because the window widened to two columns, closed again if it narrows back.
+    @State private var autoSelected: UUID?
     @State private var findRequests = 0
+    @State private var deleteRequests = 0
     /// A dialog of the library's or the page's own is up: the menu bar waits for it.
     @State private var libraryDialog = false
     @State private var pageDialog = false
@@ -66,7 +71,7 @@ struct RootView: View {
         // iPadOS 27.0 that draws the sidebar as a full-height material column.
         NavigationSplitView(columnVisibility: $columns) {
             LibraryView(regular: regular, selection: $selection, reveal: $reveal, searchShown: $searchShown,
-                        findRequests: findRequests, dialogUp: $libraryDialog, sheet: $sheet,
+                        query: $query, findRequests: findRequests, dialogUp: $libraryDialog, sheet: $sheet,
                         bottomControl: libraryBottom,
                         start: start, vocabulary: showVocabulary, pickFiles: pickFiles, pickPhotos: pickPhotos,
                         openSession: showSession,
@@ -76,6 +81,10 @@ struct RootView: View {
             NavigationStack { detail }
                 .readsLayoutMetrics()
         }
+        // Made again when an iPad window changes between one column and two: the sidebar's search field and title
+        // follow the width only when the split view is first made. What is shown and searched for is kept here. A
+        // phone turned on its side keeps its split view: there the reading place matters more.
+        .id(UIDevice.current.userInterfaceIdiom == .pad ? regular : true)
         .fullScreenCover(isPresented: coverShown, onDismiss: land) {
             Group {
                 if captions {
@@ -88,6 +97,8 @@ struct RootView: View {
                     .navigationTransition(.zoom(sourceID: SessionTransition.id, in: namespace))
                 }
             }
+            // What goes wrong while the cover is up is said over it: the window behind it can't show an alert.
+            .modifier(AlertPresenter(model: model))
             .animation(.smooth(duration: 0.3), value: captions)
             // Captions are light on black in either appearance, status bar and menus too. Named both ways: a
             // preference that is only taken away doesn't come undone.
@@ -121,13 +132,36 @@ struct RootView: View {
             }
             Task { await model.importFiles(sources) }
         }
-        .modifier(AlertPresenter(model: model, active: sheet == nil))
+        .modifier(AlertPresenter(model: model, active: sheet == nil && !coverShown.wrappedValue))
         .onChange(of: selection) { _, id in
             storedSelection = id?.uuidString ?? ""
             // Picking a transcript on a wide screen puts the running session in its bar.
             if id != nil, regular, sessionInFront { sessionInFront = false }
         }
-        .onChange(of: columns) { _, columns in if !running { libraryHidden = columns == .detailOnly } }
+        // Only a wide window's choice is kept: in one column the split view sets its own.
+        .onChange(of: columns) { _, columns in if !running && regular { libraryHidden = columns == .detailOnly } }
+        .onChange(of: regular) { _, regular in
+            guard !running else { return }
+            guard regular else {
+                // Back to one column: a transcript opened only for the width goes, and the library is in front again.
+                if let autoSelected, selection == autoSelected { selection = nil }
+                autoSelected = nil
+                return
+            }
+            // Widened from one column to two. With the library in front, it stays in view beside the newest transcript,
+            // as at launch; with a transcript open, the columns are as they were last chosen.
+            let showLibrary = selection == nil || !libraryHidden
+            if selection == nil {
+                selection = model.records.max { $0.createdAt < $1.createdAt }?.id
+                autoSelected = selection
+            }
+            // After the split view has settled into two columns, which sets its own visibility on the way.
+            Task {
+                try? await Task.sleep(for: .milliseconds(350))
+                withAnimation { columns = showLibrary ? .doubleColumn : .detailOnly }
+            }
+        }
+        .onChange(of: selection) { _, id in if id != autoSelected { autoSelected = nil } }
         .onChange(of: model.phase) { old, new in phaseChanged(from: old, to: new) }
         .onChange(of: model.keyRequest) { _, request in if request != nil { askForKey() } }
         .onOpenURL { url in
@@ -143,6 +177,8 @@ struct RootView: View {
             if phase == .active {
                 model.retryGaps()
                 model.resumeFiles()
+            } else if phase == .background {
+                model.saveNow()
             }
         }
         .onAppear(perform: restore)
@@ -177,7 +213,7 @@ struct RootView: View {
                            close: { self.selection = nil }, namespace: namespace,
                            showInfo: { sheet = .info(selection) }, covered: sheet != nil,
                            reveal: reveal?.record == selection ? reveal : nil, revealed: { reveal = nil },
-                           dialogUp: $pageDialog)
+                           dialogUp: $pageDialog, deleteRequests: deleteRequests)
                 .id(selection)
         } else {
             Image(systemName: "waveform")
@@ -226,9 +262,10 @@ struct RootView: View {
     @ViewBuilder private func sheetContent(_ sheet: AppSheet) -> some View {
         switch sheet {
         case .vocabulary:
-            VocabularySheet()
+            // A sheet says what goes wrong over itself: the window behind it can't show an alert while it is up.
+            VocabularySheet().modifier(AlertPresenter(model: model))
         case .settings: SettingsView()
-        case .info(let id): TranscriptInfo(id: id, compact: !regular)
+        case .info(let id): TranscriptInfo(id: id, compact: !regular).modifier(AlertPresenter(model: model))
         case .apiKey:
             // One service's key at a time: what follows asks for the next one if it still needs it.
             let service = model.keyToAsk(for: afterKey)
@@ -267,7 +304,10 @@ struct RootView: View {
                              find: when(!blocked && !covered, { findInLibrary() }),
                              settings: when(!blocked && !covered, { showSettings() }),
                              captions: when(running && !blocked && !captions, { openCaptions() }),
-                             info: when(selection != nil && !blocked && !covered, { showInfo() }))
+                             info: when(selection != nil && !blocked && !covered, { showInfo() }),
+                             // Not while the search field has the keyboard, where ⌘⌫ deletes words.
+                             delete: when(selection != nil && selection != model.activeRecordID && !blocked && !covered
+                                          && !searchShown, { deleteRequests += 1 }))
     }
 
     /// The library comes first — in a wide window beside the page, in a narrow one instead of it — and its search once
@@ -339,6 +379,7 @@ struct RootView: View {
     }
 
     private func phaseChanged(from old: AppModel.Phase, to new: AppModel.Phase) {
+        announce(from: old, to: new)
         if new != .idle, sheet == .vocabulary { sheet = nil }
         if new == .idle { captions = false }
         if old == .preparing && new == .recording {
@@ -366,6 +407,21 @@ struct RootView: View {
             land()
         }
         selectionBeforeSession = nil
+    }
+
+    /// What VoiceOver says as a session changes, however it was asked for — a key, the Action button, the Lock Screen.
+    private func announce(from old: AppModel.Phase, to new: AppModel.Phase) {
+        let words: String
+        switch new {
+        case .recording where old == .preparing || old == .paused: words = T("Recording Now")
+        case .paused: words = L("Paused")
+        case .finishing: words = T("Finishing…")
+        case .idle where old == .finishing || old == .recording || old == .paused:
+            guard let id = model.lastSavedID, let record = model.records.first(where: { $0.id == id }) else { return }
+            words = record.error.map { T($0) } ?? record.shownTitle + ", " + L("Saved")
+        default: return
+        }
+        AccessibilityNotification.Announcement(words).post()
     }
 
     /// Opens the transcript the session saved.

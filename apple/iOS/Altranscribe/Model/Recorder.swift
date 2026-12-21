@@ -59,7 +59,7 @@ final class Recorder: @unchecked Sendable {
                 }
                 install(format: format)
                 engine.prepare()
-                try engine.start()
+                try startEngine()
                 observeEngine()
                 running = true
                 return stream
@@ -124,13 +124,22 @@ final class Recorder: @unchecked Sendable {
 
     private func configureSession() throws {
         let session = AVAudioSession.sharedInstance()
-        if reducesNoise {
-            // Voice processing runs on the system's voice I/O, which plays as well as records.
-            try session.setCategory(.playAndRecord, mode: .default, options: [.allowBluetoothHFP, .defaultToSpeaker])
-        } else {
-            try session.setCategory(.record, mode: .measurement, options: [.allowBluetoothHFP])
-        }
-        try session.setActive(true)
+        do {
+            if reducesNoise {
+                // Voice processing runs on the system's voice I/O, which plays as well as records.
+                try session.setCategory(.playAndRecord, mode: .default, options: [.allowBluetoothHFP, .defaultToSpeaker])
+            } else {
+                try session.setCategory(.record, mode: .measurement, options: [.allowBluetoothHFP])
+            }
+            try session.setActive(true)
+        } catch { throw Self.microphoneTaken }
+    }
+
+    /// A call, or another app that holds the microphone, keeps it from starting; the system's own error names neither.
+    private static let microphoneTaken = AppError("End the call or close other apps using the microphone, then try again.")
+
+    private func startEngine() throws {
+        do { try engine.start() } catch { throw Self.microphoneTaken }
     }
 
     private func prepareInput() throws -> AVAudioFormat {
@@ -174,7 +183,7 @@ final class Recorder: @unchecked Sendable {
         state.withLock { $0.converter = AVAudioConverter(from: format, to: Self.speech); $0.fileConverter = nil }
         install(format: format)
         engine.prepare()
-        try engine.start()
+        try startEngine()
         needsRestart = false
     }
 
@@ -253,7 +262,8 @@ final class Recorder: @unchecked Sendable {
     }
 
     /// AAC at the rate the Mac app uses: 32 kbps a channel below 24 kHz, as from a Bluetooth headset, 64 kbps above.
-    private static func openRecording(_ url: URL, format: AVAudioFormat) throws -> AVAudioFile {
+    /// The file's name says the container: see `RecordingFile`.
+    static func openRecording(_ url: URL, format: AVAudioFormat) throws -> AVAudioFile {
         let channels = min(2, Int(format.channelCount))
         let bitRate = (format.sampleRate < 24_000 ? 32_000 : 64_000) * channels
         var settings: [String: Any] = [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: format.sampleRate,
@@ -270,4 +280,35 @@ final class Recorder: @unchecked Sendable {
             throw AppError("Free up space or turn off Save Recording, then try again.")
         }
     }
+}
+
+/// A session's recording. While it is heard it is written as an ADTS stream, in which every frame stands on its own: if
+/// the system ends the app — swiped away, out of battery, a crash — what was heard still plays up to its last second.
+/// An M4A, by contrast, can be read only once it is closed. When the session stops, the stream moves into the
+/// transcript's M4A packet for packet, which takes a moment even for hours of audio.
+enum RecordingFile {
+    /// Where a session's audio is written while it is heard, out of sight of the Files app.
+    static func working(_ id: UUID, paths: AppPaths) -> URL {
+        paths.root.appendingPathComponent("Working", isDirectory: true).appendingPathComponent("\(id.uuidString).aac")
+    }
+
+    /// The stream as an M4A at `target`. The stream stays where it is; the caller removes it once the M4A is kept.
+    static func remux(_ source: URL, to target: URL) async throws {
+        let manager = FileManager.default
+        let partial = source.deletingPathExtension().appendingPathExtension("m4a")
+        try? manager.removeItem(at: partial)
+        guard let session = AVAssetExportSession(asset: AVURLAsset(url: source), presetName: AVAssetExportPresetPassthrough) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        do { try await session.export(to: partial, as: .m4a) } catch { try? manager.removeItem(at: partial); throw error }
+        try manager.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if manager.fileExists(atPath: target.path) { _ = try manager.replaceItemAt(target, withItemAt: partial) }
+        else { try manager.moveItem(at: partial, to: target) }
+    }
+
+    /// Whether the stream holds any audio at all: a session stopped before its first second leaves none to keep.
+    static func holdsAudio(_ source: URL) -> Bool { frames(source) > 0 }
+
+    /// How many samples a recording holds; none when it can't be read.
+    static func frames(_ url: URL) -> AVAudioFramePosition { (try? AVAudioFile(forReading: url))?.length ?? 0 }
 }

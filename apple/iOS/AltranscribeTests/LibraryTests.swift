@@ -295,6 +295,12 @@ struct TranslationMarkTests {
         // A file still on its way isn't marked: its lines are translated last.
         record.status = .inProgress
         #expect(!RowInfo(record).attention)
+        // A session the system ended is kept as far as it was heard: marked only when something went wrong.
+        record.segments = [TranscriptSegment(start: 0, end: 1, text: "Hello.")]
+        record.status = .interrupted
+        #expect(!RowInfo(record).attention)
+        record.error = LocalizedText("Connect to the internet and try again.")
+        #expect(RowInfo(record).attention)
     }
 
     @Test func aCloudPassageBecomesOneLinePerSentence() {
@@ -366,5 +372,46 @@ struct CaptionWordsTests {
         let chinese = CaptionsView.latestWords("每个电池板都由许多小单元组成，每个单元都包含一层薄薄的硅", fitting: 16)
         #expect(chinese.hasPrefix("…"))
         #expect(chinese.dropFirst().count <= 8)
+    }
+}
+
+/// A recording outlasts the app: what the system ends mid-session still plays, and becomes the transcript's M4A.
+struct RecordingFileTests {
+    private func folder() throws -> URL {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder
+    }
+
+    @Test func aRecordingCutShortStillPlaysAndBecomesAnM4A() async throws {
+        let folder = try folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 1, interleaved: false)!
+        let live = folder.appendingPathComponent("live.aac"), cut = folder.appendingPathComponent("cut.aac")
+        var file: AVAudioFile? = try Recorder.openRecording(live, format: format)
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4_800)!
+        buffer.frameLength = 4_800
+        for index in 0..<4_800 { buffer.floatChannelData![0][index] = Float(sin(Double(index) * 2 * .pi * 440 / 48_000)) * 0.3 }
+        for _ in 0..<50 { try file?.write(from: buffer) }
+        // What the system ending the app leaves behind: the file as it is, never closed.
+        try FileManager.default.copyItem(at: live, to: cut)
+        file = nil
+        #expect(RecordingFile.holdsAudio(cut))
+        let kept = folder.appendingPathComponent("Recordings/kept.m4a")
+        try await RecordingFile.remux(cut, to: kept)
+        let m4a = try AVAudioFile(forReading: kept)
+        let seconds = Double(m4a.length) / m4a.processingFormat.sampleRate
+        #expect(seconds > 4.5 && seconds < 5.2)
+        // All of its sound is there, so the stream can go.
+        #expect(RecordingFile.frames(kept) >= RecordingFile.frames(cut) * 98 / 100)
+        #expect(FileManager.default.fileExists(atPath: cut.path))
+    }
+
+    @Test func aStreamWithNothingInItHoldsNoAudio() throws {
+        let folder = try folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let empty = folder.appendingPathComponent("empty.aac")
+        FileManager.default.createFile(atPath: empty.path, contents: Data())
+        #expect(!RecordingFile.holdsAudio(empty))
     }
 }

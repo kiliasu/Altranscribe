@@ -93,6 +93,8 @@ private struct SessionClockText: View {
              countsDown: false)
             .monospacedDigit()
             .lineLimit(1)
+            // Past an hour at the largest sizes the time shrinks rather than losing its digits beside the buttons.
+            .minimumScaleFactor(0.5)
     }
 }
 

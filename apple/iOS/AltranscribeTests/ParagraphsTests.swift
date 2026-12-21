@@ -48,3 +48,28 @@ struct ParagraphsTests {
         #expect(blocks.map(\.start) == [0, 10, 30])
     }
 }
+
+/// Paragraphs carried on from the last ones made are the ones made afresh.
+struct ParagraphCacheTests {
+    @Test func growingAWordAtATimeMakesWhatMakingAfreshDoes() {
+        let cache = Paragraphs.Cache()
+        var segments: [TranscriptSegment] = []
+        var time = 0.0
+        for index in 0..<120 {
+            if index % 3 == 0 || segments.isEmpty {
+                // A new line, now and then after a pause.
+                time += index % 7 == 0 ? 3 : 0.4
+                segments.append(TranscriptSegment(start: time, end: time + 1, text: "Word"))
+            } else {
+                segments[segments.count - 1].text += " more"
+                segments[segments.count - 1].end += 0.3
+            }
+            time = segments[segments.count - 1].end
+            if index % 5 == 0 { segments[max(0, segments.count - 2)].translation = "译文 \(index)" }
+            if index == 60 { segments.remove(at: 10) }
+            #expect(cache.paragraphs(segments, translated: true) == Paragraphs.make(segments, translated: true))
+        }
+        #expect(cache.paragraphs(segments, translated: false) == Paragraphs.make(segments, translated: false))
+        #expect(cache.paragraphs([], translated: false).isEmpty)
+    }
+}

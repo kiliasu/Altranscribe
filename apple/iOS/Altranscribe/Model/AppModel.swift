@@ -23,6 +23,19 @@ private actor RecordWriter {
         deleted.insert(id)
         try store.delete(id, permanently: true)
     }
+    /// A transcript under a new title, its recording renamed with it; off the main thread, since a long transcript is
+    /// written out more than once on the way.
+    func rename(_ record: TranscriptRecord, title: String, origin: TitleOrigin) throws -> TranscriptRecord {
+        guard !deleted.contains(record.id) else { return record }
+        var renamed = try store.rename(record, title: title, origin: origin)
+        // The recording is found by its name in the Recordings folder, whose full path changes with each update.
+        if renamed.recordingDirectory != nil || renamed.recordingPreviousPath != nil {
+            renamed.recordingDirectory = nil
+            renamed.recordingPreviousPath = nil
+            try store.save(renamed)
+        }
+        return renamed
+    }
 }
 
 /// The input level, read by the meter on screen at its own pace, so the level never passes through SwiftUI.
@@ -106,6 +119,8 @@ enum AppAlert: Equatable {
     /// Set when an interruption paused the session, so its end resumes only what the interruption stopped.
     @ObservationIgnored private var pausedByInterruption = false
     @ObservationIgnored private var observers: [any NSObjectProtocol] = []
+    /// For each transcript, the last of the changes to its files — a rename, its audio being kept — waiting their turn.
+    @ObservationIgnored private var fileChanges: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private let api = APIClient(keylessServers: true)
     /// Whether the running session has lost its connection; it keeps recording and catches up when it is back.
     private(set) var isOffline = false
@@ -176,7 +191,11 @@ enum AppAlert: Equatable {
         APIEndpoint.tailscaleHTTP = saved.allowsTailscaleHTTP == true
         settings = Self.adapted(saved)
         try? paths.prepare()
-        records = (try? store.load().records) ?? []
+        let loaded = try? store.load()
+        records = loaded?.records ?? []
+        // Audio, gaps and copies that belong to no transcript are cleared only when every transcript was read: one
+        // that couldn't be read this time may be back at the next launch, and its audio with it.
+        let readAll = loaded?.unreadable == 0
         #if DEBUG
         seedSampleLibrary()
         if let target = UserDefaults.standard.string(forKey: "AltranscribeDemoTranslate") {
@@ -190,8 +209,9 @@ enum AppAlert: Equatable {
         #endif
         keepRecordingsInPlace()
         libraryChanged()
-        findGaps()
-        requeueFiles()
+        findGaps(sweeping: readAll)
+        requeueFiles(sweeping: readAll)
+        recoverRecordings(sweeping: readAll)
         network.pathUpdateHandler = { [weak self] path in
             let online = path.status == .satisfied
             Task { @MainActor in self?.connectionChanged(online) }
@@ -206,6 +226,9 @@ enum AppAlert: Equatable {
         })
         observers.append(center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.mediaServicesReset() }
+        })
+        observers.append(center.addObserver(forName: UIApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.terminating() }
         })
         saveSettingsIfNeeded()
     }
@@ -260,7 +283,7 @@ enum AppAlert: Equatable {
     @ObservationIgnored private var savedSettings: AppSettings?
     private func saveSettingsIfNeeded() {
         guard savedSettings != settings else { return }
-        do { try store.saveSettings(settings); savedSettings = settings } catch { alert = .problem(LocalizedText(error: error)) }
+        do { try store.saveSettings(settings); savedSettings = settings } catch { alert = .problem(Self.storageProblem(error)) }
     }
 
     private func settingsChanged(from old: AppSettings) {
@@ -638,7 +661,7 @@ enum AppAlert: Equatable {
             try Task.checkCancellation()
             let recorder = Recorder()
             self.recorder = recorder
-            let url = records.first { $0.id == id }.flatMap { $0.hasRecording == true ? paths.recording($0) : nil }
+            let url = records.first { $0.id == id }.flatMap { $0.hasRecording == true ? RecordingFile.working(id, paths: paths) : nil }
             let levels = self.levels
             let chunks = try recorder.start(chunkSeconds: configuration.liveChunkSeconds, recording: url,
                                             reducesNoise: configuration.microphoneVoiceProcessing == true) { progress in
@@ -652,6 +675,8 @@ enum AppAlert: Equatable {
             }
             phase = .finishing
             reconnecting?.cancel(); reconnecting = nil
+            // The audio is kept before anything else is waited for, so a title written later names the file there.
+            await keepRecording(id)
             if let sessionFailure { throw sessionFailure }
             if let cloud {
                 do {
@@ -710,9 +735,12 @@ enum AppAlert: Equatable {
             await gaps?.discard()
             gapStores[recordID] = nil
             await remove(recordID)
-        } else if let recordID, let index = index(of: recordID), records[index].hasRecording == true {
-            records[index].hasRecording = FileManager.default.fileExists(atPath: paths.recording(records[index]).path) ? true : nil
-            await persist(index)
+        } else if let recordID {
+            await keepRecording(recordID)
+            if let index = index(of: recordID), records[index].hasRecording == true {
+                records[index].hasRecording = FileManager.default.fileExists(atPath: paths.recording(records[index]).path) ? true : nil
+                await persist(index)
+            }
         }
         gaps = nil; sessionConfiguration = nil; sessionKey = ""
         translator = nil
@@ -720,6 +748,84 @@ enum AppAlert: Equatable {
         phase = .idle; levels.set(0); clockStart = nil; clockPausedAt = nil; work = nil
         libraryChanged()
         if appleSpeechStatus != .installed { await refreshAppleSpeech() }
+    }
+
+    // MARK: The recording
+
+    /// A change to a transcript's files, after the ones asked for before it and from the transcript as they left it:
+    /// two renames close together never both start from the old name, and a recording is never named by a stale copy.
+    private func inOrder<Value: Sendable>(for id: UUID, _ change: @escaping @MainActor () async -> Value) async -> Value {
+        let previous = fileChanges[id]
+        let task = Task { @MainActor () -> Value in
+            await previous?.value
+            return await change()
+        }
+        let link = Task { @MainActor in _ = await task.value }
+        fileChanges[id] = link
+        let value = await task.value
+        if fileChanges[id] == link { fileChanges[id] = nil }
+        return value
+    }
+
+    /// A session's audio, from the stream it was written in as it was heard, into the transcript's recording in the
+    /// Recordings folder, under the transcript's name as it is now. Should that fail, the stream stays where it is and
+    /// the next launch tries again.
+    private func keepRecording(_ id: UUID) async {
+        await inOrder(for: id) { await self.keepRecordingNow(id) }
+    }
+
+    private func keepRecordingNow(_ id: UUID) async {
+        let manager = FileManager.default
+        let working = RecordingFile.working(id, paths: paths)
+        guard manager.fileExists(atPath: working.path), let index = index(of: id) else { return }
+        guard RecordingFile.holdsAudio(working) else {
+            // Stopped before its first second: there is nothing to keep.
+            try? manager.removeItem(at: working)
+            records[index].hasRecording = nil
+            await persist(index)
+            return
+        }
+        var record = records[index]
+        record.recordingDirectory = nil
+        record.recordingPreviousPath = nil
+        record.recordingFilename = AppPaths.recordingFilename(for: record)
+        let target = paths.recording(record)
+        do { try await RecordingFile.remux(working, to: target) } catch { return }
+        guard let index = self.index(of: id) else {
+            // Deleted meanwhile: nothing of it stays.
+            try? manager.removeItem(at: target)
+            return
+        }
+        // The stream goes once the M4A holds all of its sound, measured in samples rather than bytes, which silence makes
+        // few; a copy cut short is kept as the recording meanwhile, and made again from the stream at the next launch.
+        if RecordingFile.frames(target) >= RecordingFile.frames(working) * 98 / 100 { try? manager.removeItem(at: working) }
+        records[index].hasRecording = true
+        records[index].recordingFilename = record.recordingFilename
+        records[index].recordingDirectory = nil
+        records[index].recordingPreviousPath = nil
+        await persist(index)
+    }
+
+    /// Sessions the system ended before they stopped left their audio as it was heard: it becomes their recording.
+    private func recoverRecordings(sweeping: Bool) {
+        let folder = RecordingFile.working(UUID(), paths: paths).deletingLastPathComponent()
+        for file in (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [] {
+            guard file.pathExtension == "aac", let id = UUID(uuidString: file.deletingPathExtension().lastPathComponent),
+                  recordIDs.contains(id) else {
+                // Audio of no transcript, or an M4A left half made.
+                if sweeping { try? FileManager.default.removeItem(at: file) }
+                continue
+            }
+            Task { await keepRecording(id) }
+        }
+    }
+
+    /// Swiped away while recording: the audio is closed and the newest text written before the app goes. The next
+    /// launch makes the audio the transcript's recording.
+    private func terminating() {
+        recorder?.stop()
+        guard let id = activeRecordID, let index = index(of: id) else { return }
+        try? store.save(records[index])
     }
 
     // MARK: Losing the connection
@@ -789,12 +895,16 @@ enum AppAlert: Equatable {
         reconnecting = Task { [weak self] in await self?.reconnect(id: id) }
     }
 
-    /// Tries a new connection every two seconds; once one opens, live text goes on from there and the stretch
-    /// heard meanwhile is transcribed from its audio.
-    private func reconnect(id: UUID) async {
+    /// Tries a new connection, two seconds after the last went and then less and less often, up to every half minute,
+    /// so a weak network isn't kept busy; with no network at all nothing is tried until it is back. Once one opens,
+    /// live text goes on from there and the stretch heard meanwhile is transcribed from its audio.
+    private func reconnect(id: UUID, first wait: Double = 2) async {
+        var wait = wait
         while !Task.isCancelled {
-            try? await Task.sleep(for: .seconds(2))
+            try? await Task.sleep(for: .seconds(wait))
+            wait = min(30, max(2, wait * 2))
             guard !Task.isCancelled, isCapturing, let configuration = sessionConfiguration else { return }
+            guard online else { continue }
             let session = cloudSession(configuration, key: sessionKey, id: id)
             do {
                 try await session.start()
@@ -843,13 +953,14 @@ enum AppAlert: Equatable {
             for gap in pending {
                 setGap(id, start: gap.start, end: gap.end, filling: true, failed: false)
                 do {
-                    let samples = try await store.samples(of: gap)
+                    let total = await store.sampleCount(of: gap)
                     var segments: [TranscriptSegment] = []
                     let part = 300 * 16_000
                     var offset = 0
-                    while offset < samples.count {
-                        let chunk = AudioChunk(samples: Array(samples[offset..<min(samples.count, offset + part)]),
-                                               start: gap.start + Double(offset) / 16_000)
+                    while offset < total {
+                        let samples = try await store.samples(of: gap, from: offset, count: part)
+                        guard !samples.isEmpty else { break }
+                        let chunk = AudioChunk(samples: samples, start: gap.start + Double(offset) / 16_000)
                         segments += Self.sentenceLines(try await api.transcribe(chunk, settings: configuration, key: key))
                         offset += part
                     }
@@ -893,17 +1004,18 @@ enum AppAlert: Equatable {
     }
 
     /// Transcripts left with audio to transcribe when the app last stopped.
-    private func findGaps() {
+    private func findGaps(sweeping: Bool) {
         let folder = paths.root.appendingPathComponent("Gaps", isDirectory: true)
         let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
         // Audio kept for a transcript that no longer exists goes.
-        for name in names where UUID(uuidString: name).map({ !recordIDs.contains($0) }) ?? true {
-            try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
+        if sweeping {
+            for name in names where UUID(uuidString: name).map({ !recordIDs.contains($0) }) ?? true {
+                try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
+            }
         }
         for id in names.compactMap(UUID.init(uuidString:)) where recordIDs.contains(id) {
-            let file = OfflineGaps.folder(for: id, paths: paths).appendingPathComponent("gaps.json")
-            guard let data = try? Data(contentsOf: file),
-                  let gaps = try? JSONDecoder().decode([OfflineGaps.Gap].self, from: data), !gaps.isEmpty else { continue }
+            let gaps = OfflineGaps.recorded(in: OfflineGaps.folder(for: id, paths: paths)).gaps
+            guard !gaps.isEmpty else { continue }
             gapStates[id] = gaps.map { GapState(start: $0.start, end: $0.end, failed: true) }
         }
     }
@@ -951,6 +1063,7 @@ enum AppAlert: Equatable {
         recorder?.pause(pause)
         levels.set(0)
         if pause {
+            saveNow()
             clockPausedAt = .now
             phase = .paused
         } else {
@@ -967,6 +1080,12 @@ enum AppAlert: Equatable {
         clockPausedAt = .now
         phase = .finishing
         recorder?.stop()
+        // Stopped by the person: should the system end the app while the last words are still coming in, the
+        // transcript is kept as complete rather than as interrupted.
+        if let id = activeRecordID, let index = index(of: id), !records[index].segments.isEmpty {
+            records[index].status = .completed
+            Task { if let index = self.index(of: id) { await self.persist(index) } }
+        }
     }
 
     /// Stops a start that hasn't begun listening yet.
@@ -1093,12 +1212,27 @@ enum AppAlert: Equatable {
     /// the end of a session every line counts as finished, and lines that failed get one more try.
     private func queueTranslations(in id: UUID, using translator: LineTranslator, final: Bool = false) {
         guard let index = index(of: id) else { return }
-        var retries = 0
-        for segment in records[index].segments where (final || segment.id != transcript.partialID) && !queuedLines.contains(segment.id) {
-            let text = segment.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let segments = records[index].segments
+        func isDue(_ segment: TranscriptSegment) -> Bool {
+            guard (final || segment.id != transcript.partialID) && !queuedLines.contains(segment.id) else { return false }
             let current = segment.translationSource == segment.text
-            guard !text.isEmpty, segment.translation == nil || !current else { continue }
-            if segment.translationError != nil && current {
+            return segment.text.contains { !$0.isWhitespace } && (segment.translation == nil || !current)
+        }
+        var due: [TranscriptSegment] = []
+        if final {
+            due = segments.filter(isDue)
+        } else {
+            // While the session runs only its newest lines change: the look from the end stops after a stretch of lines
+            // with nothing to do, so a long session isn't gone through with every word. At its end every line is.
+            var idle = 0
+            for segment in segments.reversed() where idle < 24 {
+                if isDue(segment) { due.append(segment); idle = 0 } else { idle += 1 }
+            }
+            due.reverse()
+        }
+        var retries = 0
+        for segment in due {
+            if segment.translationError != nil && segment.translationSource == segment.text {
                 // A line that failed waits for its words to change rather than going out with every update; at the end
                 // a few get one more try, and Complete Translation takes the rest.
                 guard final, retries < Self.retriesAtEnd else { continue }
@@ -1133,39 +1267,44 @@ enum AppAlert: Equatable {
         for _ in 0..<80 where !landed.isSet && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(100)) }
     }
 
-    private func translateLine(_ segmentID: UUID, in id: UUID, using translator: LineTranslator) async {
+    private func translateLine(_ segmentID: UUID, in id: UUID, using translator: LineTranslator, persists: Bool = true) async {
         defer { queuedLines.remove(segmentID) }
         // Left as it is, without a failure: it goes out when the app is in front.
         guard !waitsForScreen(translator.configuration) else { return }
-        guard !Task.isCancelled, !abandonedTranslations.contains(id), let index = index(of: id),
-              let line = records[index].segments.firstIndex(where: { $0.id == segmentID }) else { return }
-        let text = records[index].segments[line].text
-        let context = records[index].segments[max(0, line - 3)..<line].map(\.text).joined(separator: "\n")
-        let result: Result<String, Error>
-        do {
-            result = .success(try await api.translate(text, sourceLanguage: records[index].language, context: context,
-                                                      settings: translator.configuration, key: translator.key,
-                                                      vocabulary: translator.configuration.vocabularyTerms))
-        } catch is CancellationError {
+        // A late part may join the line while it is out; then it goes again, with its words as they are now.
+        for _ in 0..<3 {
+            guard !Task.isCancelled, !abandonedTranslations.contains(id), let index = index(of: id),
+                  let line = records[index].segments.firstIndex(where: { $0.id == segmentID }) else { return }
+            let text = records[index].segments[line].text
+            let context = records[index].segments[max(0, line - 3)..<line].map(\.text).joined(separator: "\n")
+            let result: Result<String, Error>
+            do {
+                result = .success(try await api.translate(text, sourceLanguage: records[index].language, context: context,
+                                                          settings: translator.configuration, key: translator.key,
+                                                          vocabulary: translator.configuration.vocabularyTerms))
+            } catch is CancellationError {
+                return
+            } catch {
+                result = .failure(error)
+            }
+            guard !abandonedTranslations.contains(id), let index = self.index(of: id),
+                  let line = records[index].segments.firstIndex(where: { $0.id == segmentID }) else { return }
+            if case .success = result, records[index].segments[line].text != text { continue }
+            switch result {
+            case .success(let translation):
+                records[index].segments[line].translation = translation
+                records[index].segments[line].translationError = nil
+                if id == activeRecordID { translationOffline = false }
+            case .failure(let error):
+                records[index].segments[line].translationError = LocalizedText(error: error)
+                if id == activeRecordID, Self.passes(error) == false { translationOffline = true }
+            }
+            records[index].segments[line].translationSource = text
+            if persists { await persist(index) }
+            // A line coming in after its session, outside a batch: the library's triangle follows it.
+            if id != activeRecordID, !translating.contains(id) { libraryChanged() }
             return
-        } catch {
-            result = .failure(error)
         }
-        guard !abandonedTranslations.contains(id), let index = self.index(of: id),
-              let line = records[index].segments.firstIndex(where: { $0.id == segmentID }) else { return }
-        switch result {
-        case .success(let translation):
-            records[index].segments[line].translation = translation
-            records[index].segments[line].translationError = nil
-            if id == activeRecordID { translationOffline = false }
-        case .failure(let error):
-            records[index].segments[line].translationError = LocalizedText(error: error)
-            if id == activeRecordID, Self.passes(error) == false { translationOffline = true }
-        }
-        records[index].segments[line].translationSource = text
-        await persist(index)
-        // A line coming in after its session, outside a batch: the library's triangle follows it.
-        if id != activeRecordID, !translating.contains(id) { libraryChanged() }
     }
 
     /// Translates the lines of a translated transcript that have none: lines filled in after the connection came back,
@@ -1273,6 +1412,11 @@ enum AppAlert: Equatable {
         let returned = online && !self.online
         self.online = online
         guard returned else { return }
+        if isOffline, isCapturing, let id = activeRecordID {
+            // The running session tries at once rather than at its next turn.
+            reconnecting?.cancel()
+            reconnecting = Task { [weak self] in await self?.reconnect(id: id, first: 0) }
+        }
         retryFailedTranslations()
         resumeSummaries()
         retryGaps()
@@ -1339,17 +1483,22 @@ enum AppAlert: Equatable {
         configuration.translate = true
         guard let key = try? await Self.textKey(configuration), KeyService.of(text: configuration) == nil || !key.isEmpty else { return }
         let translator = LineTranslator(configuration: configuration, key: key)
+        // Written every few lines and at the end: a long transcript isn't written out again for each line.
+        var unsaved = 0
         for (done, line) in lines.enumerated() {
-            if Task.isCancelled { return }
-            await translateLine(line, in: id, using: translator)
+            if Task.isCancelled { break }
+            await translateLine(line, in: id, using: translator, persists: false)
+            unsaved += 1
+            if unsaved >= 10, let index = index(of: id) { await persist(index); unsaved = 0 }
             progress?(done + 1, lines.count)
             if stopOnRefusal || stopOnFailure, let index = index(of: id),
                let error = records[index].segments.first(where: { $0.id == line })?.translationError,
                stopOnFailure || Self.passes(AppError(error)) == nil {
                 // The service refuses, or asks for a pause: the other lines would only be turned down too.
-                return
+                break
             }
         }
+        if unsaved > 0, let index = index(of: id) { await persist(index) }
     }
 
     /// Writes a transcript's summary and, unless its title was chosen by hand, a title from it. One the app asks for by
@@ -1368,20 +1517,20 @@ enum AppAlert: Equatable {
         let configuration = given ?? settings
         let language = InterfaceLanguage.current.speechCode
         let failed = "Summary failed: "
+        let text = records[index].fullText
         do {
             let key = try await Self.textKey(configuration)
-            let result = try await api.summarize(records[index].fullText, language: language, settings: configuration, key: key)
-            guard let index = self.index(of: id) else { return }
-            var updated = records[index]
-            updated.summary = result.summary
-            updated.summaryLanguage = language
-            if updated.error?.context == failed { updated.error = nil }
+            let result = try await api.summarize(text, language: language, settings: configuration, key: key)
+            guard let at = self.index(of: id) else { return }
+            records[at].summary = result.summary
+            records[at].summaryLanguage = language
+            if records[at].error?.context == failed { records[at].error = nil }
             // Only a title the app chose gives way; one typed by hand, or from before titles were told apart, stays.
-            if updated.titleOrigin == .generated, let title = result.title?.trimmingCharacters(in: .whitespacesAndNewlines),
+            if records[at].titleOrigin == .generated, let title = result.title?.trimmingCharacters(in: .whitespacesAndNewlines),
                !title.isEmpty {
-                updated = renamed(updated, to: title, origin: .generated) ?? updated
+                await renameGenerated(id, to: title)
             }
-            records[index] = updated
+            guard let index = self.index(of: id) else { return }
             summaryTries[id] = nil
             // Through the writer, after anything it already holds for this transcript, so the newest one wins.
             await persist(index)
@@ -1427,14 +1576,17 @@ enum AppAlert: Equatable {
     }
 
     private func store(_ save: LiveTranscript.Save, at index: Int) async {
+        // A long transcript takes a while to write out: past a few hundred lines it is written every few seconds, and
+        // at once when the session pauses, stops or leaves the screen. The audio keeps every second regardless.
+        let long = records[index].segments.count > 300
         switch save {
         case .none: return
-        case .now: await persist(index)
-        case .soon:
+        case .now where !long: await persist(index)
+        case .now, .soon:
             let id = records[index].id
             guard deferredSave == nil else { return }
             deferredSave = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(1))
+                try? await Task.sleep(for: .seconds(long ? 4 : 1))
                 guard let self, !Task.isCancelled else { return }
                 self.deferredSave = nil
                 if let index = self.index(of: id) { await self.persist(index) }
@@ -1442,11 +1594,23 @@ enum AppAlert: Equatable {
         }
     }
 
+    /// A save of the running session that was put off is made now: it paused, or the app left the screen.
+    func saveNow() {
+        guard deferredSave != nil, let id = activeRecordID else { return }
+        Task { if let index = self.index(of: id) { await self.persist(index) } }
+    }
+
     private func persist(_ index: Int) async {
-        deferredSave?.cancel(); deferredSave = nil
+        // Only the running session's own save replaces the one it put off; another transcript's leaves it waiting.
+        if records[index].id == activeRecordID { deferredSave?.cancel(); deferredSave = nil }
         let snapshot = records[index].committedSnapshot
         revision += 1
-        do { try await writer.save(snapshot, revision: revision) } catch { alert = .problem(LocalizedText(error: error)) }
+        do { try await writer.save(snapshot, revision: revision) } catch { alert = .problem(Self.storageProblem(error)) }
+    }
+
+    /// A write the disk refused, said as what to do: the system's message names a file and no remedy.
+    private static func storageProblem(_ error: Error) -> LocalizedText {
+        error is AppError ? LocalizedText(error: error) : LocalizedText("Free up space, then try again.")
     }
 
     private func complete(_ id: UUID, status: RecordStatus, error: Error? = nil, duration: Double?) async {
@@ -2014,7 +2178,10 @@ enum AppAlert: Equatable {
 
     /// Whether a transcript's file is still here to be transcribed again.
     func canTranscribeAgain(_ record: TranscriptRecord) -> Bool {
-        record.source == .file && fileJobs[record.id] == nil && record.status != .completed && importedFile(record.id) != nil
+        canTranscribeAgain(record.id, isFile: record.source == .file, status: record.status)
+    }
+    func canTranscribeAgain(_ id: UUID, isFile: Bool, status: RecordStatus) -> Bool {
+        isFile && fileJobs[id] == nil && status != .completed && importedFile(id) != nil
     }
 
     private func queueFile(_ id: UUID, from position: Double) {
@@ -2228,8 +2395,8 @@ enum AppAlert: Equatable {
     /// Files a previous run left half done — the app was closed or stopped — go on from where their text ends, with
     /// the choices they were picked with; copies nobody needs any more go, and so does a row whose copy never
     /// finished and has no text.
-    private func requeueFiles() {
-        sweepImports()
+    private func requeueFiles(sweeping: Bool) {
+        if sweeping { sweepImports() }
         let empty = records.filter { $0.source == .file && $0.status == .interrupted && $0.error == nil
             && $0.segments.isEmpty && importedFile($0.id) == nil }.map(\.id)
         if !empty.isEmpty { Task { for id in empty { await remove(id) } } }
@@ -2277,6 +2444,7 @@ enum AppAlert: Equatable {
     private func remove(_ id: UUID) async {
         records.removeAll { $0.id == id }
         libraryChanged()
+        try? FileManager.default.removeItem(at: RecordingFile.working(id, paths: paths))
         gapStates[id] = nil
         if let store = gapStores.removeValue(forKey: id) { await store.discard() }
         fillingGaps.remove(id)
@@ -2284,37 +2452,67 @@ enum AppAlert: Equatable {
         do { try await writer.delete(id) } catch { alert = .problem(LocalizedText(error: error)) }
     }
 
-    /// A record under a new title, with its recording found by name as always.
-    private func renamed(_ record: TranscriptRecord, to title: String, origin: TitleOrigin) -> TranscriptRecord? {
-        var record = record
-        if record.hasRecording == true, !FileManager.default.fileExists(atPath: paths.recording(record).path) { record.hasRecording = nil }
-        guard var renamed = try? store.rename(record, title: title, origin: origin) else { return nil }
-        if renamed.recordingDirectory != nil || renamed.recordingPreviousPath != nil {
-            renamed.recordingDirectory = nil
-            renamed.recordingPreviousPath = nil
-            try? store.save(renamed)
+    /// A title the app wrote, given in its turn: only while the transcript's title is still one the app chose.
+    private func renameGenerated(_ id: UUID, to title: String) async {
+        await inOrder(for: id) {
+            guard let index = self.index(of: id), (self.records[index].titleOrigin ?? .generated) == .generated else { return }
+            guard let renamed = try? await self.writer.rename(self.fileReady(self.records[index]), title: title, origin: .generated),
+                  let index = self.index(of: id) else { return }
+            self.take(renamed, at: index)
         }
-        return renamed
+    }
+
+    /// The transcript as a rename starts from: a recording removed in the Files app leaves it to rename on its own.
+    private func fileReady(_ record: TranscriptRecord) -> TranscriptRecord {
+        var record = record.committedSnapshot
+        if record.hasRecording == true, !FileManager.default.fileExists(atPath: paths.recording(record).path) { record.hasRecording = nil }
+        return record
+    }
+
+    /// What a rename changed, put on the transcript as it is now: lines may have come in meanwhile.
+    private func take(_ renamed: TranscriptRecord, at index: Int) {
+        records[index].title = renamed.title
+        records[index].titleOrigin = renamed.titleOrigin
+        records[index].hasRecording = renamed.hasRecording
+        records[index].recordingFilename = renamed.recordingFilename
+        records[index].recordingDirectory = renamed.recordingDirectory
+        records[index].recordingPreviousPath = renamed.recordingPreviousPath
     }
 
     func rename(_ id: UUID, title: String) {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let index = index(of: id), !title.isEmpty, title != records[index].title else { return }
-        var record = records[index]
-        // A recording removed in the Files app leaves the transcript to rename on its own.
-        if record.hasRecording == true, !FileManager.default.fileExists(atPath: paths.recording(record).path) { record.hasRecording = nil }
-        do {
-            var renamed = try store.rename(record, title: title)
-            if renamed.recordingDirectory != nil || renamed.recordingPreviousPath != nil {
-                renamed.recordingDirectory = nil
-                renamed.recordingPreviousPath = nil
-                try store.save(renamed)
-            }
-            records[index] = renamed
+        if id == activeRecordID, FileManager.default.fileExists(atPath: RecordingFile.working(id, paths: paths).path) {
+            // The running session's audio isn't in the Recordings folder yet; it takes this name when it is kept.
+            records[index].title = title
+            records[index].titleOrigin = .manual
             libraryChanged()
-            // After anything the writer already holds for this transcript, so the new name is what stays on disk.
             Task { if let index = self.index(of: id) { await self.persist(index) } }
-        } catch { alert = .problem(LocalizedText(error: error)) }
+            return
+        }
+        // The new name shows at once, and a title the app writes meanwhile gives way to it; the files follow in turn.
+        let previous = (records[index].title, records[index].titleOrigin)
+        records[index].title = title
+        records[index].titleOrigin = .manual
+        libraryChanged()
+        Task {
+            await inOrder(for: id) {
+                guard let index = self.index(of: id) else { return }
+                do {
+                    let renamed = try await self.writer.rename(self.fileReady(self.records[index]), title: title, origin: .manual)
+                    guard let index = self.index(of: id) else { return }
+                    self.take(renamed, at: index)
+                    self.libraryChanged()
+                    await self.persist(index)
+                } catch {
+                    if let index = self.index(of: id), self.records[index].title == title {
+                        (self.records[index].title, self.records[index].titleOrigin) = previous
+                        self.libraryChanged()
+                    }
+                    self.alert = .problem(LocalizedText(error: error))
+                }
+            }
+        }
     }
 }
 #if DEBUG
@@ -2461,15 +2659,14 @@ extension AppModel {
         try? await Task.sleep(for: .seconds(2))
         guard let index = index(of: id) else { return }
         let zh = InterfaceLanguage.current == .simplifiedChinese
-        var updated = records[index]
-        updated.summary = zh
+        records[index].summary = zh
             ? "- 太阳能板由许多小单元组成，每个单元含一层薄薄的硅。\n- 阳光使硅中的电子脱离，产生直流电。\n- 逆变器把直流电转换为家用的交流电。\n- 下周讲电池如何储存这些电能。"
             : "- Solar panels are made of many small cells, each with a thin layer of silicon.\n- Sunlight knocks electrons loose in the silicon and creates a direct current.\n- An inverter turns it into the alternating current used at home.\n- Next week: how batteries store this energy."
-        updated.summaryLanguage = zh ? "zh" : "en"
-        if (updated.titleOrigin ?? .generated) == .generated {
-            updated = renamed(updated, to: zh ? "太阳能板发电原理简介" : "How Solar Panels Generate Electricity", origin: .generated) ?? updated
+        records[index].summaryLanguage = zh ? "zh" : "en"
+        if (records[index].titleOrigin ?? .generated) == .generated {
+            await renameGenerated(id, to: zh ? "太阳能板发电原理简介" : "How Solar Panels Generate Electricity")
         }
-        records[index] = updated
+        guard let index = self.index(of: id) else { return }
         await persist(index)
         libraryChanged()
     }
@@ -2498,7 +2695,7 @@ extension AppModel {
         for (index, item) in library.enumerated() {
             var record = TranscriptRecord(title: zh ? item.5 : item.4, source: .microphone, language: "en", speechModel: "gemini-transcribe-live-1")
             record.createdAt = day(item.0, item.1, item.2)
-            record.status = index == 3 ? .interrupted : .completed
+            record.status = .completed
             record.recordingDuration = item.3
             if index == 0 {
                 record.segments = Self.lecture.map { line in
@@ -2509,6 +2706,13 @@ extension AppModel {
                 record.targetLanguage = "zh"
             } else {
                 record.segments = [TranscriptSegment(start: 0, end: 4, text: "…"), TranscriptSegment(start: item.3 - 4, end: item.3, text: "…")]
+            }
+            if index == 3 {
+                // One translated transcript whose last line failed, for the triangle and the row under its title.
+                record.targetLanguage = "zh"
+                record.segments[0].translation = "…"
+                record.segments[1].translationError = LocalizedText("Connect to the internet and try again.")
+                record.segments[1].translationSource = record.segments[1].text
             }
             try? store.save(record)
         }

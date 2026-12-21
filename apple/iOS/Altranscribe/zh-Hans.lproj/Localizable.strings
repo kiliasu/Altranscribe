@@ -2,22 +2,18 @@
 "Settings" = "设置";
 "Share" = "共享";
 "Version" = "版本";
-"Live Model" = "实时模型";
 "File Model" = "文件模型";
-"Starting…" = "正在启动…";
 "Finishing…" = "正在收尾…";
 "Rename" = "重新命名";
 "Failed" = "失败";
-"Discard this recording?" = "丢弃本次转写？";
+"Discard this recording?" = "丢弃这次录音？";
 "Discard" = "丢弃";
-"On This iPhone" = "本机";
-"On This iPad" = "本机";
 "Allow microphone access in Settings." = "请在“设置”中允许使用麦克风。";
 "Open Settings" = "打开设置";
-"Apple SpeechTranscriber is unavailable on this Mac." = "此设备无法使用 Apple 语音，请换用其他引擎。";
+"Apple SpeechTranscriber is unavailable on this Mac." = "此设备无法使用 Apple 语音，请换用其他语音模型。";
 "This Mac is not connected to the internet. Check the network and try again." = "请连接互联网后重试。";
 "This Mac went offline. The received text was retained." = "此设备已断网，请恢复网络后重新开始。";
-"Transcription could not keep up. Capture stopped and text was retained. Try a smaller model." = "此设备处理不过来，会话已停止，请换用较小的模型。";
+"Transcription could not keep up. Capture stopped and text was retained. Try a smaller model." = "此设备处理不过来，转写已停止，请换用其他语音模型。";
 "No API key is saved for %@. Add one in Settings." = "请添加 %@ 的 API 密钥。";
 "New Recording" = "新录音";
 "Turn off Reduce Background Noise and try again." = "请关闭“降低背景噪音”后重试。";
@@ -46,7 +42,7 @@
 "Transcribe Again" = "重新转写";
 "Choose another file; this one couldn't be opened." = "无法打开此文件，请换一个。";
 "Connect to the internet and try again." = "请连接互联网后重试。";
-"Free up space, then try again." = "请释放存储空间后重试。";
+"Free up space, then try again." = "请腾出空间后重试。";
 
 /* Choosing several, and Info */
 "Select" = "选择";
@@ -88,3 +84,11 @@
 "Stop Recording" = "停止录音";
 "Allow HTTP to Tailscale IPs" = "允许以 HTTP 连接 Tailscale IP";
 "Allow Local Network access in Settings." = "请在“设置”中允许访问本地网络。";
+
+/* 0.9.1 */
+"Translation" = "译文";
+"Discard Recording…" = "丢弃录音…";
+"Recording Now" = "正在录音";
+"Remove API Key" = "移除 API 密钥";
+"End the call or close other apps using the microphone, then try again." = "请结束通话或关闭其他正在使用麦克风的 App，然后重试。";
+"Multiple audio tracks. Export the track you want as a separate file." = "此文件包含多条音轨，请将需要转写的音轨单独导出后重试。";

@@ -175,7 +175,7 @@
 "Pause / Resume" = "Pause / Resume";
 "Paused" = "Paused";
 "Pending translations: %@" = "Pending translations: %@";
-"Plain text (TXT)" = "Plain text (TXT)";
+"Plain text (TXT)" = "Plain Text (TXT)";
 "Preparing…" = "Starting…";
 "Previous 30 Days" = "Previous 30 Days";
 "Previous 7 Days" = "Previous 7 Days";
@@ -311,7 +311,7 @@
 "Use GPU" = "Use GPU";
 "Vocabulary" = "Vocabulary";
 "Vocabulary hints for this model cannot contain < or >." = "Remove < and > from the vocabulary.";
-"Web page (HTML)" = "Web page (HTML)";
+"Web page (HTML)" = "Web Page (HTML)";
 "Workspace ID" = "Workspace ID";
 "Yesterday" = "Yesterday";
 "%@ waiting" = "%@ waiting";

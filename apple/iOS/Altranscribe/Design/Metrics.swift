@@ -16,8 +16,10 @@ enum Size {
     static let recordDisc: CGFloat = 56
     /// The disc of the small Record on a page without the library; 44 across with its ring.
     static let smallRecordDisc: CGFloat = 28
-    /// The tallest of the level bars.
+    /// The tallest of the level bars, each bar's width, and how short one is when unlit.
     static let levelBar: CGFloat = 16
+    static let levelBarWidth: CGFloat = 3
+    static let levelBarRest: CGFloat = 4
     /// The empty-detail glyph on a wide screen.
     static let emptyGlyph: CGFloat = 56
     /// Captions' text before it is pinched: the large title, half as large again.

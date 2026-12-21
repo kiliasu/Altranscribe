@@ -47,9 +47,8 @@ struct ExportedTranscript: Transferable {
             .appendingPathComponent("Export", isDirectory: true)
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let name = record.shownTitle.components(separatedBy: CharacterSet(charactersIn: "/:\\")).joined(separator: " ")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        let url = folder.appendingPathComponent(name.isEmpty ? "Transcript" : name).appendingPathExtension(format.rawValue)
+        // As the export of many names its files: no hidden file, and never a name too long for the disk.
+        let url = folder.appendingPathComponent(TranscriptExport.filename(for: record.shownTitle)).appendingPathExtension(format.rawValue)
         try TranscriptExport.render(record, as: format).write(to: url, atomically: true, encoding: .utf8)
         return url
     }

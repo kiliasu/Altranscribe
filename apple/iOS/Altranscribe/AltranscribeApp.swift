@@ -35,6 +35,7 @@ struct WindowActions {
     let captions: Action?
     /// With a transcript open.
     let info: Action?
+    let delete: Action?
 }
 
 extension FocusedValues {
@@ -66,6 +67,11 @@ struct AppCommands: Commands {
             Button(L("Search")) { actions?.find?() }
                 .keyboardShortcut("f", modifiers: .command)
                 .disabled(actions?.find == nil)
+        }
+        CommandGroup(after: .pasteboard) {
+            Button(L("Delete Transcript…")) { actions?.delete?() }
+                .keyboardShortcut(.delete, modifiers: .command)
+                .disabled(actions?.delete == nil)
         }
         CommandGroup(before: .toolbar) {
             Button(T("Captions")) { actions?.captions?() }

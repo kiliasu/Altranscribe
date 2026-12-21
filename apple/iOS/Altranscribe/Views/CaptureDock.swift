@@ -8,10 +8,12 @@ struct RecordButton: View {
     let kind: Kind
     let model: AppModel
     var start: () -> Void = {}
+    /// Inside a bar that is glass already, as the session bar: the square alone, without a ring of its own.
+    var plain = false
     private var s = Scaled()
 
-    init(kind: Kind, model: AppModel, start: @escaping () -> Void = {}) {
-        self.kind = kind; self.model = model; self.start = start
+    init(kind: Kind, model: AppModel, start: @escaping () -> Void = {}, plain: Bool = false) {
+        self.kind = kind; self.model = model; self.start = start; self.plain = plain
     }
 
     private var recording: Bool { model.isCapturing }
@@ -21,7 +23,7 @@ struct RecordButton: View {
         let disc = kind == .large ? s.recordDisc : s.smallRecordDisc
         let side = recording ? disc / 2 : disc
         let corner = recording ? (kind == .large ? Radius.stopSquare : Radius.stopSquare / 2) : side / 2
-        Button(action: tap) {
+        let button = Button(action: tap) {
             ZStack {
                 if busy {
                     ProgressView()
@@ -32,15 +34,19 @@ struct RecordButton: View {
                 }
             }
             .frame(width: disc, height: disc)
+            // Without a ring the whole target is the label's: a tap near the square stops, not the bar around it.
+            .frame(minWidth: plain ? Size.target : nil, minHeight: plain ? Size.target : nil)
+            .contentShape(.rect)
             .animation(.smooth(duration: 0.25), value: recording)
         }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.circle)
+        Group {
+            if plain { button.buttonStyle(.plain) } else { button.buttonStyle(.glass).buttonBorderShape(.circle) }
+        }
         .frame(minWidth: Size.target, minHeight: Size.target)
         .disabled(model.phase == .finishing)
         .accessibilityLabel(label)
-        // ⌘R is the menu's; ⌘. also stops.
-        .keyboardShortcut(recording ? KeyboardShortcut(".", modifiers: .command) : nil)
+        .accessibilityShowsLargeContentViewer { Label(label, systemImage: recording ? "stop.fill" : "record.circle") }
+        // ⌘R is the menu's. ⌘. stays the system's: on a keyboard without Escape it closes what is open.
     }
 
     private var label: String {
@@ -119,18 +125,23 @@ struct PairMenu: View {
             // The words while they fit — only where it goes, the menu says the rest — and the symbol alone when
             // they don't: never a word cut short.
             ViewThatFits(in: .horizontal) {
-                if let to = pair.to {
-                    Text("\(Image(systemName: "arrow.right")) \(to)")
-                } else {
-                    // One word alone says nothing about what it is; the symbol says language.
-                    Text("\(Image(systemName: "translate")) \(pair.from)")
-                }
+                words
                 Image(systemName: "translate")
             }
         }
         .lineLimit(1)
         .accessibilityLabel(L("Language"))
         .accessibilityValue(pair.to.map { pair.from + ", " + L("Translate To") + " " + $0 } ?? pair.from)
+    }
+
+    @ViewBuilder private var words: some View {
+        let pair = model.pairLabel
+        if let to = pair.to {
+            Text("\(Image(systemName: "arrow.right")) \(to)")
+        } else {
+            // One word alone says nothing about what it is; the symbol says language.
+            Text("\(Image(systemName: "translate")) \(pair.from)")
+        }
     }
 
     private var translation: Binding<String?> {
@@ -220,6 +231,7 @@ struct SmallRecord: View {
             .padding(.top, Space.x12)
             .padding(.bottom, Space.x8)
             .frame(maxWidth: .infinity)
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
     }
 }
 
@@ -232,6 +244,7 @@ struct SessionBar: View {
     /// Whether the page around the bar already keeps it off the screen's edges, as a list's bottom bar does.
     var inset = true
     @Environment(\.layoutMetrics) private var metrics
+    @Environment(\.dynamicTypeSize) private var typeSize
     private var s = Scaled()
 
     init(model: AppModel, open: @escaping () -> Void, namespace: Namespace.ID, inset: Bool = true) {
@@ -242,14 +255,19 @@ struct SessionBar: View {
         HStack(spacing: Space.x12) {
             HStack(spacing: Space.x12) {
                 SessionStatus(model: model, compact: true)
-                LatestWords(text: model.latestLine)
-                    .accessibilityHidden(true)
+                // At the largest sizes the time and Stop take the bar; the words are on the session's page.
+                if !typeSize.isAccessibilitySize {
+                    LatestWords(text: model.latestLine)
+                        .accessibilityHidden(true)
+                } else {
+                    Spacer(minLength: .zero)
+                }
             }
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isButton)
             .accessibilityAction(named: L("Open Transcript"), open)
-            // The session screen's Stop, small: a red square in a glass ring.
-            RecordButton(kind: .small, model: model)
+            // The session screen's Stop, small: the red square in the bar's own glass.
+            RecordButton(kind: .small, model: model, plain: true)
         }
         .padding(.leading, Space.x20)
         .padding([.vertical, .trailing], Space.x4)
@@ -262,6 +280,7 @@ struct SessionBar: View {
         .padding(.top, Space.x12)
         .padding(.bottom, Space.x8)
         .frame(maxWidth: .infinity)
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
     }
 }
 
@@ -304,6 +323,8 @@ enum SessionTransition {
 struct SessionStatus: View {
     let model: AppModel
     var compact = false
+    /// Still, without the level: captions with their controls away, so the screen can rest for hours.
+    var quiet = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var s = Scaled()
 
@@ -311,7 +332,7 @@ struct SessionStatus: View {
         HStack(alignment: .firstTextBaseline, spacing: Space.x8) {
             switch model.phase {
             case .paused:
-                Image(systemName: "pause.fill").foregroundStyle(.secondary)
+                Image(systemName: "pause.fill").foregroundStyle(.secondary).accessibilityHidden(true)
                 SessionClock(model: model).foregroundStyle(.secondary)
             case .finishing:
                 SessionClock(model: model).foregroundStyle(.secondary)
@@ -320,15 +341,17 @@ struct SessionStatus: View {
                     .font(compact ? .caption2 : .footnote)
                     .baselineOffset(compact ? .zero : Optical.dotLift)
                     .foregroundStyle(.red)
-                    .symbolEffect(.pulse, options: .repeat(.continuous), isActive: !reduceMotion)
+                    .symbolEffect(.pulse, options: .repeat(.continuous), isActive: !reduceMotion && !quiet)
+                    .accessibilityHidden(true)
                 SessionClock(model: model)
             }
             if model.phase == .recording || model.phase == .paused {
                 if model.isOffline || model.translationOffline {
                     Image(systemName: "wifi.slash")
                         .foregroundStyle(.secondary)
-                        .symbolEffect(.pulse, options: .repeat(.continuous), isActive: !reduceMotion)
-                } else if !compact && model.phase == .recording {
+                        .symbolEffect(.pulse, options: .repeat(.continuous), isActive: !reduceMotion && !quiet)
+                        .accessibilityHidden(true)
+                } else if !compact && !quiet && model.phase == .recording {
                     LevelBars(levels: model.levels)
                         .frame(width: s.levelBar + Space.x4, height: s.levelBar)
                         .alignmentGuide(.firstTextBaseline) { $0[.bottom] }
@@ -342,10 +365,10 @@ struct SessionStatus: View {
             switch model.phase {
             case .finishing: Text(T("Finishing…"))
             case .paused: Text(L("Paused")); label
-            default: Text(L("Recording")); label
+            default: Text(T("Recording Now")); label
             }
         }
-        .accessibilityValue(model.isOffline ? T("Offline") : "")
+        .accessibilityValue(model.isOffline || model.translationOffline ? T("Offline") : "")
     }
 }
 
@@ -382,5 +405,6 @@ struct PauseButton: View {
         .opacity(model.phase == .finishing ? 0 : 1)
         .disabled(model.phase == .finishing)
         .accessibilityLabel(paused ? L("Resume") : L("Pause"))
+        .accessibilityShowsLargeContentViewer { Label(paused ? L("Resume") : L("Pause"), systemImage: paused ? "play.fill" : "pause.fill") }
     }
 }

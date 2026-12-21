@@ -9,7 +9,7 @@ enum DisplayMode: String, CaseIterable, Identifiable {
         switch self {
         case .both: T("Original and Translation")
         case .original: T("Original")
-        case .translation: L("Translation")
+        case .translation: T("Translation")
         }
     }
 }
@@ -29,6 +29,10 @@ struct SessionView: View {
     @State private var userScrolling = false
     @State private var discarding = false
     @State private var barHeight: CGFloat = .zero
+    @State private var paragraphs = Paragraphs.Cache()
+    /// The paragraph VoiceOver is on: reading back an earlier one stops the page following the newest words.
+    @AccessibilityFocusState private var focused: UUID?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var s = Scaled()
 
     init(collapse: (() -> Void)?, openCaptions: @escaping () -> Void) {
@@ -39,16 +43,17 @@ struct SessionView: View {
     var body: some View {
         let record = model.activeRecord
         let translated = record?.targetLanguage != nil
-        let paragraphs = Paragraphs.make(record?.segments ?? [], translated: translated)
-        let blocks = Paragraphs.blocks(paragraphs, gaps: record.flatMap { model.gapStates[$0.id] } ?? [])
+        let blocks = paragraphs.blocks(record?.segments ?? [], translated: translated,
+                                       gaps: record.flatMap { model.gapStates[$0.id] } ?? [])
         ScrollView {
             LazyVStack(alignment: .leading, spacing: s.x32) {
                 ForEach(blocks) { block in
                     switch block {
                     case .paragraph(let paragraph):
                         ParagraphView(paragraph: paragraph, emphasis: .session, display: translated ? display : .original,
-                                      showsTime: false)
-                            .transition(.opacity.combined(with: .offset(y: Space.x8)))
+                                      showsTime: false, waits: model.phase == .recording && !model.translationOffline)
+                            .accessibilityFocused($focused, equals: paragraph.id)
+                            .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: Space.x8)))
                     case .gap(let gap):
                         GapRow(gap: gap, retry: nil)
                     }
@@ -65,22 +70,26 @@ struct SessionView: View {
         .fadesUnderBottomBar(barHeight)
         .safeAreaBar(edge: .bottom) { SessionDeck(model: model).modifier(BarHeightReader(height: $barHeight)) }
         .onScrollPhaseChange { _, phase in userScrolling = phase == .interacting || phase == .decelerating }
-        .onScrollGeometryChange(for: Bool.self) { geometry in
-            geometry.contentOffset.y + geometry.containerSize.height - geometry.contentInsets.bottom >= geometry.contentSize.height - Space.x32
-        } action: { _, atBottom in
-            if atBottom { following = true } else if userScrolling { following = false }
+        .onScrollGeometryChange(for: ScrollPlace.self) { geometry in
+            ScrollPlace(offset: geometry.contentOffset.y, height: geometry.contentSize.height,
+                        atBottom: geometry.contentOffset.y + geometry.containerSize.height
+                        - geometry.contentInsets.bottom >= geometry.contentSize.height - Space.x32)
+        } action: { old, new in
+            // A move up the page that the page didn't make — a finger, or VoiceOver's scroll — leaves the newest words.
+            // The text being laid out again, as when captions close, moves the page too, but changes its height.
+            let movedUp = new.offset < old.offset - Space.x8 && abs(new.height - old.height) < 1
+            if new.atBottom { following = true } else if userScrolling || movedUp { following = false }
         }
-        .onChange(of: record?.segments.last?.text) {
-            if following { withAnimation(.smooth(duration: 0.25)) { position.scrollTo(edge: .bottom) } }
+        .onChange(of: focused) { _, paragraph in
+            if let paragraph, paragraph != blocks.last?.paragraphID { following = false }
         }
-        .onChange(of: record?.segments.last?.translation) {
-            if following { withAnimation(.smooth(duration: 0.25)) { position.scrollTo(edge: .bottom) } }
-        }
+        .onChange(of: record?.segments.last?.text) { followNewest() }
+        .onChange(of: record?.segments.last?.translation) { followNewest() }
         .overlay {
             if blocks.isEmpty {
                 Text(L("Listening"))
                     .font(.title3)
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
                     .allowsHitTesting(false)
             }
         }
@@ -91,6 +100,7 @@ struct SessionView: View {
             if let collapse {
                 ToolbarItem(placement: .topBarLeading) {
                     Button(action: collapse) { Label(T("Collapse"), systemImage: "chevron.down") }
+                        .keyboardShortcut(.cancelAction)
                 }
             }
             ToolbarItem(placement: .topBarTrailing) {
@@ -103,14 +113,25 @@ struct SessionView: View {
                     }
                     .pickerStyle(.inline)
                 }
-                Button(L("Discard Recording…"), systemImage: "trash", role: .destructive) { discarding = true }
+                Button(T("Discard Recording…"), systemImage: "trash", role: .destructive) { discarding = true }
             }
         }
         .alert(T("Discard this recording?"), isPresented: $discarding) {
             Button(T("Discard"), role: .destructive) { model.discard() }
             Button(L("Cancel"), role: .cancel) {}
         }
+        .accessibilityAction(.escape) { collapse?() }
+    }
 
+    private struct ScrollPlace: Equatable {
+        let offset: CGFloat
+        let height: CGFloat
+        let atBottom: Bool
+    }
+
+    private func followNewest() {
+        guard following else { return }
+        if reduceMotion { position.scrollTo(edge: .bottom) } else { withAnimation(.smooth(duration: 0.25)) { position.scrollTo(edge: .bottom) } }
     }
 
     @ViewBuilder private func jumpToLatest(visible: Bool) -> some View {
@@ -128,8 +149,9 @@ struct SessionView: View {
             .buttonBorderShape(.circle)
             .frame(minWidth: Size.target, minHeight: Size.target)
             .padding(.trailing, metrics.margin)
-            .padding(.bottom, Space.x12)
-            .transition(.opacity.combined(with: .scale(scale: 0.85)))
+            // Above the time, Stop and Pause, never over them.
+            .padding(.bottom, barHeight + Space.x12)
+            .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.85)))
         }
     }
 }
@@ -196,11 +218,15 @@ struct ParagraphView: View {
     let showsTime: Bool
     /// Words to mark for a moment: the page was opened from a search for them.
     var marked: String?
+    /// Whether a translation is on its way while the session listens: not while paused, or with the service away.
+    var waits = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var s = Scaled()
 
-    init(paragraph: Paragraph, emphasis: Emphasis, display: DisplayMode, showsTime: Bool, marked: String? = nil) {
+    init(paragraph: Paragraph, emphasis: Emphasis, display: DisplayMode, showsTime: Bool, marked: String? = nil,
+         waits: Bool = true) {
         self.paragraph = paragraph; self.emphasis = emphasis; self.display = display; self.showsTime = showsTime
-        self.marked = marked
+        self.marked = marked; self.waits = waits
     }
 
     /// The text with every place the marked words are found highlighted, as Find on a page does.
@@ -235,10 +261,10 @@ struct ParagraphView: View {
                 if let translation = paragraph.translation {
                     text(translation)
                         .foregroundStyle(display == .both && !translationLeads ? .secondary : .primary)
-                } else if paragraph.awaitingTranslation && emphasis == .session {
+                } else if paragraph.awaitingTranslation && emphasis == .session && waits {
                     Image(systemName: "ellipsis")
                         .foregroundStyle(.tertiary)
-                        .symbolEffect(.variableColor.iterative, options: .repeat(.continuous))
+                        .symbolEffect(.variableColor.iterative, options: .repeat(.continuous), isActive: !reduceMotion)
                         .accessibilityHidden(true)
                 }
             }
@@ -262,16 +288,23 @@ struct GapRow: View {
             if gap.filling {
                 ProgressView().controlSize(.small)
             } else if gap.failed, let retry {
-                Button(action: retry) { Label(L("Retry"), systemImage: "arrow.clockwise").labelStyle(.iconOnly) }
-                    .buttonStyle(.borderless)
-                    .frame(minWidth: Size.target, minHeight: Size.target)
+                Button(action: retry) {
+                    Label(L("Retry"), systemImage: "arrow.clockwise")
+                        .labelStyle(.iconOnly)
+                        .frame(minWidth: Size.target, minHeight: Size.target)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.borderless)
             }
         }
         .font(.footnote)
         .foregroundStyle(.secondary)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(T("Offline"))
-        .accessibilityValue(range)
+        .accessibilityValue(gap.filling ? range + ", " + L("Transcribing") : range)
+        .accessibilityActions {
+            if gap.failed, !gap.filling, let retry { Button(L("Retry"), action: retry) }
+        }
     }
 
     private var range: String {

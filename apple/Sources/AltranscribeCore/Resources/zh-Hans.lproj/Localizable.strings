@@ -357,5 +357,5 @@
 "Check translation alignment." = "请核对译文对应关系。";
 "Some input and translation boundaries could not be matched." = "部分原文和译文无法确认逐句对应关系。";
 "Mark Reviewed" = "已核对";
-"Use the server's ts.net name for HTTP over Tailscale, or allow Tailscale IPs in Advanced settings." = "通过 Tailscale 使用 HTTP 时，请填写服务器的 ts.net 名字，或在「高级」设置中允许 Tailscale IP。";
+"Use the server's ts.net name for HTTP over Tailscale, or allow Tailscale IPs in Advanced settings." = "通过 Tailscale 使用 HTTP 时，请填写服务器的 ts.net 名字，或在“高级”设置中允许 Tailscale IP。";
 "Allow HTTP to Tailscale IPs" = "允许以 HTTP 连接 Tailscale IP";

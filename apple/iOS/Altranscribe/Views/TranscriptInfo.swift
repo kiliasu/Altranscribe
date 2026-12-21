@@ -22,7 +22,10 @@ struct TranscriptInfo: View {
                         if let recorded = record.recordedAt {
                             LabeledContent(T("Recorded"), value: fullDate(recorded))
                         }
-                        if record.duration >= 1 { LabeledContent(L("Duration"), value: clock(record.duration)) }
+                        if record.duration >= 1 {
+                            LabeledContent(L("Duration"), value: clock(record.duration))
+                                .accessibilityValue(spokenLength(record.duration))
+                        }
                         LabeledContent(T("Words")) {
                             if let words { Text(words.formatted()) } else { ProgressView().controlSize(.small) }
                         }
@@ -96,7 +99,7 @@ struct TranscriptInfo: View {
     }
 
     private static func language(_ code: String) -> String {
-        code == "auto" ? T("Auto") : AppModel.languageName(code)
+        code == "auto" ? L("Detect Automatically") : AppModel.languageName(code)
     }
 
     private static func engine(_ stored: String) -> String {

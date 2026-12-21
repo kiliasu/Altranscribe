@@ -86,7 +86,7 @@ private struct ServiceSection<Extra: View>: View {
             APIKeyField(target: .service(service))
             extra()
             if model.hasKey(service) {
-                Button(L("Remove"), role: .destructive) { removing = true }
+                Button(T("Remove API Key"), role: .destructive) { removing = true }
                     .confirmationDialog(T("Remove the API key?"), isPresented: $removing, titleVisibility: .visible) {
                         Button(L("Remove"), role: .destructive) { Task { await model.removeKey(for: service) } }
                         Button(L("Cancel"), role: .cancel) {}
@@ -192,7 +192,7 @@ private struct CustomServerFields: View {
         APIKeyField(target: .custom)
             .disabled(model.customAddress.isEmpty)
         if model.customKeySaved {
-            Button(L("Remove"), role: .destructive) { removing = true }
+            Button(T("Remove API Key"), role: .destructive) { removing = true }
                 .confirmationDialog(T("Remove the API key?"), isPresented: $removing, titleVisibility: .visible) {
                     Button(L("Remove"), role: .destructive) { Task { await model.saveCustomKey("") } }
                     Button(L("Cancel"), role: .cancel) {}
@@ -233,6 +233,13 @@ struct APIKeyField: View {
         }
     }
 
+    private var spokenLabel: String {
+        switch target {
+        case .service(let service): service.title + ", " + L("API Key")
+        case .custom: L("API Key")
+        }
+    }
+
     var body: some View {
         HStack(spacing: Space.x12) {
             SecureField(L("API Key"), text: $key, prompt: Text(saved ? "••••••••••••••••" : L("API Key")))
@@ -242,10 +249,13 @@ struct APIKeyField: View {
                 .focused($focused)
                 .submitLabel(.done)
                 .onSubmit(save)
+                // Read as the service's key, and as saved rather than as a row of dots.
+                .accessibilityLabel(spokenLabel)
+                .accessibilityValue(saved && key.isEmpty ? L("Saved") : "")
             if saved && key.isEmpty {
                 Image(systemName: "checkmark")
                     .foregroundStyle(.secondary)
-                    .accessibilityLabel(L("Saved"))
+                    .accessibilityHidden(true)
             }
             PasteButton(payloadType: String.self) { strings in
                 guard let pasted = strings.first?.trimmingCharacters(in: .whitespacesAndNewlines), !pasted.isEmpty else { return }
@@ -363,14 +373,14 @@ private struct AdvancedSettings: View {
 /// The languages Apple Speech can hear on this device, each downloaded once.
 struct AppleSpeechSettings: View {
     @Environment(AppModel.self) private var model
-    @State private var states: [String: AppleSpeechStatus] = [:]
+    @State private var states: [String: AppleSpeechStatus]?
     @State private var installing: Set<String> = []
 
     var body: some View {
         Form {
             ForEach(AppSettings.languages.filter { $0.0 != "auto" }, id: \.0) { code, name in
                 let locale = AppModel.appleLocale(forLanguage: code)
-                if let state = states[locale], state != .unsupported, state != .unavailable {
+                if let state = states?[locale], state != .unsupported, state != .unavailable {
                     LabeledContent(name) {
                         if state == .installed {
                             Text(L("Installed"))
@@ -383,18 +393,30 @@ struct AppleSpeechSettings: View {
                 }
             }
         }
+        .overlay {
+            if let states {
+                if !states.values.contains(where: { $0 != .unsupported && $0 != .unavailable }) {
+                    ContentUnavailableView(T("Apple SpeechTranscriber is unavailable on this Mac."),
+                                           systemImage: "waveform")
+                }
+            } else {
+                ProgressView()
+            }
+        }
         .navigationTitle(L("Apple Speech"))
         .navigationBarTitleDisplayMode(.inline)
         .task { await refresh() }
     }
 
+    /// Every language's state, asked for all at once.
     private func refresh() async {
-        var next: [String: AppleSpeechStatus] = [:]
-        for code in AppSettings.languages.map(\.0) where code != "auto" {
-            let locale = AppModel.appleLocale(forLanguage: code)
-            next[locale] = await NativeAppleSpeech.status(locale: locale)
+        let locales = AppSettings.languages.map(\.0).filter { $0 != "auto" }.map(AppModel.appleLocale(forLanguage:))
+        states = await withTaskGroup(of: (String, AppleSpeechStatus).self) { group in
+            for locale in Set(locales) { group.addTask { (locale, await NativeAppleSpeech.status(locale: locale)) } }
+            var next: [String: AppleSpeechStatus] = [:]
+            for await (locale, state) in group { next[locale] = state }
+            return next
         }
-        states = next
     }
 
     private func install(_ locale: String) {

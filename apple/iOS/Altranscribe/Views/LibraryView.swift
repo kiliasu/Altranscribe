@@ -10,20 +10,25 @@ struct RowInfo: Identifiable, Equatable {
     let duration: Double
     let status: RecordStatus
     let hasRecording: Bool
+    let isFile: Bool
+    /// What went wrong, as the page says it, for VoiceOver to read with the row.
+    let problem: String?
     /// While searching, the line that holds the words looked for, when the title doesn't.
     var snippet: AttributedString?
     /// The line the words were found in, for the page to open at.
     var found: UUID?
-    /// Something needs looking at: the session or file was cut short, or lines failed to translate.
+    /// Something needs looking at, said on the transcript's page under its title: what went wrong, or lines that failed
+    /// to translate. A session the system ended is kept as far as it was heard, and is nothing to look at.
     let attention: Bool
     init(_ record: TranscriptRecord, snippet: AttributedString? = nil, found: UUID? = nil) {
         id = record.id; title = record.shownTitle; createdAt = record.createdAt
         duration = record.duration; status = record.status; hasRecording = record.hasRecording == true
+        isFile = record.source == .file
+        problem = record.error.map { T($0) }
         self.snippet = snippet
         self.found = found
         // A file still on its way isn't missing anything yet: its lines are translated last.
-        attention = record.status == .interrupted || record.status == .failed
-            || (record.status != .inProgress && AppModel.failedTranslation(record))
+        attention = record.status != .inProgress && (record.error != nil || AppModel.failedTranslation(record))
     }
 
     /// How a transcript answers a search: not at all (nil), by its title (a row with no line), or by its words or its
@@ -140,6 +145,7 @@ enum LibraryBottom: Equatable { case dock, sessionBar, none }
 struct LibraryView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     /// Whether the library is a sidebar beside the transcript. The column itself always reports a compact width, so the
     /// window's width class is handed in.
     let regular: Bool
@@ -148,6 +154,7 @@ struct LibraryView: View {
     @Binding var reveal: SearchReveal?
     /// Whether the search field is in use.
     @Binding var searchShown: Bool
+    @Binding var query: String
     /// Counts the menu bar's Search: each one puts the keyboard in the field, its words kept.
     let findRequests: Int
     /// Whether a dialog of the library's own is up, so the menu bar waits.
@@ -160,7 +167,6 @@ struct LibraryView: View {
     let pickPhotos: () -> Void
     let openSession: () -> Void
     let namespace: Namespace.ID
-    @State private var query = ""
     @State private var sections: [LibrarySection] = []
     @State private var index = SearchIndex()
     @State private var searching: Task<Void, Never>?
@@ -199,6 +205,7 @@ struct LibraryView: View {
                 searchFocused = true
             }
             .onChange(of: renaming != nil || deleting != nil || deletingPicked) { _, up in dialogUp = up }
+            .onDisappear { dialogUp = false }
             .toolbar { if selecting { selectionBar } else { libraryBar } }
             .onChange(of: model.recordIDs) { _, ids in picked.formIntersection(ids) }
             .alert(T("Rename"), isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
@@ -234,7 +241,12 @@ struct LibraryView: View {
             .onChange(of: model.activeRecordID) { rebuild() }
             .onChange(of: model.fileOrder) { withAnimation(.smooth(duration: 0.3)) { rebuild() } }
             // On a narrow screen nothing stands at the foot but the system's own bar once the session's bar is gone.
-            .onChange(of: bottomControl) { _, bottom in if !regular && bottom != .sessionBar { barHeight = .zero } }
+            .onChange(of: bottomControl) { old, bottom in
+                if !regular && bottom != .sessionBar { barHeight = .zero }
+                // The session's page went over the library, from its bar or from the Lock Screen: choosing ends, so
+                // Escape has one thing to close.
+                if old == .sessionBar, bottom != .sessionBar, model.phase != .idle, selecting { endSelecting() }
+            }
             .task(id: query) {
                 // Typing settles before the library is searched again.
                 try? await Task.sleep(for: .milliseconds(150))
@@ -247,7 +259,9 @@ struct LibraryView: View {
     @ViewBuilder private var bottom: some View {
         switch bottomControl {
         case .dock: if regular { CaptureDock(model: model, start: start, vocabulary: vocabulary, namespace: namespace) }
-        case .sessionBar: SessionBar(model: model, open: openSession, namespace: namespace, inset: false)
+        case .sessionBar:
+            // The session's page goes over a library that has stopped choosing: its Done and Collapse both take Escape.
+            SessionBar(model: model, open: { if selecting { endSelecting() }; openSession() }, namespace: namespace, inset: false)
         case .none: EmptyView()
         }
     }
@@ -268,7 +282,8 @@ struct LibraryView: View {
         .background { if !regular { Color(.systemGroupedBackground).ignoresSafeArea() } }
         // The dock steps back while a sheet is up, so its red doesn't show through the sheet's glass.
         .safeAreaBar(edge: .bottom) {
-            if !selecting {
+            // While choosing, a running session keeps its bar: its time, and Stop.
+            if !selecting || bottomControl == .sessionBar {
                 bottom
                     .modifier(BarHeightReader(height: $barHeight))
                     .opacity(sheet == nil ? 1 : .zero)
@@ -328,15 +343,15 @@ struct LibraryView: View {
             }
             ToolbarSpacer(.flexible, placement: .bottomBar)
             ToolbarItem(placement: .bottomBar) {
-                RecordButton(kind: .large, model: model, start: start)
+                // On its side the bar is low: Record takes the size of a page's.
+                RecordButton(kind: verticalSizeClass == .compact ? .small : .large, model: model, start: start)
                     .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                     // Under a sheet the red would show through its glass.
                     .opacity(sheet == nil ? 1 : .zero)
                     .animation(.smooth(duration: 0.2), value: sheet)
+                    .matchedTransitionSource(id: SessionTransition.id, in: namespace)
             }
             .sharedBackgroundVisibility(.hidden)
-            // The session's page grows out of Record and goes back into it.
-            .matchedTransitionSource(id: SessionTransition.id, in: namespace)
             ToolbarSpacer(.flexible, placement: .bottomBar)
             DefaultToolbarItem(kind: .search, placement: .bottomBar)
         } else if !regular {
@@ -450,7 +465,10 @@ struct LibraryView: View {
             // Dragged out — to Files, Mail, Notes, another app beside it — a transcript goes as a text file.
             .draggable(export(row, as: .text))
             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                Button(L("Delete"), systemImage: "trash", role: .destructive) { deleting = row.id }
+                // Red without the destructive role: with it the list takes the row away before it is confirmed, and on
+                // iPad the confirmation, which points at the row, goes with it.
+                Button(L("Delete"), systemImage: "trash") { deleting = row.id }
+                    .tint(.red)
             }
             .contextMenu(menuItems: { if !selecting { menu(for: row) } })
             .confirmationDialog(L("Delete this transcript?"), isPresented: deletingBinding(row.id), titleVisibility: .visible) {
@@ -501,7 +519,8 @@ struct LibraryView: View {
         }
         Button(L("Info"), systemImage: "info.circle") { sheet = .info(row.id) }
         Button(L("Rename…"), systemImage: "pencil") { renameText = row.title; renaming = row.id }
-        if let record = model.records.first(where: { $0.id == row.id }), model.canTranscribeAgain(record) {
+        // From the row, not the transcript: a row's menu doesn't follow every word of a running session.
+        if model.canTranscribeAgain(row.id, isFile: row.isFile, status: row.status) {
             Button(T("Transcribe Again"), systemImage: "arrow.clockwise") { model.transcribeAgain(row.id) }
         }
         Divider()
@@ -537,6 +556,8 @@ struct LibraryRow: View {
     /// Lines of it are being sent to be translated: a failure among them isn't one yet.
     var sending = false
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     private var attention: Bool { row.attention && !(sending && row.status == .completed) }
 
     var body: some View {
@@ -544,12 +565,15 @@ struct LibraryRow: View {
             HStack(alignment: .firstTextBaseline, spacing: Space.x8) {
                 Text(row.title)
                     .font(.headline)
-                    .lineLimit(2)
+                    // At the largest sizes a title takes the lines it needs rather than losing its end.
+                    .lineLimit(typeSize.isAccessibilitySize ? 6 : 2)
                 Spacer(minLength: .zero)
+                // The row's value says these in words.
                 if missingStretch {
-                    Image(systemName: "wifi.slash").font(.subheadline).foregroundStyle(.secondary)
+                    Image(systemName: "wifi.slash").font(.subheadline).foregroundStyle(.secondary).accessibilityHidden(true)
                 } else if attention {
                     Image(systemName: "exclamationmark.triangle.fill").font(.subheadline).foregroundStyle(.orange)
+                        .accessibilityHidden(true)
                 }
             }
             if let snippet = row.snippet {
@@ -562,15 +586,11 @@ struct LibraryRow: View {
                 HStack(alignment: .firstTextBaseline, spacing: Space.x8) {
                     Text(rowDate(row.createdAt))
                     Spacer(minLength: .zero)
-                    if let progress {
-                        ProgressRing(value: progress, active: running, indeterminate: indeterminate)
-                    } else if row.duration >= 1 {
-                        Text(clock(row.duration)).monospacedDigit()
-                    }
+                    length
                 }
                 VStack(alignment: .leading, spacing: Space.x4) {
                     Text(rowDate(row.createdAt))
-                    if row.duration >= 1 { Text(clock(row.duration)).monospacedDigit() }
+                    length
                 }
             }
             .font(.subheadline)
@@ -580,14 +600,20 @@ struct LibraryRow: View {
         .accessibilityValue(statusValue)
     }
 
+    /// How far a file has got, or how long the transcript runs, read out as a length rather than as a time of day.
+    @ViewBuilder private var length: some View {
+        if let progress {
+            ProgressRing(value: progress, active: running, indeterminate: indeterminate)
+        } else if row.duration >= 1 {
+            Text(clock(row.duration)).monospacedDigit().accessibilityLabel(spokenLength(row.duration))
+        }
+    }
+
     private var statusValue: String {
         if let progress { return L("In Progress") + ", " + progress.formatted(.percent.precision(.fractionLength(0))) }
         if missingStretch { return T("Offline") }
-        switch row.status {
-        case .interrupted: return L("Interrupted")
-        case .failed: return T("Failed")
-        default: return attention ? T("Not translated") : ""
-        }
+        guard attention else { return "" }
+        return row.problem ?? T("Not translated")
     }
 }
 

@@ -6,6 +6,7 @@ import AltranscribeCore
 /// by the root in the one full-screen cover, so turning the phone or resizing the window keeps them up.
 struct CaptionsView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.layoutMetrics) private var metrics
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.accessibilitySwitchControlEnabled) private var switchControl
@@ -74,8 +75,23 @@ struct CaptionsView: View {
     /// is up to and with the lead.
     private static func lines(_ segments: [TranscriptSegment], translated: Bool, offline: Bool, count: Int,
                               translationOnly: Bool) -> [(segment: TranscriptSegment, role: Role)] {
-        let visible = segments.filter { $0.text.contains { !$0.isWhitespace } || hasTranslation($0) }
+        // Only the newest lines show: those of a long session before them are looked at only when the newest don't
+        // tell enough, as when its translations stopped coming a while ago.
+        var take = count + 16
+        while true {
+            let tail = segments.suffix(take)
+            let visible = tail.filter { $0.text.contains { !$0.isWhitespace } || hasTranslation($0) }
+            if let lines = lines(visible: visible, whole: tail.count == segments.count, translated: translated,
+                                 offline: offline, count: count, translationOnly: translationOnly) { return lines }
+            take *= 4
+        }
+    }
+
+    /// The lines among the newest visible ones; nil when there are too few of them to tell, without the ones before.
+    private static func lines(visible: [TranscriptSegment], whole: Bool, translated: Bool, offline: Bool, count: Int,
+                              translationOnly: Bool) -> [(segment: TranscriptSegment, role: Role)]? {
         guard translated else {
+            guard whole || visible.count >= count else { return nil }
             let shown = visible.suffix(count)
             return shown.enumerated().map { ($0.element, $0.offset == shown.count - 1 ? .lead : .older) }
         }
@@ -83,8 +99,10 @@ struct CaptionsView: View {
             hasTranslation(segment) || segment.translationError != nil || (offline && segment.id != visible.last?.id)
         }
         guard let lead = visible.lastIndex(where: settled) else {
+            guard whole else { return nil }
             return translationOnly ? [] : visible.suffix(2).map { ($0, .waiting) }
         }
+        guard whole || lead + 1 >= count else { return nil }
         let leading = visible[...lead].suffix(count)
         let waiting = translationOnly ? [] : visible[(lead + 1)...].suffix(2)
         return leading.enumerated().map { ($0.element, $0.offset == leading.count - 1 ? .lead : .older) }
@@ -122,7 +140,7 @@ struct CaptionsView: View {
                         }
                     }
                     .opacity(line.role == .older ? Emphasis.older : 1)
-                    .transition(.opacity.combined(with: .offset(y: Space.x16)))
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: Space.x16)))
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -257,7 +275,7 @@ struct CaptionsView: View {
                 .allowsHitTesting(controls && controlsReady)
                 .accessibilityHidden(!controls)
             Spacer(minLength: .zero)
-            SessionStatus(model: model)
+            SessionStatus(model: model, quiet: !controls)
                 .opacity(controls ? 1 : Emphasis.quiet)
             Spacer(minLength: .zero)
             RecordButton(kind: .small, model: model)

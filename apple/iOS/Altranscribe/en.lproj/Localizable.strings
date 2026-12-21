@@ -2,22 +2,18 @@
 "Settings" = "Settings";
 "Share" = "Share";
 "Version" = "Version";
-"Live Model" = "Live Model";
 "File Model" = "File Model";
-"Starting…" = "Starting…";
 "Finishing…" = "Finishing…";
 "Rename" = "Rename";
 "Failed" = "Failed";
 "Discard this recording?" = "Discard this recording?";
 "Discard" = "Discard";
-"On This iPhone" = "On This iPhone";
-"On This iPad" = "On This iPad";
 "Allow microphone access in Settings." = "Allow microphone access in Settings.";
 "Open Settings" = "Open Settings";
-"Apple SpeechTranscriber is unavailable on this Mac." = "Choose another engine; Apple Speech isn't available on this device.";
+"Apple SpeechTranscriber is unavailable on this Mac." = "Choose another speech model; Apple Speech isn't available on this device.";
 "This Mac is not connected to the internet. Check the network and try again." = "Connect to the internet and try again.";
 "This Mac went offline. The received text was retained." = "Reconnect and start a new session; this device went offline.";
-"Transcription could not keep up. Capture stopped and text was retained. Try a smaller model." = "Choose a smaller model; this device couldn't keep up and the session stopped.";
+"Transcription could not keep up. Capture stopped and text was retained. Try a smaller model." = "Choose another speech model; this device couldn't keep up and the session stopped.";
 "No API key is saved for %@. Add one in Settings." = "Add an API key for %@.";
 "New Recording" = "New Recording";
 "Turn off Reduce Background Noise and try again." = "Turn off Reduce Background Noise and try again.";
@@ -37,7 +33,7 @@
 "Stop" = "Stop";
 
 /* Translation after the session, and Apple Intelligence on iPhone and iPad */
-"Complete Translation" = "Complete Translation";
+"Complete Translation" = "Translate the Rest";
 "This Mac does not support Apple Intelligence." = "Choose another text model in Settings; this device doesn't have Apple Intelligence.";
 "Enable Apple Intelligence in System Settings to use the on-device text model." = "Turn on Apple Intelligence in Settings.";
 "Apple's on-device model is not ready. Check Apple Intelligence in System Settings and use the same language for Mac and Siri." = "Apple Intelligence isn't ready yet; check it in Settings.";
@@ -88,3 +84,11 @@
 "Stop Recording" = "Stop Recording";
 "Allow HTTP to Tailscale IPs" = "Allow HTTP to Tailscale IPs";
 "Allow Local Network access in Settings." = "Allow Local Network access in Settings.";
+
+/* 0.9.1 */
+"Translation" = "Translation";
+"Discard Recording…" = "Discard Recording…";
+"Recording Now" = "Recording";
+"Remove API Key" = "Remove API Key";
+"End the call or close other apps using the microphone, then try again." = "End the call or close other apps using the microphone, then try again.";
+"Multiple audio tracks. Export the track you want as a separate file." = "Export the audio track you want as a separate file; this file has several.";
