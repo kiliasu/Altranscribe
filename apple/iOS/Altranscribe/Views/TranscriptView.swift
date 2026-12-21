@@ -80,7 +80,7 @@ struct TranscriptView: View {
                     // be cancelled, keeping the translation it had.
                     let done = String(progress.done), line = String(min(progress.done + 1, progress.total))
                     let total = String(progress.total)
-                    ProgressRow(text: progress.waitsForNetwork ? T("Waiting for Network %@/%@", done, total)
+                    ProgressRow(text: progress.waitsForNetwork ? T("Waiting for network %@/%@", done, total)
                                                                : T("Translating %@/%@", done, total),
                                 spoken: progress.waitsForNetwork ? T("Waiting for network at line %@ of %@", line, total)
                                                                  : T("Translating line %@ of %@", line, total),
@@ -341,31 +341,49 @@ struct ProgressRow: View {
     let text: String
     /// How VoiceOver says it, where the shown words are figures it would read as a fraction.
     var spoken: String?
-    /// What stops it, beside it.
+    /// What stops it, beside it — under it when there is no room.
     var action: (title: String, run: () -> Void)?
 
     var body: some View {
-        HStack(spacing: Space.x12) {
-            Label {
-                Text(text).font(.subheadline).monospacedDigit()
-            } icon: {
-                ProgressView().controlSize(.small)
-            }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(spoken ?? text)
+        Group {
             if let action {
-                Spacer(minLength: .zero)
-                Button(action: action.run) {
-                    Text(action.title).frame(minHeight: Size.borderedLabel)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: Space.x12) {
+                        label
+                        Spacer(minLength: .zero)
+                        button(action)
+                    }
+                    VStack(alignment: .leading, spacing: Space.x12) {
+                        label
+                        button(action)
+                    }
                 }
-                .font(.subheadline.weight(.semibold))
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.capsule)
+            } else {
+                label
             }
         }
         .padding(Space.x16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: Radius.card, style: .continuous))
+    }
+
+    private var label: some View {
+        Label {
+            Text(text).font(.subheadline).monospacedDigit()
+        } icon: {
+            ProgressView().controlSize(.small)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spoken ?? text)
+    }
+
+    private func button(_ action: (title: String, run: () -> Void)) -> some View {
+        Button(action: action.run) {
+            Text(action.title).frame(minHeight: Size.borderedLabel)
+        }
+        .font(.subheadline.weight(.semibold))
+        .buttonStyle(.bordered)
+        .buttonBorderShape(.capsule)
     }
 }
 

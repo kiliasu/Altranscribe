@@ -89,7 +89,7 @@ struct AppCommands: Commands {
         }
         // Import, on ⌘O, is the system's Open: MenuBuilder.
         CommandGroup(after: .importExport) {
-            Button(L("Info")) { actions?.info?() }
+            Button(L("Get Info")) { actions?.info?() }
                 .keyboardShortcut("i", modifiers: .command)
                 .disabled(actions?.info == nil)
         }

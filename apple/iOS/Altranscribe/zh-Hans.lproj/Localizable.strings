@@ -128,7 +128,7 @@
 "Speech Model and Language" = "语音模型和语言";
 "Needs Setup" = "需要设置";
 "Translating line %@ of %@" = "正在翻译，第 %@ 段，共 %@ 段";
-"Waiting for Network %@/%@" = "等待网络 %@/%@";
+"Waiting for network %@/%@" = "等待网络 %@/%@";
 "Waiting for network at line %@ of %@" = "等待网络，第 %@ 段，共 %@ 段";
 "Add %@ API Key…" = "添加 %@ API 密钥…";
 "Allow Microphone…" = "允许使用麦克风…";
