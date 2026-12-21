@@ -357,3 +357,5 @@
 "Check translation alignment." = "Check translation alignment.";
 "Some input and translation boundaries could not be matched." = "Some input and translation boundaries could not be matched.";
 "Mark Reviewed" = "Mark Reviewed";
+"Connection interrupted near %@. Check the transcript." = "Connection interrupted near %@. Check the transcript.";
+"Reconnecting…" = "Reconnecting…";

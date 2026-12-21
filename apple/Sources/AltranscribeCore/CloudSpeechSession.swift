@@ -12,8 +12,13 @@ protocol CloudSpeechSocket: AnyObject, Sendable {
     var httpStatus: Int? { get }
     /// What the service said when it closed the connection, if anything.
     var closeReason: String? { get }
+    var closeCode: Int? { get }
     /// Why the connection failed on this side, such as no network.
     var failure: Error? { get }
+}
+
+extension CloudSpeechSocket {
+    var closeCode: Int? { nil }
 }
 
 typealias CloudSpeechSocketFactory = @Sendable (URLRequest) -> any CloudSpeechSocket
@@ -38,6 +43,7 @@ final class URLSessionSpeechSocket: CloudSpeechSocket, @unchecked Sendable {
         }
     }
     func cancel() { task.cancel(with: .normalClosure, reason: nil) }
+    var closeCode: Int? { task.closeCode.rawValue }
     var httpStatus: Int? { (task.response as? HTTPURLResponse)?.statusCode }
     var closeReason: String? { task.closeReason.flatMap { String(data: $0, encoding: .utf8) } }
     var failure: Error? { task.error }
@@ -95,10 +101,11 @@ public actor CloudSpeechSession {
     public static let missingTranslation = AppError("The translation service did not confirm the final output. Review the last sentence.")
     private static let renewalFailure = AppError("The cloud speech session could not be renewed before expiry. The received text was retained.")
     private static let connectionLost = AppError("The cloud speech connection was lost. The received text was retained.")
-    /// Failures that another attempt can get past. A refused key, a model the key may not use, or a
-    /// connection the service closed for a reason it gave are not tried again.
+    /// Retry transport failures only. A rejected request or failed transcript
+    /// write must still reach the recorder.
     private static let transient: Set<String> = [
-        connectionLost.message.key, "Could not connect to the cloud speech service. Check the network and try again.",
+        connectionLost.message.key, "This Mac went offline. The received text was retained.",
+        "Could not connect to the cloud speech service. Check the network and try again.",
         "This Mac is not connected to the internet. Check the network and try again.",
         "The cloud speech connection did not become ready."]
 
@@ -108,6 +115,7 @@ public actor CloudSpeechSession {
     private let tuning: CloudSpeechTuning
     private let onUpdate: @Sendable (CloudSpeechUpdate) async throws -> Void
     private let onFailure: @Sendable (AppError) -> Void
+    private let onRecovery: @Sendable (Bool) -> Void
     nonisolated let renewAfter: Duration, renewBy: Duration, drainTimeout: Duration
     private var connections: [UUID: Connection] = [:]
     #if DEBUG
@@ -117,13 +125,15 @@ public actor CloudSpeechSession {
     private enum DrainResult { case confirmed, received, incomplete }
     private var retiring: [UUID: Task<DrainResult, Error>] = [:]
     private var renewTimer: Task<Void, Never>?, replacement: Task<Void, Never>?, idleWatch: Task<Void, Never>?
-    /// No connection is open because the recording is paused; the next audio opens one.
+    /// A pause or a broken transport releases the socket, not the capture stream.
     private var parked = false
+    private var recoveryDeadline: SuspendingClock.Instant?
+    private var replacing: UUID?
     private var renewalDeadline: ContinuousClock.Instant?
     private var failure: AppError?
     private var stopping = false, cancelled = false, allConfirmed = true
     public private(set) var renewalCount = 0
-    /// How many times a connection was opened again after a long pause.
+    /// How many times a connection was opened again after a pause or a drop.
     public private(set) var resumeCount = 0
     /// A gap in the live or a retiring connection that needs review.
     public private(set) var warning: AppError?
@@ -131,20 +141,23 @@ public actor CloudSpeechSession {
     public init(settings: AppSettings, key: String,
                 renewAfter: Duration? = nil, renewBy: Duration? = nil, drainTimeout: Duration = .seconds(20),
                 onUpdate: @escaping @Sendable (CloudSpeechUpdate) async throws -> Void,
-                onFailure: @escaping @Sendable (AppError) -> Void = { _ in }) {
+                onFailure: @escaping @Sendable (AppError) -> Void = { _ in },
+                onRecovery: @escaping @Sendable (Bool) -> Void = { _ in }) {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 30; config.timeoutIntervalForResource = 3600
         let session = URLSession(configuration: config, delegate: NoRedirects(), delegateQueue: nil)
         self.init(settings: settings, key: key, renewAfter: renewAfter, renewBy: renewBy, drainTimeout: drainTimeout,
                   tuning: CloudSpeechTuning(), session: session,
                   makeSocket: { URLSessionSpeechSocket(session.webSocketTask(with: $0)) },
-                  onUpdate: onUpdate, onFailure: onFailure)
+                  onUpdate: onUpdate, onFailure: onFailure, onRecovery: onRecovery)
     }
 
     init(settings: AppSettings, key: String, renewAfter: Duration?, renewBy: Duration?, drainTimeout: Duration,
          tuning: CloudSpeechTuning, session: URLSession?, makeSocket: @escaping CloudSpeechSocketFactory,
          onUpdate: @escaping @Sendable (CloudSpeechUpdate) async throws -> Void,
-         onFailure: @escaping @Sendable (AppError) -> Void) {
+         onFailure: @escaping @Sendable (AppError) -> Void,
+         onRecovery: @escaping @Sendable (Bool) -> Void = { _ in }) {
+        self.onRecovery = onRecovery
         self.settings = settings; self.key = key; self.onUpdate = onUpdate; self.onFailure = onFailure
         let renewal = settings.speechProvider == .gemini ? GeminiSpeechModels.renewal(of: settings.liveSpeechModel)
                                                          : (after: .seconds(3300), by: .seconds(3330))
@@ -169,7 +182,7 @@ public actor CloudSpeechSession {
         } catch { cancel(); throw error }
     }
 
-    private func connect() async throws -> UUID {
+    private func connect(until limit: SuspendingClock.Instant? = nil) async throws -> UUID {
         try check()
         let setup = try settings.cloudSetup()
         var request: URLRequest
@@ -188,6 +201,15 @@ public actor CloudSpeechSession {
         let connection = Connection(socket: socket, settings: settings, tuning: tuning), id = connection.id
         connections[id] = connection
         if active != nil { candidate = id }
+        // Include the setup send in the handshake budget. A black-holed
+        // network can otherwise block a send well past the capture buffer.
+        let timeout = SuspendingClock.now.advanced(by: .seconds(15))
+        let deadline = min(limit ?? timeout, timeout)
+        let watchdog = Task {
+            try await SuspendingClock().sleep(until: deadline)
+            if !Task.isCancelled { socket.cancel() }
+        }
+        defer { watchdog.cancel() }
         socket.resume()
         connection.reader = Task { [weak self] in
             do {
@@ -199,13 +221,15 @@ public actor CloudSpeechSession {
         }
         do {
             try await send(setup, to: id)
-            let deadline = ContinuousClock.now.advanced(by: .seconds(15))
             while !connection.state.ready {
                 try check()
                 if let lost = connection.lost { throw lost }
-                guard ContinuousClock.now < deadline else { throw AppError("The cloud speech connection did not become ready.") }
+                guard SuspendingClock.now < deadline else { throw AppError("The cloud speech connection did not become ready.") }
                 try await Task.sleep(for: .milliseconds(50))
             }
+            try check()
+            if let lost = connection.lost { throw lost }
+            guard connections[id] != nil, !stopping else { throw CancellationError() }
             connection.lastInput = .now
             let patience = tuning.pongTimeout, interval = tuning.pingInterval
             connection.ping = Task { [weak self] in
@@ -231,6 +255,11 @@ public actor CloudSpeechSession {
     public func accept(_ chunk: AudioChunk) async throws {
         try check()
         guard !stopping, !chunk.samples.isEmpty else { return }
+        // On wake the next input can run before either the timer or the
+        // workspace notification. Never send it down an expired connection.
+        if let id = active, let current = connections[id], isIdle(current, for: tuning.idleLimit) {
+            park(id, alive: true)
+        }
         if parked { try await resume() }
         guard let id = active, let connection = connections[id] else { return }
         connection.sending = true
@@ -257,9 +286,19 @@ public actor CloudSpeechSession {
             } else if settings.speechProvider == .gemini && !settings.usesDirectSpeechTranslation && connection.state.activityShouldEnd {
                 try await endActivity(id)
             }
-        } catch is AppError where id != active {
-            // The frame belonged to a connection that was retired while it was being sent; later
-            // frames go to the new connection. Its drain may already have finished reporting a failure.
+            if id == active, recoveryDeadline != nil,
+               chunk.start - (connection.state.first ?? chunk.start) >= 3 {
+                // A successful handshake alone must not replenish the retry
+                // budget on a network that immediately drops every socket.
+                recoveryDeadline = nil
+            }
+        } catch let error as AppError {
+            // A send may fail before the reader notices the same outage.
+            // Delivery of this frame is uncertain. Never send it twice.
+            if id == active {
+                guard Self.transient.contains(error.message.key) else { throw error }
+                loseTransport(id, error: error)
+            }
         }
         try check()
     }
@@ -314,7 +353,7 @@ public actor CloudSpeechSession {
 
     private func send(_ event: [String: Any], to id: UUID) async throws {
         try check()
-        guard let connection = connections[id] else { throw CancellationError() }
+        guard let connection = connections[id] else { throw Self.connectionLost }
         let data = try JSONSerialization.data(withJSONObject: event)
         do {
             try await connection.socket.send(String(decoding: data, as: UTF8.self))
@@ -326,7 +365,9 @@ public actor CloudSpeechSession {
             // A failed live send may reach the recorder before the
             // receive loop notices the disconnect. Drain sends are
             // handled at the same boundary in drain(_:).
-            if id == active && !connection.state.finishing { try await publishTail(of: connection) }
+            if id == active && !connection.state.finishing && !Self.transient.contains(problem.message.key) {
+                try await publishTail(of: connection)
+            }
             throw problem
         }
     }
@@ -339,6 +380,8 @@ public actor CloudSpeechSession {
         case 429: return AppError("HTTP %@. Rate limit or quota exceeded.", "429")
         case 401: return AppError("HTTP %@. Check the API key and model access.", "401")
         case 403: return AppError("HTTP %@. Check the API key and model access.", "403")
+        case let status? where (400..<500).contains(status) && status != 408:
+            return AppError("The cloud speech service rejected the request. Check the model, language and credentials.")
         default: break
         }
         if let reason = socket.closeReason?.trimmingCharacters(in: .whitespacesAndNewlines), !reason.isEmpty {
@@ -347,7 +390,18 @@ public actor CloudSpeechSession {
             if problem.unavailableModel {
                 return AppError("The service does not offer %@ to this API key. Choose another model in Settings.", settings.liveSpeechModel)
             }
+            let lower = reason.lowercased()
+            if ["quota", "resource_exhausted", "resource exhausted", "rate limit", "too many requests"].contains(where: lower.contains) {
+                return AppError("HTTP %@. Rate limit or quota exceeded.", "429")
+            }
+            if let code = socket.closeCode, [1011, 1012, 1013].contains(code),
+               !["permission", "invalid argument", "unauthorized", "forbidden"].contains(where: lower.contains) {
+                return Self.connectionLost
+            }
             return AppError("The cloud speech service closed the connection: %@", reason)
+        }
+        if let code = socket.closeCode, [1002, 1003, 1007, 1008, 1009].contains(code) {
+            return AppError("The cloud speech service rejected the request. Check the model, language and credentials.")
         }
         if let code = (socket.failure as? URLError)?.code, ServiceProblem.offline.contains(code) {
             return ready ? AppError("This Mac went offline. The received text was retained.")
@@ -371,7 +425,7 @@ public actor CloudSpeechSession {
     }
 
     private func receive(_ data: Data, from id: UUID) async {
-        guard !cancelled, let connection = connections[id] else { return }
+        guard !cancelled, let connection = connections[id], connection.lost == nil else { return }
         connection.delivering += 1
         defer { connection.delivering -= 1 }
         let now = ContinuousClock.now
@@ -407,7 +461,7 @@ public actor CloudSpeechSession {
             // Switch as soon as a replacement is ready while leaving the drain its budget. A late
             // notice still gets a best-effort switch instead of ending the recording outright.
             let budget = Duration.seconds(remaining) - drainTimeout - .seconds(4)
-            requestRenewal(deadline: .now.advanced(by: max(budget, .zero)))
+            requestRenewal(for: id, deadline: .now.advanced(by: max(budget, .zero)))
         } else {
             // A replacement that is already expiring must not go live; the renewal reconnects.
             connection.lost = Self.renewalFailure
@@ -424,20 +478,44 @@ public actor CloudSpeechSession {
             if state.finishing, state.provider == .compatible, !state.direct, !connection.sending,
                !state.completed.isEmpty, connection.transcriptionAcknowledged { return }
         }
-        if id == active, status == nil || status == 101, isIdle(connection, for: tuning.pausedLoss) {
-            park(id, alive: false)
+        let problem = ended(connection.socket, ready: state.ready)
+        if id == active, !stopping, Self.transient.contains(problem.message.key) {
+            loseTransport(id, error: problem)
             return
         }
         if id == active {
-            // The reader may stop before the ordinary stop/drain path.
-            // Persist the last revision without turning a drop into success.
             do { try await publishTail(of: connection) }
             catch { return } // deliver reports a write failure to the session.
         }
-        reject(id, with: ended(connection.socket, ready: connection.state.ready))
+        reject(id, with: problem)
     }
 
-    // MARK: Long pauses
+    // MARK: Resuming capture
+
+    private func loseTransport(_ id: UUID, error: AppError) {
+        guard id == active, let connection = connections[id], !stopping else { return }
+        connection.lost = error
+        let idle = isIdle(connection, for: tuning.pausedLoss)
+        if idle { recoveryDeadline = nil }
+        let state = connection.state
+        let pending = state.direct ? !state.directTailConfirmed :
+            (state.provider == .compatible ? !connection.transcriptionAcknowledged : state.awaitingOutput || state.mayOweText)
+        if !idle, state.first != nil, (pending || connection.sending) {
+            allConfirmed = false
+            if warning == nil {
+                warning = AppError("Connection interrupted near %@. Check the transcript.", timestamp(state.end))
+            }
+        }
+        park(id, alive: false)
+    }
+
+    /// A sleeping Mac may not dispatch timers or socket callbacks in expiry
+    /// order. Relinquish ownership now, before the old renewal can race wake.
+    public func prepareForSleep() {
+        guard let active, !stopping, !cancelled, failure == nil else { return }
+        recoveryDeadline = nil
+        park(active, alive: true)
+    }
 
     private func isIdle(_ connection: Connection, for limit: Duration) -> Bool {
         settings.speechProvider == .gemini && !connection.sending && connection.lastInput.duration(to: .now) >= limit
@@ -460,51 +538,71 @@ public actor CloudSpeechSession {
         guard isIdle(connection, for: tuning.idleLimit) else {
             return max(connection.lastInput.advanced(by: tuning.idleLimit), .now.advanced(by: .milliseconds(20)))
         }
-        // A renewal that is under way switches at once while it is quiet; the new connection is looked at next.
-        guard replacement == nil else { return .now.advanced(by: .milliseconds(200)) }
         park(active, alive: true)
         return .now.advanced(by: tuning.idleLimit)
     }
 
     /// Ends the live connection without ending the recording. One that is still open hands over its last words first.
     private func park(_ id: UUID, alive: Bool) {
-        guard let connection = connections[id] else { return }
+        guard id == active, let connection = connections[id] else { return }
         active = nil; parked = true
         renewTimer?.cancel(); renewalDeadline = nil
+        replacement?.cancel(); replacement = nil; replacing = nil
+        if let candidate { close(candidate); self.candidate = nil }
+        if alive { recoveryDeadline = nil }
         guard connection.state.first != nil else { close(id); return }
         if alive { retiring[id] = Task { try await drain(id) } }
         else {
             retiring[id] = Task {
                 defer { close(id) }
+                while connection.delivering > 0 {
+                    try check()
+                    try await Task.sleep(for: .milliseconds(20))
+                }
                 let state = connection.state
                 if state.direct {
                     try await publishTail(of: connection)
                     return state.directTailConfirmed ? .confirmed : .incomplete
                 }
-                if state.awaitingOutput || state.mayOweText { throw Self.connectionLost }
+                if state.provider == .compatible { return connection.transcriptionAcknowledged ? .confirmed : .incomplete }
+                if state.awaitingOutput || state.mayOweText { return .incomplete }
                 return .confirmed
             }
         }
         Task { [weak self] in await self?.finishRetiring(id) }
     }
 
+    /// The caller consumes capture serially. While this handshake waits,
+    /// only *unsent* audio accumulates in the existing bounded capture stream.
     private func resume() async throws {
-        let limit = ContinuousClock.now.advanced(by: tuning.resumeLimit)
-        while true {
+        let retrying = recoveryDeadline != nil
+        let limit = recoveryDeadline ?? SuspendingClock.now.advanced(by: tuning.resumeLimit)
+        recoveryDeadline = limit
+        onRecovery(true)
+        defer { onRecovery(false) }
+        var problem = Self.connectionLost
+        var backOff = retrying
+        while SuspendingClock.now < limit {
+            if backOff {
+                guard SuspendingClock.now.advanced(by: .seconds(1)) < limit else { break }
+                try await Task.sleep(for: .seconds(1), clock: .suspending)
+            }
             do {
-                let id = try await connect()
+                let id = try await connect(until: limit)
                 try check()
                 active = id; parked = false; resumeCount += 1
                 scheduleRenewal()
                 handleExpiry(id)
                 return
             } catch let error as AppError {
-                guard Self.transient.contains(error.message.key), ContinuousClock.now.advanced(by: .seconds(1)) < limit else {
-                    fail(error); throw error
-                }
-                try await Task.sleep(for: .seconds(1))
+                problem = error
+                if !Self.transient.contains(error.message.key) { break }
+                backOff = true
             }
         }
+        try check()
+        fail(problem)
+        throw problem
     }
 
     private func scheduleRenewal() {
@@ -515,30 +613,42 @@ public actor CloudSpeechSession {
         renewTimer = Task { [weak self] in
             do {
                 try await ContinuousClock().sleep(until: prepareAt)
-                await self?.requestRenewal(deadline: switchBy)
+                await self?.requestRenewal(for: active, deadline: switchBy)
             } catch { }
         }
     }
 
-    private func requestRenewal(deadline: ContinuousClock.Instant) {
-        guard !stopping, !cancelled, failure == nil else { return }
+    private func requestRenewal(for owner: UUID, deadline: ContinuousClock.Instant) {
+        guard active == owner, !stopping, !cancelled, failure == nil, let current = connections[owner] else { return }
+        if isIdle(current, for: tuning.idleLimit) { park(owner, alive: true); return }
         renewalDeadline = min(renewalDeadline ?? deadline, deadline)
         guard replacement == nil else { return }
-        replacement = Task { [weak self] in await self?.replaceConnection() }
+        replacing = owner
+        replacement = Task { [weak self] in await self?.replaceConnection(for: owner) }
     }
 
-    private func replaceConnection() async {
-        defer { replacement = nil }
+    private func replaceConnection(for owner: UUID) async {
+        defer {
+            if replacing == owner { replacement = nil; replacing = nil }
+        }
         do {
-            guard retiring.isEmpty else { throw Self.renewalFailure }
+            try check()
+            guard owner == active else { return }
             var next = try await connectWithRetry()
             // Switch at a quiet boundary, or at the deadline whatever the audio is doing. A frame
             // still being sent stays with the old connection; later frames go to the new one.
             while true {
                 try check()
                 if stopping { close(next); return }
-                if connections[next]?.lost != nil { close(next); next = try await connectWithRetry(); continue }
-                guard let active, let previous = connections[active] else { close(next); return }
+                if let lost = connections[next]?.lost {
+                    close(next)
+                    guard Self.transient.contains(lost.message.key) || lost == Self.renewalFailure else { throw lost }
+                    guard ContinuousClock.now.advanced(by: .seconds(1)) < (renewalDeadline ?? .now) else { throw lost }
+                    try await Task.sleep(for: .seconds(1))
+                    next = try await connectWithRetry()
+                    continue
+                }
+                guard owner == active, let previous = connections[owner] else { close(next); return }
                 if (!previous.sending && previous.state.quietBoundary) || ContinuousClock.now >= (renewalDeadline ?? .now) { break }
                 try await Task.sleep(for: .milliseconds(20))
             }
@@ -548,18 +658,24 @@ public actor CloudSpeechSession {
             scheduleRenewal()
             Task { [weak self] in await self?.finishRetiring(previous) }
         } catch is CancellationError { }
-        catch { fail(error as? AppError ?? Self.renewalFailure) }
+        catch {
+            guard owner == active, !stopping, !cancelled, !Task.isCancelled else { return }
+            let problem = error as? AppError ?? Self.renewalFailure
+            if Self.transient.contains(problem.message.key) || problem == Self.renewalFailure {
+                // The renewal budget expired. Keep the session and give the
+                // next unsent frame its own bounded recovery window.
+                park(owner, alive: true)
+            } else { fail(problem) }
+        }
     }
 
     /// Opening the replacement is not a paid inference request, so a transient failure is retried
     /// while the old connection still has time left. Rejected credentials are not retried.
     private func connectWithRetry() async throws -> UUID {
-        var attempt = 1
         while true {
             do { return try await connect() }
-            catch let error as AppError where attempt < 3 && Self.transient.contains(error.message.key) &&
-                    ContinuousClock.now.advanced(by: .seconds(2)) < (renewalDeadline ?? .now) {
-                attempt += 1
+            catch let error as AppError where Self.transient.contains(error.message.key) &&
+                    ContinuousClock.now.advanced(by: .seconds(1)) < (renewalDeadline ?? .now) {
                 try await Task.sleep(for: .seconds(1))
             }
         }

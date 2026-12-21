@@ -91,6 +91,7 @@ private final class FakeSocket: CloudSpeechSocket, @unchecked Sendable {
     var refusal: Int?
     var answersPings = true
     var httpStatus: Int? { refusal }
+    var closeCode: Int?
     var closeReason: String?
     var failure: Error?
     var isClosed: Bool { lock.withLock { closed != nil } }
@@ -258,15 +259,18 @@ final class CloudSessionTests: XCTestCase {
             }
             if ending == .rejected { socket.push(["type": "error", "error": ["code": "rate_limit_exceeded"]]) }
             socket.drop()
-            if ending == .stillRecording { try await wait(for: { capture.failureCount == 1 }) }
+            if ending == .stillRecording {
+                try await wait(for: { capture.text == "Final words." })
+                try await Task.sleep(for: .milliseconds(50))
+            }
             do {
                 let confirmed = try await (finish ?? Task { try await speech.finish() }).value
-                XCTAssertEqual(ending, .confirmed)
+                XCTAssertTrue(ending == .confirmed || ending == .stillRecording)
                 XCTAssertTrue(confirmed)
                 XCTAssertEqual(capture.text, "Final words.")
                 XCTAssertEqual(capture.failureCount, 0)
             } catch let error as AppError {
-                XCTAssertNotEqual(ending, .confirmed, error.message.key)
+                XCTAssertTrue(ending == .missingFinal || ending == .rejected, error.message.key)
                 XCTAssertEqual(capture.failureCount, 1)
                 XCTAssertEqual(error.message.key, ending == .rejected ? "HTTP %@. Rate limit or quota exceeded." :
                     "The cloud speech connection was lost. The received text was retained.")
@@ -339,9 +343,10 @@ final class CloudSessionTests: XCTestCase {
                                         onUpdate: { capture.accept($0) }, onFailure: { capture.fail($0) })
         try await speech.start()
         try await feed(speech, seconds: 0.2, voice: true, from: 0)
-        try await wait(for: { capture.failureCount == 1 }, timeout: .seconds(2))
-        XCTAssertTrue(server.socket(1).isClosed)
-        XCTAssertEqual(capture.failureCount, 1)
+        try await wait(for: { server.socket(1).isClosed }, timeout: .seconds(2))
+        try await feed(speech, seconds: 0.2, voice: true, from: 0.2)
+        XCTAssertEqual(capture.failureCount, 0)
+        XCTAssertEqual(server.connectionCount, 2)
         await speech.cancel()
 
         // A connection that answers its pings is left alone.
@@ -646,10 +651,15 @@ final class CloudSessionTests: XCTestCase {
         socket.push(directEvent("上车。"))
         try await wait(for: { capture.text.contains("上车。") })
         socket.failure = URLError(.networkConnectionLost)
-        do {
-            try await feed(speech, seconds: 0.1, voice: true, from: 1)
-            XCTFail("A failed upload must end the recording")
-        } catch is AppError {}
+        socket.closeCode = 1011
+        socket.closeReason = "Internal server error."
+        try await feed(speech, seconds: 0.1, voice: true, from: 1)
+        try await feed(speech, seconds: 0.2, voice: true, from: 1.1)
+        try await wait(for: { capture.finalizedCount == 1 })
+        XCTAssertEqual(server.connectionCount, 2)
+        XCTAssertEqual(server.socket(2).count("audio"), 2, "Do not replay the failed send")
+        let note = await speech.warning
+        XCTAssertEqual(note?.message.arguments, ["00:01"])
         XCTAssertEqual(capture.text, "开门。关灯。 上车。")
         XCTAssertEqual(capture.finalizedText, ["开门。关灯。"])
         XCTAssertEqual(capture.translation, "Open and turn off the lights!")
@@ -817,6 +827,7 @@ final class CloudSessionTests: XCTestCase {
         _ = try await feed(speech, seconds: 0.5, voice: true, from: at)
         try await say(2, on: 2, server, capture)
         server.socket(2).push(["serverContent": ["generationComplete": true]])
+        await speech.prepareForSleep()
         try await wait(for: { server.socket(2).isClosed })
         XCTAssertEqual(server.connectionCount, 2)
         try await feed(speech, seconds: 0.5, voice: true, from: at + 30)
@@ -883,7 +894,7 @@ final class CloudSessionTests: XCTestCase {
     }
 
     func testGoingOfflineDuringASessionKeepsTheText() async throws {
-        let server = FakeSpeechServer(), capture = Capture()
+        let server = FakeSpeechServer(.init(failConnections: [2, 3, 4, 5])), capture = Capture()
         let speech = session(server, capture: capture)
         try await speech.start()
         try await feed(speech, seconds: 1, voice: true, from: 0)
@@ -891,10 +902,18 @@ final class CloudSessionTests: XCTestCase {
         try await wait(for: { capture.finalizedCount == 1 })
         server.socket(1).failure = URLError(.notConnectedToInternet)
         server.socket(1).drop()
+        try await Task.sleep(for: .milliseconds(50))
+        try await feed(speech, seconds: 1, voice: true, from: 2)
+        try await feed(speech, seconds: 0.7, voice: false, from: 3)
+        try await wait(for: { capture.finalizedCount == 2 })
+        XCTAssertEqual(capture.failureCount, 0)
+        XCTAssertEqual(capture.text, "turn 1 on 1 turn 1 on 6")
+        XCTAssertEqual(server.socket(6).count("audio"), 17)
+        server.socket(6).refusal = 429
+        server.socket(6).drop()
         try await wait(for: { capture.failureCount == 1 })
-        do { try await feed(speech, seconds: 0.1, voice: true, from: 2); XCTFail("The session has ended") }
-        catch { XCTAssertEqual((error as? AppError)?.message.rendered(language: .english), "Reconnect and start a new session; this Mac went offline.") }
-        XCTAssertEqual(capture.text, "turn 1 on 1")
+        XCTAssertEqual(server.connectionCount, 6, "A quota refusal must stop recovery")
+        await speech.cancel()
     }
 
     func testAnErrorEventSaysWhatTheServiceMeant() {
