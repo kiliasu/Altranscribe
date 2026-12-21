@@ -367,56 +367,21 @@ enum AppAlert: Equatable {
         AppSettings.languages.first { $0.0 == code }?.1 ?? code
     }
 
-    /// Turns translation on into a language, or off. OpenAI and Gemini translate as they listen, unless the text model
-    /// is chosen to; Apple Speech's lines are translated one by one through the text model.
+    /// Turns translation on into a language, or off. OpenAI and Gemini translate as they listen, unless the LLM is
+    /// chosen to; Apple Speech's lines are translated one by one by the LLM.
     func translate(to target: String?) { translationTarget = target }
 
     /// Whether this session translates as it listens, with OpenAI's or Gemini's live translation model.
     var translatesDirectly: Bool { settings.usesDirectSpeechTranslation }
 
-    /// Whether the next session's online engine translates, or the text model does, line by line.
+    /// Whether the next session's speech model translates as it listens, or the LLM does, line by line.
     var translatesWithEngine: Bool {
         get { settings.cloudDirectTranslation ?? true }
         set { settings.cloudDirectTranslation = newValue ? nil : false }
     }
 
-    /// The engine that would translate as it listens, by name; nil for one that can't.
-    var translatingEngine: String? {
-        settings.usesCloudLive ? KeyService.of(speech: settings.speechProvider)?.title : nil
-    }
-
-    /// The engines and models the Speech Model menu offers for the next session: the online ones, then Apple Speech.
-    var speechChoices: [SpeechChoice] {
-        var openAI = settings
-        openAI.speechProvider = .compatible
-        let gemini = translatesDirectly ? GeminiSpeechModels.liveTranslation : GeminiSpeechModels.liveTranscription
-        return [.openAI(openAI.liveSpeechModel(direct: translatesDirectly))] + gemini.map(SpeechChoice.gemini)
-            + (offersAppleSpeech ? [.appleSpeech] : [])
-    }
-
-    var speechChoice: SpeechChoice {
-        get {
-            switch settings.speechProvider {
-            case .appleSpeech: .appleSpeech
-            case .compatible: .openAI(settings.liveSpeechModel(direct: translatesDirectly))
-            default: .gemini(settings.liveSpeechModel(direct: translatesDirectly))
-            }
-        }
-        set {
-            switch newValue {
-            case .appleSpeech: chooseEngine(.appleSpeech)
-            case .openAI: chooseEngine(.compatible)
-            case .gemini(let id):
-                UserDefaults.standard.set(true, forKey: Self.engineChosenKey)
-                settings.speechProvider = .gemini
-                if GeminiSpeechModels.liveTranslation.contains(id) {
-                    settings.geminiLiveTranslationModel = id == GeminiSpeechModels.liveTranslation[0] ? nil : id
-                } else {
-                    settings.geminiLiveModel = id == GeminiSpeechModels.liveTranscription[0] ? nil : id
-                }
-            }
-        }
-    }
+    /// Whether the speech model can translate as it listens: OpenAI's and Gemini's can, Apple Speech's can't.
+    var speechModelTranslates: Bool { settings.usesCloudLive }
 
     /// Whether the spoken language is chosen: direct translation hears any language by itself.
     var choosesSpokenLanguage: Bool { !translatesDirectly }
@@ -455,8 +420,6 @@ enum AppAlert: Equatable {
     private static var offeredAppleLocales: Set<String> = []
 
     // MARK: Keys and engines
-
-    private static let engineChosenKey = "speechEngineChosen"
 
     /// Where a server of one's own is, kept while another text model is in use.
     var customAddress: String {
@@ -516,17 +479,13 @@ enum AppAlert: Equatable {
         settings.switchTextService(to: service.textService)
     }
 
-    /// Saves a service's key. The first key of a service that hears speech also makes it the engine, while none was
-    /// chosen and the engine in use has no key.
-    func saveKey(_ key: String, for service: KeyService, makesEngine: Bool = true) async -> Bool {
+    /// Saves a service's key, for both the speech model and the LLM it may be. It changes neither: each is chosen in
+    /// Settings, and until the LLM is it follows the keys.
+    func saveKey(_ key: String, for service: KeyService) async -> Bool {
         let key = key.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty else { return false }
         do {
             try await KeychainStore.save(key, endpoint: service.endpoint)
-            let engineKeyed = KeyService.of(speech: settings.speechProvider).map(savedKeys.contains) ?? false
-            if makesEngine, !UserDefaults.standard.bool(forKey: Self.engineChosenKey), !engineKeyed, let engine = service.speechProvider {
-                settings.speechProvider = engine
-            }
             await refreshKeys()
             return true
         } catch {
@@ -617,11 +576,9 @@ enum AppAlert: Equatable {
     /// Whether this device has Apple Speech at all.
     var offersAppleSpeech: Bool { appleSpeechStatus != .unavailable }
 
-    /// The user's choice of engine, which a saved key no longer overrides.
-    func chooseEngine(_ provider: SpeechProvider, geminiModel: String? = nil) {
-        UserDefaults.standard.set(true, forKey: Self.engineChosenKey)
+    /// The speech model chosen in Settings; each service keeps the models chosen for it.
+    func chooseEngine(_ provider: SpeechProvider) {
         settings.speechProvider = provider
-        if provider == .gemini { settings.geminiLiveModel = geminiModel == GeminiSpeechModels.liveTranscription[0] ? nil : geminiModel }
     }
 
     /// Whether a session would need a key that isn't saved: for its engine, or for the text model that translates
@@ -1628,14 +1585,31 @@ enum AppAlert: Equatable {
         let configuration = settings
         guard configuration.textService == .custom, (try? APIEndpoint(configuration.textEndpoint)) != nil,
               let key = try? await Self.textKey(configuration) else { return nil }
+        let names = await listedModels(endpoint: configuration.textEndpoint, provider: .compatible, key: key)
+        return names?.isEmpty == false ? names : nil
+    }
+
+    /// The models a service lists that write text, for the LLM's Model menu after the app's own; none while its key
+    /// isn't saved or it can't be asked within a few seconds.
+    func serviceTextModels(of service: KeyService) async -> [String] {
+        guard let key = try? await KeychainStore.read(endpoint: service.endpoint), !key.isEmpty else { return [] }
+        let provider: TextProvider = switch service {
+        case .openAI: .compatible
+        case .anthropic: .anthropic
+        case .gemini: .gemini
+        }
+        return service.writingModels(among: await listedModels(endpoint: service.endpoint, provider: provider, key: key) ?? [])
+    }
+
+    /// What a server lists as its models; nil when it can't be asked within a few seconds.
+    private func listedModels(endpoint: String, provider: TextProvider, key: String) async -> [String]? {
         let api = self.api
-        let names = try? await withThrowingTaskGroup(of: [String].self) { group in
-            group.addTask { try await api.models(endpoint: configuration.textEndpoint, provider: .compatible, key: key) }
+        return try? await withThrowingTaskGroup(of: [String].self) { group in
+            group.addTask { try await api.models(endpoint: endpoint, provider: provider, key: key) }
             group.addTask { try await Task.sleep(for: .seconds(5)); throw CancellationError() }
             defer { group.cancelAll() }
             return try await group.next() ?? []
         }
-        return names?.isEmpty == false ? names : nil
     }
 
     /// Lines of a transcript that should have a translation and have none.

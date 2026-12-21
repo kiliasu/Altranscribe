@@ -138,6 +138,18 @@ struct FormattingTests {
         #expect(KeyService.defaultText(saved: [], speech: .gemini, current: .openAI) == nil)
     }
 
+    @Test func theLLMsMenuAddsOnlyTheModelsAServiceListsThatWriteText() {
+        let openAI = ["gpt-6.1-sol", "gpt-6.2", "gpt-4o-2024-08-06", "gpt-4-0613", "o5-mini", "gpt-realtime-translate",
+                      "gpt-live-transcribe", "gpt-4o-mini-tts", "gpt-image-2", "text-embedding-3-large", "whisper-1",
+                      "omni-moderation-latest", "dall-e-3", "gpt-5-deliver"]
+        #expect(KeyService.openAI.writingModels(among: openAI) == ["gpt-6.2", "o5-mini", "gpt-5-deliver"])
+        let gemini = ["models/x", "gemini-3.5-flash-lite", "gemini-4-pro", "gemini-2.0-flash-001", "gemini-transcribe-live-1",
+                      "gemini-4-live-translate", "gemini-embedding-001", "gemini-2.5-flash-image", "gemini-2.5-flash-preview-tts"]
+        #expect(KeyService.gemini.writingModels(among: gemini) == ["gemini-4-pro"])
+        #expect(KeyService.anthropic.writingModels(among: ["claude-sonnet-5-5", "claude-opus-4-1-20250805", "other"])
+            == ["claude-opus-4-1-20250805"])
+    }
+
     @Test func missingTranslationsAreFoundOnlyInTranslatedTranscripts() {
         var record = TranscriptRecord(title: "Lecture", source: .microphone, language: "en", speechModel: "")
         var translated = TranscriptSegment(start: 0, end: 1, text: "Hello.")

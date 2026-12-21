@@ -34,7 +34,7 @@
 
 /* Translation after the session, and Apple Intelligence on iPhone and iPad */
 "Complete Translation" = "Translate the Rest";
-"This Mac does not support Apple Intelligence." = "Choose another text model in Settings; this device doesn’t have Apple Intelligence.";
+"This Mac does not support Apple Intelligence." = "Choose another LLM in Settings; this device doesn’t have Apple Intelligence.";
 "Enable Apple Intelligence in System Settings to use the on-device text model." = "Turn on Apple Intelligence in Settings.";
 "Apple's on-device model is not ready. Check Apple Intelligence in System Settings and use the same language for Mac and Siri." = "Apple Intelligence isn’t ready yet; check it in Settings.";
 
@@ -84,7 +84,7 @@
 "Some lines weren't translated" = "Some lines weren’t translated";
 "Some lines weren't translated: %@" = "Some lines weren’t translated: %@";
 "Recorded" = "Recorded";
-"Apple Intelligence doesn't support %@; choose another language or text model." = "Apple Intelligence doesn’t support %@; choose another language or text model.";
+"Apple Intelligence doesn't support %@; choose another language or text model." = "Apple Intelligence doesn’t support %@; choose another language or LLM.";
 "Experimental" = "Experimental";
 "Server Address" = "Server Address";
 "Close" = "Close";
@@ -101,3 +101,25 @@
 "Remove API Key" = "Remove API Key";
 "End the call or close other apps using the microphone, then try again." = "End the call or close other apps using the microphone, then try again.";
 "Multiple audio tracks. Export the track you want as a separate file." = "Export the audio track you want as a separate file; this file has several.";
+
+/* The speech model and the LLM */
+"LLM" = "LLM";
+"Live Transcription" = "Live Transcription";
+"Live Translation" = "Live Translation";
+"Languages" = "Languages";
+"Remove the %@ API key?" = "Remove the %@ API key?";
+"Apple's on-device model could not condense this transcript. Choose another text service for its summary." = "Choose another LLM to summarize this transcript.";
+"Apple's on-device model could not finish this request. Try again or choose another text service." = "Try again or choose another LLM.";
+"Apple's on-device model declined this content. Choose another text service to process it." = "Choose another LLM; Apple Intelligence declined this content.";
+"Apple's on-device model does not support a language in this request." = "Choose another LLM; Apple Intelligence doesn’t support this language.";
+"Apple's on-device model does not support the language: %@." = "Choose another LLM; Apple Intelligence doesn’t support %@.";
+"Apple's on-device text model is unavailable." = "Choose another LLM; Apple Intelligence isn’t available right now.";
+"The request exceeds Apple's on-device context limit. Shorten vocabulary hints or choose another text service." = "Shorten the vocabulary or choose another LLM.";
+"Configure a text model in Settings." = "Choose an LLM for translation and summaries.";
+"Translation or summary is enabled. Configure a text model in Settings first." = "Choose an LLM for translation and summaries.";
+"Translation or summary needs a text model." = "Choose an LLM for translation and summaries.";
+"Save an API key for the text service." = "Add an API key for the LLM in Settings.";
+"Save an API key for the speech service." = "Add an API key for the speech model in Settings.";
+"Could not connect to the cloud speech service. Check the network and try again." = "Check your network and try again; the speech model couldn’t be reached.";
+"The cloud speech connection did not become ready." = "Check your network and try again; the speech model couldn’t be reached.";
+"Split cloud audio into chunks of ten minutes or less." = "Choose another speech model; this audio is too long for the service.";

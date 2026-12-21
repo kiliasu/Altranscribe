@@ -1,37 +1,22 @@
 import SwiftUI
 import AltranscribeCore
 
-/// The app's settings: the text model, each service's key and file model, Apple Speech's languages, the version.
-/// Edits apply as they are made; what a session uses — language, speech model — is chosen from the language menu.
+/// The app's settings: the speech model and the LLM, the two parts everything rests on, each a page where one service
+/// is chosen and only that service's key and models follow; then Advanced and the version. Edits apply as they are
+/// made; what one session uses — its languages, summary, recording — is chosen from the language menu.
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    /// The rows' height with the bar above them, so a form on a wide screen is as tall as what it holds.
-    @State private var height: CGFloat = Size.target * 16
 
     var body: some View {
         NavigationStack {
             Form {
                 Section {
-                    TextModelPicker()
-                    if model.settings.textService == .custom { CustomServerFields() }
-                }
-                ServiceSection(service: .openAI) {
-                    Picker(T("File Transcription"), selection: openAIFileModel) {
-                        ForEach(OpenAITranscriptionModel.allCases) { Text($0.rawValue).tag($0.rawValue) }
+                    NavigationLink { SpeechModelSettings() } label: {
+                        LabeledContent(T("Speech Model"), value: speechServiceName(model.settings.speechProvider))
                     }
-                    .modifier(RoomyPickerStyle())
-                }
-                ServiceSection(service: .anthropic) {}
-                ServiceSection(service: .gemini) {
-                    Picker(T("File Transcription"), selection: geminiFileModel) {
-                        ForEach(GeminiSpeechModels.file, id: \.self) { Text(modelName($0)).tag($0) }
-                    }
-                    .modifier(RoomyPickerStyle())
-                }
-                if model.offersAppleSpeech {
-                    Section {
-                        NavigationLink(L("Apple Speech")) { AppleSpeechSettings() }
+                    NavigationLink { LLMSettings() } label: {
+                        LabeledContent(T("LLM"), value: LLMChoice(model.settings).name)
                     }
                 }
                 Section {
@@ -41,22 +26,91 @@ struct SettingsView: View {
                     LabeledContent(T("Version"), value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
                 }
             }
-            // The rows and the bar above them; not what is below, where a keyboard would add to it.
-            .onScrollGeometryChange(for: CGFloat.self) { geometry in
-                geometry.contentSize.height + geometry.contentInsets.top
-            } action: { _, content in
-                if content > .zero { height = content }
-            }
             .navigationTitle(T("Settings"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) { Button(role: .close) { dismiss() } }
             }
         }
-        // As tall as its rows on a wide screen, Version included, as far as the window allows.
-        .frame(idealHeight: height)
-        .presentationSizing(.form.fitted(horizontal: false, vertical: true))
+        // One size for every page, the way a form sheet keeps it, so a page pushed in never makes it jump.
+        .presentationSizing(.form)
         .modifier(AlertPresenter(model: model))
+    }
+}
+
+/// A speech model by the service that runs it.
+func speechServiceName(_ provider: SpeechProvider) -> String {
+    provider == .appleSpeech ? L("Apple Speech") : KeyService.of(speech: provider)?.title ?? KeyService.openAI.title
+}
+
+/// The speech model: OpenAI, Gemini or Apple Speech, and under it what only the one chosen is set with — a service's
+/// key and its models for live sessions, live translation and files; Apple Speech's languages.
+private struct SpeechModelSettings: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Form {
+            Section {
+                Picker(T("Speech Model"), selection: engine) {
+                    ForEach(engines, id: \.self) { Text(speechServiceName($0)).tag($0) }
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+            }
+            Section {
+                switch model.settings.speechProvider {
+                case .appleSpeech:
+                    NavigationLink(T("Languages")) { AppleSpeechSettings() }
+                case .gemini:
+                    APIKeyField(target: .service(.gemini))
+                    Picker(T("Live Transcription"), selection: geminiLiveModel(direct: false)) {
+                        ForEach(model.settings.liveSpeechModelChoices(direct: false), id: \.self) { Text(modelName($0)).tag($0) }
+                    }
+                    .modifier(RoomyPickerStyle())
+                    Picker(T("Live Translation"), selection: geminiLiveModel(direct: true)) {
+                        ForEach(model.settings.liveSpeechModelChoices(direct: true), id: \.self) { Text(modelName($0)).tag($0) }
+                    }
+                    .modifier(RoomyPickerStyle())
+                    Picker(T("File Transcription"), selection: geminiFileModel) {
+                        ForEach(GeminiSpeechModels.file, id: \.self) { Text(modelName($0)).tag($0) }
+                    }
+                    .modifier(RoomyPickerStyle())
+                    RemoveKeyButton(service: .gemini)
+                default:
+                    APIKeyField(target: .service(.openAI))
+                    // One model each: said, not offered.
+                    LabeledContent(T("Live Transcription"), value: modelName(model.settings.liveSpeechModel(direct: false)))
+                    LabeledContent(T("Live Translation"), value: modelName(model.settings.liveSpeechModel(direct: true)))
+                    Picker(T("File Transcription"), selection: openAIFileModel) {
+                        ForEach(OpenAITranscriptionModel.allCases) { Text(modelName($0.rawValue)).tag($0.rawValue) }
+                    }
+                    .modifier(RoomyPickerStyle())
+                    RemoveKeyButton(service: .openAI)
+                }
+            }
+        }
+        .navigationTitle(T("Speech Model"))
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    /// OpenAI and Gemini online, then Apple Speech where the device has it; still listed while it is the one in use.
+    private var engines: [SpeechProvider] {
+        AppModel.engines.filter { $0 != .appleSpeech || model.offersAppleSpeech || model.settings.speechProvider == .appleSpeech }
+    }
+
+    /// The group below changes in place with the service.
+    private var engine: Binding<SpeechProvider> {
+        Binding { model.settings.speechProvider } set: { model.chooseEngine($0) }.animation(.smooth(duration: 0.25))
+    }
+
+    /// Gemini's model for live sessions, or for live translation; the first is the default and is not written down.
+    private func geminiLiveModel(direct: Bool) -> Binding<String> {
+        Binding { model.settings.liveSpeechModel(direct: direct) } set: { id in
+            let first = (direct ? GeminiSpeechModels.liveTranslation : GeminiSpeechModels.liveTranscription)[0]
+            if direct { model.settings.geminiLiveTranslationModel = id == first ? nil : id } else {
+                model.settings.geminiLiveModel = id == first ? nil : id
+            }
+        }
     }
 
     /// The model Gemini transcribes files with; the first is the default and is not written down.
@@ -74,82 +128,122 @@ struct SettingsView: View {
     }
 }
 
-/// A service: its key, what else it is set with, and Remove once a key is saved.
-private struct ServiceSection<Extra: View>: View {
+/// The LLM, which translates lines and writes summaries and titles: a service's, a server of one's own, or — last and
+/// on its own — Apple Intelligence, on the device. Under it, only what the one chosen is set with.
+private struct LLMSettings: View {
     @Environment(AppModel.self) private var model
-    let service: KeyService
-    @ViewBuilder let extra: () -> Extra
-    @State private var removing = false
+    /// The models the service lists that write text, once asked, after the app's own.
+    @State private var listed: [String] = []
 
     var body: some View {
-        Section(service.title) {
-            APIKeyField(target: .service(service))
-            extra()
-            if model.hasKey(service) {
-                Button(T("Remove API Key"), role: .destructive) { removing = true }
-                    .confirmationDialog(T("Remove the API key?"), isPresented: $removing, titleVisibility: .visible) {
-                        Button(L("Remove"), role: .destructive) { Task { await model.removeKey(for: service) } }
-                        Button(L("Cancel"), role: .cancel) {}
+        let chosen = LLMChoice(model.settings)
+        Form {
+            Section {
+                Picker(T("LLM"), selection: choice(among: .online)) {
+                    ForEach(KeyService.allCases) { Text(verbatim: $0.title).tag(LLMChoice?.some(.service($0))) }
+                    Text(L("Custom Server")).tag(LLMChoice?.some(.custom))
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+            }
+            // Offered where the device has it, last and on its own; still shown while chosen, so the choice never
+            // stands empty.
+            if model.offersAppleIntelligence || chosen == .apple {
+                Section(T("Experimental")) {
+                    Picker(T("LLM"), selection: choice(among: .onDevice)) {
+                        Text(L("Apple Intelligence")).tag(LLMChoice?.some(.apple))
                     }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
+                }
+            }
+            switch chosen {
+            case .service(let service):
+                Section {
+                    // A field of each service's own: what is typed under one is saved, as it goes, to that one.
+                    APIKeyField(target: .service(service)).id(service)
+                    Picker(L("Model"), selection: textModel) {
+                        ForEach(models(of: service), id: \.self) { Text($0).tag($0) }
+                    }
+                    .modifier(RoomyPickerStyle())
+                    RemoveKeyButton(service: service)
+                }
+            case .custom:
+                Section { CustomServerFields() }
+            case .apple:
+                EmptyView()
             }
         }
+        .navigationTitle(T("LLM"))
+        .navigationBarTitleDisplayMode(.inline)
+        // Asked again for another service, and whenever a key is saved or removed.
+        .task(id: chosen) {
+            listed = []
+            guard case .service(let service) = chosen else { return }
+            // Listened for from the start, so a key saved while the first answer is on its way asks again.
+            var changes = NotificationCenter.default.notifications(named: KeychainStore.changed).makeAsyncIterator()
+            await list(service)
+            while await changes.next() != nil { await list(service) }
+        }
+    }
+
+    /// The service's list, unless another service was chosen while it was on its way.
+    private func list(_ service: KeyService) async {
+        let names = await model.serviceTextModels(of: service)
+        if !Task.isCancelled { listed = names }
+    }
+
+    /// The app's models for the service, the ones it lists after them, and the one in use kept when it is neither.
+    private func models(of service: KeyService) -> [String] {
+        let current = model.settings.effectiveTextModel
+        let all = service.textModels + listed.filter { !service.textModels.contains($0) }
+        return current.isEmpty || all.contains(current) ? all : all + [current]
+    }
+
+    private var textModel: Binding<String> {
+        Binding { model.settings.effectiveTextModel } set: { id in
+            UserDefaults.standard.set(true, forKey: AppModel.textModelChosenKey)
+            model.settings.textModel = id
+            model.settings.textModelOverride = nil
+        }
+    }
+
+    /// The two groups the choice is made in: the services and a server of one's own, and Apple Intelligence.
+    private enum Group { case online, onDevice }
+
+    /// One group's part of the choice: the one chosen when it is in the group, and nothing checked when it is in the
+    /// other. The group below changes in place with it; a choice made here is never again followed by the keys.
+    private func choice(among group: Group) -> Binding<LLMChoice?> {
+        Binding {
+            let chosen = LLMChoice(model.settings)
+            return (chosen == .apple) == (group == .onDevice) ? chosen : nil
+        } set: { choice in
+            guard let choice else { return }
+            UserDefaults.standard.set(true, forKey: AppModel.textModelChosenKey)
+            switch choice {
+            case .service(let service): model.settings.switchTextService(to: service.textService)
+            case .custom: model.settings.switchTextService(to: .custom)
+            case .apple: model.settings.switchTextService(to: .appleIntelligence)
+            }
+            Task { await model.refreshKeys() }
+        }
+        .animation(.smooth(duration: 0.25))
     }
 }
 
-/// The model that translates lines and writes summaries and titles: one of a service's, a server of one's own, or —
-/// last and on its own — Apple Intelligence, on the device.
-struct TextModelPicker: View {
+/// The last row of a service's group once its key is saved, on either page: Remove, after asking.
+private struct RemoveKeyButton: View {
     @Environment(AppModel.self) private var model
+    let service: KeyService
+    @State private var removing = false
 
     var body: some View {
-        Picker(L("Text Model"), selection: choice) {
-            ForEach(KeyService.allCases) { service in
-                Section(service.title) {
-                    ForEach(models(of: service), id: \.self) { id in Text(id).tag(TextChoice.model(service, id)) }
+        if model.hasKey(service) {
+            Button(T("Remove API Key"), role: .destructive) { removing = true }
+                .confirmationDialog(T("Remove the %@ API key?", service.title), isPresented: $removing, titleVisibility: .visible) {
+                    Button(L("Remove"), role: .destructive) { Task { await model.removeKey(for: service) } }
+                    Button(L("Cancel"), role: .cancel) {}
                 }
-            }
-            Section {
-                Text(L("Custom Server")).tag(TextChoice.custom)
-            }
-            // Offered where the device has it; still shown while chosen, so the picker never stands empty.
-            if model.offersAppleIntelligence || model.settings.textProvider == .apple {
-                Section(T("Experimental")) {
-                    Text(L("Apple Intelligence")).tag(TextChoice.apple)
-                }
-            }
-        }
-        .modifier(RoomyPickerStyle())
-    }
-
-    /// A service's models, with the one in use kept in the list when it isn't one of them.
-    private func models(of service: KeyService) -> [String] {
-        let current = model.settings.effectiveTextModel
-        guard KeyService.of(text: model.settings) == service, !current.isEmpty, !service.textModels.contains(current) else {
-            return service.textModels
-        }
-        return service.textModels + [current]
-    }
-
-    private var choice: Binding<TextChoice> {
-        Binding {
-            switch model.settings.textService {
-            case .appleIntelligence: .apple
-            case .custom, .ollama: .custom
-            default: KeyService.of(text: model.settings).map { .model($0, model.settings.effectiveTextModel) } ?? .custom
-            }
-        } set: { choice in
-            UserDefaults.standard.set(true, forKey: AppModel.textModelChosenKey)
-            switch choice {
-            case .model(let service, let id):
-                model.settings.switchTextService(to: service.textService)
-                model.settings.textModel = id
-                model.settings.textModelOverride = nil
-            case .custom:
-                model.settings.switchTextService(to: .custom)
-            case .apple:
-                model.settings.switchTextService(to: .appleIntelligence)
-            }
-            Task { await model.refreshKeys() }
         }
     }
 }
@@ -183,15 +277,13 @@ private struct CustomServerFields: View {
             }
             .onAppear { address = model.settings.textBaseURL }
             .onDisappear(perform: commit)
-            // The server's models, asked for again for another address or once its key is saved.
-            .task(id: "\(model.settings.textBaseURL)\n\(model.customKeySaved)") {
+            // The server's models, asked for again for another address and whenever a key is saved or removed.
+            .task(id: model.settings.textBaseURL) {
                 try? await Task.sleep(for: .milliseconds(500))
                 guard !Task.isCancelled else { return }
-                listed = await model.customServerModels()
-                // A server with models and none chosen yet: its first.
-                if let first = listed?.first, !typingModel, model.settings.textModel.trimmingCharacters(in: .whitespaces).isEmpty {
-                    model.settings.textModel = first
-                }
+                var changes = NotificationCenter.default.notifications(named: KeychainStore.changed).makeAsyncIterator()
+                await list()
+                while await changes.next() != nil { await list() }
             }
             // The key is kept under the address: another address has its own, or none.
             .task(id: model.settings.textBaseURL) {
@@ -219,6 +311,17 @@ private struct CustomServerFields: View {
                     Button(L("Remove"), role: .destructive) { Task { await model.saveCustomKey("") } }
                     Button(L("Cancel"), role: .cancel) {}
                 }
+        }
+    }
+
+    /// Asks the server for its models, unless the address changed while it was on its way. A server with models and
+    /// none chosen yet: its first.
+    private func list() async {
+        let names = await model.customServerModels()
+        guard !Task.isCancelled else { return }
+        listed = names
+        if let first = names?.first, !typingModel, model.settings.textModel.trimmingCharacters(in: .whitespaces).isEmpty {
+            model.settings.textModel = first
         }
     }
 
@@ -319,7 +422,7 @@ struct APIKeySheet: View {
     @FocusState private var focused: Bool
     @State private var chosen: KeyService
     let service: KeyService
-    /// The services to choose from, when the key is for a text model not picked yet.
+    /// The services to choose from, when the key is for an LLM not picked yet.
     let choices: [KeyService]
     let done: () -> Void
 
@@ -332,7 +435,7 @@ struct APIKeySheet: View {
         NavigationStack {
             Form {
                 if !choices.isEmpty {
-                    Picker(L("Text Model"), selection: $chosen) {
+                    Picker(T("LLM"), selection: $chosen) {
                         ForEach(choices) { Text($0.title).tag($0) }
                     }
                     .pickerStyle(.segmented)
@@ -375,10 +478,9 @@ struct APIKeySheet: View {
     private func save() {
         let value = key
         guard !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        // Asked for what is about to happen, it leaves the speech engine as it is.
         let service = chosen, picks = !choices.isEmpty
         Task {
-            guard await model.saveKey(value, for: service, makesEngine: false) else { return }
+            guard await model.saveKey(value, for: service) else { return }
             if picks { model.pickTextService(service) }
             done()
         }
@@ -435,7 +537,7 @@ struct AppleSpeechSettings: View {
                 ProgressView()
             }
         }
-        .navigationTitle(L("Apple Speech"))
+        .navigationTitle(T("Languages"))
         .navigationBarTitleDisplayMode(.inline)
         .task { await refresh() }
     }

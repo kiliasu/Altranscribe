@@ -74,8 +74,8 @@ struct RecordButton: View {
 }
 
 /// What the next session hears and gives, in words — "English", "Auto → Chinese" — at the top of the library, where
-/// Translate puts its languages. It is a menu of the session's choices: Translate To, Language, Speech Model as
-/// submenus, then the switches.
+/// Translate puts its languages. It is a menu of this session's choices: Translate To and Language as submenus, then
+/// the switches. The speech model and the LLM are chosen in Settings.
 struct PairMenu: View {
     @Environment(AppModel.self) private var model
     let vocabulary: () -> Void
@@ -92,11 +92,11 @@ struct PairMenu: View {
                 }
                 .pickerStyle(.inline)
                 .labelsHidden()
-                // An online engine translates as it listens, or the text model does.
-                if pair.to != nil, let engine = model.translatingEngine {
+                // OpenAI's and Gemini's speech models translate as they listen, or the LLM does.
+                if pair.to != nil, model.speechModelTranslates {
                     Picker(L("Translate To"), selection: $model.translatesWithEngine) {
-                        Text(engine).tag(true)
-                        Text(L("Text Model")).tag(false)
+                        Text(T("Speech Model")).tag(true)
+                        Text(T("LLM")).tag(false)
                     }
                     .pickerStyle(.inline)
                     .labelsHidden()
@@ -116,16 +116,6 @@ struct PairMenu: View {
                     Text(L("Language"))
                     Text(pair.from)
                 }
-            }
-            Menu {
-                Picker(L("Speech Model"), selection: $model.speechChoice) {
-                    ForEach(model.speechChoices, id: \.self) { choice in Text(choice.name).tag(choice) }
-                }
-                .pickerStyle(.inline)
-                .labelsHidden()
-            } label: {
-                Text(L("Speech Model"))
-                Text(model.speechChoice.name)
             }
             Section {
                 Toggle(L("Summary"), isOn: $model.summaryOn)
@@ -170,19 +160,6 @@ struct PairMenu: View {
 
     private var reduceNoise: Binding<Bool> {
         Binding { model.settings.microphoneVoiceProcessing == true } set: { model.settings.microphoneVoiceProcessing = $0 ? true : nil }
-    }
-}
-
-/// The engine a session runs on, as the Speech Model menu offers it.
-enum SpeechChoice: Hashable {
-    case openAI(String)
-    case gemini(String)
-    case appleSpeech
-    var name: String {
-        switch self {
-        case .openAI(let id), .gemini(let id): modelName(id)
-        case .appleSpeech: L("Apple Speech")
-        }
     }
 }
 
