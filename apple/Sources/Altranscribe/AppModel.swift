@@ -1176,13 +1176,49 @@ private actor RecordWriter {
             edited.translationSource = nil
             var updated = self.records[index]
             updated.segments[current] = edited
-            if reporting { updated.clearResolvedTranslationWarning() }
+            if reporting {
+                updated.targetLanguage = configuration.targetLanguage
+                updated.clearResolvedTranslationWarning()
+            }
             try await self.writeSnapshot(updated)
-            self.records[index].segments[current] = edited
-            if reporting { self.records[index].clearResolvedTranslationWarning() }
+            self.records[index] = updated
             completed += 1
             if reporting { self.status = LocalizedText("Translating %@/%@", String(completed), String(indices.count)) }
-            if case .failure(let error as AppError) = result, error.affectsService { throw error }
+        }
+        return firstError
+    }
+
+    /// A first translation can publish immediately, line by line. When a
+    /// translation already exists, checkpoint the new language separately
+    /// until it can replace the old one without exposing a mixed export.
+    private func replaceTranslations(_ record: TranscriptRecord, configuration: AppSettings, key: String) async throws -> LocalizedText? {
+        let source = record.segments.indices.filter { record.segments[$0].text.contains { !$0.isWhitespace } }
+        guard !source.isEmpty else { return nil }
+        if record.status == .completed, record.replacementLanguage == nil,
+           !record.segments.contains(where: { $0.hasTranslation || $0.hasUnconfirmedTranslation || $0.needsAlignmentReview }) {
+            return try await fillTranslations(record, indices: source, configuration: configuration, key: key, reporting: true)
+        }
+        var updated = record
+        if updated.replacementLanguage != configuration.targetLanguage {
+            updated.replacementLanguage = configuration.targetLanguage
+            for i in updated.segments.indices { updated.segments[i].replacementTranslation = nil }
+        }
+        let pending = source.filter { updated.segments[$0].replacementTranslation == nil }
+        var completed = source.count - pending.count
+        var firstError: LocalizedText?
+        try await translateBatch(record, indices: pending, configuration: configuration, key: key) { line, result in
+            guard let index = self.records.firstIndex(where: { $0.id == record.id }) else { return }
+            switch result {
+            case .success(let text):
+                updated.segments[line].replacementTranslation = text
+                completed += 1
+            case .failure(let error):
+                firstError = firstError ?? LocalizedText(error: error)
+            }
+            if completed == source.count { updated.publishReplacement() }
+            try await self.writeSnapshot(updated)
+            self.records[index] = updated
+            self.status = LocalizedText("Translating %@/%@", String(completed), String(source.count))
         }
         return firstError
     }
@@ -1207,14 +1243,24 @@ private actor RecordWriter {
             for index in indices.prefix(configuration.fileTranslationConcurrency) {
                 group.addTask { try await translate(index) }; next += 1
             }
-            while let (index, result) = try await group.next() {
-                try Task.checkCancellation()
+            var blocked: AppError?
+            while let answer = await group.nextResult() {
+                // Stop issuing work after a service-wide refusal, but let
+                // successes already returned by the other lanes reach disk.
+                if case .failure(is CancellationError) = answer, blocked != nil || Task.isCancelled { continue }
+                let (index, result) = try answer.get()
+                if case .failure(let error as AppError) = result, error.affectsService, blocked == nil {
+                    blocked = error
+                    group.cancelAll()
+                }
                 try await receive(index, result)
-                if next < indices.count {
+                if blocked == nil, !Task.isCancelled, next < indices.count {
                     let index = indices[next]; next += 1
                     group.addTask { try await translate(index) }
                 }
             }
+            try Task.checkCancellation()
+            if let blocked { throw blocked }
         }
     }
 
@@ -1757,18 +1803,21 @@ private actor RecordWriter {
     }
     private func refreshQueueResult(for id: UUID) {
         guard let index = queue.firstIndex(where: { $0.recordID == id && $0.status == .completed }) else { return }
-        queue[index].gaps = records.first(where: { $0.id == id })?.textGaps ?? []
+        queue[index].gaps = records.first(where: { $0.id == id })?.retryableTextGaps ?? []
     }
 
     func retryTextTasks(_ recordID: UUID) {
         guard let record = records.first(where: { $0.id == recordID }) else { return }
-        startTextTasks(record, tasks: record.retryableTextGaps, language: record.targetLanguage, mode: .fillGaps)
+        startTextTasks(record, tasks: record.retryableTextGaps,
+                       language: record.replacementLanguage ?? record.targetLanguage,
+                       mode: record.replacementLanguage == nil ? .fillGaps : .replace)
     }
 
-    /// A manual translation replaces every line atomically. Queue recovery fills only missing results
-    /// in the language the user originally chose, without reading or submitting the audio again.
+    /// Always use the latest checkpoint, including when invoked from a
+    /// menu that was opened before the last translation finished.
     func postProcess(_ record: TranscriptRecord, summary: Bool, into language: String? = nil) {
-        startTextTasks(record, tasks: summary ? .summary : .translation, language: language, mode: .replace)
+        guard let current = records.first(where: { $0.id == record.id }) else { return }
+        startTextTasks(current, tasks: summary ? .summary : .translation, language: language, mode: .replace)
     }
 
     /// Acknowledging a combined translation is a local metadata edit.
@@ -1817,36 +1866,7 @@ private actor RecordWriter {
                     let indices = record.segments.indices.filter { record.canRetryTranslation(of: record.segments[$0]) }
                     missed = try await fillTranslations(record, indices: indices, configuration: configuration, key: key, reporting: true)
                 } else if tasks.contains(.translation) {
-                    // An output-only recovery row cannot be replaced from source text we never received.
-                    let indices = record.segments.indices.filter { record.segments[$0].text.contains { !$0.isWhitespace } }
-                    var lines = record.segments
-                    for i in lines.indices where !lines[i].text.contains(where: { !$0.isWhitespace }) && lines[i].hasTranslation {
-                        lines[i].recoveredTranslation = lines[i].translation
-                        lines[i].translation = nil
-                        lines[i].translationSource = nil
-                        lines[i].translationIsProvisional = nil
-                    }
-                    var completed = 0
-                    try await translateBatch(record, indices: indices, configuration: configuration, key: key) { line, result in
-                        lines[line].translation = try result.get()
-                        lines[line].translationTailForReview = nil
-                        lines[line].translationNeedsReview = nil
-                        lines[line].translationError = nil
-                        lines[line].translationIsProvisional = nil
-                        lines[line].translationSource = nil
-                        lines[line].recoveredTranslation = nil
-                        completed += 1
-                        self.status = LocalizedText("Translating %@/%@", String(completed), String(indices.count))
-                    }
-                    try Task.checkCancellation()
-                    if let index = records.firstIndex(where: { $0.id == record.id }) {
-                        var updated = records[index]
-                        updated.segments = lines
-                        updated.targetLanguage = configuration.targetLanguage
-                        updated.clearResolvedTranslationWarning()
-                        try store.save(updated)
-                        records[index] = updated
-                    }
+                    missed = try await replaceTranslations(record, configuration: configuration, key: key)
                 }
                 if tasks.contains(.summary) {
                     try Task.checkCancellation()

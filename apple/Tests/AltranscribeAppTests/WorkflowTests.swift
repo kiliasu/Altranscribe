@@ -787,9 +787,10 @@ private final class ResponseGate: @unchecked Sendable {
         XCTAssertEqual(try app.store.load().records.first?.segments.last?.translation, "更新后的译文")
     }
 
-    func testRetranslationReplacesOnlySourceLinesAtomicallyEvenWhenRepliesArriveOutOfOrder() async throws {
+    func testRetranslationResumesPaidLinesAndPublishesOnlyOneLanguage() async throws {
         defer { WorkflowProtocol.handler = nil }
-        let app = app(at: temporaryRoot())
+        let root = temporaryRoot()
+        let app = app(at: root)
         var record = TranscriptRecord(title: "Saved", source: .file, language: "en", speechModel: "whisper")
         record.status = .interrupted
         record.targetLanguage = "zh"
@@ -819,8 +820,12 @@ private final class ResponseGate: @unchecked Sendable {
         failed.last?.reply("limited", status: 429)
         try await waitUntil { !app.busy }
         XCTAssertNotNil(app.error)
-        XCTAssertEqual(app.records.first, record)
-        XCTAssertEqual(try app.store.load().records.first, saved, "A partial replacement must not reach disk")
+        let checkpoint = try XCTUnwrap(app.store.load().records.first)
+        XCTAssertEqual(checkpoint.targetLanguage, "zh")
+        XCTAssertEqual(checkpoint.replacementLanguage, "fr")
+        XCTAssertEqual(checkpoint.segments.compactMap(\.replacementTranslation).count, 1)
+        XCTAssertEqual(TranscriptExport.render(checkpoint, as: .text), TranscriptExport.render(saved, as: .text))
+        XCTAssertNotNil(checkpoint.retryMessage)
 
         app.error = nil
         let cancelled = ResponseGate()
@@ -830,24 +835,26 @@ private final class ResponseGate: @unchecked Sendable {
         app.cancel()
         try await waitUntil { !app.busy }
         XCTAssertNil(app.error)
-        XCTAssertEqual(try app.store.load().records.first, saved)
-        XCTAssertEqual(app.records.first, record)
+        XCTAssertEqual(try app.store.load().records.first, checkpoint)
 
+        let reopened = self.app(at: root)
+        reopened.settings = app.settings
         let parallel = ResponseGate()
         WorkflowProtocol.handler = { parallel.receive($0) }
-        app.postProcess(record, summary: false)
+        reopened.retryTextTasks(record.id)
         try await waitUntil { parallel.count == 4 }
         for i in (0..<4).reversed() { try parallel.replyEcho(index: i) }
-        try await waitUntil { parallel.count == 5 }
-        try parallel.replyEcho(index: 4)
-        try await waitUntil { !app.busy }
-        XCTAssertNil(app.error)
-        let updated = try XCTUnwrap(app.store.load().records.first)
+        try await waitUntil { !reopened.busy }
+        XCTAssertEqual(parallel.count, 4)
+        XCTAssertNil(reopened.error)
+        let updated = try XCTUnwrap(reopened.store.load().records.first)
+        XCTAssertNil(updated.replacementLanguage)
+        XCTAssertNil(updated.retryMessage)
         XCTAssertEqual(updated.targetLanguage, "fr")
         XCTAssertEqual(updated.segments.dropLast().map(\.translation), record.segments.dropLast().map { "Translated: " + $0.text })
         XCTAssertEqual(updated.segments.last, orphan)
         XCTAssertFalse(TranscriptExport.render(updated, as: .text).contains("仅有译文。"))
-        XCTAssertEqual(app.records.first?.segments, updated.segments)
+        XCTAssertEqual(reopened.records.first?.segments, updated.segments)
     }
 
     func testRegeneratingSummaryOnlyClearsResolvedErrors() async throws {

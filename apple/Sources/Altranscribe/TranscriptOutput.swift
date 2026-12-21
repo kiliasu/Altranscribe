@@ -48,6 +48,9 @@ extension TranscriptRecord {
     }
 
     var retryableTextGaps: TextGaps {
+        if replacementLanguage != nil {
+            return status == .completed ? textGaps.union(.translation) : .translation
+        }
         guard interruptedDirect else { return textGaps }
         guard targetLanguage != nil,
               segments.contains(where: canRetryTranslation) else { return [] }
@@ -55,6 +58,12 @@ extension TranscriptRecord {
     }
 
     var retryMessage: String? {
+        if let language = replacementLanguage {
+            let name = InterfaceLanguage.current.locale.localizedString(forLanguageCode: language) ?? language
+            let source = segments.filter { $0.text.contains { !$0.isWhitespace } }
+            let ready = source.count { $0.replacementTranslation != nil }
+            return L("Translated %@ of %@ into %@.", String(ready), String(source.count), name)
+        }
         guard status == .completed || interruptedDirect else { return nil }
         let gaps = retryableTextGaps
         if interruptedDirect, gaps.contains(.translation) { return L("Some lines have no translation.") }
@@ -73,6 +82,29 @@ extension TranscriptRecord {
               row.hasTranslation, !row.hasUnconfirmedTranslation, row.text.contains(where: { !$0.isWhitespace }),
               segments.last(where: \.needsAlignmentReview)?.id == row.id else { return nil }
         return row
+    }
+
+    mutating func publishReplacement() {
+        guard let replacementLanguage else { return }
+        for i in segments.indices {
+            if let text = segments[i].replacementTranslation {
+                segments[i].translation = text
+                segments[i].replacementTranslation = nil
+                segments[i].translationNeedsReview = nil
+                segments[i].translationTailForReview = nil
+                segments[i].translationError = nil
+                segments[i].recoveredTranslation = nil
+            } else if segments[i].hasTranslation {
+                // Output without a source cannot be translated again.
+                segments[i].recoveredTranslation = segments[i].translation
+                segments[i].translation = nil
+            }
+            segments[i].translationIsProvisional = nil
+            segments[i].translationSource = nil
+        }
+        targetLanguage = replacementLanguage
+        self.replacementLanguage = nil
+        clearResolvedTranslationWarning()
     }
 
     mutating func clearResolvedTranslationWarning() {
