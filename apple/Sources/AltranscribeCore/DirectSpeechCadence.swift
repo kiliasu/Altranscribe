@@ -20,7 +20,7 @@ struct DirectSpeechCadence {
         /// can anchor the two tracks, never a single name or sentence count.
         mutating func collectAnchors() {
             // In some languages ordinary prose contains numeric letters
-            // (e.g. 一 in 一起). Only compare explicit decimal digits.
+            // (e.g. 一 in 一起). Only compare explicit ASCII digits.
             numbers = text.split { !$0.isASCII || !$0.isNumber }.joined(separator: " ")
             let words = text.split { !$0.isASCII || !($0.isLetter || $0.isNumber) }
             names = Set(words.filter { word in
@@ -31,6 +31,14 @@ struct DirectSpeechCadence {
 
         func agrees(with other: Phrase) -> Bool {
             question == other.question && (numbers.isEmpty || other.numbers.isEmpty || numbers == other.numbers)
+        }
+
+        // A single packet can contain several complete sentences with one
+        // timestamp. A mismatch stays visible after the next exchange, even
+        // when the two packets themselves form a well-delimited range.
+        func compatibleRange(with other: Phrase) -> Bool {
+            agrees(with: other) &&
+                CloudSpeechState.sentences(in: text).count == CloudSpeechState.sentences(in: other.text).count
         }
     }
 
@@ -137,8 +145,7 @@ struct DirectSpeechCadence {
     var acknowledged: Bool {
         guard outputEnded, pairAvailable, source.count == 1, reply.count == 1,
               let input = source.last, let target = reply.last else { return false }
-        guard input.agrees(with: target) else { return false }
-        return CloudSpeechState.sentences(in: input.text).count == CloudSpeechState.sentences(in: target.text).count
+        return input.compatibleRange(with: target)
     }
 
     var terminal: Bool {
@@ -258,7 +265,7 @@ struct DirectSpeechCadence {
                   input.lastPacket <= output.lastPacket, output.lastPacket < next.lastPacket,
                   next.lastPacket <= following.lastPacket, output.lastPacket < following.firstPacket,
                   input.end > a[i - 1].end, next.end > input.end,
-                  input.agrees(with: output), next.agrees(with: following) else { continue }
+                  input.compatibleRange(with: output), next.compatibleRange(with: following) else { continue }
             return Cut(inputs: i, outputs: i, lag: 0, review: true)
         }
         return nil
@@ -394,8 +401,7 @@ struct DirectSpeechCadence {
             } else if finishing && a.count == 1 && b.count > 1 {
                 result.pending = [regroup(span(a, b, from: from), outputs: b, in: &result)]
             } else {
-                let uncertain = !b.isEmpty && (a.count > 1 || b.count > 1 || a.isEmpty ||
-                    CloudSpeechState.sentences(in: a[0].text).count != CloudSpeechState.sentences(in: b[0].text).count)
+                let uncertain = !b.isEmpty && (a.count != 1 || b.count != 1)
                 result.pending = [span(a, b, from: from, review: uncertain)]
             }
         }
@@ -442,9 +448,9 @@ struct DirectSpeechCadence {
                                     text: a.map(\.text).joined(), estimated: true)
         row.id = first.id
         if !b.isEmpty { row.translation = b.map(\.text).joined() }
-        if review || (a.count == 1 && b.count == 1 && !a.first!.agrees(with: b.first!)) {
-            row.translationNeedsReview = true
-        }
+        if review { row.translationNeedsReview = true }
+        else if a.count == 1, b.count == 1, let input = a.first, let output = b.first,
+                !input.compatibleRange(with: output) { row.translationNeedsReview = true }
         return row
     }
 }
