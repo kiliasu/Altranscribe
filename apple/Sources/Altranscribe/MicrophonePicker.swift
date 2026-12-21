@@ -55,35 +55,42 @@ struct MicrophoneDevice: Identifiable, Equatable {
     }
 }
 
-/// The microphones connected now and the one the system uses, kept current as devices come and go.
-@MainActor @Observable final class MicrophoneList {
-    private(set) var devices = MicrophoneDevice.available()
-    private(set) var defaultID = MicrophoneDevice.defaultID
-    @ObservationIgnored private var listener: AudioObjectPropertyListenerBlock?
+/// CoreAudio can report a default input change without stopping the audio
+/// engine. Listen for device availability and routing changes in both the
+/// picker and a running recording, independently of which view is visible.
+@MainActor final class MicrophoneChanges {
+    private let listener: AudioObjectPropertyListenerBlock
     private static let selectors = [kAudioHardwarePropertyDevices, kAudioHardwarePropertyDefaultInputDevice]
 
-    init() {
-        let listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
-            Task { @MainActor [weak self] in self?.refresh() }
-        }
-        self.listener = listener
+    init(_ changed: @escaping @MainActor @Sendable () -> Void) {
+        listener = { _, _ in Task { @MainActor in changed() } }
         for selector in Self.selectors {
             var address = MicrophoneDevice.address(selector)
             AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, .main, listener)
         }
     }
 
-    func refresh() {
-        let devices = MicrophoneDevice.available(), defaultID = MicrophoneDevice.defaultID
-        if devices != self.devices { self.devices = devices }
-        if defaultID != self.defaultID { self.defaultID = defaultID }
-    }
-
     isolated deinit {
-        guard let listener else { return }
         for selector in Self.selectors {
             var address = MicrophoneDevice.address(selector)
             AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, .main, listener)
         }
+    }
+}
+
+/// The microphones connected now and the one the system uses, kept current as devices come and go.
+@MainActor @Observable final class MicrophoneList {
+    private(set) var devices = MicrophoneDevice.available()
+    private(set) var defaultID = MicrophoneDevice.defaultID
+    @ObservationIgnored private var changes: MicrophoneChanges?
+
+    init() {
+        changes = MicrophoneChanges { [weak self] in self?.refresh() }
+    }
+
+    func refresh() {
+        let devices = MicrophoneDevice.available(), defaultID = MicrophoneDevice.defaultID
+        if devices != self.devices { self.devices = devices }
+        if defaultID != self.defaultID { self.defaultID = defaultID }
     }
 }

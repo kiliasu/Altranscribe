@@ -62,7 +62,11 @@ final class CaptureInterruptionTests: XCTestCase, @unchecked Sendable {
     func testPausedInterruptionDoesNotDuplicateOrRecordPausedSamples() async throws {
         let recording = temporaryRoot().appendingPathComponent("synthetic.m4a")
         let sink = CaptureSink(chunkSeconds: 4, automaticChunks: true, recordingURL: recording) { _, _ in }
-        sink.microphone(tone(2.5))
+        // Simulate the same sink receiving a different microphone format,
+        // then pausing and losing the explicitly selected device.
+        sink.microphone(tone(1.0, rate: 48_000))
+        sink.microphone(tone(1.0, rate: 16_000))
+        sink.microphone(tone(0.5, rate: 48_000))
         sink.setPaused(true)
         sink.microphone(tone(1))
         sink.microphoneChanged()

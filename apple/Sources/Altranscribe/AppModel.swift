@@ -249,6 +249,8 @@ private actor RecordWriter {
     let serviceKeys: ServiceKeys
     private let capture = AudioCapture()
     private var cloudSpeech: CloudSpeechSession?
+    private(set) var reconnecting = false
+    private var finishWithoutText = false
     private var work: Task<Void, Never>?
     private var translationTasks: [UUID: Task<Void, Never>] = [:]
     private struct TranslationJob {
@@ -702,7 +704,7 @@ private actor RecordWriter {
         let summaryLanguage = InterfaceLanguage.current.speechCode
         let source = source
         phase = .preparing; status = LocalizedText("Preparing…")
-        elapsed = 0; meter = 0; discard = false
+        elapsed = 0; meter = 0; discard = false; finishWithoutText = false
         lastDraftTranslation = .distantPast; lastDraftRequest = nil; partialID = nil; directDrafts.removeAll()
         beginActivity(live: true)
         work = Task(priority: .userInitiated) { [self] in
@@ -724,6 +726,11 @@ private actor RecordWriter {
                         Task { @MainActor in
                             guard let self, self.activeRecordID == id else { return }
                             await self.capture.stop()
+                        }
+                    }, onRecovery: { [weak self] reconnecting in
+                        Task { @MainActor in
+                            guard let self, self.activeRecordID == id, self.cloudSpeech != nil else { return }
+                            self.reconnecting = reconnecting
                         }
                     })
                     cloudSpeech = speech
@@ -777,7 +784,7 @@ private actor RecordWriter {
                 records[index].recordingDuration = capture.recordedDuration
                 await persist(index)
             }
-            await cloudSpeech?.cancel(); cloudSpeech = nil
+            await cloudSpeech?.cancel(); cloudSpeech = nil; reconnecting = false; finishWithoutText = false
             await drainTranslations(cancel: true)
             liveSentences = LiveSentenceAssembler(); sentenceRecordID = nil; directDrafts.removeAll()
             if let recordID, let index = records.firstIndex(where: { $0.id == recordID }) {
@@ -834,6 +841,26 @@ private actor RecordWriter {
             if let interruption { throw interruption }
             throw error
         }
+    }
+
+    func systemWillSleep() {
+        guard isCapturing, let speech = cloudSpeech else { return }
+        Task { await speech.prepareForSleep() }
+    }
+
+    func systemDidWake() {
+        if isCapturing { capture.refreshMicrophone() }
+    }
+
+    /// Quit drains speech exactly like Stop. Optional text requests can be
+    /// resumed from Library, so they must not hold the application open.
+    func stopForQuit() {
+        guard isCapturing || phase == .finishing else { cancel(); return }
+        finishWithoutText = true
+        draftTranslation?.cancel()
+        if let id = activeRecordID { leaveTranslationsForLater(id) }
+        if isCapturing { stopAndSave() }
+        else if activeRecord?.status == .completed { cancel() }
     }
 
     func togglePause() {
@@ -1000,7 +1027,7 @@ private actor RecordWriter {
             if !complete, segments.isEmpty, partial != nil, supersededIDs.isEmpty { scheduleSave(recordID) }
             else { try await persistNow(index, completingSpeech: complete) }
         }
-        if configuration.translate && !direct {
+        if configuration.translate && !direct && !finishWithoutText {
             if records[index].source == .file {
                 let snapshot = records[index], incoming = Set(segments.map(\.id))
                 let pending = snapshot.segments.indices.filter {
@@ -1243,15 +1270,28 @@ private actor RecordWriter {
             try await saveSegments(tail, recordID: id, configuration: configuration, textKey: textKey,
                                    completesSpeech: fileRun?.recordID == id)
         }
+        // Recognition has drained. Cancellation of the remaining text work
+        // must never turn a complete transcript back into an interrupted one.
+        guard let index = records.firstIndex(where: { $0.id == id }) else { return }
+        let file = records[index].source == .file
+        if interruption == nil, records[index].status != .completed {
+            if file {
+                try await persistNow(index, completingSpeech: true)
+            } else {
+                // A concurrent translation can enqueue its own newer snapshot
+                // while the writer is saving this one. Give both the same status.
+                records[index].status = .completed
+                try await persistNow(index)
+            }
+        }
         if !translationTasks.isEmpty { status = LocalizedText("Translating…") }
         let unanswered = await drainTranslations(finishing: id)
-        try Task.checkCancellation()
         if let interruption { throw interruption }
-        guard let index = records.firstIndex(where: { $0.id == id }) else { return }
-        // Even an empty file has reached EOF. A normal file has already committed its last
-        // speech snapshot before translation, so do not rewrite it on the way out.
-        let file = records[index].source == .file
-        if file, records[index].status != .completed { try await persistNow(index, completingSpeech: true) }
+        if finishWithoutText || Task.isCancelled {
+            if !file { try await persistNow(index) }
+            try Task.checkCancellation()
+            return
+        }
         if configuration.summarize, !records[index].segments.isEmpty {
             status = LocalizedText("Creating summary…")
             if fileRun?.recordID == id { fileRun?.stage = .summarizing }
@@ -1262,12 +1302,7 @@ private actor RecordWriter {
                 let result = try await api.summarize(records[index].fullText, language: summaryLanguage, settings: configuration, key: textKey)
                 try Task.checkCancellation()
                 try saveSummary(result, language: summaryLanguage, at: index)
-            } catch is CancellationError {
-                // Stopped while only the summary was left: the transcript itself is complete, and is
-                // saved as such instead of as an interrupted one that would have to be transcribed again.
-                if !file { try await persistNow(index, completingSpeech: true) }
-                throw CancellationError()
-            }
+            } catch is CancellationError { throw CancellationError() }
             catch {
                 // A transcript can already carry a notice about its last sentence; that one stays on it.
                 let failure = LocalizedText(error: error, context: "Summary failed: ")
@@ -1277,7 +1312,7 @@ private actor RecordWriter {
                 } else { self.error = failure }
             }
         }
-        if !file { try await persistNow(index, completingSpeech: true) }
+        if !file { try await persistNow(index) }
     }
     /// The folder a session's audio goes to is made and tried before anything is recorded. Otherwise a
     /// folder that cannot be written, on a drive that is not connected or behind a permission macOS

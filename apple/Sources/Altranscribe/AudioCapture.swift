@@ -131,31 +131,46 @@ final class CaptureSink: @unchecked Sendable {
         return output
     }
 
-    /// The file keeps the format it began with. System audio can change its own in the middle of a
-    /// session, when the sound moves to an output with another sample rate; it is converted then.
+    /// A route change may change the input rate and channel count. The
+    /// recording keeps its original format and its encoder until Stop.
     private func write(_ input: AVAudioPCMBuffer, to file: AVAudioFile) throws {
         let format = file.processingFormat
+        if recordingConverter?.inputFormat != input.format { try flushRecordingConverter() }
         guard input.format != format else {
             try file.write(from: input)
             recordingFrames += AVAudioFramePosition(input.frameLength)
             return
         }
-        if recordingConverter?.inputFormat != input.format { recordingConverter = AVAudioConverter(from: input.format, to: format) }
-        guard let converter = recordingConverter, let output = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 8192) else {
+        if recordingConverter == nil {
+            recordingConverter = AVAudioConverter(from: input.format, to: format)
+            if input.format.channelCount > format.channelCount { recordingConverter?.downmix = true }
+        }
+        guard let converter = recordingConverter else { throw AppError("Could not convert the input audio format.") }
+        var offset: AVAudioFrameCount = 0
+        try writeConverted(converter, to: file) { requested, status in
+            guard offset < input.frameLength else { status.pointee = .noDataNow; return nil }
+            let count = min(requested, input.frameLength - offset)
+            let part = Self.copy(input, offset: offset, count: count)
+            offset += count
+            status.pointee = .haveData
+            return part
+        }
+    }
+
+    private func flushRecordingConverter() throws {
+        guard let converter = recordingConverter, let recording else { return }
+        recordingConverter = nil
+        try writeConverted(converter, to: recording) { _, status in status.pointee = .endOfStream; return nil }
+    }
+
+    private func writeConverted(_ converter: AVAudioConverter, to file: AVAudioFile, input: AVAudioConverterInputBlock) throws {
+        guard let output = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 8192) else {
             throw AppError("Could not convert the input audio format.")
         }
-        var offset: AVAudioFrameCount = 0
         while true {
             var error: NSError?
             output.frameLength = 0
-            let result = converter.convert(to: output, error: &error) { requested, status in
-                guard offset < input.frameLength else { status.pointee = .noDataNow; return nil }
-                let count = min(requested, input.frameLength - offset)
-                let part = Self.copy(input, offset: offset, count: count)
-                offset += count
-                status.pointee = .haveData
-                return part
-            }
+            let result = converter.convert(to: output, error: &error, withInputFrom: input)
             if let error { throw error }
             guard result != .error else { throw AppError("Audio conversion failed.") }
             if output.frameLength > 0 {
@@ -215,6 +230,7 @@ final class CaptureSink: @unchecked Sendable {
     private func drain() throws {
         try flushConverter()
         if let tail = chunker.flush() { try emit(tail) }
+        try flushRecordingConverter()
     }
 
     private func terminate(_ error: Error? = nil) {
@@ -265,7 +281,16 @@ final class CaptureSink: @unchecked Sendable {
     private var engine: AVAudioEngine?
     private var systemTap: SystemAudioTap?
     private var sink: CaptureSink?
+    private struct Input {
+        let uid: String?
+        let voiceProcessing: Bool
+        let adaptiveGain: Bool
+    }
+    private var input: Input?
+    private var route: (device: MicrophoneDevice, format: AVAudioFormat)?
     private var microphoneObserver: NSObjectProtocol?
+    private var changes: MicrophoneChanges?
+    private var reopening: Task<Void, Never>?
     private var stopping: Task<Double?, Never>?
     private(set) var recordedDuration: Double?
 
@@ -277,35 +302,10 @@ final class CaptureSink: @unchecked Sendable {
             if source == .microphone {
                 guard await AVCaptureDevice.requestAccess(for: .audio) else { throw CapturePermission.microphone.error }
                 try Task.checkCancellation()
-                let device = try MicrophoneDevice.resolve(microphoneUID)
-                let engine = AVAudioEngine()
-                let input = engine.inputNode
-                if voiceProcessing {
-                    do {
-                        try input.setVoiceProcessingEnabled(true)
-                        input.isVoiceProcessingAGCEnabled = adaptiveGain
-                        input.voiceProcessingOtherAudioDuckingConfiguration = .init(enableAdvancedDucking: false, duckingLevel: .min)
-                    } catch {
-                        throw AppError("Apple voice processing is unavailable for this input. Turn it off or select another microphone.")
-                    }
-                }
-                if microphoneUID != nil { try Self.select(device, on: input) }
-                let format = input.outputFormat(forBus: 0)
-                guard format.sampleRate > 0, format.channelCount > 0 else {
-                    throw AppError("No microphone is available.")
-                }
-                // The tap runs on AVAudioEngine's audio queue, not this MainActor.
-                input.installTap(onBus: 0, bufferSize: 2048, format: format) { @Sendable buffer, _ in sink.microphone(buffer) }
-                self.engine = engine
-                engine.prepare()
-                try engine.start()
-                microphoneObserver = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange,
-                    object: engine, queue: nil) { [weak self, weak engine] _ in
-                        Task { @MainActor [weak self, weak engine] in
-                            guard let self, let engine, self.engine === engine else { return }
-                            self.resumeMicrophone(engine, device: device, format: format, sink: sink)
-                        }
-                    }
+                let input = Input(uid: microphoneUID, voiceProcessing: voiceProcessing, adaptiveGain: adaptiveGain)
+                self.input = input
+                try openMicrophone(input, sink: sink)
+                changes = MicrophoneChanges { [weak self] in self?.refreshMicrophone() }
             } else {
                 let tap = SystemAudioTap(delivery: sink.queue, receive: { sink.system($0) }, interrupted: { sink.interrupted($0) })
                 systemTap = tap
@@ -328,23 +328,90 @@ final class CaptureSink: @unchecked Sendable {
             throw AppError("Could not use the selected microphone. Choose another microphone or turn off Apple voice processing.")
         }
     }
-    private func resumeMicrophone(_ engine: AVAudioEngine, device: MicrophoneDevice, format: AVAudioFormat, sink: CaptureSink) {
-        // Selecting an input can deliver a configuration notification after start(). Only resume
-        // the same device and tap format; a real route change must never capture another input.
-        var actual = AudioDeviceID(0), size = UInt32(MemoryLayout<AudioDeviceID>.size)
-        guard MicrophoneDevice.available().contains(where: { $0.id == device.id && $0.audioID == device.audioID }),
-              let unit = engine.inputNode.audioUnit,
-              AudioUnitGetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &actual, &size) == noErr,
-              actual == device.audioID, engine.inputNode.outputFormat(forBus: 0) == format else {
-            sink.microphoneChanged(); return
+    private func openMicrophone(_ selection: Input, sink: CaptureSink) throws {
+        let device = try MicrophoneDevice.resolve(selection.uid)
+        let engine = AVAudioEngine()
+        let input = engine.inputNode
+        if selection.voiceProcessing {
+            do {
+                try input.setVoiceProcessingEnabled(true)
+                input.isVoiceProcessingAGCEnabled = selection.adaptiveGain
+                input.voiceProcessingOtherAudioDuckingConfiguration = .init(enableAdvancedDucking: false, duckingLevel: .min)
+            } catch {
+                throw AppError("Apple voice processing is unavailable for this input. Turn it off or select another microphone.")
+            }
         }
-        do { if !engine.isRunning { try engine.start() } }
-        catch { sink.microphoneChanged() }
+        if selection.uid != nil { try Self.select(device, on: input) }
+        let format = input.outputFormat(forBus: 0)
+        guard format.sampleRate > 0, format.channelCount > 0,
+              selection.uid == nil || Self.uses(device, on: input) else {
+            throw AppError("No microphone is available.")
+        }
+        input.installTap(onBus: 0, bufferSize: 2048, format: nil) { @Sendable buffer, _ in sink.microphone(buffer) }
+        engine.prepare()
+        do { try engine.start() }
+        catch { input.removeTap(onBus: 0); engine.stop(); throw error }
+        self.engine = engine
+        route = (device, format)
+        microphoneObserver = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange,
+            object: engine, queue: nil) { [weak self, weak engine] _ in
+                Task { @MainActor [weak self, weak engine] in
+                    guard let self, let engine, self.engine === engine else { return }
+                    self.refreshMicrophone()
+                }
+            }
     }
+
+    private static func uses(_ device: MicrophoneDevice, on input: AVAudioInputNode) -> Bool {
+        var actual = AudioDeviceID(0), size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        guard let unit = input.audioUnit else { return false }
+        return AudioUnitGetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0,
+                                    &actual, &size) == noErr && actual == device.audioID
+    }
+
+    /// Keep the sink, time base, pause state and file. Only the engine and
+    /// its tap belong to a particular input route. A pinned UID never falls
+    /// back to another device, even briefly while Bluetooth is switching.
+    func refreshMicrophone() {
+        guard let selection = input, let sink, reopening == nil else { return }
+        if let engine, let route, let device = try? MicrophoneDevice.resolve(selection.uid),
+           device.id == route.device.id, device.audioID == route.device.audioID,
+           selection.uid == nil || Self.uses(device, on: engine.inputNode),
+           engine.inputNode.outputFormat(forBus: 0) == route.format {
+            do {
+                if !engine.isRunning { try engine.start() }
+                return
+            } catch { /* Rebuild a stopped engine using the same selection. */ }
+        }
+        closeMicrophone()
+        // CoreAudio can report removal before the new default is usable.
+        // Sleep time does not consume the route-change grace period.
+        reopening = Task { [weak self] in
+            let deadline = SuspendingClock.now.advanced(by: .seconds(6))
+            while !Task.isCancelled, self?.sink === sink {
+                do {
+                    try self?.openMicrophone(selection, sink: sink)
+                    self?.reopening = nil
+                    return
+                } catch {
+                    if SuspendingClock.now >= deadline { sink.microphoneChanged(); return }
+                    try? await Task.sleep(for: .milliseconds(250), clock: .suspending)
+                }
+            }
+        }
+    }
+
+    private func closeMicrophone() {
+        if let microphoneObserver { NotificationCenter.default.removeObserver(microphoneObserver); self.microphoneObserver = nil }
+        if let engine { engine.stop(); engine.inputNode.removeTap(onBus: 0); self.engine = nil }
+        route = nil
+    }
+
     func stop() async {
         if let stopping { recordedDuration = await stopping.value; return }
-        if let microphoneObserver { NotificationCenter.default.removeObserver(microphoneObserver); self.microphoneObserver = nil }
-        if let engine { engine.inputNode.removeTap(onBus: 0); engine.stop(); self.engine = nil }
+        reopening?.cancel(); reopening = nil
+        changes = nil; input = nil
+        closeMicrophone()
         // The tap stops in the background: its setup may still be waiting for macOS's permission alert.
         if let systemTap { systemTap.stop(); self.systemTap = nil }
         guard let currentSink = sink else { return }

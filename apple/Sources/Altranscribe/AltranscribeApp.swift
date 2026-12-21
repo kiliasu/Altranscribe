@@ -34,7 +34,12 @@ import AltranscribeCore
     }
     func applicationDidFinishLaunching(_ notification: Notification) {
         AppAppearance.apply(UserDefaults.standard.string(forKey: "appearance") ?? "system", animated: false)
+        let center = NSWorkspace.shared.notificationCenter
+        center.addObserver(self, selector: #selector(willSleep(_:)), name: NSWorkspace.willSleepNotification, object: nil)
+        center.addObserver(self, selector: #selector(didWake(_:)), name: NSWorkspace.didWakeNotification, object: nil)
     }
+    @objc private func willSleep(_ notification: Notification) { model?.systemWillSleep() }
+    @objc private func didWake(_ notification: Notification) { model?.systemDidWake() }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let model else { return .terminateNow }
         if !model.busy {
@@ -52,7 +57,7 @@ import AltranscribeCore
         alert.addButton(withTitle: L("Keep Working"))
         alert.addButton(withTitle: L("Stop and Quit"))
         guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
-        model.cancel()
+        model.stopForQuit()
         let download = model.downloadTask
         model.cancelDownload()
         Task {

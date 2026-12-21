@@ -510,7 +510,12 @@ struct TransportBar: View {
                     // On the digits' optical middle rather than the line's.
                     .offset(y: -1)
                 SessionClock(model: model)
-                LevelMeter(model: model)
+                if model.reconnecting {
+                    Label(L("Reconnecting…"), systemImage: "wifi.exclamationmark")
+                        .labelStyle(.iconOnly).foregroundStyle(.orange).help(L("Reconnecting…"))
+                } else {
+                    LevelMeter(model: model)
+                }
                 PendingTranslations(model: model)
             }
             .padding(.leading, 10)
