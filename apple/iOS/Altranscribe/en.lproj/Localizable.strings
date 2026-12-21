@@ -128,6 +128,8 @@
 "Speech Model and Language" = "Speech Model and Language";
 "Needs Setup" = "Needs Setup";
 "Translating line %@ of %@" = "Translating line %@ of %@";
+"Waiting for Network %@/%@" = "Waiting for Network %@/%@";
+"Waiting for network at line %@ of %@" = "Waiting for network at line %@ of %@";
 "Add %@ API Key…" = "Add %@ API Key…";
 "Allow Microphone…" = "Allow Microphone…";
 "Download %@" = "Download %@";

@@ -73,7 +73,7 @@ struct RecordButton: View {
     }
 }
 
-/// What the next session runs on and gives, in words — "Gemini", "Gemini  → Chinese" — beside Record, where Translate
+/// What the next session runs on and gives, in words — "Gemini", "Gemini → Chinese" — beside Record, where Translate
 /// puts its languages. It is a menu of the next session's choices: what stands in its way, as things to do, when
 /// anything does; the speech model; Translate To and Language as submenus; then the switches. Each speech model's own
 /// models, and the LLM, are chosen in Settings.
@@ -191,10 +191,9 @@ struct PairMenu: View {
 }
 
 /// The capsule's words: the speech model, then what the next session translates into, or the language it listens for
-/// when one is chosen by hand — the model in the primary colour, the language in the secondary one, a space between
-/// and no mark. Short of room the arrow goes, then the language; a language listened for goes with its symbol. The
-/// model's name stays, on one line, cut short only when nothing else is left. A small orange mark before it when
-/// something needs setting up.
+/// when one is chosen by hand — the model in the primary colour, the language in the secondary one, after a small arrow
+/// or the symbol that says language. Short of room the language goes with its mark; the model's name stays, on one
+/// line, cut short only when nothing else is left. A small orange mark before it when something needs setting up.
 struct PairLabel: View {
     let engine: String
     /// The language listened for, when chosen rather than left to the model.
@@ -218,13 +217,12 @@ struct PairLabel: View {
 
     private var forms: some View {
         ViewThatFits(in: .horizontal) {
+            // A language alone after a model's name could read as part of it: the arrow, or the symbol that says
+            // language, goes only with it. Small, and the mark itself the gap, so the pair fits where a phone's row
+            // leaves little room.
             if let to {
-                line { Text("\(Image(systemName: "arrow.right")) \(to)") }
-                line { Text(to) }
+                line(spacing: Space.x4) { Text("\(Text(Image(systemName: "arrow.right")).font(.caption2)) \(to)") }
             } else if let from {
-                // A language alone after a model's name could read as part of it: the symbol says language, and goes
-                // only with it. Small, and the symbol itself the gap, so the pair fits where a phone's row leaves
-                // little room.
                 line(spacing: Space.x4) { Text("\(Text(Image(systemName: "translate")).font(.caption2)) \(from)") }
             }
             model
@@ -367,12 +365,14 @@ struct BarDock: View {
     }
 }
 
-/// The bottom of the library: Record, centred where the thumb rests.
+/// The bottom of the library: Record, centred where the thumb rests — at the trailing edge of a wide window's sidebar.
 struct CaptureDock: View {
     let model: AppModel
     let start: () -> Void
     let vocabulary: () -> Void
     let namespace: Namespace.ID
+    /// A wide window's sidebar: Record at the trailing edge, the capsule the rest.
+    var trailing = false
     @Environment(\.isSearching) private var searching
     @Environment(\.layoutMetrics) private var metrics
 
@@ -381,7 +381,7 @@ struct CaptureDock: View {
         if !searching || UIDevice.current.userInterfaceIdiom == .pad {
             // Record in the middle, and beside it what it will listen for and translate into — where a translator
             // keeps its languages.
-            DockLayout(spacing: Space.x12) {
+            DockLayout(spacing: Space.x12, trailing: trailing) {
                 PairMenu(vocabulary: vocabulary)
                     .buttonStyle(.glass)
                     .disabled(model.phase != .idle)
@@ -397,13 +397,16 @@ struct CaptureDock: View {
 }
 
 /// The language capsule at the leading edge and Record on the middle line, where the thumb finds it and where the
-/// transcript's page has it too: the capsule has the room left of Record, whatever it says. Short of it, its words get
-/// shorter; Record never moves.
+/// transcript's page has it too — or, in a wide window's sidebar, at the trailing edge: the capsule has the room left
+/// of Record, whatever it says. Short of it, its words get shorter; Record never moves.
 struct DockLayout: Layout {
     let spacing: CGFloat
     /// Where the middle line is, from this layout's leading edge, when the layout is only the leading part of the row it
     /// is the middle of — a phone's bottom bar, whose row starts at its inset. Without it, the layout's own middle.
     var middle: CGFloat?
+    /// Record at the trailing edge instead, as far from it as the capsule is from the leading one: a wide window's
+    /// sidebar, beside its transcript, where the middle would leave the capsule only a name.
+    var trailing = false
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         guard subviews.count == 2 else { return .zero }
@@ -417,7 +420,7 @@ struct DockLayout: Layout {
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         guard subviews.count == 2 else { return }
         let record = subviews[1].sizeThatFits(.unspecified)
-        let recordX = (middle.map { bounds.minX + $0 } ?? bounds.midX) - record.width / 2
+        let recordX = trailing ? bounds.maxX - record.width : (middle.map { bounds.minX + $0 } ?? bounds.midX) - record.width / 2
         let room = max(.zero, recordX - spacing - bounds.minX)
         let pair = subviews[0].sizeThatFits(ProposedViewSize(width: room, height: nil))
         subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading,

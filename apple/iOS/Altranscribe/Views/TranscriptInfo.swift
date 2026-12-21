@@ -50,7 +50,7 @@ struct TranscriptInfo: View {
             .navigationTitle(L("Info"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) { Button(role: .close) { dismiss() } }
+                ToolbarItem(placement: .topBarTrailing) { Button(role: .close) { dismiss() }.keyboardShortcut(.cancelAction) }
             }
         }
         // As tall as the rows: on iPhone a sheet at that height, on iPad a form fitted to it in the middle.

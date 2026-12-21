@@ -29,7 +29,7 @@ struct SettingsView: View {
             .navigationTitle(T("Settings"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) { Button(role: .close) { dismiss() } }
+                ToolbarItem(placement: .topBarTrailing) { Button(role: .close) { dismiss() }.keyboardShortcut(.cancelAction) }
             }
         }
         // One size for every page, the way a form sheet keeps it, so a page pushed in never makes it jump.

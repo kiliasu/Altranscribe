@@ -253,6 +253,9 @@ enum AppAlert: Equatable {
             Task { @MainActor in self?.connectionChanged(online) }
         }
         network.start(queue: DispatchQueue(label: "app.altranscribe.network", qos: .utility))
+        #if DEBUG
+        followDemoNetwork()
+        #endif
         let center = NotificationCenter.default
         observers.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
             let began = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt)
@@ -1629,25 +1632,35 @@ enum AppAlert: Equatable {
         id != activeRecordID && fileJobs[id] == nil && !translating.contains(id)
     }
 
-    /// Translations into another language stopped by hand while they were under way: the one each transcript had stays.
-    private var stoppedTranslations: Set<UUID> = []
+    /// Translations into another language under way, each in a task of its own: Cancel ends one at once, the request
+    /// it is waiting on with it.
+    private var translationTasks: [UUID: Task<Void, Never>] = [:]
 
-    /// Stops a translation into another language — one waiting for the connection, say; nothing it did is kept.
+    /// Translates a finished transcript into another language, in a task Cancel can end.
+    func translate(_ id: UUID, into target: String) {
+        guard translationTasks[id] == nil, canTranslate(id) else { return }
+        translationTasks[id] = Task { [weak self] in
+            await self?.runTranslation(id, into: target)
+            self?.translationTasks[id] = nil
+        }
+    }
+
+    /// Ends a translation into another language at once — one waiting for the connection, say; the translation the
+    /// transcript had stays.
     func stopTranslation(_ id: UUID) {
-        if retranslating[id] != nil { stoppedTranslations.insert(id) }
+        translationTasks[id]?.cancel()
     }
 
     /// Translates a finished transcript into another language: every line with words again through the LLM, and only
     /// once all of them are back do they take the place of the translation it had — which stays as it was when the
     /// LLM turns it down. A connection that goes is waited for, and the lines go on from where they were. A line that
     /// came back as a translation alone, with no words heard to translate again, keeps the one it has.
-    func translate(_ id: UUID, into target: String) async {
+    private func runTranslation(_ id: UUID, into target: String) async {
         guard canTranslate(id), let index = index(of: id), records[index].targetLanguage != target,
               records[index].segments.contains(where: { $0.text.contains { !$0.isWhitespace } }) else { return }
         // Taken from the start, so a retry waking meanwhile leaves it alone.
         translating.insert(id)
-        stoppedTranslations.remove(id)
-        defer { translating.remove(id); stoppedTranslations.remove(id); retranslating[id] = nil; libraryChanged() }
+        defer { translating.remove(id); retranslating[id] = nil; libraryChanged() }
         // The LLM is asked first: without a connection, or turned down, nothing is sent.
         var configuration = settings
         configuration.targetLanguage = target
@@ -1657,10 +1670,11 @@ enum AppAlert: Equatable {
             return
         }
         do { try await checkTextService(configuration) } catch {
-            alert = .problem(LocalizedText(error: error))
+            // Cancelled while the LLM was asked: nothing to say.
+            if !Task.isCancelled { alert = .problem(LocalizedText(error: error)) }
             return
         }
-        guard let key = try? await Self.textKey(configuration), KeyService.of(text: configuration) == nil || !key.isEmpty,
+        guard !Task.isCancelled, let key = try? await Self.textKey(configuration), KeyService.of(text: configuration) == nil || !key.isEmpty,
               id != activeRecordID, fileJobs[id] == nil, let index = self.index(of: id) else { return }
         let segments = records[index].segments
         let language = records[index].language
@@ -1670,8 +1684,8 @@ enum AppAlert: Equatable {
         defer { hold.end() }
         var translated: [UUID: (source: String, translation: String)] = [:]
         var refused: [UUID: (source: String, error: LocalizedText)] = [:]
-        // Gone on with: not stopped by hand, not deleted.
-        func goesOn() -> Bool { !Task.isCancelled && !stoppedTranslations.contains(id) && self.index(of: id) != nil }
+        // Gone on with: not cancelled, not deleted.
+        func goesOn() -> Bool { !Task.isCancelled && self.index(of: id) != nil }
         // A wait before another try, a second at a time, so Stop is heard during it.
         func pause(_ seconds: Int) async {
             for _ in 0..<seconds where goesOn() { try? await Task.sleep(for: .seconds(1)) }
@@ -1695,13 +1709,15 @@ enum AppAlert: Equatable {
                 } catch is CancellationError {
                     return
                 } catch {
-                    // Stopped by hand while the request was out: nothing more is said.
+                    // Cancelled, or deleted, while the request was out: nothing more is said.
                     guard goesOn() else { return }
                     let passing = Self.passes(error)
                     // Without a connection the line waits for one, uncounted, and the lines go on from it: what came
                     // back before isn't lost.
                     if passing == false, !online, configuration.textProvider != .apple {
+                        retranslating[id]?.waitsForNetwork = true
                         while !online, goesOn() { try? await Task.sleep(for: .seconds(1)) }
+                        retranslating[id]?.waitsForNetwork = false
                         continue
                     }
                     // A busy service, or a limit by the minute, is waited out.
@@ -1724,7 +1740,8 @@ enum AppAlert: Equatable {
                         dropped += 1
                         // Kept off the local network by the system: no wait mends that.
                         if dropped == 1, await localNetworkDenied(configuration) {
-                            alert = .problem(LocalizedText(AppAlert.localNetwork))
+                            // Cancelled while the system was asked: nothing to say.
+                            if goesOn() { alert = .problem(LocalizedText(AppAlert.localNetwork)) }
                             return
                         }
                         if dropped <= 30 {
@@ -3328,6 +3345,20 @@ enum AppAlert: Equatable {
 /// the solar-panel lecture the other platforms' pictures show, and a made-up library. Debug builds only.
 extension AppModel {
     static var demo: Bool { UserDefaults.standard.bool(forKey: "AltranscribeDemo") }
+
+    /// Checks of what waits for the connection, with the Mac's own left alone: the connection is gone while a file
+    /// named offline is in Caches.
+    private func followDemoNetwork() {
+        guard UserDefaults.standard.bool(forKey: "AltranscribeDemoNetworkFile") else { return }
+        let marker = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("offline")
+        Task { [weak self] in
+            while let model = self {
+                let gone = FileManager.default.fileExists(atPath: marker.path)
+                if gone == model.online { model.connectionChanged(!gone) }
+                try? await Task.sleep(for: .milliseconds(500))
+            }
+        }
+    }
 
     private static let lecture: [(Double, Double, String, String)] = [
         (0.0, 1.7, "Good morning, everyone.", "大家早上好。"),

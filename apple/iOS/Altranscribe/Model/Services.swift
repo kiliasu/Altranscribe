@@ -132,4 +132,6 @@ extension KeyService {
 struct LineProgress: Equatable, Sendable {
     var done: Int
     var total: Int
+    /// Held at a line until the connection is back.
+    var waitsForNetwork = false
 }

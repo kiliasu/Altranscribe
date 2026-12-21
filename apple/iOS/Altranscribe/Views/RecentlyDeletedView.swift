@@ -44,7 +44,7 @@ struct RecentlyDeletedView: View {
             .navigationTitle(T("Recently Deleted"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) { Button(role: .close) { dismiss() } }
+                ToolbarItem(placement: .topBarTrailing) { Button(role: .close) { dismiss() }.keyboardShortcut(.cancelAction) }
                 if let items, !items.isEmpty {
                     ToolbarItem(placement: .bottomBar) {
                         Button(T("Recover All")) { recover(items.map(\.id)) }

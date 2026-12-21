@@ -115,8 +115,9 @@ struct RootView: View {
             UIApplication.shared.isIdleTimerDisabled = awake
         }
         .sheet(item: $sheet, content: sheetContent)
-        // What the menu bar and a keyboard reach in this window.
+        // What the menu bar and a keyboard reach in this window — Import through the system's Open, the one window's.
         .focusedSceneValue(\.windowActions, windowActions)
+        .onChange(of: canImport, initial: true) { _, can in offerImport(can) }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.audio, .movie], allowsMultipleSelection: true) { result in
             if case .success(let urls) = result { Task { await model.importFiles(urls) } }
         }
@@ -282,7 +283,7 @@ struct RootView: View {
                 case .start: start()
                 case .summarize(let id): Task { await model.summarize(id) }
                 case .translate(let id): Task { await model.completeTranslation(id) }
-                case .translateInto(let id, let target): Task { await model.translate(id, into: target) }
+                case .translateInto(let id, let target): model.translate(id, into: target)
                 case .pickFiles: Task { try? await Task.sleep(for: .milliseconds(500)); pickFiles() }
                 case .pickPhotos: Task { try? await Task.sleep(for: .milliseconds(500)); pickPhotos() }
                 case .importFiles(let urls): model.offerFiles(urls)
@@ -317,6 +318,17 @@ struct RootView: View {
                              // Not while the search field has the keyboard, where ⌘⌫ deletes words.
                              delete: when(selection != nil && selection != model.activeRecordID && !blocked && !covered
                                           && !searchShown, { deleteRequests += 1 }))
+    }
+
+    private var canImport: Bool { windowActions.importFiles != nil }
+
+    /// The menu bar's Import, and ⌘O, while the window can import.
+    private func offerImport(_ can: Bool) {
+        if can {
+            MenuBuilder.importFiles = { pickFiles() }
+        } else {
+            MenuBuilder.importFiles = nil
+        }
     }
 
     /// The library comes first — in a wide window beside the page, in a narrow one instead of it — and its search once

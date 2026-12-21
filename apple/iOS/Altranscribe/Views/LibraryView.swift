@@ -179,6 +179,8 @@ struct LibraryView: View {
     /// empty library for a moment.
     @State private var built = false
     @FocusState private var searchFocused: Bool
+    /// Search asked for from the keyboard in a wide window: the field shown whole rather than as a button.
+    @State private var searchOpened = false
 
     @State private var renaming: UUID?
     @State private var renameText = ""
@@ -213,11 +215,31 @@ struct LibraryView: View {
             // large title of its own, also once a narrow window that had one widens.
             .navigationBarTitleDisplayMode(regular ? .inline : .large)
             .toolbar(removing: regular ? .title : nil)
-            .modifier(LibrarySearch(regular: regular, query: $query, shown: $searchShown, focused: $searchFocused))
+            .modifier(LibrarySearch(regular: regular, query: $query, shown: $searchShown, focused: $searchFocused,
+                                    opened: searchOpened))
             .onChange(of: findRequests) {
+                // A wide iPad window's field is a button until tapped, and only a tap opens it: from the keyboard it
+                // becomes a field first, then takes the keyboard — one that has the keyboard already stays as it is.
+                // (Shown can outlast the field: a narrow window's search, widened, is a button again.) A narrow
+                // one's, in the foot, opens as a phone's does.
+                if regular && !(searchShown && searchFocused) { searchOpened = true }
                 searchShown = true
-                searchFocused = true
+                Task {
+                    try? await Task.sleep(for: .milliseconds(300))
+                    // Not behind a sheet that came up meanwhile.
+                    if sheet == nil { searchFocused = true }
+                }
             }
+            // Put away again, it goes back to being a button — once it has finished going, or the bar is left with half
+            // of each.
+            .task(id: searchShown) {
+                guard !searchShown, searchOpened else { return }
+                try? await Task.sleep(for: .milliseconds(600))
+                if !searchShown { searchOpened = false }
+            }
+            // A sheet in front takes the keyboard from the field behind it, which would otherwise keep what is typed
+            // and Esc.
+            .onChange(of: sheet != nil) { _, up in if up { searchFocused = false } }
             .onChange(of: renaming != nil || deleting != nil || deletingPicked) { _, up in dialogUp = up }
             .onDisappear { dialogUp = false }
             .toolbar { if selecting { selectionBar } else { libraryBar } }
@@ -278,7 +300,7 @@ struct LibraryView: View {
 
     @ViewBuilder private var bottom: some View {
         switch bottomControl {
-        case .dock: if ownsDock { CaptureDock(model: model, start: start, vocabulary: vocabulary, namespace: namespace) }
+        case .dock: if ownsDock { CaptureDock(model: model, start: start, vocabulary: vocabulary, namespace: namespace, trailing: regular) }
         case .sessionBar:
             // On a phone the bar sits in the bottom bar's row beside search; while choosing, that row is the choice's,
             // and the bar stands above it.
@@ -834,12 +856,14 @@ private struct LibrarySearch: ViewModifier {
     @Binding var query: String
     @Binding var shown: Bool
     var focused: FocusState<Bool>.Binding
+    /// Asked for from the keyboard in a wide window: the field shown whole, which the keyboard can go into.
+    var opened = false
 
     func body(content: Content) -> some View {
         if regular {
             content.searchable(text: $query, isPresented: $shown, prompt: L("Search"))
                 .searchFocused(focused)
-                .searchToolbarBehavior(.minimize)
+                .searchToolbarBehavior(opened ? .automatic : .minimize)
         } else {
             // A button in the foot's one row, opening into a field above the keyboard.
             content.searchable(text: $query, isPresented: $shown, prompt: L("Search"))

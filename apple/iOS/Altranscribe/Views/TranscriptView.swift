@@ -76,12 +76,15 @@ struct TranscriptView: View {
                 }
                 // Into another language: how far it has come; the translation it had stays until it is done.
                 if let progress = model.retranslating[id] {
-                    // Spoken as the line it is at; it can be stopped — waiting for a connection, say — keeping the
-                    // translation it had.
-                    ProgressRow(text: T("Translating %@/%@", String(progress.done), String(progress.total)),
-                                spoken: T("Translating line %@ of %@", String(min(progress.done + 1, progress.total)),
-                                          String(progress.total)),
-                                action: (L("Stop"), { model.stopTranslation(id) }))
+                    // Held at a line while the connection is away, and said so; spoken as the line it is at. It can
+                    // be cancelled, keeping the translation it had.
+                    let done = String(progress.done), line = String(min(progress.done + 1, progress.total))
+                    let total = String(progress.total)
+                    ProgressRow(text: progress.waitsForNetwork ? T("Waiting for Network %@/%@", done, total)
+                                                               : T("Translating %@/%@", done, total),
+                                spoken: progress.waitsForNetwork ? T("Waiting for network at line %@ of %@", line, total)
+                                                                 : T("Translating line %@ of %@", line, total),
+                                action: (L("Cancel"), { model.stopTranslation(id) }))
                 } else if AppModel.failedTranslation(record), model.activeRecordID != id, !model.sendsTranslations(id),
                    model.fileJobs[id] == nil {
                     ProblemRow(text: translationProblem(record), action: (T("Complete Translation"), { completeTranslation(record) }))
@@ -438,7 +441,7 @@ struct TranslateToMenu: View {
             // The language it is in already: nothing to do.
             guard let language, language != current else { return }
             if model.needsTextKey { model.requestKey(then: .translateInto(id, language)); return }
-            Task { await model.translate(id, into: language) }
+            model.translate(id, into: language)
         }
     }
 }

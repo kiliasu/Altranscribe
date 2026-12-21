@@ -4,6 +4,7 @@ import AltranscribeCore
 
 @main
 struct AltranscribeApp: App {
+    @UIApplicationDelegateAdaptor(MenuBuilder.self) private var menuBuilder
     @State private var model: AppModel
 
     init() {
@@ -19,6 +20,34 @@ struct AltranscribeApp: App {
                 .environment(model)
         }
         .commands { AppCommands() }
+    }
+}
+
+/// The menu bar's parts that come from the system and have nothing to act on here. Its Open takes ⌘O before the app's
+/// own commands go in — and a command whose keys are taken is left out, with the rest of its group — so it becomes
+/// Import, run by the window; its text Find, which would take ⌘F from the library's search, goes.
+final class MenuBuilder: UIResponder, UIApplicationDelegate {
+    private static let open = NSSelectorFromString("open:")
+    /// The window's Import, while it can be done.
+    static var importFiles: WindowActions.Action? {
+        didSet { canImport = importFiles != nil }
+    }
+    /// Read where the menu asks who can import: the command is greyed out when no one can.
+    nonisolated(unsafe) private static var canImport = false
+
+    override func responds(to aSelector: Selector!) -> Bool {
+        aSelector == Self.open ? Self.canImport : super.responds(to: aSelector)
+    }
+
+    @objc func open(_ sender: Any?) { Self.importFiles?() }
+
+    override func buildMenu(with builder: any UIMenuBuilder) {
+        super.buildMenu(with: builder)
+        guard builder.system == .main else { return }
+        builder.replace(command: Self.open, with: [
+            UIKeyCommand(title: L("Import") + "…", action: Self.open, input: "o", modifierFlags: .command)
+        ])
+        builder.remove(menu: .find)
     }
 }
 
@@ -57,22 +86,23 @@ struct AppCommands: Commands {
             Button(actions?.recording == true ? T("Stop Transcription") : L("Start Transcription")) { actions?.record?() }
                 .keyboardShortcut("r", modifiers: .command)
                 .disabled(actions?.record == nil)
-            Button(L("Import") + "…") { actions?.importFiles?() }
-                .keyboardShortcut("o", modifiers: .command)
-                .disabled(actions?.importFiles == nil)
+        }
+        // Import, on ⌘O, is the system's Open: MenuBuilder.
+        CommandGroup(after: .importExport) {
             Button(L("Info")) { actions?.info?() }
                 .keyboardShortcut("i", modifiers: .command)
                 .disabled(actions?.info == nil)
-        }
-        CommandGroup(after: .textEditing) {
-            Button(L("Search")) { actions?.find?() }
-                .keyboardShortcut("f", modifiers: .command)
-                .disabled(actions?.find == nil)
         }
         CommandGroup(after: .pasteboard) {
             Button(L("Delete Transcript…")) { actions?.delete?() }
                 .keyboardShortcut(.delete, modifiers: .command)
                 .disabled(actions?.delete == nil)
+            // Where the system's Find was, which MenuBuilder takes away: the library's search. (A text-editing group
+            // has no menu on iPad.)
+            Divider()
+            Button(L("Search")) { actions?.find?() }
+                .keyboardShortcut("f", modifiers: .command)
+                .disabled(actions?.find == nil)
         }
         CommandGroup(before: .toolbar) {
             Button(T("Captions")) { actions?.captions?() }
