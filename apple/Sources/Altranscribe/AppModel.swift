@@ -881,7 +881,8 @@ private actor RecordWriter {
                     // A genuine gap already has a live, retryable status. Do not
                     // persist a second last-sentence warning after it is filled.
                     if warning != CloudSpeechSession.missingTranslation ||
-                        !records[index].textGaps.contains(.translation) {
+                        (!records[index].textGaps.contains(.translation) &&
+                         !records[index].segments.contains(where: \.needsAlignmentReview)) {
                         records[index].error = warning.message
                     }
                 }
@@ -1231,6 +1232,8 @@ private actor RecordWriter {
             switch result {
             case .success(let text):
                 edited.translation = text
+                edited.translationNeedsReview = nil
+                edited.translationTailForReview = nil
                 edited.translationError = nil
                 edited.recoveredTranslation = nil
             case .failure(let error):
@@ -1938,15 +1941,18 @@ private actor RecordWriter {
         startTextTasks(current, tasks: summary ? .summary : .translation, language: language, mode: .replace)
     }
 
-    /// Acknowledging a combined translation is a local metadata edit.
-    /// It must never call a service or append a second translation.
-    func markTranslationReviewed(_ id: UUID, lineID: UUID) {
+    /// Reviewing uncertain ranges is a local edit. A detached source
+    /// stays independent until explicitly selected for translation.
+    func markTranslationReviewed(_ id: UUID, lineID: UUID? = nil) {
         guard !busy, let index = records.firstIndex(where: { $0.id == id }),
-              records[index].combinedParagraphForReview?.id == lineID,
-              let line = records[index].segments.firstIndex(where: { $0.id == lineID }) else { return }
+              records[index].needsAlignmentReview else { return }
         var updated = records[index]
-        updated.segments[line].translationNeedsReview = nil
-        updated.segments[line].translationTailForReview = nil
+        for line in updated.segments.indices where updated.segments[line].needsAlignmentReview {
+            guard lineID == nil || updated.segments[line].id == lineID else { continue }
+            let detached = updated.segments[line].canTranslateUnpaired
+            updated.segments[line].translationNeedsReview = detached ? false : nil
+            updated.segments[line].translationTailForReview = nil
+        }
         updated.clearResolvedTranslationWarning()
         do {
             try store.save(updated)
@@ -1954,7 +1960,14 @@ private actor RecordWriter {
         } catch { self.error = LocalizedText(error: error) }
     }
 
-    private enum TextTaskMode { case replace, fillGaps }
+    func translateUnpaired(_ id: UUID, lineID: UUID) {
+        guard let record = records.first(where: { $0.id == id }), record.status != .inProgress,
+              let language = record.targetLanguage, record.replacementLanguage == nil,
+              record.segments.contains(where: { $0.id == lineID && $0.canTranslateUnpaired }) else { return }
+        startTextTasks(record, tasks: .translation, language: language, mode: .unpaired(lineID))
+    }
+
+    private enum TextTaskMode { case replace, fillGaps, unpaired(UUID) }
 
     private func startTextTasks(_ record: TranscriptRecord, tasks: TextGaps, language: String?, mode: TextTaskMode) {
         guard !busy, !record.segments.isEmpty, !tasks.isEmpty else { return }
@@ -1980,11 +1993,17 @@ private actor RecordWriter {
                     throw AppError("Save an API key for the text service.")
                 }
                 var missed: LocalizedText?
-                if case .fillGaps = mode, tasks.contains(.translation) {
-                    let indices = record.segments.indices.filter { record.canRetryTranslation(of: record.segments[$0]) }
-                    missed = try await fillTranslations(record, indices: indices, configuration: configuration, key: key, reporting: true)
-                } else if tasks.contains(.translation) {
-                    missed = try await replaceTranslations(record, configuration: configuration, key: key)
+                if tasks.contains(.translation) {
+                    switch mode {
+                    case .unpaired(let id):
+                        guard let line = record.segments.firstIndex(where: { $0.id == id && $0.canTranslateUnpaired }) else { return }
+                        missed = try await fillTranslations(record, indices: [line], configuration: configuration, key: key, reporting: true)
+                    case .fillGaps:
+                        let indices = record.segments.indices.filter { record.canRetryTranslation(of: record.segments[$0]) }
+                        missed = try await fillTranslations(record, indices: indices, configuration: configuration, key: key, reporting: true)
+                    case .replace:
+                        missed = try await replaceTranslations(record, configuration: configuration, key: key)
+                    }
                 }
                 if tasks.contains(.summary) {
                     try Task.checkCancellation()

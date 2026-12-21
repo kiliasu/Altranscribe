@@ -277,7 +277,16 @@ private final class ResponseGate: @unchecked Sendable {
                 XCTAssertFalse(state.directTailConfirmed)
             }
         }
-        let live = try XCTUnwrap(model.store.load().records.first).segments
+        let open = try XCTUnwrap(model.store.load().records.first)
+        let live = open.segments
+        let speech = live.filter { !$0.text.isEmpty }
+        XCTAssertEqual(speech.map { Int(($0.start * 10).rounded()) }, [0] + ends.dropLast())
+        let cues = TranscriptExport.cues(open)
+        for (i, line) in speech.enumerated() {
+            let cue = try XCTUnwrap(cues.first { $0.lines == [sources[i]] })
+            XCTAssertEqual(cue.start, line.start, accuracy: 0.001)
+            XCTAssertEqual(cue.end, Double(ends[i]) / 10, accuracy: 0.001)
+        }
         XCTAssertEqual(live.map(\.text).joined(), sources.joined())
         XCTAssertEqual(live.compactMap(\.translation).joined(), targets.dropLast().joined())
         XCTAssertTrue(live.allSatisfy { $0.translationNeedsReview == true && ($0.text.isEmpty || !$0.hasTranslation) })
@@ -316,7 +325,9 @@ private final class ResponseGate: @unchecked Sendable {
         var merged = TranscriptSegment(start: 0, end: 3, text: "开门。关灯。")
         merged.translation = "Open the door and turn off the lights!"
         merged.translationTailForReview = "关灯。" // Older records can have this suggestion.
-        record.segments = [merged, TranscriptSegment(start: 3, end: 5, text: "上车。")]
+        var separate = TranscriptSegment(start: 3, end: 4, text: "等我。")
+        separate.translationNeedsReview = true
+        record.segments = [merged, separate, TranscriptSegment(start: 4, end: 5, text: "上车。")]
         try app(at: root).store.save(record)
         let model = app(at: root)
         model.settings.textModel = "test-model"
@@ -326,7 +337,7 @@ private final class ResponseGate: @unchecked Sendable {
             let messages = body?["messages"] as? [[String: Any]]
             inputs.append(messages?.last?["content"] as? String ?? "")
             if inputs.count == 1 { request.reply("", status: 400) }
-            else { request.reply("Board!") }
+            else { request.reply(inputs.count == 2 ? "Board!" : "Wait for me!") }
         }
         model.retryTextTasks(record.id)
         try await waitUntil { !model.busy }
@@ -346,11 +357,19 @@ private final class ResponseGate: @unchecked Sendable {
         XCTAssertTrue(ExportNotes(saved).contains(.alignment))
         XCTAssertFalse(ExportNotes(saved).contains(.translation))
         XCTAssertNil(saved.error)
-        retry.markTranslationReviewed(record.id, lineID: merged.id)
+        retry.markTranslationReviewed(record.id)
         let checked = try XCTUnwrap(app(at: root).records.first)
         XCTAssertFalse(checked.needsAlignmentReview)
         XCTAssertEqual(checked.segments.compactMap(\.translation), [merged.translation!, "Board!"])
+        XCTAssertTrue(checked.retryableTextGaps.isEmpty, "Acknowledgement alone cannot request an unpaired sentence")
         XCTAssertEqual(inputs.count, 2)
+        retry.translateUnpaired(record.id, lineID: separate.id)
+        try await waitUntil { !retry.busy }
+        retry.translateUnpaired(record.id, lineID: separate.id)
+        XCTAssertEqual(inputs.count, 3)
+        XCTAssertTrue(inputs.last?.hasSuffix(LineTranslation.message("等我。")) == true)
+        let filled = try XCTUnwrap(app(at: root).records.first)
+        XCTAssertEqual(filled.segments.compactMap(\.translation), [merged.translation!, "Wait for me!", "Board!"])
     }
 
     func testLostConnectionKeepsOnlyMatchingLiveTranslationsAndOffersRealGaps() async throws {
@@ -1004,7 +1023,7 @@ private final class ResponseGate: @unchecked Sendable {
         XCTAssertFalse(files.contains { $0.engine == .nemotron }, "Do not offer models that are not installed")
         let gemini = try XCTUnwrap(files.first { $0.engine == .gemini })
         XCTAssertEqual(gemini.models.first?.id, "gemini-transcribe-1")
-        XCTAssertEqual(gemini.models.last?.title, L("%@ (legacy)", "gemini-3.5-transcribe"))
+        XCTAssertEqual(gemini.models.last?.title, "gemini-3.5-transcribe")
         app.selectSpeech(SpeechChoice(engine: .gemini, model: "gemini-3.5-transcribe"), live: false)
         XCTAssertEqual(app.settings.speechProvider, .gemini)
         XCTAssertEqual(app.settings.effectiveGeminiSpeechModel, "gemini-3.5-transcribe")

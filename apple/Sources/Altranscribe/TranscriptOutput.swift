@@ -27,8 +27,15 @@ extension TranscriptSegment {
     var needsAlignmentReview: Bool {
         translationNeedsReview == true || (translationTailForReview != nil && hasTranslation)
     }
+    /// A separate output may already contain this sentence. Only a
+    /// deliberate selection of this particular source can request it.
+    var canTranslateUnpaired: Bool {
+        translationNeedsReview != nil && !hasTranslation && !hasUnconfirmedTranslation &&
+            text.contains { !$0.isWhitespace }
+    }
     var needsTranslation: Bool {
-        !needsAlignmentReview && text.contains { !$0.isWhitespace } && (!hasTranslation || translationIsProvisional == true || translationError != nil)
+        !needsAlignmentReview && !canTranslateUnpaired && text.contains { !$0.isWhitespace } &&
+            (!hasTranslation || translationIsProvisional == true || translationError != nil)
     }
 }
 
@@ -73,15 +80,6 @@ extension TranscriptRecord {
     var needsAlignmentReview: Bool {
         (status == .completed || interruptedDirect) && targetLanguage != nil &&
             segments.contains(where: \.needsAlignmentReview)
-    }
-
-    /// Only a single, readable paragraph can be acknowledged as a unit.
-    /// A source-only track must not become retryable just by being reviewed.
-    var combinedParagraphForReview: TranscriptSegment? {
-        guard needsAlignmentReview, let row = segments.first(where: \.needsAlignmentReview),
-              row.hasTranslation, !row.hasUnconfirmedTranslation, row.text.contains(where: { !$0.isWhitespace }),
-              segments.last(where: \.needsAlignmentReview)?.id == row.id else { return nil }
-        return row
     }
 
     mutating func publishReplacement() {

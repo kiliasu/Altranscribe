@@ -50,6 +50,7 @@ struct TranscriptScroll<Header: View>: View {
     var editingTitle = false
     /// Offered on the summary card while the pointer is on it.
     var summarizeAgain: (() -> Void)?
+    private let reviewModel: AppModel?
     private let header: (TranscriptRecord) -> Header
     @AppStorage("transcriptTextSize") private var textSize = 15.0
     @Environment(\.appearsActive) private var appearsActive
@@ -62,9 +63,9 @@ struct TranscriptScroll<Header: View>: View {
     @State private var lastNavigation: TranscriptNavigation?
 
     init(record: TranscriptRecord, live: LiveState? = nil, highlight: String = "", editingTitle: Bool = false,
-         summarizeAgain: (() -> Void)? = nil, @ViewBuilder header: @escaping (TranscriptRecord) -> Header) {
+         summarizeAgain: (() -> Void)? = nil, reviewModel: AppModel? = nil, @ViewBuilder header: @escaping (TranscriptRecord) -> Header) {
         self.record = record; self.live = live; self.highlight = highlight; self.editingTitle = editingTitle
-        self.summarizeAgain = summarizeAgain; self.header = header
+        self.summarizeAgain = summarizeAgain; self.header = header; self.reviewModel = reviewModel
         _follow = State(initialValue: live != nil)
     }
 
@@ -123,7 +124,9 @@ struct TranscriptScroll<Header: View>: View {
                     SegmentRow(segment: segment, textSize: textSize, stampWidth: stamp,
                                streaming: live != nil && appearsActive && segment.id == record.segments.last?.id,
                                current: following ? segment.id == record.segments.last?.id : nil,
-                               highlight: highlight, showReview: record.status != .inProgress).equatable()
+                               highlight: highlight, showReview: record.status != .inProgress,
+                               actions: reviewModel.map { SegmentRow.Actions(model: $0, recordID: record.id,
+                                                                           replacing: record.replacementLanguage != nil) }).equatable()
                 }
                 if record.segments.isEmpty && live == nil {
                     Text(L("No Speech"))
@@ -227,6 +230,15 @@ struct SegmentRow: View, Equatable {
     var current: Bool?
     var highlight = ""
     var showReview = false
+    struct Actions: Equatable {
+        let model: AppModel
+        let recordID: UUID
+        let replacing: Bool
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.model === rhs.model && lhs.recordID == rhs.recordID && lhs.replacing == rhs.replacing
+        }
+    }
+    var actions: Actions?
 
     /// A line's words: settling in as they arrive, or with the searched words marked.
     @ViewBuilder private func words(_ text: String) -> some View {
@@ -245,12 +257,22 @@ struct SegmentRow: View, Equatable {
                     .foregroundStyle(.tertiary)
                     .lineLimit(1)
                     .help(segment.estimated ? L("This timestamp is estimated") : L("Audio timestamp"))
-                if showReview, segment.needsAlignmentReview {
-                    Image(systemName: "text.bubble")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .accessibilityLabel(L("Check translation alignment."))
-                        .help(L("Some input and translation boundaries could not be matched."))
+                if showReview, let actions, segment.needsAlignmentReview || (segment.canTranslateUnpaired && !actions.replacing) {
+                    Menu {
+                        if segment.needsAlignmentReview {
+                            Button(L("Mark Reviewed")) { actions.model.markTranslationReviewed(actions.recordID, lineID: segment.id) }
+                        }
+                        if segment.canTranslateUnpaired, !actions.replacing {
+                            Button(L("Translate This Line")) { actions.model.translateUnpaired(actions.recordID, lineID: segment.id) }
+                        }
+                    } label: {
+                        Image(systemName: segment.needsAlignmentReview ? "text.bubble" : "translate")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain).menuStyle(.button).menuIndicator(.hidden)
+                    .disabled(actions.model.busy)
+                    .accessibilityLabel(segment.needsAlignmentReview ? L("Check translation alignment.") : L("Translate This Line"))
+                    .help(segment.needsAlignmentReview ? L("Some input and translation boundaries could not be matched.") : L("Translate This Line"))
                 }
             }
             .frame(width: stampWidth, alignment: .leading)
@@ -475,22 +497,28 @@ struct RecordHeader: View {
                     Label(L("Check translation alignment."), systemImage: "text.bubble")
                         .foregroundStyle(.secondary)
                         .help(L("Some input and translation boundaries could not be matched."))
-                    if let row = record.combinedParagraphForReview {
-                        Button(L("Mark Reviewed")) { model.markTranslationReviewed(record.id, lineID: row.id) }
-                            .disabled(model.busy)
-                    }
+                    let multiple = record.segments.lazy.filter(\.needsAlignmentReview).prefix(2).count > 1
+                    Button(multiple ? L("Mark All Reviewed") : L("Mark Reviewed")) { model.markTranslationReviewed(record.id) }
+                        .disabled(model.busy)
                 }
                 .font(.callout)
             }
-            if let message = record.retryMessage {
+            let message = record.retryMessage
+            let summaryFailure = record.error?.context == "Summary failed: " && message != nil
+            if let message {
                 HStack {
-                    Label(message, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
+                    let detail = summaryFailure ? record.error?.text : nil
+                    let title = summaryFailure && record.retryableTextGaps == .summary ? detail ?? message : message
+                    Label(title, systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .help(detail ?? message)
                     Spacer(minLength: 8)
                     Button(L("Retry Text Tasks")) { model.retryTextTasks(record.id) }.disabled(model.busy)
                 }
                 .font(.callout)
             }
-            if let error = record.error {
+            if let error = record.error, !summaryFailure {
                 Label(error.text, systemImage: "exclamationmark.bubble")
                     .font(.callout)
                     .foregroundStyle(.secondary)
@@ -546,7 +574,8 @@ struct TranscriptPage: View {
 
     var body: some View {
         TranscriptScroll(record: record, live: live, highlight: model.search, editingTitle: model.renamingRecordID == record.id,
-                         summarizeAgain: model.busy || live != nil ? nil : { model.postProcess(record, summary: true) }) { record in
+                         summarizeAgain: model.busy || live != nil ? nil : { model.postProcess(record, summary: true) },
+                         reviewModel: model) { record in
             RecordHeader(model: model, record: record)
         }
         // A title left in editing must not still be when the person comes back to this transcript.

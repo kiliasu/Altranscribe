@@ -445,8 +445,7 @@ struct SessionOptions: View {
                         .labelsHidden()
                     if model.canIncludeTranslationTerms(live: live) {
                         Toggle(L("Use these terms for this translation"), isOn: $model.useVocabularyForNextTranslation)
-                        Text(L("Only for this session with %@.", settings.textServiceTitle))
-                            .font(.caption).foregroundStyle(.secondary)
+                            .help(L("Only for this session with %@.", settings.textServiceTitle))
                     }
                 }
             }

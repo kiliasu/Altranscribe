@@ -26,16 +26,6 @@ struct SettingsView: View {
     }
 }
 
-/// While a session runs, the engines and services it uses stay as they are.
-private struct LockedNotice: View {
-    var body: some View {
-        Section {
-            Label(L("Stop the session to change these settings."), systemImage: "lock.fill")
-                .foregroundStyle(.secondary)
-        }
-    }
-}
-
 // MARK: - General
 
 private struct GeneralSettings: View {
@@ -110,7 +100,6 @@ private struct SpeechSettings: View {
 
     var body: some View {
         Form {
-            if model.busy { LockedNotice() }
             Section(L("On This Mac")) {
                 engine(.nemotron) {
                     ForEach(NemotronModel.catalog) { item in
@@ -397,7 +386,6 @@ private struct TextSettings: View {
     var body: some View {
         let service = model.settings.textService
         Form {
-            if model.busy { LockedNotice() }
             Section {
                 VStack(alignment: .leading, spacing: 4) {
                     Picker(L("Service"), selection: Binding(get: { service }, set: { choose($0) })) {

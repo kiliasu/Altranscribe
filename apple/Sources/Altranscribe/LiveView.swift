@@ -45,7 +45,7 @@ private struct LiveSession: View {
         let record = record
         ZStack {
             if let record {
-                TranscriptScroll(record: record, live: live) { record in
+                TranscriptScroll(record: record, live: live, reviewModel: model) { record in
                     RecordHeader(model: model, record: record, compact: true)
                 }
                 .transition(.page)
