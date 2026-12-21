@@ -11,17 +11,48 @@ extension TranscriptExport {
         // it by display width would invent pairs the provider never supplied.
         let preserveRanges = record.source != .file &&
             (record.preservesTranslationRanges ?? GeminiSpeechModels.liveTranslation.contains(record.speechModel))
+        if preserveRanges, record.segments.contains(where: detached) {
+            // Independent output observations can overlap speech. Keep them
+            // in separate cues on their own clock; neither side can truncate
+            // the other's time or be assigned to the neighbouring sentence.
+            let speech = record.segments.filter { !detached($0) }
+            let replies = record.segments.filter(detached)
+            let result = cues(speech, preserveRanges: true) + cues(replies, preserveRanges: true)
+            return result.sorted { $0.start < $1.start }
+        }
+        return cues(record.segments, preserveRanges: preserveRanges)
+    }
+
+    private static func detached(_ row: TranscriptSegment) -> Bool {
+        row.estimated && row.hasTranslation && !row.text.contains(where: { !$0.isWhitespace })
+    }
+
+    private static func cues(_ segments: [TranscriptSegment], preserveRanges: Bool) -> [Cue] {
         var result: [Cue] = []
-        for (index, segment) in record.segments.enumerated() {
-            let next = index + 1 < record.segments.count ? record.segments[index + 1].start : .infinity
+        var sameInstant: [String] = []
+        for (index, segment) in segments.enumerated() {
+            let next = index + 1 < segments.count ? segments[index + 1].start : .infinity
+            let passage = Passage(source: segment.text, translation: segment.translation ?? "")
+            if preserveRanges, segment.estimated, segment.end <= segment.start {
+                // During the final drain several packets can share the last
+                // measured audio time. Display them in the same observed
+                // window instead of fabricating a series of millisecond cues.
+                if let last = result.indices.last, result[last].end == segment.start {
+                    result[last].lines += passage.lines
+                    continue
+                }
+                if next == segment.start { sameInstant += passage.lines; continue }
+            }
             let start = max(result.last?.end ?? 0, segment.start)
             let knownEnd = segment.end > segment.start ? segment.end : segment.start + 2
             // Leave the next line its own time. Both formats have millisecond precision.
             let end = max(start + 0.001, min(knownEnd, next))
-            let passage = Passage(source: segment.text, translation: segment.translation ?? "")
             let bilingual = segment.hasTranslation && segment.text.contains { !$0.isWhitespace }
-            guard segment.estimated, !(preserveRanges && (bilingual || segment.translationNeedsReview == true)), passage.width > 64 else {
-                let lines = passage.lines
+            guard segment.estimated, sameInstant.isEmpty,
+                  !(preserveRanges && (bilingual || segment.translationNeedsReview != nil || detached(segment))),
+                  passage.width > 64 else {
+                let lines = sameInstant + passage.lines
+                sameInstant.removeAll()
                 if !lines.isEmpty { result.append((start, end, lines)) }
                 continue
             }

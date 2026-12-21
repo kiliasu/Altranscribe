@@ -13,6 +13,21 @@ struct DirectSpeechCadence {
         var observed: Double
         var question: Bool { text.contains { "?？؟".contains($0) } }
         var numbers = ""
+        var names: Set<String> = []
+
+        /// Names and product codes sometimes survive a language change
+        /// verbatim. Only a repeated *sequence* of distinct shared tokens
+        /// can anchor the two tracks, never a single name or sentence count.
+        mutating func collectAnchors() {
+            // In some languages ordinary prose contains numeric letters
+            // (e.g. 一 in 一起). Only compare explicit decimal digits.
+            numbers = text.split { !$0.isASCII || !$0.isNumber }.joined(separator: " ")
+            let words = text.split { !$0.isASCII || !($0.isLetter || $0.isNumber) }
+            names = Set(words.filter { word in
+                word.count >= 3 && word.contains(where: { $0.isUppercase }) &&
+                (word.dropFirst().contains(where: { $0.isUppercase }) || word.contains(where: { $0.isNumber }))
+            }.map(String.init))
+        }
 
         func agrees(with other: Phrase) -> Bool {
             question == other.question && (numbers.isEmpty || other.numbers.isEmpty || numbers == other.numbers)
@@ -34,7 +49,7 @@ struct DirectSpeechCadence {
 
         private mutating func seal(_ phrase: Phrase) {
             var phrase = phrase
-            phrase.numbers = phrase.text.split(whereSeparator: { !$0.isNumber }).joined(separator: " ")
+            phrase.collectAnchors()
             closed.append(phrase)
         }
 
@@ -122,6 +137,7 @@ struct DirectSpeechCadence {
     var acknowledged: Bool {
         guard outputEnded, pairAvailable, source.count == 1, reply.count == 1,
               let input = source.last, let target = reply.last else { return false }
+        guard input.agrees(with: target) else { return false }
         return CloudSpeechState.sentences(in: input.text).count == CloudSpeechState.sentences(in: target.text).count
     }
 
@@ -217,9 +233,35 @@ struct DirectSpeechCadence {
             let left = a[i + k], right = b[j + k]
             guard left.lastPacket <= right.lastPacket, left.agrees(with: right) else { return false }
             if k > 0, left.question != a[i + k - 1].question { transitions += 1 }
+            // Count independent observations, not several tokens inside one answer.
             if !left.numbers.isEmpty, left.numbers == right.numbers { literals.insert(left.numbers) }
+            else if let name = left.names.intersection(right.names).min() { literals.insert(name) }
         }
         return transitions >= 2 || literals.count >= 2
+    }
+
+    /// A local overlap can leave an otherwise ordinary stream stuck at
+    /// the very first disputed pair. Look past it for two *new* exchanges.
+    /// We require a balanced prefix, progress past both of its last words,
+    /// and a complete exchange before the next input finishes. A stream
+    /// that simply stays one reply behind cannot pass this boundary.
+    private func rejoinedBoundary() -> Cut? {
+        let a = source.closed, b = reply.closed
+        let last = min(a.count, b.count) - 2
+        guard last >= 2 else { return nil }
+        // Most disruptions are short. If the backlog is large, also
+        // inspect the newest opportunities without rescanning the session.
+        let candidates = Array(2...min(4, last)) + (last > 4 ? Array(max(5, last - 2)...last) : [])
+        for i in candidates {
+            let input = a[i], output = b[i], next = a[i + 1], following = b[i + 1]
+            guard a[i - 1].lastPacket < output.firstPacket, b[i - 1].lastPacket < input.lastPacket,
+                  input.lastPacket <= output.lastPacket, output.lastPacket < next.lastPacket,
+                  next.lastPacket <= following.lastPacket, output.lastPacket < following.firstPacket,
+                  input.end > a[i - 1].end, next.end > input.end,
+                  input.agrees(with: output), next.agrees(with: following) else { continue }
+            return Cut(inputs: i, outputs: i, lag: 0, review: true)
+        }
+        return nil
     }
 
     private func nextCut(witnessed: Bool) -> Cut? {
@@ -231,7 +273,7 @@ struct DirectSpeechCadence {
         if witnessed { return ordinary }
         // Independent exchanges. An input transcript can trail its own
         // output, so do not require both halves in any fixed wire order.
-        if response.lastPacket < next.firstPacket, next.firstPacket <= following.firstPacket,
+        if first.agrees(with: response), response.lastPacket < next.firstPacket, next.firstPacket <= following.firstPacket,
            first.lastPacket < following.firstPacket, next.end > first.end {
             return ordinary
         }
@@ -247,7 +289,7 @@ struct DirectSpeechCadence {
         // The following input may have *started* while this reply was
         // arriving. Its last words are still in flight at the end of the
         // first reply, and then a distinct second exchange follows.
-        if first.lastPacket <= response.lastPacket, response.lastPacket < next.lastPacket,
+        if first.agrees(with: response), first.lastPacket <= response.lastPacket, response.lastPacket < next.lastPacket,
            next.lastPacket <= following.lastPacket, response.observed < following.observed {
             return ordinary
         }
@@ -258,12 +300,15 @@ struct DirectSpeechCadence {
         // because one would make the measured lags more uniform.
         if a.count == b.count, source.draft == nil, reply.draft == nil,
            b[b.count - 2].observed >= a.last!.observed, b.last!.observed > b[b.count - 2].observed,
-           first.lastPacket <= response.lastPacket, next.lastPacket <= following.lastPacket,
-           first.end < next.end, response.observed < following.observed,
-           first.agrees(with: response), next.agrees(with: following) {
-            return ordinary
+           a.indices.allSatisfy({ i in
+               a[i].lastPacket <= b[i].lastPacket && a[i].agrees(with: b[i]) &&
+                   (i == 0 || (a[i - 1].end < a[i].end && b[i - 1].observed < b[i].observed))
+           }) {
+            var backlog = ordinary
+            backlog.followingPairs = a.count - 2
+            return backlog
         }
-        return supportedBoundary()
+        return supportedBoundary() ?? rejoinedBoundary()
     }
 
     // A split can become apparent only after a newer input has arrived.
@@ -318,7 +363,7 @@ struct DirectSpeechCadence {
                 }
                 result.committed.append(row)
             }
-            start = result.committed.last?.end
+            start = a.last?.end ?? start
             if !cut.review, cut.lag > 0 {
                 delays.append(cut.lag)
                 if delays.count > 7 { delays.removeFirst() }
@@ -338,7 +383,7 @@ struct DirectSpeechCadence {
             result.unchanged = preview.left + preview.right
             let frontier = min(source.closed.last?.lastPacket ?? 0, reply.closed.last?.lastPacket ?? 0)
             result.pending = independentRows(source.suffix(from: preview.left), reply.suffix(from: preview.right),
-                                             from: preview.end ?? from, gap: gap, frontier: frontier)
+                                             from: from, gap: gap, frontier: frontier)
         } else {
             preview = Preview()
             let a = source.suffix(from: 0), b = reply.suffix(from: 0)
@@ -360,30 +405,33 @@ struct DirectSpeechCadence {
 
     private struct Preview {
         var left = 0, right = 0
-        var end: Double?
+        var sourceEnd: Double?, replyEnd: Double?
     }
     private var preview = Preview()
 
     private mutating func independentRows(_ inputs: ArraySlice<Phrase>, _ outputs: ArraySlice<Phrase>,
                                           from: Double, gap: Int?, frontier: Int) -> [TranscriptSegment] {
         var rows: [TranscriptSegment] = []
-        var time = from
+        // A detached reply has its own observation window. Moving the
+        // source cursor to its arrival would shrink or erase the next cue.
+        var inputTime = preview.sourceEnd ?? from, outputTime = preview.replyEnd ?? from
         var left = inputs, right = outputs
         // Closing marks can still be appended to the last item of each track.
         while !left.isEmpty || !right.isEmpty {
             let row: TranscriptSegment
             if let input = left.first, right.first.map({ input.lastPacket <= $0.lastPacket }) ?? true {
                 let unpaired = !reply.isEmpty && left.startIndex < (gap ?? source.count)
-                row = span(left.prefix(1), [], from: time, review: unpaired)
+                row = span(left.prefix(1), [], from: inputTime, review: unpaired)
+                inputTime = row.end
                 left = left.dropFirst()
-                if input.lastPacket < frontier { preview.left += 1; preview.end = row.end }
+                if input.lastPacket < frontier { preview.left += 1; preview.sourceEnd = row.end }
             } else if let output = right.first {
-                row = span([], right.prefix(1), from: time, review: true)
+                row = span([], right.prefix(1), from: outputTime, review: true)
+                outputTime = row.end
                 right = right.dropFirst()
-                if output.lastPacket < frontier { preview.right += 1; preview.end = row.end }
+                if output.lastPacket < frontier { preview.right += 1; preview.replyEnd = row.end }
             } else { break }
             rows.append(row)
-            time = row.end
         }
         return rows
     }
@@ -394,7 +442,9 @@ struct DirectSpeechCadence {
                                     text: a.map(\.text).joined(), estimated: true)
         row.id = first.id
         if !b.isEmpty { row.translation = b.map(\.text).joined() }
-        if review { row.translationNeedsReview = true }
+        if review || (a.count == 1 && b.count == 1 && !a.first!.agrees(with: b.first!)) {
+            row.translationNeedsReview = true
+        }
         return row
     }
 }

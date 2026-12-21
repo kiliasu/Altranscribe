@@ -363,8 +363,9 @@ public struct TranscriptSegment: Codable, Equatable, Identifiable, Sendable {
     /// Kept for records written by earlier builds. A sentence-count mismatch
     /// did not establish which words, if any, were untranslated.
     public var translationTailForReview: String?
-    /// The tracks are readable, but their individual boundaries are uncertain.
-    /// Never submit these lines to gap filling.
+    /// Non-nil means the provider did not establish an individual match.
+    /// True asks for review. False keeps a reviewed source-only observation
+    /// out of automatic gap filling without claiming it has a translation.
     public var translationNeedsReview: Bool?
     public var hasTranslation: Bool { translation?.contains { !$0.isWhitespace } == true }
     public var displayedTranslation: (text: String, recovered: Bool)? {
