@@ -11,8 +11,8 @@ packages:
 settings:
   base:
     SWIFT_VERSION: "6.0"
-    MARKETING_VERSION: 0.11.0
-    CURRENT_PROJECT_VERSION: "13"
+    MARKETING_VERSION: 0.11.1
+    CURRENT_PROJECT_VERSION: "14"
 targets:
   AltranscribeApp:
     type: application

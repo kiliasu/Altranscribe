@@ -2,7 +2,7 @@
 
 原生 iOS / iPadOS 应用，最低系统 iOS 27 / iPadOS 27。界面使用 SwiftUI，按 iOS 27 的 Liquid Glass 规范，从手机和平板的用法出发单独设计，不沿用桌面版的布局；非界面逻辑（OpenAI 和 Gemini 的实时连接、各家文本模型接口、句子合并、存储、导出、中英文文案）复用 `apple/Sources/AltranscribeCore`，Mac 应用的行为不变。
 
-当前版本 0.11.0（构建号 13）。
+当前版本 0.11.1（构建号 14）。
 
 ## 界面与交互
 
