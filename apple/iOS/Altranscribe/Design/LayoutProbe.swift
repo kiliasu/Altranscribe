@@ -6,6 +6,8 @@ import UIKit
 struct LayoutMetrics: Equatable {
     var margin: CGFloat = Space.x16
     var readableWidth: CGFloat = .infinity
+    /// The page's width inside its safe area, which a phone on its side narrows at both ends.
+    var width: CGFloat = .zero
 }
 
 extension EnvironmentValues {
@@ -75,7 +77,8 @@ private struct LayoutProbe: UIViewRepresentable {
             guard let page, window != nil else { return }
             let margin = page.systemMinimumLayoutMargins.leading
             let readable = page.view.readableContentGuide.layoutFrame.width
-            let metrics = LayoutMetrics(margin: margin, readableWidth: readable > margin * 2 ? readable : .infinity)
+            let metrics = LayoutMetrics(margin: margin, readableWidth: readable > margin * 2 ? readable : .infinity,
+                                        width: page.view.safeAreaLayoutGuide.layoutFrame.width)
             DispatchQueue.main.async { self.changed(metrics) }
         }
     }

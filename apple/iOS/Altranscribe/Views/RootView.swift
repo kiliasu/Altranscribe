@@ -5,7 +5,7 @@ import AltranscribeCore
 
 /// What the app shows as a sheet; one at a time.
 enum AppSheet: Identifiable, Equatable {
-    case vocabulary, settings, apiKey
+    case vocabulary, settings, apiKey, recentlyDeleted
     /// A transcript's Info, from the library's menu.
     case info(UUID)
     var id: String {
@@ -13,6 +13,7 @@ enum AppSheet: Identifiable, Equatable {
         case .vocabulary: "vocabulary"
         case .settings: "settings"
         case .apiKey: "apiKey"
+        case .recentlyDeleted: "recentlyDeleted"
         case .info(let id): "info-" + id.uuidString
         }
     }
@@ -265,6 +266,7 @@ struct RootView: View {
             // A sheet says what goes wrong over itself: the window behind it can't show an alert while it is up.
             VocabularySheet().modifier(AlertPresenter(model: model))
         case .settings: SettingsView()
+        case .recentlyDeleted: RecentlyDeletedView().modifier(AlertPresenter(model: model))
         case .info(let id): TranscriptInfo(id: id, compact: !regular).modifier(AlertPresenter(model: model))
         case .apiKey:
             // One service's key at a time: what follows asks for the next one if it still needs it.
@@ -275,6 +277,7 @@ struct RootView: View {
                 case .start: start()
                 case .summarize(let id): Task { await model.summarize(id) }
                 case .translate(let id): Task { await model.completeTranslation(id) }
+                case .translateInto(let id, let target): Task { await model.translate(id, into: target) }
                 case .pickFiles: Task { try? await Task.sleep(for: .milliseconds(500)); pickFiles() }
                 case .pickPhotos: Task { try? await Task.sleep(for: .milliseconds(500)); pickPhotos() }
                 case .importFiles(let urls): model.offerFiles(urls)
@@ -452,6 +455,9 @@ struct RootView: View {
     private func restore() {
         guard !restored else { return }
         restored = true
+        #if DEBUG
+        DebugMetrics.note("first screen")
+        #endif
         columns = libraryHidden ? .detailOnly : .doubleColumn
         if let id = UUID(uuidString: storedSelection), model.recordIDs.contains(id) {
             selection = id

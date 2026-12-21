@@ -16,6 +16,19 @@ enum Size {
     static let recordDisc: CGFloat = 56
     /// The disc of the small Record on a page without the library; 44 across with its ring.
     static let smallRecordDisc: CGFloat = 28
+    /// Record in the phone's bottom bar: still the largest thing in the row, 56 across with its ring, its foot level
+    /// with the row's others so it keeps clear of the Home indicator; as tall as they are when the phone is on its side.
+    static let barRecordDisc: CGFloat = 40
+    static let barRecordLift: CGFloat = 4
+    static let lowBarRecordDisc: CGFloat = 33
+    /// A bordered button's words, as tall as its target needs inside its capsule.
+    static let borderedLabel: CGFloat = 30
+    /// How far a phone's bottom bar keeps its controls from the screen's sides.
+    static let bottomBarInset: CGFloat = 28
+    /// A running session's bar in a phone's bottom row: from the row's leading edge to search beside it.
+    static func sessionBarWidth(in page: CGFloat) -> CGFloat {
+        max(target * 4, page - bottomBarInset * 2 - target - Space.x12)
+    }
     /// The tallest of the level bars, each bar's width, and how short one is when unlit.
     static let levelBar: CGFloat = 16
     static let levelBarWidth: CGFloat = 3
@@ -60,6 +73,8 @@ struct Scaled: DynamicProperty {
     @ScaledMetric(relativeTo: .body) var x32 = Space.x32
     @ScaledMetric(relativeTo: .title2) var recordDisc = Size.recordDisc
     @ScaledMetric(relativeTo: .body) var smallRecordDisc = Size.smallRecordDisc
+    @ScaledMetric(relativeTo: .body) var barRecordDisc = Size.barRecordDisc
+    @ScaledMetric(relativeTo: .body) var lowBarRecordDisc = Size.lowBarRecordDisc
     @ScaledMetric(relativeTo: .body) var levelBar = Size.levelBar
     @ScaledMetric(relativeTo: .body) var measure = Size.measure
     @ScaledMetric(relativeTo: .title3) var sessionMeasure = Size.measure

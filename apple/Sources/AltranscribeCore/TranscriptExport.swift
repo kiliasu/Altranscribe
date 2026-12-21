@@ -14,6 +14,12 @@ public enum ExportFormat: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+extension TranscriptRecord {
+    /// Whether a line's time is a guess worth marking: a file's passages split into sentences by length. A live
+    /// session's lines were heard at their times, however the service grouped them.
+    public func timeIsEstimated(_ segment: TranscriptSegment) -> Bool { source == .file && segment.estimated }
+}
+
 public enum TranscriptExport {
     public static func render(_ record: TranscriptRecord, as format: ExportFormat, language: InterfaceLanguage = .current) -> String {
         let record = record.committedSnapshot
@@ -23,15 +29,15 @@ public enum TranscriptExport {
         switch format {
         case .text:
             return ([record.title, record.summary ?? ""] + record.segments.map {
-                "[\($0.estimated ? "≈" : "")\(timestamp($0.start))] \($0.text)" + ($0.translation.map { "\n\($0)" } ?? "")
+                "[\(record.timeIsEstimated($0) ? "≈" : "")\(timestamp($0.start))] \($0.text)" + ($0.translation.map { "\n\($0)" } ?? "")
             }).filter { !$0.isEmpty }.joined(separator: "\n\n")
         case .markdown:
             return (["# \(record.title)", record.summary.map { "## \(summaryHeading)\n\n\($0)" } ?? "", "## \(transcriptHeading)"] + record.segments.map {
-                "**\($0.estimated ? "≈" : "")\(timestamp($0.start))**  \n\($0.text)" + ($0.translation.map { "\n\n> \($0.replacingOccurrences(of: "\n", with: "\n> "))" } ?? "")
+                "**\(record.timeIsEstimated($0) ? "≈" : "")\(timestamp($0.start))**  \n\($0.text)" + ($0.translation.map { "\n\n> \($0.replacingOccurrences(of: "\n", with: "\n> "))" } ?? "")
             }).filter { !$0.isEmpty }.joined(separator: "\n\n")
         case .html:
             let lines = record.segments.map {
-                "<article><time>\($0.estimated ? "≈" : "")\(timestamp($0.start))</time><p>\(escape($0.text))</p>" +
+                "<article><time>\(record.timeIsEstimated($0) ? "≈" : "")\(timestamp($0.start))</time><p>\(escape($0.text))</p>" +
                 ($0.translation.map { "<p class=translation\(languageAttribute(record.targetLanguage))>\(escape($0))</p>" } ?? "") + "</article>"
             }.joined(separator: "\n")
             return """

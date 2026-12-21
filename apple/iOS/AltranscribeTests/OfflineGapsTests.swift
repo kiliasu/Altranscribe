@@ -26,34 +26,26 @@ struct OfflineGapsTests {
     @Test func whatIsLeftIsFoundAgainAfterARelaunch() async throws {
         let url = folder()
         defer { try? FileManager.default.removeItem(at: url) }
-        let first = OfflineGaps(folder: url)
-        try await first.append(AudioChunk(samples: [Float](repeating: 0.1, count: 800), start: 3))
-        await first.close()
-        let again = OfflineGaps(folder: url)
-        #expect(await again.gaps.count == 1)
-        let gap = try #require(await again.gaps.first)
-        await again.remove(gap)
-        #expect(await again.isEmpty)
-        #expect(!FileManager.default.fileExists(atPath: url.path))
-    }
-
-    @Test func aStretchStillOpenWhenTheAppEndedIsFoundAgain() async throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let gaps = OfflineGaps(folder: folder)
+        let gaps = OfflineGaps(folder: url)
+        try await gaps.append(AudioChunk(samples: [Float](repeating: 0.1, count: 800), start: 3))
+        await gaps.close()
         try await gaps.append(AudioChunk(samples: Array(repeating: 0.1, count: 16_000), start: 12))
         try await gaps.append(AudioChunk(samples: Array(repeating: 0.2, count: 8_000), start: 13))
-        // The app ends here, before the connection came back.
-        let found = OfflineGaps.recorded(in: folder).gaps
-        #expect(found.count == 1)
-        #expect(found.first?.start == 12)
-        #expect(abs((found.first?.end ?? 0) - 13.5) < 0.001)
-        let again = OfflineGaps(folder: folder)
-        let gap = try #require(await again.gaps.first)
-        #expect(await again.sampleCount(of: gap) == 24_000)
-        let second = try await again.samples(of: gap, from: 16_000, count: 16_000)
+        // The app ends here, before the connection came back: the stretch that closed is found, and so is the one still
+        // open, to where its audio ends.
+        let found = OfflineGaps.recorded(in: url).gaps
+        #expect(found.map(\.start) == [3, 12])
+        #expect(abs((found.last?.end ?? 0) - 13.5) < 0.001)
+        let again = OfflineGaps(folder: url)
+        let open = try #require(await again.gaps.last)
+        #expect(await again.sampleCount(of: open) == 24_000)
+        let second = try await again.samples(of: open, from: 16_000, count: 16_000)
         #expect(second.count == 8_000)
         #expect(second.first == 0.2)
+        // Once transcribed, nothing of them is left.
+        for gap in await again.gaps { await again.remove(gap) }
+        #expect(await again.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: url.path))
     }
 
     @Test func onlyLostConnectionsAreRetried() {

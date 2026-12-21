@@ -306,9 +306,13 @@ enum RecordingFile {
         else { try manager.moveItem(at: partial, to: target) }
     }
 
-    /// Whether the stream holds any audio at all: a session stopped before its first second leaves none to keep.
-    static func holdsAudio(_ source: URL) -> Bool { frames(source) > 0 }
-
-    /// How many samples a recording holds; none when it can't be read.
+    /// How many samples a recording holds; none when it can't be read. A stream is read through to count them; an M4A
+    /// says at once.
     static func frames(_ url: URL) -> AVAudioFramePosition { (try? AVAudioFile(forReading: url))?.length ?? 0 }
+
+    /// How long a recording runs, when it can be read.
+    static func seconds(_ url: URL) -> Double? {
+        guard let file = try? AVAudioFile(forReading: url), file.length > 0 else { return nil }
+        return Double(file.length) / file.processingFormat.sampleRate
+    }
 }

@@ -53,7 +53,8 @@ struct AppCommands: Commands {
                 .disabled(actions?.settings == nil)
         }
         CommandGroup(replacing: .newItem) {
-            Button(actions?.recording == true ? T("Stop Recording") : T("New Recording")) { actions?.record?() }
+            // Named as Record is: what it starts is a transcription.
+            Button(actions?.recording == true ? T("Stop Transcription") : L("Start Transcription")) { actions?.record?() }
                 .keyboardShortcut("r", modifiers: .command)
                 .disabled(actions?.record == nil)
             Button(L("Import") + "…") { actions?.importFiles?() }

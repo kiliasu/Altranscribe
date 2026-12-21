@@ -39,7 +39,7 @@ actor SearchIndex {
         let ids = Set(records.map(\.id))
         entries = entries.filter { ids.contains($0.key) }
         let found = rows
-        return LibrarySection.make(records, query: query, active: active, files: files) { found[$0.id] }
+        return LibrarySection.make(records, active: active, files: files) { found[$0.id] }
     }
 
     private func row(_ record: TranscriptRecord, folded: String, query: String) -> RowInfo? {

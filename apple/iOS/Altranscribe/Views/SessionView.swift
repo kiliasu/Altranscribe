@@ -51,7 +51,8 @@ struct SessionView: View {
                     switch block {
                     case .paragraph(let paragraph):
                         ParagraphView(paragraph: paragraph, emphasis: .session, display: translated ? display : .original,
-                                      showsTime: false, waits: model.phase == .recording && !model.translationOffline)
+                                      showsTime: false, waits: model.phase == .recording && !model.translationOffline,
+                                      languages: (record?.language, record?.targetLanguage))
                             .accessibilityFocused($focused, equals: paragraph.id)
                             .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: Space.x8)))
                     case .gap(let gap):
@@ -71,14 +72,24 @@ struct SessionView: View {
         .safeAreaBar(edge: .bottom) { SessionDeck(model: model).modifier(BarHeightReader(height: $barHeight)) }
         .onScrollPhaseChange { _, phase in userScrolling = phase == .interacting || phase == .decelerating }
         .onScrollGeometryChange(for: ScrollPlace.self) { geometry in
-            ScrollPlace(offset: geometry.contentOffset.y, height: geometry.contentSize.height,
-                        atBottom: geometry.contentOffset.y + geometry.containerSize.height
-                        - geometry.contentInsets.bottom >= geometry.contentSize.height - Space.x32)
+            // The container is the page less its bars: what it shows ends at the top bar's edge plus its height.
+            ScrollPlace(offset: geometry.contentOffset.y, height: geometry.contentSize.height, frame: geometry.containerSize,
+                        atBottom: geometry.contentOffset.y + geometry.contentInsets.top + geometry.containerSize.height
+                        >= geometry.contentSize.height - Space.x32)
         } action: { old, new in
             // A move up the page that the page didn't make — a finger, or VoiceOver's scroll — leaves the newest words.
-            // The text being laid out again, as when captions close, moves the page too, but changes its height.
-            let movedUp = new.offset < old.offset - Space.x8 && abs(new.height - old.height) < 1
-            if new.atBottom { following = true } else if userScrolling || movedUp { following = false }
+            // The text laid out again, as when captions close or the phone turns, moves the page too, but changes its
+            // height or the page's size.
+            let relaidOut = abs(new.height - old.height) >= 1 || new.frame != old.frame
+            let movedUp = new.offset < old.offset - Space.x8 && !relaidOut
+            if new.atBottom {
+                following = true
+            } else if userScrolling || movedUp {
+                following = false
+            } else if following && relaidOut {
+                // Another text size or a turn of the phone keeps the newest words in view.
+                followNewest()
+            }
         }
         .onChange(of: focused) { _, paragraph in
             if let paragraph, paragraph != blocks.last?.paragraphID { following = false }
@@ -126,6 +137,7 @@ struct SessionView: View {
     private struct ScrollPlace: Equatable {
         let offset: CGFloat
         let height: CGFloat
+        let frame: CGSize
         let atBottom: Bool
     }
 
@@ -220,13 +232,15 @@ struct ParagraphView: View {
     var marked: String?
     /// Whether a translation is on its way while the session listens: not while paused, or with the service away.
     var waits = true
+    /// The languages of the words and of their translation, which lines are broken and set by.
+    var languages: (original: String?, translation: String?) = (nil, nil)
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var s = Scaled()
 
     init(paragraph: Paragraph, emphasis: Emphasis, display: DisplayMode, showsTime: Bool, marked: String? = nil,
-         waits: Bool = true) {
+         waits: Bool = true, languages: (original: String?, translation: String?) = (nil, nil)) {
         self.paragraph = paragraph; self.emphasis = emphasis; self.display = display; self.showsTime = showsTime
-        self.marked = marked; self.waits = waits
+        self.marked = marked; self.waits = waits; self.languages = languages
     }
 
     /// The text with every place the marked words are found highlighted, as Find on a page does.
@@ -254,12 +268,14 @@ struct ParagraphView: View {
                 }
                 if display != .translation || paragraph.translation == nil {
                     text(paragraph.original)
+                        .typeset(languages.original)
                         .foregroundStyle(display == .both && translationLeads && paragraph.translation != nil ? .secondary : .primary)
                 }
             }
             if display != .original {
                 if let translation = paragraph.translation {
                     text(translation)
+                        .typeset(languages.translation)
                         .foregroundStyle(display == .both && !translationLeads ? .secondary : .primary)
                 } else if paragraph.awaitingTranslation && emphasis == .session && waits {
                     Image(systemName: "ellipsis")
@@ -273,6 +289,18 @@ struct ParagraphView: View {
         .textSelection(.enabled)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
+    }
+}
+
+extension View {
+    /// Lines broken and set as a language sets them — Chinese between words rather than between any two characters,
+    /// whatever language the app is in. Text in a language not known is set as the app's.
+    @ViewBuilder func typeset(_ code: String?) -> some View {
+        if let code, code != "auto", !code.isEmpty {
+            typesettingLanguage(Locale.Language(identifier: code == "zh" ? "zh-Hans" : code))
+        } else {
+            self
+        }
     }
 }
 

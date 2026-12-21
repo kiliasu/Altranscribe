@@ -12,6 +12,8 @@ struct LiveTranscript {
     private var sentences = LiveSentenceAssembler()
     private(set) var partialID: UUID?
     private var directDrafts: [UUID: UUID] = [:]
+    /// The newest of OpenAI's timed windows: the one of them whose words and translation may still change.
+    private var windowDraft: UUID?
 
     init(direct: Bool) { self.direct = direct }
 
@@ -100,8 +102,48 @@ struct LiveTranscript {
                 record.segments.append(segment); changed = true
             }
         }
-        guard changed else { return .none }
         if needsSort { record.segments.sort { $0.start < $1.start } }
-        return segments.isEmpty && partial != nil && superseded.isEmpty ? .soon : .now
+        var settledWindow = false
+        if case .timedWindow = directLine {
+            // OpenAI's timed windows settle only when the session closes. Every window but the newest is as good as
+            // final once it has its words and their translation, and is kept so: a lost connection or an ended app
+            // never takes a shown translation away. A late part of an older window's translation still reaches it.
+            windowDraft = record.segments.last?.id
+            settledWindow = Self.settle(&record, except: windowDraft)
+        }
+        guard changed || settledWindow else { return .none }
+        return segments.isEmpty && partial != nil && superseded.isEmpty && !settledWindow ? .soon : .now
+    }
+
+    /// Direct translations the stream left open, kept as they are where they have both their words and a translation.
+    @discardableResult
+    static func settle(_ record: inout TranscriptRecord, except open: UUID? = nil) -> Bool {
+        var settled = false
+        for index in record.segments.indices where record.segments[index].id != open {
+            let line = record.segments[index]
+            guard line.translationIsProvisional == true, line.hasTranslation,
+                  line.text.contains(where: { !$0.isWhitespace }) else { continue }
+            record.segments[index].translationIsProvisional = nil
+            record.segments[index].translationSource = nil
+            record.segments[index].recoveredTranslation = nil
+            settled = true
+        }
+        return settled
+    }
+
+    /// The connection went, or didn't confirm the end. A shown direct translation is kept; the line still being heard
+    /// goes, to be heard again from the audio with what followed it; the next connection starts afresh.
+    mutating func breakOff(in record: inout TranscriptRecord) {
+        Self.settle(&record)
+        let open = Set([partialID, windowDraft].compactMap { $0 } + directDrafts.values)
+        record.segments.removeAll { open.contains($0.id) && !($0.hasTranslation && $0.translationIsProvisional != true) }
+        sentences = LiveSentenceAssembler()
+        partialID = nil; windowDraft = nil; directDrafts = [:]
+    }
+
+    /// Where the words that can no longer change end: what was sent after them may still be lost with the connection.
+    func settledEnd(of record: TranscriptRecord) -> Double {
+        let open = Set([partialID, windowDraft].compactMap { $0 } + directDrafts.values)
+        return record.segments.last { !open.contains($0.id) && $0.translationIsProvisional != true }?.end ?? 0
     }
 }

@@ -2,8 +2,8 @@
 "Settings" = "设置";
 "Share" = "共享";
 "Version" = "版本";
-"File Model" = "文件模型";
-"Finishing…" = "正在收尾…";
+"File Transcription" = "文件转写";
+"Finishing…" = "正在完成…";
 "Rename" = "重新命名";
 "Failed" = "失败";
 "Discard this recording?" = "丢弃这次录音？";
@@ -49,8 +49,15 @@
 "%@ Selected" = "已选择 %@ 项";
 "Delete %@ transcripts?" = "删除这 %@ 份记录？";
 "Words" = "字数";
-"This deletes the transcripts and their saved audio." = "这会删除这些记录及其录音。";
-"This deletes the transcripts." = "这会删除这些记录。";
+"The transcript and its recording stay in Recently Deleted for 30 days." = "这份记录和它的录音会在“最近删除”中保留 30 天。";
+"The transcript stays in Recently Deleted for 30 days." = "这份记录会在“最近删除”中保留 30 天。";
+"The transcripts and their recordings stay in Recently Deleted for 30 days." = "这些记录和它们的录音会在“最近删除”中保留 30 天。";
+"The transcripts stay in Recently Deleted for 30 days." = "这些记录会在“最近删除”中保留 30 天。";
+"Recently Deleted" = "最近删除";
+"Recover" = "恢复";
+"Recover All" = "全部恢复";
+"Delete All" = "全部删除";
+"This can't be undone." = "此操作无法撤销。";
 
 /* Translation that failed */
 "Not translated" = "未翻译";
@@ -75,13 +82,15 @@
 
 /* 0.6 */
 "Some lines weren't translated" = "部分句子未翻译";
+"Some lines weren't translated: %@" = "部分句子未翻译：%@";
 "Recorded" = "录制时间";
 "Apple Intelligence doesn't support %@; choose another language or text model." = "Apple 智能不支持%@，请换一种语言或文本模型。";
 "Experimental" = "实验性";
 "Server Address" = "服务器地址";
 "Close" = "关闭";
 "Translation stopped" = "已停止翻译";
-"Stop Recording" = "停止录音";
+"Choose the file again; it wasn't fully imported." = "请重新选择这个文件，它没有完整导入。";
+"Stop Transcription" = "停止转写";
 "Allow HTTP to Tailscale IPs" = "允许以 HTTP 连接 Tailscale IP";
 "Allow Local Network access in Settings." = "请在“设置”中允许访问本地网络。";
 

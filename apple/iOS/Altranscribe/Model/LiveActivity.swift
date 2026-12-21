@@ -56,9 +56,11 @@ import Foundation
     private var sending: Task<Void, Never>?
     /// Moves the stale date on while the app is alive, so one left behind by an app that died stops looking live.
     private var keepingFresh: Task<Void, Never>?
-    /// An activity the app stopped keeping up — it closed unexpectedly — looks still within about two and a half minutes;
-    /// refreshed every minute, one late refresh never makes a live one look stopped.
-    private static let freshFor: TimeInterval = 150
+    /// An activity the app stopped keeping up — it crashed, or the system ended it — stops its clock within half a
+    /// minute rather than counting on as if it still recorded; refreshed every ten seconds, two late refreshes in a row
+    /// don't make a live one look stopped.
+    private static let freshFor: TimeInterval = 30
+    private static let refreshEvery: Duration = .seconds(10)
 
     init() {
         // One left over from a session that ended with the app.
@@ -88,12 +90,12 @@ import Foundation
         }
     }
 
-    /// Sends the state again every minute: a new stale date, and a fresh look for the clock past the hour.
+    /// Sends the state again every few seconds: a new stale date, and a fresh look for the clock past the hour.
     private func keepFresh() {
         keepingFresh?.cancel()
         keepingFresh = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(60))
+                try? await Task.sleep(for: Self.refreshEvery)
                 guard !Task.isCancelled, let self, let shown = self.shown else { return }
                 self.send(shown)
             }
@@ -110,6 +112,21 @@ import Foundation
             await previous?.value
             await Self.end([activityID])
         }
+    }
+
+    /// The app is being closed: the activity goes before the app does, waiting a moment at most, so the Dynamic Island
+    /// and the Lock Screen don't go on counting a session that has ended.
+    func endBeforeQuitting() {
+        shown = nil
+        keepingFresh?.cancel(); keepingFresh = nil
+        guard let activityID else { return }
+        self.activityID = nil
+        let ended = DispatchSemaphore(value: 0)
+        Task.detached {
+            await Self.end([activityID])
+            ended.signal()
+        }
+        _ = ended.wait(timeout: .now() + 1)
     }
 
     private nonisolated static func update(_ id: String, to state: SessionActivityAttributes.ContentState, staleDate: Date) async {

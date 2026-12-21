@@ -54,6 +54,43 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(try APIEndpoint("https://EXAMPLE.COM/api/v1/").url("chat/completions").absoluteString, "https://example.com/api/v1/chat/completions")
     }
 
+    /// Where plain HTTP may go: this device, a local network and Tailscale, told by the address itself.
+    func testPlainHTTPOnlyForLocalNetworksAndTailscale() {
+        let allowed = ["http://10.0.0.5:11434/v1", "http://172.16.0.1/v1", "http://172.31.255.1/v1", "http://192.168.1.20:8080/v1",
+                       "http://169.254.3.4/v1", "http://[fd12:3456::1]:8080/v1",
+                       "http://[fe80::1]/v1", "http://studio.local:1234/v1", "http://box.tail1234.ts.net/v1", "http://127.0.0.1:11434/v1",
+                       "http://localhost:8080/v1", "https://api.example.com/v1", "https://8.8.8.8/v1",
+                       // Names only a local network or Tailscale answers.
+                       "http://nas/v1", "http://mac-mini:8080/v1", "http://studio.home.arpa/v1", "http://box.lan/v1",
+                       "http://ollama.internal:11434/v1", "http://gpu.lab.internal/v1"]
+        for address in allowed { XCTAssertNoThrow(try APIEndpoint(address), address) }
+        let refused = ["http://172.32.0.1/v1", "http://172.15.0.1/v1", "http://100.128.0.1/v1", "http://100.63.0.1/v1",
+                       "http://10.example.com/v1", "http://192.168.1.1.example.com/v1", "http://evil-ts.net/v1", "http://ts.net/v1",
+                       "http://example.com/v1", "http://8.8.8.8/v1", "http://[2001:db8::1]/v1", "http://134744072/v1",
+                       "http://0x8080808/v1", "http://10.1/v1", "http://printer.home.arpa.example.com/v1",
+                       "http://box.internal.example.com/v1", "http://evil-internal.com/v1"]
+        for address in refused { XCTAssertThrowsError(try APIEndpoint(address), address) }
+    }
+
+    func testAddressesWrittenOtherwiseAreJudgedTheSame() throws {
+        XCTAssertNoThrow(try APIEndpoint("http://[::ffff:192.168.1.5]:8080/v1"))
+        XCTAssertThrowsError(try APIEndpoint("http://[::ffff:8.8.8.8]/v1"))
+        XCTAssertEqual(try APIEndpoint("http://box.tail1234.ts.net./v1").base.host, "box.tail1234.ts.net")
+        XCTAssertEqual(try APIEndpoint("http://Ollama.INTERNAL./v1").base.host, "ollama.internal")
+        XCTAssertTrue(try APIEndpoint("http://localhost./v1").isLoopback)
+    }
+
+    func testTailscaleNumbersNeedTheirNameUnlessAllowed() {
+        let numbers = ["http://100.64.0.1/v1", "http://100.127.255.254/v1", "http://[fd7a:115c:a1e0::1]:8080/v1",
+                       "http://[::ffff:100.100.1.1]/v1"]
+        // Given the switch, rather than through the app-wide one other tests share.
+        for address in numbers { XCTAssertThrowsError(try APIEndpoint(address, tailscaleHTTP: false), address) }
+        XCTAssertNoThrow(try APIEndpoint("https://100.64.0.1/v1", tailscaleHTTP: false))
+        XCTAssertNoThrow(try APIEndpoint("http://box.tail1234.ts.net/v1", tailscaleHTTP: false))
+        for address in numbers { XCTAssertNoThrow(try APIEndpoint(address, tailscaleHTTP: true), address) }
+        XCTAssertThrowsError(try APIEndpoint("http://100.128.0.1/v1", tailscaleHTTP: true))
+    }
+
     func testWaveHeaderAndClamping() {
         let wave = WaveEncoder.encode([-2, -1, 0, 1, 2, .nan])
         XCTAssertEqual(wave.count, 56)
@@ -574,7 +611,7 @@ final class APITests: XCTestCase, @unchecked Sendable {
                 let data = try self.requestBody(request)
                 let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
                 let messages = try XCTUnwrap(object["messages"] as? [[String: String]])
-                XCTAssertTrue(messages[0]["content"]!.contains("factually in \(language)."))
+                XCTAssertTrue(messages[0]["content"]!.contains("factually in \(LineTranslation.languageName(language))."))
                 XCTAssertFalse(messages[0]["content"]!.contains("factually in ja."))
                 return (200, Data(#"{"choices":[{"message":{"content":"{\"title\":\"Title\",\"summary\":\"Summary\"}"},"finish_reason":"stop"}]}"#.utf8))
             }

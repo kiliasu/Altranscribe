@@ -17,17 +17,17 @@ struct SettingsView: View {
                     if model.settings.textService == .custom { CustomServerFields() }
                 }
                 ServiceSection(service: .openAI) {
-                    Picker(T("File Model"), selection: openAIFileModel) {
+                    Picker(T("File Transcription"), selection: openAIFileModel) {
                         ForEach(OpenAITranscriptionModel.allCases) { Text($0.rawValue).tag($0.rawValue) }
                     }
-                    .pickerStyle(.menu)
+                    .modifier(RoomyPickerStyle())
                 }
                 ServiceSection(service: .anthropic) {}
                 ServiceSection(service: .gemini) {
-                    Picker(T("File Model"), selection: geminiFileModel) {
+                    Picker(T("File Transcription"), selection: geminiFileModel) {
                         ForEach(GeminiSpeechModels.file, id: \.self) { Text(modelName($0)).tag($0) }
                     }
-                    .pickerStyle(.menu)
+                    .modifier(RoomyPickerStyle())
                 }
                 if model.offersAppleSpeech {
                     Section {
@@ -118,7 +118,7 @@ struct TextModelPicker: View {
                 }
             }
         }
-        .pickerStyle(.menu)
+        .modifier(RoomyPickerStyle())
     }
 
     /// A service's models, with the one in use kept in the list when it isn't one of them.
@@ -161,6 +161,9 @@ private struct CustomServerFields: View {
     /// The address as typed; it becomes the server's once it is a whole address the app may use.
     @State private var address = ""
     @FocusState private var editing: Bool
+    /// The models the server lists, once asked; nil while it can't be, and the model is typed.
+    @State private var listed: [String]?
+    @FocusState private var typingModel: Bool
 
     var body: some View {
         @Bindable var model = model
@@ -175,19 +178,38 @@ private struct CustomServerFields: View {
             .onChange(of: editing) { _, now in if !now { commit() } }
             // Taken as it is typed once it is a whole address the app may use, so the key below opens at once.
             .onChange(of: address) { _, typed in
-                let trimmed = typed.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !trimmed.isEmpty, (try? APIEndpoint(trimmed)) != nil { model.settings.textBaseURL = trimmed }
+                let completed = APIEndpoint.completed(typed)
+                if !completed.isEmpty, (try? APIEndpoint(completed)) != nil { model.settings.textBaseURL = completed }
             }
             .onAppear { address = model.settings.textBaseURL }
             .onDisappear(perform: commit)
+            // The server's models, asked for again for another address or once its key is saved.
+            .task(id: "\(model.settings.textBaseURL)\n\(model.customKeySaved)") {
+                try? await Task.sleep(for: .milliseconds(500))
+                guard !Task.isCancelled else { return }
+                listed = await model.customServerModels()
+                // A server with models and none chosen yet: its first.
+                if let first = listed?.first, !typingModel, model.settings.textModel.trimmingCharacters(in: .whitespaces).isEmpty {
+                    model.settings.textModel = first
+                }
+            }
             // The key is kept under the address: another address has its own, or none.
             .task(id: model.settings.textBaseURL) {
                 try? await Task.sleep(for: .milliseconds(400))
                 if !Task.isCancelled { await model.refreshKeys() }
             }
-        TextField(L("Model"), text: $model.settings.textModel)
-            .autocorrectionDisabled()
-            .textInputAutocapitalization(.never)
+        // A name being typed stays a field until it is left, whatever the server says meanwhile.
+        if let listed, !typingModel {
+            Picker(L("Model"), selection: $model.settings.textModel) {
+                ForEach(choices(listed), id: \.self) { Text($0).tag($0) }
+            }
+            .modifier(RoomyPickerStyle())
+        } else {
+            TextField(L("Model"), text: $model.settings.textModel)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .focused($typingModel)
+        }
         // Kept under the server's address, so the address comes first. A server may want no key at all.
         APIKeyField(target: .custom)
             .disabled(model.customAddress.isEmpty)
@@ -200,13 +222,20 @@ private struct CustomServerFields: View {
         }
     }
 
+    /// The server's models, with the one chosen kept among them when the server no longer lists it.
+    private func choices(_ listed: [String]) -> [String] {
+        let current = model.settings.textModel
+        return current.isEmpty || listed.contains(current) ? listed : [current] + listed
+    }
+
     /// Takes the address when it can be used — https, or http on a local network or Tailscale — and otherwise says
     /// why and puts back the one before.
     private func commit() {
         // Gone because another text model was chosen: its address is that model's now.
         guard model.settings.textService == .custom else { return }
-        let typed = address.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard typed != model.settings.textBaseURL else { return }
+        // A server named without a path gets the one OpenAI-compatible servers answer at, shown as it is kept.
+        let typed = APIEndpoint.completed(address)
+        guard typed != model.settings.textBaseURL else { address = typed; return }
         if !typed.isEmpty {
             do { _ = try APIEndpoint(typed) } catch {
                 model.alert = .problem(LocalizedText(error: error))
@@ -215,6 +244,7 @@ private struct CustomServerFields: View {
             }
         }
         model.settings.textBaseURL = typed
+        address = typed
     }
 }
 
@@ -263,6 +293,8 @@ struct APIKeyField: View {
             }
             .labelStyle(.iconOnly)
             .buttonBorderShape(.capsule)
+            // No taller than the row's text.
+            .controlSize(.small)
         }
         .onChange(of: focused) { _, focused in if !focused { save() } }
         .onDisappear(perform: save)
@@ -430,5 +462,15 @@ struct AppleSpeechSettings: View {
             await refresh()
             await model.refreshAppleSpeech()
         }
+    }
+}
+
+/// A picker as a menu in its row, or at the largest text sizes as a list on a page of its own, where a long name such
+/// as a model's has the room it needs instead of spilling out of its row.
+private struct RoomyPickerStyle: ViewModifier {
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    func body(content: Content) -> some View {
+        if typeSize.isAccessibilitySize { content.pickerStyle(.navigationLink) } else { content.pickerStyle(.menu) }
     }
 }

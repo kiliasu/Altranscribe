@@ -4,7 +4,7 @@ import AltranscribeCore
 /// Record in its glass ring: a red disc while idle, a red square while recording, so shape as well as colour says
 /// which. While a start or a stop is under way the ring holds an activity indicator.
 struct RecordButton: View {
-    enum Kind { case large, small }
+    enum Kind { case large, bar, lowBar, small }
     let kind: Kind
     let model: AppModel
     var start: () -> Void = {}
@@ -20,9 +20,14 @@ struct RecordButton: View {
     private var busy: Bool { model.phase == .preparing || model.phase == .finishing }
 
     var body: some View {
-        let disc = kind == .large ? s.recordDisc : s.smallRecordDisc
+        let disc = switch kind {
+        case .large: s.recordDisc
+        case .bar: s.barRecordDisc
+        case .lowBar: s.lowBarRecordDisc
+        case .small: s.smallRecordDisc
+        }
         let side = recording ? disc / 2 : disc
-        let corner = recording ? (kind == .large ? Radius.stopSquare : Radius.stopSquare / 2) : side / 2
+        let corner = recording ? (kind == .small ? Radius.stopSquare / 2 : Radius.stopSquare) : side / 2
         let button = Button(action: tap) {
             ZStack {
                 if busy {
@@ -87,6 +92,15 @@ struct PairMenu: View {
                 }
                 .pickerStyle(.inline)
                 .labelsHidden()
+                // An online engine translates as it listens, or the text model does.
+                if pair.to != nil, let engine = model.translatingEngine {
+                    Picker(L("Translate To"), selection: $model.translatesWithEngine) {
+                        Text(engine).tag(true)
+                        Text(L("Text Model")).tag(false)
+                    }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
+                }
             } label: {
                 Text(L("Translate To"))
                 Text(pair.to ?? L("Off"))
@@ -114,7 +128,7 @@ struct PairMenu: View {
                 Text(model.speechChoice.name)
             }
             Section {
-                Toggle(L("Summary"), isOn: $model.settings.summarize)
+                Toggle(L("Summary"), isOn: $model.summaryOn)
                 Toggle(L("Save Recording"), isOn: saveRecording)
                 Toggle(L("Reduce Background Noise"), isOn: reduceNoise)
             }
@@ -122,12 +136,14 @@ struct PairMenu: View {
                 Button(L("Vocabulary") + "…", action: vocabulary)
             }
         } label: {
-            // The words while they fit — only where it goes, the menu says the rest — and the symbol alone when
-            // they don't: never a word cut short.
+            // Only where it goes — the menu says the rest. Short of room, a translation keeps its language and loses
+            // the arrow; listening alone keeps the symbol that says language, so the two never look alike.
             ViewThatFits(in: .horizontal) {
                 words
-                Image(systemName: "translate")
+                if let to = pair.to { Text(to) }
             }
+            // As tall as a target inside its glass.
+            .frame(minHeight: Size.glassLabel)
         }
         .lineLimit(1)
         .accessibilityLabel(L("Language"))
@@ -198,8 +214,8 @@ struct CaptureDock: View {
     }
 }
 
-/// The language capsule at the leading edge and Record always in the middle, where the thumb finds it: the capsule
-/// takes the room beside it and its words are cut short when they need more.
+/// The language capsule at the leading edge and Record in the middle, where the thumb finds it: when the capsule's
+/// words need more room than the middle leaves, Record moves right as far as they need, as the session's Stop does.
 private struct DockLayout: Layout {
     let spacing: CGFloat
 
@@ -211,8 +227,10 @@ private struct DockLayout: Layout {
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         guard subviews.count == 2 else { return }
+        let words = subviews[0].sizeThatFits(.unspecified)
         let record = subviews[1].sizeThatFits(.unspecified)
-        let recordX = bounds.midX - record.width / 2
+        let centred = bounds.midX - record.width / 2
+        let recordX = max(centred, min(bounds.minX + words.width + spacing, bounds.maxX - record.width))
         let room = max(.zero, recordX - spacing - bounds.minX)
         let pair = subviews[0].sizeThatFits(ProposedViewSize(width: room, height: nil))
         subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading,
@@ -243,12 +261,14 @@ struct SessionBar: View {
     let namespace: Namespace.ID
     /// Whether the page around the bar already keeps it off the screen's edges, as a list's bottom bar does.
     var inset = true
+    /// In a bottom bar's row, which places it: no room of its own around it.
+    var inBar = false
     @Environment(\.layoutMetrics) private var metrics
     @Environment(\.dynamicTypeSize) private var typeSize
     private var s = Scaled()
 
-    init(model: AppModel, open: @escaping () -> Void, namespace: Namespace.ID, inset: Bool = true) {
-        self.model = model; self.open = open; self.namespace = namespace; self.inset = inset
+    init(model: AppModel, open: @escaping () -> Void, namespace: Namespace.ID, inset: Bool = true, inBar: Bool = false) {
+        self.model = model; self.open = open; self.namespace = namespace; self.inset = inset; self.inBar = inBar
     }
 
     var body: some View {
@@ -275,42 +295,40 @@ struct SessionBar: View {
         .contentShape(.capsule)
         .onTapGesture(perform: open)
         .matchedTransitionSource(id: SessionTransition.id, in: namespace)
-        .frame(maxWidth: metrics.textWidth(s.measure))
-        .padding(.horizontal, inset ? metrics.margin : .zero)
-        .padding(.top, Space.x12)
-        .padding(.bottom, Space.x8)
+        .frame(maxWidth: inBar ? .infinity : metrics.textWidth(s.measure))
+        .padding(.horizontal, inset && !inBar ? metrics.margin : .zero)
+        .padding(.top, inBar ? .zero : Space.x12)
+        .padding(.bottom, inBar ? .zero : Space.x8)
         .frame(maxWidth: .infinity)
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
     }
 }
 
-/// The newest words of a running session on one line. When they don't fit, the start of the line fades out rather
-/// than breaking a word, and the latest words stay in view.
+/// The newest words of a running session on one line: as many whole words as the bar has room for, after an ellipsis
+/// when earlier ones went.
 private struct LatestWords: View {
     let text: String
+    @State private var width: CGFloat = .zero
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            words.frame(maxWidth: .infinity, alignment: .leading)
-            words
-                .fixedSize(horizontal: true, vertical: false)
-                .frame(minWidth: .zero, maxWidth: .infinity, alignment: .trailing)
-                .clipped()
-                .mask {
-                    HStack(spacing: .zero) {
-                        LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing)
-                            .frame(width: Space.x24)
-                        Rectangle()
-                    }
-                }
-        }
-    }
-
-    private var words: some View {
-        Text(text)
+        Text(shown)
             .font(.subheadline)
             .foregroundStyle(.secondary)
             .lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+    }
+
+    private var shown: String {
+        guard width > .zero else { return "" }
+        let font = UIFont.preferredFont(forTextStyle: .subheadline,
+                                        compatibleWith: UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(typeSize)))
+        let room = width.rounded(.down)
+        return CaptionsView.latestWords(text) { words in
+            let whole = words.startIndex == words.base.startIndex
+            return ((whole ? "" : "…") + words as NSString).size(withAttributes: [.font: font]).width <= room
+        }
     }
 }
 

@@ -153,7 +153,8 @@ struct CaptionsView: View {
             }
             .padding(.horizontal, metrics.margin)
             .padding(.bottom, s.x24)
-            .animation(.smooth(duration: 0.3), value: lines.map(\.segment.id))
+            // With Reduce Motion the captions change in place rather than slide up.
+            .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: lines.map(\.segment.id))
         }
     }
 
@@ -161,10 +162,12 @@ struct CaptionsView: View {
     /// when it has none; small, and only its latest words, while its translation is on its way.
     @ViewBuilder private func caption(_ segment: TranscriptSegment, role: Role, original: Bool, size: CGFloat) -> some View {
         let translation = Self.hasTranslation(segment) ? segment.translation : nil
+        let spoken = model.activeRecord?.language, target = model.activeRecord?.targetLanguage
         VStack(alignment: .leading, spacing: s.x8) {
             if role == .waiting {
                 // Its latest whole words: it gives way to the sentences that are settled.
                 Text(Self.latestWords(segment.text, fitting: Self.room(width: width, size: size * Self.originalScale)))
+                    .typeset(spoken)
                     .font(.system(size: size * Self.originalScale, weight: .medium))
                     .foregroundStyle(.white.opacity(Emphasis.older))
                     .lineLimit(2)
@@ -173,15 +176,18 @@ struct CaptionsView: View {
             } else if let translation {
                 if original && !translationOnly && segment.text.contains(where: { !$0.isWhitespace }) {
                     Text(segment.text)
+                        .typeset(spoken)
                         .font(.system(size: size * Self.originalScale, weight: .medium))
                         // Dimmed once, by the caption's own strength when it is an older one.
                         .foregroundStyle(.white.opacity(role == .lead ? Emphasis.older : 1))
                 }
                 Text(translation)
+                    .typeset(target)
                     .font(.system(size: size, weight: .semibold))
                     .foregroundStyle(.white)
             } else {
                 Text(segment.text)
+                    .typeset(spoken)
                     .font(.system(size: size, weight: .semibold))
                     .foregroundStyle(.white)
             }
@@ -201,11 +207,18 @@ struct CaptionsView: View {
 
     /// The last whole words that fit, after an ellipsis when some went: a word is never cut.
     nonisolated static func latestWords(_ text: String, fitting room: Int) -> String {
+        latestWords(text) { halfWidths($0) <= room }
+    }
+
+    /// The last whole words for which `fits` holds, after an ellipsis when some went.
+    nonisolated static func latestWords(_ text: String, fits: (Substring) -> Bool) -> String {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard halfWidths(text[...]) > room else { return text }
+        guard !fits(text[...]) else { return text }
         var start = text.endIndex
-        text.enumerateSubstrings(in: text.startIndex..<text.endIndex, options: [.byWords, .reverse, .substringNotRequired]) { _, word, _, stop in
-            if halfWidths(text[word.lowerBound...]) > room { stop = true } else { start = word.lowerBound }
+        withoutActuallyEscaping(fits) { fits in
+            text.enumerateSubstrings(in: text.startIndex..<text.endIndex, options: [.byWords, .reverse, .substringNotRequired]) { _, word, _, stop in
+                if fits(text[word.lowerBound...]) { start = word.lowerBound } else { stop = true }
+            }
         }
         guard start < text.endIndex else {
             // One word longer than both lines: it shows from its start.
@@ -275,13 +288,15 @@ struct CaptionsView: View {
                 .allowsHitTesting(controls && controlsReady)
                 .accessibilityHidden(!controls)
             Spacer(minLength: .zero)
-            SessionStatus(model: model, quiet: !controls)
-                .opacity(controls ? 1 : Emphasis.quiet)
-            Spacer(minLength: .zero)
             RecordButton(kind: .small, model: model)
                 .opacity(controls ? 1 : .zero)
                 .allowsHitTesting(controls && controlsReady)
                 .accessibilityHidden(!controls)
+        }
+        // The time in the middle of the screen, whatever the width of the controls beside it.
+        .overlay {
+            SessionStatus(model: model, quiet: !controls)
+                .opacity(controls ? 1 : Emphasis.quiet)
         }
         .padding(.horizontal, metrics.margin)
         .padding(.bottom, s.x8)

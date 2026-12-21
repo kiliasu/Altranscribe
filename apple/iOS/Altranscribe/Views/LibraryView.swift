@@ -1,4 +1,5 @@
 import SwiftUI
+import NaturalLanguage
 import UniformTypeIdentifiers
 import AltranscribeCore
 
@@ -11,6 +12,8 @@ struct RowInfo: Identifiable, Equatable {
     let status: RecordStatus
     let hasRecording: Bool
     let isFile: Bool
+    /// The language its lines are translated into, if any.
+    let targetLanguage: String?
     /// What went wrong, as the page says it, for VoiceOver to read with the row.
     let problem: String?
     /// While searching, the line that holds the words looked for, when the title doesn't.
@@ -24,32 +27,12 @@ struct RowInfo: Identifiable, Equatable {
         id = record.id; title = record.shownTitle; createdAt = record.createdAt
         duration = record.duration; status = record.status; hasRecording = record.hasRecording == true
         isFile = record.source == .file
+        targetLanguage = record.targetLanguage
         problem = record.error.map { T($0) }
         self.snippet = snippet
         self.found = found
         // A file still on its way isn't missing anything yet: its lines are translated last.
         attention = record.status != .inProgress && (record.error != nil || AppModel.failedTranslation(record))
-    }
-
-    /// How a transcript answers a search: not at all (nil), by its title (a row with no line), or by its words or its
-    /// summary (a row with the line that has them). One pass over the text.
-    static func match(_ record: TranscriptRecord, query: String) -> RowInfo? {
-        if query.isEmpty || record.shownTitle.range(of: query, options: Self.searchOptions) != nil
-            || record.title.range(of: query, options: Self.searchOptions) != nil {
-            return RowInfo(record)
-        }
-        for segment in record.segments {
-            for text in [segment.text, segment.translation].compactMap({ $0 }) where !text.isEmpty {
-                if let found = text.range(of: query, options: Self.searchOptions) {
-                    return RowInfo(record, snippet: Self.line(text, around: found), found: segment.id)
-                }
-            }
-        }
-        let summary = plain(record.summary ?? "")
-        if let found = summary.range(of: query, options: Self.searchOptions) {
-            return RowInfo(record, snippet: Self.line(summary, around: found))
-        }
-        return nil
     }
 
     static let searchOptions: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive, .widthInsensitive]
@@ -74,8 +57,20 @@ struct RowInfo: Identifiable, Equatable {
     /// colour and bolder.
     private static func line(_ text: String, around found: Range<String.Index>) -> AttributedString {
         var start = text.index(found.lowerBound, offsetBy: -24, limitedBy: text.startIndex) ?? text.startIndex
-        if start > text.startIndex, let space = text[start..<found.lowerBound].firstIndex(where: \.isWhitespace) {
-            start = text.index(after: space)
+        if start > text.startIndex {
+            let before = text[start..<found.lowerBound]
+            if let space = before.firstIndex(where: \.isWhitespace) {
+                start = text.index(after: space)
+            } else if let mark = before.lastIndex(where: \.isPunctuation) {
+                // Without spaces, as Chinese and Japanese are written: the clause the words are in.
+                start = text.index(after: mark)
+            } else {
+                // Or the start of a word, as the language's own words go.
+                let words = NLTokenizer(unit: .word)
+                words.string = text
+                let word = words.tokenRange(at: start)
+                if word.lowerBound < start { start = min(word.upperBound, found.lowerBound) }
+            }
         }
         let end = text.index(found.upperBound, offsetBy: 140, limitedBy: text.endIndex) ?? text.endIndex
         let shown = (start > text.startIndex ? "…" : "") + String(text[start..<end]) + (end < text.endIndex ? "…" : "")
@@ -96,7 +91,8 @@ struct LibrarySection: Identifiable {
 
     /// `files` are the transcripts of files still being transcribed, in the order they were picked: they make the In
     /// Progress group at the top, and join their day once done.
-    static func make(_ records: [TranscriptRecord], query: String, active: UUID?, files: [UUID] = [],
+    /// `row` is a transcript's row while searching — nil for one that doesn't hold the words — and its plain row otherwise.
+    static func make(_ records: [TranscriptRecord], active: UUID?, files: [UUID] = [],
                      now: Date = .now, row: ((TranscriptRecord) -> RowInfo?)? = nil) -> [LibrarySection] {
         let calendar = Calendar.current
         let locale = displayLocale
@@ -107,9 +103,7 @@ struct LibrarySection: Identifiable {
             else if let index = sections.firstIndex(where: { $0.id == id }) { sections[index].rows.append(row) }
             else { sections.append(LibrarySection(id: id, title: title(), rows: [row])) }
         }
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        // A default title is found under the name it shows, in either language.
-        let match = row ?? { RowInfo.match($0, query: trimmed) }
+        let match = row ?? { RowInfo($0) }
         let running = Set(files)
         let byID = Dictionary(records.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let inProgress = files.compactMap { byID[$0] }.compactMap(match)
@@ -146,6 +140,7 @@ struct LibraryView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.layoutMetrics) private var metrics
     /// Whether the library is a sidebar beside the transcript. The column itself always reports a compact width, so the
     /// window's width class is handed in.
     let regular: Bool
@@ -198,7 +193,11 @@ struct LibraryView: View {
                 }
             }
             .navigationTitle(L("Transcripts"))
-            .navigationBarTitleDisplayMode(.large)
+            // A sidebar's bar holds its buttons, and its title is the first row of the list, large, under the window's
+            // own controls as in Notes: never cut short beside them, and the same in every window size. Its bar has no
+            // large title of its own, also once a narrow window that had one widens.
+            .navigationBarTitleDisplayMode(regular ? .inline : .large)
+            .toolbar(removing: regular ? .title : nil)
             .modifier(LibrarySearch(regular: regular, query: $query, shown: $searchShown, focused: $searchFocused))
             .onChange(of: findRequests) {
                 searchShown = true
@@ -242,7 +241,7 @@ struct LibraryView: View {
             .onChange(of: model.fileOrder) { withAnimation(.smooth(duration: 0.3)) { rebuild() } }
             // On a narrow screen nothing stands at the foot but the system's own bar once the session's bar is gone.
             .onChange(of: bottomControl) { old, bottom in
-                if !regular && bottom != .sessionBar { barHeight = .zero }
+                if !ownsDock && bottom != .sessionBar { barHeight = .zero }
                 // The session's page went over the library, from its bar or from the Lock Screen: choosing ends, so
                 // Escape has one thing to close.
                 if old == .sessionBar, bottom != .sessionBar, model.phase != .idle, selecting { endSelecting() }
@@ -256,12 +255,21 @@ struct LibraryView: View {
             .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)) { _ in rebuild() }
     }
 
+    /// Whether the library draws its own foot — Record and the language, or the session's bar — rather than putting
+    /// them in the system's bottom bar: on an iPad at any width, where search sits at the top and a window's bar would
+    /// put them against its corners; on a phone the bar's one row holds them with search.
+    private var ownsDock: Bool { regular || UIDevice.current.userInterfaceIdiom == .pad }
+
     @ViewBuilder private var bottom: some View {
         switch bottomControl {
-        case .dock: if regular { CaptureDock(model: model, start: start, vocabulary: vocabulary, namespace: namespace) }
+        case .dock: if ownsDock { CaptureDock(model: model, start: start, vocabulary: vocabulary, namespace: namespace) }
         case .sessionBar:
-            // The session's page goes over a library that has stopped choosing: its Done and Collapse both take Escape.
-            SessionBar(model: model, open: { if selecting { endSelecting() }; openSession() }, namespace: namespace, inset: false)
+            // On a phone the bar sits in the bottom bar's row beside search; while choosing, that row is the choice's,
+            // and the bar stands above it.
+            if ownsDock || selecting {
+                // The session's page goes over a library that has stopped choosing: its Done and Collapse both take Escape.
+                SessionBar(model: model, open: { if selecting { endSelecting() }; openSession() }, namespace: namespace, inset: false)
+            }
         case .none: EmptyView()
         }
     }
@@ -269,15 +277,38 @@ struct LibraryView: View {
     /// One list in both modes, so choosing several keeps the place: its selection is the one transcript shown, or the
     /// ones picked.
     private var list: some View {
-        List(selection: listSelection) { rows }
+        List(selection: listSelection) {
+            // While choosing, how many are picked, as Mail's title says it: the foot has no room for it beside its actions.
+            if regular { SidebarTitle(text: selecting && !picked.isEmpty ? pickedTitle : L("Transcripts")) }
+            rows
+            // At the foot, as in Voice Memos, while it holds something: not while searching or choosing.
+            if model.deletedCount > 0 && !selecting && query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Section {
+                    Button { sheet = .recentlyDeleted } label: {
+                        HStack(spacing: Space.x8) {
+                            Label(T("Recently Deleted"), systemImage: "trash")
+                            Spacer(minLength: .zero)
+                            Text(model.deletedCount.formatted()).foregroundStyle(.secondary).monospacedDigit()
+                        }
+                    }
+                    .foregroundStyle(.primary)
+                    .selectionDisabled()
+                }
+            }
+        }
         .environment(\.editMode, .constant(selecting ? .active : .inactive))
+        // Picked rows' checks in a grey their white mark shows on, in the dark too; the app's own colour stays for
+        // its buttons.
+        .tint(Color("SelectionTint"))
         .modifier(LibraryListStyle(sidebar: regular))
         // Sound and video dropped on the library are transcribed like picked ones.
         .dropDestination(for: DroppedMedia.self) { items, _ in
             model.offerFiles(items.map(\.url))
             return !items.isEmpty
         }
-        .fadesUnderBottomBar(barHeight)
+        .fadesUnderBottomBar(ownsFoot ? barHeight : .zero)
+        // The rows fade under the bars rather than meeting a line.
+        .scrollEdgeEffectStyle(.soft, for: .vertical)
         // Where the rows fade, the page shows the colour the grouped list itself stands on.
         .background { if !regular { Color(.systemGroupedBackground).ignoresSafeArea() } }
         // The dock steps back while a sheet is up, so its red doesn't show through the sheet's glass.
@@ -291,6 +322,9 @@ struct LibraryView: View {
             }
         }
     }
+
+    /// Whether something of the library's own stands at its foot, over the rows, rather than only the system's bar.
+    private var ownsFoot: Bool { ownsDock || (selecting && bottomControl == .sessionBar) }
 
     private var listSelection: Binding<Set<UUID>> {
         Binding {
@@ -333,7 +367,7 @@ struct LibraryView: View {
                 Label(L("More"), systemImage: "ellipsis")
             }
         }
-        if !regular && bottomControl == .dock {
+        if !ownsDock && bottomControl == .dock {
             // One row at the foot, as in Notes: the language, Record in the middle, and search, which opens into a
             // field above the keyboard.
             ToolbarItem(placement: .bottomBar) {
@@ -343,8 +377,9 @@ struct LibraryView: View {
             }
             ToolbarSpacer(.flexible, placement: .bottomBar)
             ToolbarItem(placement: .bottomBar) {
-                // On its side the bar is low: Record takes the size of a page's.
-                RecordButton(kind: verticalSizeClass == .compact ? .small : .large, model: model, start: start)
+                // A size the bar holds, still the largest in its row; on its side, as tall as the row's others.
+                RecordButton(kind: verticalSizeClass == .compact ? .lowBar : .bar, model: model, start: start)
+                    .offset(y: verticalSizeClass == .compact ? .zero : -Size.barRecordLift)
                     .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                     // Under a sheet the red would show through its glass.
                     .opacity(sheet == nil ? 1 : .zero)
@@ -354,22 +389,36 @@ struct LibraryView: View {
             .sharedBackgroundVisibility(.hidden)
             ToolbarSpacer(.flexible, placement: .bottomBar)
             DefaultToolbarItem(kind: .search, placement: .bottomBar)
-        } else if !regular {
-            // While a session's bar stands in for Record, search stays at the foot on its own.
+        } else if !ownsDock && bottomControl == .sessionBar {
+            // The session's bar stands in for the language and Record, in the same row as search.
+            ToolbarItem(placement: .bottomBar) {
+                SessionBar(model: model, open: { if selecting { endSelecting() }; openSession() }, namespace: namespace,
+                           inset: false, inBar: true)
+                    // From the row's leading edge to search, at the edges the language and search keep.
+                    .frame(width: Size.sessionBarWidth(in: metrics.width))
+                    .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+            }
+            .sharedBackgroundVisibility(.hidden)
+            DefaultToolbarItem(kind: .search, placement: .bottomBar)
+        } else if !ownsDock {
             ToolbarSpacer(.flexible, placement: .bottomBar)
             DefaultToolbarItem(kind: .search, placement: .bottomBar)
         }
     }
 
     @ToolbarContentBuilder private var selectionBar: some ToolbarContent {
-        ToolbarItem(placement: .topBarLeading) {
-            Button(allPicked ? L("Deselect All") : L("Select All")) {
-                picked = allPicked ? [] : Set(sections.flatMap(\.rows).map(\.id))
-            }
+        if !regular {
+            ToolbarItem(placement: .topBarLeading) { selectAllButton }
         }
         ToolbarItem(placement: .topBarTrailing) {
             Button(L("Done")) { endSelecting() }
                 .keyboardShortcut(.cancelAction)
+        }
+        // Beside a window's own controls there is room for little: Done is the one that never goes into a menu.
+        .visibilityPriority(.high)
+        if regular {
+            // In a sidebar, choosing all goes with what is done with the choice, at the foot.
+            ToolbarItem(placement: .bottomBar) { selectAllButton }
         }
         ToolbarItem(placement: .bottomBar) {
             Menu {
@@ -386,13 +435,15 @@ struct LibraryView: View {
             .disabled(picked.isEmpty)
         }
         ToolbarSpacer(.flexible, placement: .bottomBar)
-        // The title stays; the count sits between the two actions, as in Mail.
-        ToolbarItem(placement: .bottomBar) {
-            Text(pickedTitle).font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
+        if !regular {
+            // The title stays; the count sits between the two actions, as in Mail.
+            ToolbarItem(placement: .bottomBar) {
+                Text(pickedTitle).font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
+            }
+            // A count, not a control: no glass behind it.
+            .sharedBackgroundVisibility(.hidden)
+            ToolbarSpacer(.flexible, placement: .bottomBar)
         }
-        // A count, not a control: no glass behind it.
-        .sharedBackgroundVisibility(.hidden)
-        ToolbarSpacer(.flexible, placement: .bottomBar)
         ToolbarItem(placement: .bottomBar) {
             Button(L("Delete"), systemImage: "trash", role: .destructive) { deletingPicked = true }
                 .disabled(picked.isEmpty)
@@ -400,13 +451,14 @@ struct LibraryView: View {
                     Button(L("Delete"), role: .destructive) { deletePicked() }
                     Button(L("Cancel"), role: .cancel) {}
                 } message: {
-                    let audio = pickedRows.contains(where: \.hasRecording)
-                    if picked.count == 1 {
-                        Text(audio ? L("This deletes the transcript and its saved audio.") : L("This deletes the transcript."))
-                    } else {
-                        Text(audio ? T("This deletes the transcripts and their saved audio.") : T("This deletes the transcripts."))
-                    }
+                    Text(deletedNote(count: picked.count, recording: pickedRows.contains(where: \.hasRecording)))
                 }
+        }
+    }
+
+    private var selectAllButton: some View {
+        Button(allPicked ? L("Deselect All") : L("Select All")) {
+            picked = allPicked ? [] : Set(sections.flatMap(\.rows).map(\.id))
         }
     }
 
@@ -475,7 +527,7 @@ struct LibraryView: View {
                 Button(L("Delete"), role: .destructive) { delete(row.id) }
                 Button(L("Cancel"), role: .cancel) {}
             } message: {
-                Text(row.hasRecording ? L("This deletes the transcript and its saved audio.") : L("This deletes the transcript."))
+                Text(deletedNote(count: 1, recording: row.hasRecording))
             }
     }
 
@@ -484,7 +536,7 @@ struct LibraryView: View {
         searching?.cancel()
         let words = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !words.isEmpty else {
-            show(LibrarySection.make(model.records, query: "", active: model.activeRecordID, files: model.fileOrder))
+            show(LibrarySection.make(model.records, active: model.activeRecordID, files: model.fileOrder))
             return
         }
         // Searching reads every transcript's words: away from the typing, and given up when the words change.
@@ -499,7 +551,7 @@ struct LibraryView: View {
 
     /// The rows as the list draws them.
     private var shown: [LibrarySection] {
-        built ? sections : LibrarySection.make(model.records, query: "", active: model.activeRecordID, files: model.fileOrder)
+        built ? sections : LibrarySection.make(model.records, active: model.activeRecordID, files: model.fileOrder)
     }
 
     private func show(_ made: [LibrarySection]) {
@@ -519,6 +571,9 @@ struct LibraryView: View {
         }
         Button(L("Info"), systemImage: "info.circle") { sheet = .info(row.id) }
         Button(L("Rename…"), systemImage: "pencil") { renameText = row.title; renaming = row.id }
+        if row.status != .inProgress {
+            TranslateToMenu(id: row.id, current: row.targetLanguage)
+        }
         // From the row, not the transcript: a row's menu doesn't follow every word of a running session.
         if model.canTranscribeAgain(row.id, isFile: row.isFile, status: row.status) {
             Button(T("Transcribe Again"), systemImage: "arrow.clockwise") { model.transcribeAgain(row.id) }
@@ -582,15 +637,14 @@ struct LibraryRow: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
             }
+            // Short of room — a narrow sidebar choosing rows — the weekday shortens before the length takes a line of
+            // its own, which keeps the side the other rows show it on.
             ViewThatFits(in: .horizontal) {
-                HStack(alignment: .firstTextBaseline, spacing: Space.x8) {
-                    Text(rowDate(row.createdAt))
-                    Spacer(minLength: .zero)
-                    length
-                }
+                dateAndLength(short: false)
+                dateAndLength(short: true)
                 VStack(alignment: .leading, spacing: Space.x4) {
                     Text(rowDate(row.createdAt))
-                    length
+                    length.frame(maxWidth: .infinity, alignment: .trailing)
                 }
             }
             .font(.subheadline)
@@ -598,6 +652,14 @@ struct LibraryRow: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityValue(statusValue)
+    }
+
+    private func dateAndLength(short: Bool) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: Space.x8) {
+            Text(rowDate(row.createdAt, short: short))
+            Spacer(minLength: .zero)
+            length
+        }
     }
 
     /// How far a file has got, or how long the transcript runs, read out as a length rather than as a time of day.
@@ -614,6 +676,23 @@ struct LibraryRow: View {
         if missingStretch { return T("Offline") }
         guard attention else { return "" }
         return row.problem ?? T("Not translated")
+    }
+}
+
+/// The library's title as the first row of a sidebar, large, where the window's own controls leave the bar no room for it.
+private struct SidebarTitle: View {
+    let text: String
+    var body: some View {
+        Text(text)
+            .font(.largeTitle.bold())
+            // At the largest sizes a narrow sidebar takes the word smaller rather than cut in two.
+            .lineLimit(1)
+            .minimumScaleFactor(0.5)
+            .accessibilityAddTraits(.isHeader)
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets(top: .zero, leading: Space.x20, bottom: Space.x8, trailing: Space.x20))
+            .selectionDisabled()
     }
 }
 
@@ -637,8 +716,9 @@ private struct LibrarySearch: ViewModifier {
 
     func body(content: Content) -> some View {
         if regular {
-            content.searchable(text: $query, isPresented: $shown, placement: .sidebar, prompt: L("Search"))
+            content.searchable(text: $query, isPresented: $shown, prompt: L("Search"))
                 .searchFocused(focused)
+                .searchToolbarBehavior(.minimize)
         } else {
             // A button in the foot's one row, opening into a field above the keyboard.
             content.searchable(text: $query, isPresented: $shown, prompt: L("Search"))

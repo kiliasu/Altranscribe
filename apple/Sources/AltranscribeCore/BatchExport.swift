@@ -3,9 +3,18 @@ import Foundation
 extension TranscriptExport {
     /// A transcript's title as a file name without its extension, the same for one export and for many.
     public static func filename(for title: String) -> String {
-        var name = title.components(separatedBy: .newlines).joined(separator: " ")
-            .replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
-            .trimmingCharacters(in: .whitespaces)
+        // What a file name can't hold on one system or another, and control characters, become a dash; spaces, tabs
+        // and line breaks, however many, one space.
+        let refused = Set<Character>(#"\/:*?"<>|"#)
+        var name = ""
+        var space = false
+        for character in title {
+            if character.isWhitespace { space = true; continue }
+            if space && !name.isEmpty { name.append(" ") }
+            space = false
+            let control = character.unicodeScalars.contains { $0.properties.generalCategory == .control }
+            name.append(refused.contains(character) || control ? "-" : character)
+        }
         // A leading full stop would hide the file.
         while name.hasPrefix(".") { name.removeFirst() }
         // File names hold 255 bytes. This leaves room for a number and the extension.

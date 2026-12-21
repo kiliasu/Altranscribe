@@ -16,45 +16,45 @@ struct LibraryTests {
         return record
     }
 
-    @Test func groupsByDayThenMonthThenYear() {
-        let records = [record("a", daysAgo: 0), record("b", daysAgo: 1), record("c", daysAgo: 3), record("d", daysAgo: 20),
-                       record("e", daysAgo: 60), record("f", daysAgo: 400)]
-        let sections = LibrarySection.make(records, query: "", active: nil, now: now)
-        #expect(sections.map(\.id) == ["today", "yesterday", "week", "month", "m10", "y2025"])
-        #expect(sections.map { $0.rows.count } == [1, 1, 1, 1, 1, 1])
-    }
-
-    @Test func newestFirstByWhenEachWasAdded() {
+    @Test func newestFirstGroupedByDayThenMonthThenYear() {
         // Whatever order they come in, by the day each was added; a file's own recording date is in its Info.
-        let records = [record("old file", daysAgo: 3), record("today", daysAgo: 0), record("yesterday", daysAgo: 1)]
-        let sections = LibrarySection.make(records, query: "", active: nil, now: now)
-        #expect(sections.map(\.id) == ["today", "yesterday", "week"])
+        let records = [record("c", daysAgo: 3), record("a", daysAgo: 0), record("f", daysAgo: 400), record("b", daysAgo: 1),
+                       record("e", daysAgo: 60), record("d", daysAgo: 20)]
+        let sections = LibrarySection.make(records, active: nil, now: now)
+        #expect(sections.map(\.id) == ["today", "yesterday", "week", "month", "m10", "y2025"])
+        #expect(sections.flatMap(\.rows).map(\.title) == ["a", "b", "c", "d", "e", "f"])
     }
 
     @Test func theRunningSessionIsNotARowUntilItIsSaved() {
         let records = [record("new", daysAgo: 0), record("old", daysAgo: 0)]
-        let sections = LibrarySection.make(records, query: "", active: records[0].id, now: now)
+        let sections = LibrarySection.make(records, active: records[0].id, now: now)
         #expect(sections.flatMap(\.rows).map(\.title) == ["old"])
     }
 
     @Test func filesOnTheirWayAreInProgressInThePickedOrder() {
         let records = [record("second", daysAgo: 0), record("first", daysAgo: 0), record("done", daysAgo: 1)]
-        let sections = LibrarySection.make(records, query: "", active: nil, files: [records[1].id, records[0].id], now: now)
+        let sections = LibrarySection.make(records, active: nil, files: [records[1].id, records[0].id], now: now)
         #expect(sections.map(\.id) == ["inProgress", "yesterday"])
         #expect(sections.first?.rows.map(\.title) == ["first", "second"])
-        // Searching finds a file on its way too, still in its group.
-        let found = LibrarySection.make(records, query: "first", active: nil, files: [records[1].id], now: now)
-        #expect(found.map(\.id) == ["inProgress"])
     }
 
-    @Test func aRowFoundByItsWordsShowsTheLineThatHasThem() {
+    @Test func searchFindsTitlesAndWordsAndShowsTheLineThatHasThem() async throws {
         let lecture = record("Lecture", daysAgo: 1, text: "Each panel is made of many small cells and every cell holds silicon.")
-        let row = LibrarySection.make([lecture], query: "silicon", active: nil, now: now).first?.rows.first
-        let snippet = try? #require(row?.snippet)
-        #expect(snippet.map { String($0.characters) }?.hasSuffix("holds silicon.") == true)
-        #expect(snippet.map { String($0.characters) }?.hasPrefix("…") == true)
-        // Found by its title, a row needs no line.
-        #expect(LibrarySection.make([lecture], query: "lect", active: nil, now: now).first?.rows.first?.snippet == nil)
+        let records = [record("Weekly sync", daysAgo: 0), lecture, record("Other", daysAgo: 2)]
+        let index = SearchIndex()
+        func titles(_ query: String) async -> [String]? {
+            await index.sections(records, query: query, active: nil, files: [])?.flatMap(\.rows).map(\.title)
+        }
+        #expect(await titles("weekly") == ["Weekly sync"])
+        #expect(await titles("SILICON") == ["Lecture"])
+        #expect(await titles("nothing") == [])
+        // Found by its words, a row shows the line that has them; found by its title, none.
+        let row = try #require(await index.sections(records, query: "silicon", active: nil, files: [])?.first?.rows.first)
+        let snippet = String(try #require(row.snippet).characters)
+        #expect(snippet.hasPrefix("…") && snippet.hasSuffix("holds silicon."))
+        #expect(await index.sections(records, query: "lect", active: nil, files: [])?.first?.rows.first?.snippet == nil)
+        // A file on its way is found in its group.
+        #expect(await index.sections(records, query: "weekly", active: nil, files: [records[0].id])?.map(\.id) == ["inProgress"])
     }
 
     @Test func wordsAreCountedInAnyLanguage() {
@@ -63,13 +63,6 @@ struct LibraryTests {
         #expect(TranscriptInfo.count("Hello 世界") == 3)
     }
 
-    @Test func searchFindsTitlesAndWords() {
-        let records = [record("Weekly sync", daysAgo: 0), record("Lecture", daysAgo: 1, text: "solar panels"), record("Other", daysAgo: 2)]
-        #expect(LibrarySection.make(records, query: "weekly", active: nil, now: now).flatMap(\.rows).map(\.title) == ["Weekly sync"])
-        #expect(LibrarySection.make(records, query: "Solar", active: nil, now: now).flatMap(\.rows).map(\.title) == ["Lecture"])
-        #expect(LibrarySection.make(records, query: "  ", active: nil, now: now).flatMap(\.rows).count == 3)
-        #expect(LibrarySection.make(records, query: "nothing", active: nil, now: now).isEmpty)
-    }
 }
 
 /// How times and models are written.
@@ -97,24 +90,6 @@ struct FormattingTests {
         #expect(clock(65.9) == "1:05")
         #expect(clock(3_725) == "1:02:05")
         #expect(clock(.nan) == "0:00")
-    }
-
-    @Test func modelsGoByTheirOwnNames() {
-        #expect(modelName("gemini-transcribe-live-1") == "gemini-transcribe-live-1")
-        #expect(modelName("gpt-live-transcribe") == "gpt-live-transcribe")
-    }
-}
-
-/// Apple Speech is told a locale; Detect Automatically means the device's language.
-@MainActor struct AppleSpeechLanguageTests {
-    @Test func languagesMapToLocales() {
-        var settings = AppSettings()
-        settings.sourceLanguage = "zh"
-        #expect(AppModel.appleLocale(for: settings) == "zh-CN")
-        settings.sourceLanguage = "ja"
-        #expect(AppModel.appleLocale(for: settings) == "ja-JP")
-        settings.sourceLanguage = "auto"
-        #expect(AppModel.appleLocale(for: settings).isEmpty == false)
     }
 }
 
@@ -163,15 +138,6 @@ struct FormattingTests {
         #expect(KeyService.defaultText(saved: [], speech: .gemini, current: .openAI) == nil)
     }
 
-    @Test func aKeyRequestWaitsUntilTheScreenTakesIt() throws {
-        let (model, root) = try model()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let id = UUID()
-        model.requestKey(then: .summarize(id))
-        #expect(model.takeKeyRequest() == .summarize(id))
-        #expect(model.takeKeyRequest() == nil)
-    }
-
     @Test func missingTranslationsAreFoundOnlyInTranslatedTranscripts() {
         var record = TranscriptRecord(title: "Lecture", source: .microphone, language: "en", speechModel: "")
         var translated = TranscriptSegment(start: 0, end: 1, text: "Hello.")
@@ -182,12 +148,6 @@ struct FormattingTests {
         #expect(!AppModel.missesTranslations(record))
         record.segments.append(TranscriptSegment(start: 2, end: 3, text: "Welcome."))
         #expect(AppModel.missesTranslations(record))
-    }
-
-    @Test func theIslandClockMakesRoomForHours() {
-        let start = Date.now.addingTimeInterval(-3_600)
-        #expect(SessionActivityAttributes.ContentState(clockStart: start, pausedAt: nil).runsPastTheHour)
-        #expect(!SessionActivityAttributes.ContentState(clockStart: start, pausedAt: start.addingTimeInterval(600)).runsPastTheHour)
     }
 }
 
@@ -205,7 +165,8 @@ struct FormattingTests {
         return url
     }
 
-    @Test func aPickedFileIsCopiedInAndKeptUntilItIsDone() async throws {
+    /// Apple Speech fails on the simulator, which lacks it; on a device the file would be transcribed.
+    @Test(.enabled(if: FileImportTests.simulator)) func aPickedFileIsCopiedInAndKeptUntilItIsDone() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let paths = AppPaths(root: root, recordings: root.appendingPathComponent("Recordings", isDirectory: true))
@@ -233,9 +194,23 @@ struct FormattingTests {
         #expect(model.canTranscribeAgain(done))
         // The original stays where it was picked from.
         #expect(FileManager.default.fileExists(atPath: picked.path))
+        // Deleted, it goes to Recently Deleted with its copy, and comes back with it.
         model.delete(record.id)
+        for _ in 0..<100 where model.records.contains(where: { $0.id == record.id }) { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(!model.records.contains { $0.id == record.id })
         #expect(!FileManager.default.fileExists(atPath: copy.path))
+        #expect(await model.recentlyDeleted().map(\.id) == [record.id])
+        await model.recover(record.id)
+        #expect(model.records.contains { $0.id == record.id })
+        #expect(FileManager.default.fileExists(atPath: copy.path))
+        #expect(model.deletedCount == 0)
     }
+
+    #if targetEnvironment(simulator)
+    nonisolated static let simulator = true
+    #else
+    nonisolated static let simulator = false
+    #endif
 
     @Test func somethingThatIsNotSoundOrVideoIsTurnedAway() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -316,48 +291,6 @@ struct TranslationMarkTests {
     }
 }
 
-/// Where plain HTTP may go: this device, a local network and Tailscale, told by the address itself.
-struct AddressTests {
-    @Test func plainHTTPOnlyForLocalNetworksAndTailscale() {
-        let allowed = ["http://10.0.0.5:11434/v1", "http://172.16.0.1/v1", "http://172.31.255.1/v1", "http://192.168.1.20:8080/v1",
-                       "http://169.254.3.4/v1", "http://[fd12:3456::1]:8080/v1",
-                       "http://[fe80::1]/v1", "http://studio.local:1234/v1", "http://box.tail1234.ts.net/v1", "http://127.0.0.1:11434/v1",
-                       "http://localhost:8080/v1", "https://api.example.com/v1", "https://8.8.8.8/v1"]
-        for address in allowed { #expect((try? APIEndpoint(address)) != nil, "\(address)") }
-        let refused = ["http://172.32.0.1/v1", "http://172.15.0.1/v1", "http://100.128.0.1/v1", "http://100.63.0.1/v1",
-                       "http://10.example.com/v1", "http://192.168.1.1.example.com/v1", "http://evil-ts.net/v1", "http://ts.net/v1",
-                       "http://example.com/v1", "http://8.8.8.8/v1", "http://[2001:db8::1]/v1", "http://134744072/v1",
-                       "http://0x8080808/v1", "http://10.1/v1", "http://printer.home.arpa.example.com/v1"]
-        // Names only a local network or Tailscale answers.
-        for address in ["http://nas/v1", "http://mac-mini:8080/v1", "http://studio.home.arpa/v1", "http://box.lan/v1"] {
-            #expect((try? APIEndpoint(address)) != nil, "\(address)")
-        }
-        for address in refused { #expect((try? APIEndpoint(address)) == nil, "\(address)") }
-    }
-}
-
-extension AddressTests {
-    @Test func addressesWrittenOtherwiseAreJudgedTheSame() {
-        #expect((try? APIEndpoint("http://[::ffff:192.168.1.5]:8080/v1")) != nil)
-        #expect((try? APIEndpoint("http://[::ffff:8.8.8.8]/v1")) == nil)
-        #expect((try? APIEndpoint("http://box.tail1234.ts.net./v1"))?.base.host == "box.tail1234.ts.net")
-        #expect((try? APIEndpoint("http://localhost./v1"))?.isLoopback == true)
-    }
-}
-
-extension AddressTests {
-    @Test func tailscaleNumbersNeedTheirNameUnlessAllowed() {
-        let numbers = ["http://100.64.0.1/v1", "http://100.127.255.254/v1", "http://[fd7a:115c:a1e0::1]:8080/v1",
-                       "http://[::ffff:100.100.1.1]/v1"]
-        // Given the switch, rather than through the app-wide one other tests share.
-        for address in numbers { #expect((try? APIEndpoint(address, tailscaleHTTP: false)) == nil, "\(address)") }
-        #expect((try? APIEndpoint("https://100.64.0.1/v1", tailscaleHTTP: false)) != nil)
-        #expect((try? APIEndpoint("http://box.tail1234.ts.net/v1", tailscaleHTTP: false)) != nil)
-        for address in numbers { #expect((try? APIEndpoint(address, tailscaleHTTP: true)) != nil, "\(address)") }
-        #expect((try? APIEndpoint("http://100.128.0.1/v1", tailscaleHTTP: true)) == nil)
-    }
-}
-
 struct CaptionWordsTests {
     @Test func aLineStillWaitingShowsItsLastWholeWords() {
         let line = "Each panel is made of many small cells, and every"
@@ -396,7 +329,7 @@ struct RecordingFileTests {
         // What the system ending the app leaves behind: the file as it is, never closed.
         try FileManager.default.copyItem(at: live, to: cut)
         file = nil
-        #expect(RecordingFile.holdsAudio(cut))
+        #expect(RecordingFile.frames(cut) > 0)
         let kept = folder.appendingPathComponent("Recordings/kept.m4a")
         try await RecordingFile.remux(cut, to: kept)
         let m4a = try AVAudioFile(forReading: kept)
@@ -407,11 +340,37 @@ struct RecordingFileTests {
         #expect(FileManager.default.fileExists(atPath: cut.path))
     }
 
+    @MainActor @Test func aRecordingLeftByAnEndedAppBecomesTheTranscriptsRecording() async throws {
+        let root = try folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let paths = AppPaths(root: root, recordings: root.appendingPathComponent("Recordings", isDirectory: true))
+        try paths.prepare()
+        var record = TranscriptRecord(title: "Lecture", source: .microphone, language: "en", speechModel: "test")
+        record.hasRecording = true
+        record.recordingFilename = AppPaths.recordingFilename(for: record)
+        try RecordStore(paths: paths).save(record)
+        // The stream a session was writing when the app was ended: three seconds, never closed by the session.
+        let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 1, interleaved: false)!
+        let working = RecordingFile.working(record.id, paths: paths)
+        var file: AVAudioFile? = try Recorder.openRecording(working, format: format)
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4_800)!
+        buffer.frameLength = 4_800
+        for _ in 0..<30 { try file?.write(from: buffer) }
+        file = nil
+        let model = AppModel(paths: paths)
+        for _ in 0..<100 where FileManager.default.fileExists(atPath: working.path) { try await Task.sleep(for: .milliseconds(50)) }
+        let kept = try #require(model.records.first { $0.id == record.id })
+        #expect(kept.hasRecording == true)
+        #expect(FileManager.default.fileExists(atPath: paths.recording(kept).path))
+        #expect(!FileManager.default.fileExists(atPath: working.path))
+        #expect(abs((kept.recordingDuration ?? 0) - 3) < 0.3)
+    }
+
     @Test func aStreamWithNothingInItHoldsNoAudio() throws {
         let folder = try folder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let empty = folder.appendingPathComponent("empty.aac")
         FileManager.default.createFile(atPath: empty.path, contents: Data())
-        #expect(!RecordingFile.holdsAudio(empty))
+        #expect(RecordingFile.frames(empty) == 0)
     }
 }

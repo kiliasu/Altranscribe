@@ -29,6 +29,16 @@ private enum AppStrings {
         })
 }
 
+/// What a delete's confirmation says becomes of the transcripts: Recently Deleted keeps them, with their recordings.
+func deletedNote(count: Int, recording: Bool) -> String {
+    switch (count == 1, recording) {
+    case (true, true): T("The transcript and its recording stay in Recently Deleted for 30 days.")
+    case (true, false): T("The transcript stays in Recently Deleted for 30 days.")
+    case (false, true): T("The transcripts and their recordings stay in Recently Deleted for 30 days.")
+    case (false, false): T("The transcripts stay in Recently Deleted for 30 days.")
+    }
+}
+
 /// A running time as a clock shows it: 4:05, or 1:04:05 past the hour.
 func clock(_ seconds: Double) -> String {
     let total = max(0, Int(seconds.isFinite ? seconds : 0))
@@ -60,14 +70,14 @@ func fullDate(_ date: Date) -> String {
 }
 
 /// When a transcript was made, as its row says it: the time today and yesterday, the weekday within a week, else the date.
-func rowDate(_ date: Date, now: Date = .now) -> String {
+func rowDate(_ date: Date, now: Date = .now, short: Bool = false) -> String {
     let calendar = Calendar.current
     let locale = displayLocale
     if calendar.isDateInToday(date) || calendar.isDateInYesterday(date) {
         return date.formatted(.dateTime.hour().minute().locale(locale))
     }
     if let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: now)).day, days < 7 {
-        return date.formatted(.dateTime.weekday(.wide).hour().minute().locale(locale))
+        return date.formatted(.dateTime.weekday(short ? .abbreviated : .wide).hour().minute().locale(locale))
     }
     let sameYear = calendar.isDate(date, equalTo: now, toGranularity: .year)
     return sameYear ? date.formatted(.dateTime.month(.abbreviated).day().locale(locale))

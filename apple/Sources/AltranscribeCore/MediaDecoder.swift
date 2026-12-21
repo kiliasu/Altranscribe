@@ -17,7 +17,9 @@ public actor MediaDecoder {
         self.boostQuietAudio = boostQuietAudio
     }
 
-    public func open(_ url: URL) async throws -> Double {
+    /// Opens a file for decoding, from its start or, to go on where an earlier pass stopped, from `start` seconds in:
+    /// the audio before it is not decoded again.
+    public func open(_ url: URL, from start: Double = 0) async throws -> Double {
         try Task.checkCancellation()
         cancel()
         gain = 1
@@ -26,15 +28,17 @@ public actor MediaDecoder {
         let duration = try await asset.load(.duration).seconds
         let range = try await track.load(.timeRange)
         let sourceOrigin = max(0, range.start.seconds.isFinite ? range.start.seconds : 0)
-        let firstSample = Int(sourceOrigin * 16_000)
-        try openReader(asset, track: track, firstSample: firstSample)
+        let from = start.isFinite && start > sourceOrigin ? start : sourceOrigin
+        // Nothing left after where the earlier pass stopped: there is nothing to decode.
+        if from > sourceOrigin, duration.isFinite, from >= duration - 0.05 { return max(duration, 0) }
+        try openReader(asset, track: track, origin: sourceOrigin, from: from)
         if boostQuietAudio {
             // One gain for the whole file keeps its dynamics, chunks and timing, and a loud passage
             // near the end limits it too. So the file is read through once before it is decoded.
             var level = QuietAudioLevel()
             while let chunk = try next() { level.measure(chunk.samples) }
             gain = level.gain
-            try openReader(asset, track: track, firstSample: firstSample)
+            try openReader(asset, track: track, origin: sourceOrigin, from: from)
         }
         return duration.isFinite ? max(duration, 0) : 0
     }
@@ -62,13 +66,17 @@ public actor MediaDecoder {
         return track
     }
 
-    private func openReader(_ asset: AVURLAsset, track: AVAssetTrack, firstSample: Int) throws {
+    private func openReader(_ asset: AVURLAsset, track: AVAssetTrack, origin: Double, from start: Double) throws {
         try Task.checkCancellation()
-        delivered = firstSample
+        let skipping = start > origin
+        delivered = Int(start * 16_000)
         expectedSamples = delivered
         pending = []
         deferredBuffer = nil
         let reader = try AVAssetReader(asset: asset)
+        if skipping {
+            reader.timeRange = CMTimeRange(start: CMTime(seconds: start, preferredTimescale: 16_000), duration: .positiveInfinity)
+        }
         let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
             AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 16_000,
             AVNumberOfChannelsKey: 1, AVLinearPCMBitDepthKey: 32,
@@ -78,7 +86,11 @@ public actor MediaDecoder {
         output.alwaysCopiesSampleData = false
         guard reader.canAdd(output) else { throw decodeError() }
         reader.add(output)
-        guard reader.startReading() else { throw decodeError() }
+        guard reader.startReading() else {
+            // A file that won't start partway is read from its start; the caller passes over what it already has.
+            if skipping { return try openReader(asset, track: track, origin: origin, from: origin) }
+            throw decodeError()
+        }
         self.reader = reader; self.output = output
     }
 

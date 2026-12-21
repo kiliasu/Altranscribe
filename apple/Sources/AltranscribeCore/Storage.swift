@@ -110,6 +110,8 @@ public struct RecordStore: Sendable {
         let (records, unreadable) = found.withLock { ($0.records, $0.unreadable) }
         return (records.sorted { $0.createdAt > $1.createdAt }, unreadable)
     }
+    /// A transcript kept outside the library — set aside to be recovered — read as the library reads its own.
+    public func record(at file: URL) throws -> TranscriptRecord { try read(file) }
     /// A transcript as it is on disk. A file a strict reading refuses is read as far as it can be:
     /// one value this build does not know, or one damaged line, must not hide the whole transcript.
     private func read(_ file: URL) throws -> TranscriptRecord {

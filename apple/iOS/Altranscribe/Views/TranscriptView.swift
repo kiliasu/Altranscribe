@@ -68,13 +68,15 @@ struct TranscriptView: View {
                 if let error = record.error {
                     if model.canTranscribeAgain(record) {
                         ProblemRow(text: T(error), action: (T("Transcribe Again"), { model.transcribeAgain(id) }))
+                    } else if error.context == "Summary failed: " {
+                        ProblemRow(text: T(error), action: (L("Summarize"), { summarize(record) }))
                     } else {
                         ProblemRow(text: T(error))
                     }
                 }
                 if AppModel.failedTranslation(record), model.activeRecordID != id, !model.sendsTranslations(id),
                    model.fileJobs[id] == nil {
-                    ProblemRow(text: T("Some lines weren't translated"), action: (T("Complete Translation"), { completeTranslation(record) }))
+                    ProblemRow(text: translationProblem(record), action: (T("Complete Translation"), { completeTranslation(record) }))
                 }
                 if model.summarizing.contains(id) || record.summary?.isEmpty == false {
                     SummaryCard(summary: model.summarizing.contains(id) ? nil : record.summary)
@@ -84,7 +86,8 @@ struct TranscriptView: View {
                     case .paragraph(let paragraph):
                         ParagraphView(paragraph: paragraph, emphasis: .reading, display: translated ? display : .original,
                                       showsTime: timestamps,
-                                      marked: marked?.block == block.id ? marked?.words : nil)
+                                      marked: marked?.block == block.id ? marked?.words : nil,
+                                      languages: (record.language, record.targetLanguage))
                     case .gap(let gap):
                         GapRow(gap: gap) { Task { await model.transcribeGaps(of: id) } }
                     }
@@ -165,6 +168,7 @@ struct TranscriptView: View {
                         summarize(record)
                     }
                         .disabled(record.segments.isEmpty || model.summarizing.contains(id) || model.activeRecordID == id)
+                    TranslateToMenu(id: id, current: record.targetLanguage)
                     if AppModel.missesTranslations(record) && model.activeRecordID != id {
                         Button(T("Complete Translation"), systemImage: "translate") { completeTranslation(record) }
                             .disabled(model.translating.contains(id))
@@ -191,13 +195,20 @@ struct TranscriptView: View {
             }
             Button(L("Cancel"), role: .cancel) {}
         } message: {
-            Text(record.hasRecording == true ? L("This deletes the transcript and its saved audio.") : L("This deletes the transcript."))
+            Text(deletedNote(count: 1, recording: record.hasRecording == true))
         }
     }
 
     private func summarize(_ record: TranscriptRecord) {
         guard !model.needsTextKey else { model.requestKey(then: .summarize(record.id)); return }
         Task { await model.summarize(record.id) }
+    }
+
+    /// Lines left untranslated once nothing is being tried for them any more, with the reason the first of them gave.
+    private func translationProblem(_ record: TranscriptRecord) -> String {
+        let failed = record.segments.first { $0.translationError != nil && $0.translation?.isEmpty != false }
+        guard let reason = failed?.translationError.map(T), !reason.isEmpty else { return T("Some lines weren't translated") }
+        return T("Some lines weren't translated: %@", reason)
     }
 
     private func completeTranslation(_ record: TranscriptRecord) {
@@ -350,10 +361,40 @@ struct ProblemRow: View {
     }
 
     private func button(_ action: (title: String, run: () -> Void)) -> some View {
-        Button(action.title, action: action.run)
-            .font(.subheadline.weight(.semibold))
-            .buttonStyle(.bordered)
-            .buttonBorderShape(.capsule)
+        Button(action: action.run) {
+            Text(action.title).frame(minHeight: Size.borderedLabel)
+        }
+        .font(.subheadline.weight(.semibold))
+        .buttonStyle(.bordered)
+        .buttonBorderShape(.capsule)
+    }
+}
+
+/// A finished transcript into a language, or again into another: the one it is in now is checked.
+struct TranslateToMenu: View {
+    @Environment(AppModel.self) private var model
+    let id: UUID
+    let current: String?
+
+    var body: some View {
+        Menu {
+            Picker(L("Translate To"), selection: target) {
+                ForEach(model.translationChoices, id: \.0) { Text($0.1).tag(String?.some($0.0)) }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } label: {
+            Label(L("Translate To"), systemImage: "translate")
+        }
+        .disabled(!model.canTranslate(id))
+    }
+
+    private var target: Binding<String?> {
+        Binding { current } set: { language in
+            guard let language else { return }
+            if model.needsTextKey { model.requestKey(then: .translateInto(id, language)); return }
+            Task { await model.translate(id, into: language) }
+        }
     }
 }
 

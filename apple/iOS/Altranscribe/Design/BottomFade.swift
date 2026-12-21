@@ -10,6 +10,8 @@ extension View {
 private struct BottomFade: ViewModifier {
     let bar: CGFloat
     @State private var bottomInset: CGFloat = .zero
+    /// About a line of text, at whatever size the text is.
+    @ScaledMetric(relativeTo: .body) private var fade = Space.x32
 
     func body(content: Content) -> some View {
         content
@@ -20,7 +22,7 @@ private struct BottomFade: ViewModifier {
                     Rectangle()
                     if bar > .zero {
                         LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
-                            .frame(height: Space.x32)
+                            .frame(height: fade)
                         // The content's inset already counts the bar as well as the home indicator.
                         Color.clear.frame(height: max(.zero, bottomInset - Space.x12))
                     }
