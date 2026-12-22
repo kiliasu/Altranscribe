@@ -558,6 +558,25 @@ final class CloudSessionTests: XCTestCase {
         XCTAssertEqual(saved.last?.translation, "Take the bag!Put your shoes on!Board!")
         XCTAssertEqual(saved.last?.translationNeedsReview, true)
         XCTAssertNil(saved.last?.translationTailForReview)
+
+        // Splitting the first answer and omitting the last one makes
+        // the track lengths equal again, with one input always ahead.
+        state = CloudSpeechState(provider: .gemini, direct: true)
+        hear(&state, 10, "拿包穿鞋。")
+        hear(&state, 30, "上车。")
+        hear(&state, 48, nil, "Take the bag!")
+        hear(&state, 50, "出发。")
+        hear(&state, 54, nil, "Put your shoes on!")
+        hear(&state, 70, "停车。")
+        hear(&state, 74, nil, "Board!")
+        hear(&state, 90, "下车。")
+        hear(&state, 94, nil, "Go!")
+        hear(&state, 114, nil, "Stop!")
+        _ = state.settleDirectOutput()
+        let disputed = rows(state)
+        XCTAssertEqual(disputed.map(\.text).joined(), "拿包穿鞋。上车。出发。停车。下车。")
+        XCTAssertEqual(disputed.compactMap(\.translation).joined(), "Take the bag!Put your shoes on!Board!Go!Stop!")
+        XCTAssertTrue(disputed.allSatisfy { $0.translationNeedsReview == true })
     }
 
     func testAnUnfinishedPhraseSpansAPauseButAnAnsweredSentenceKeepsItsOwnTime() {

@@ -222,7 +222,7 @@ struct CloudSpeechState {
             throw AppError("The API returned an invalid response.")
         }
         var updates = receive(event, now: now)
-        if failure != nil { updates += settleDirectOutput() }
+        if failure != nil { updates += settleDirectOutput(drained: false) }
         return updates
     }
 
@@ -369,8 +369,8 @@ struct CloudSpeechState {
                                   supersededIDs: retired, preceding: preceding)]
     }
 
-    mutating func settleDirectOutput() -> [CloudSpeechUpdate] {
-        let revision = live.finish()
+    mutating func settleDirectOutput(drained: Bool = true) -> [CloudSpeechUpdate] {
+        let revision = live.finish(drained: drained)
         return apply(revision)
     }
 

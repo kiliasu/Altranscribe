@@ -183,10 +183,13 @@ struct DirectSpeechCadence {
         return revision(finishing: false)
     }
 
-    mutating func finish() -> Revision? {
+    mutating func finish(drained: Bool) -> Revision? {
         guard !settled else { return nil }
         hasPair = pairAvailable
-        let result = revision(finishing: true)
+        // A transport loss still publishes every received word. It does
+        // not mean that all outstanding replies have had time to arrive.
+        var result = revision(finishing: drained)
+        result.publishLast = true
         settled = true
         return result
     }
@@ -223,10 +226,14 @@ struct DirectSpeechCadence {
         for i in inputs {
             for j in outputs {
                 let offset = i - j, run = min(6, a.count - i, b.count - j)
-                guard offsets.contains(offset),
-                      a[i - 1].lastPacket <= b[j - 1].lastPacket,
+                // An extra output can be hidden by another sentence in
+                // flight. Two distinct shared literals can locate a new
+                // boundary even when the inventory suggests no surplus.
+                let needsAnchor = !offsets.contains(offset)
+                if needsAnchor, a[i].numbers.isEmpty, a[i].names.isEmpty { continue }
+                guard a[i - 1].lastPacket <= b[j - 1].lastPacket,
                       b[j - 1].lastPacket < b[j].firstPacket,
-                      distinctiveRun(input: i, output: j, count: run) else { continue }
+                      distinctiveRun(input: i, output: j, count: run, needsAnchor: needsAnchor) else { continue }
                 if let match {
                     if match.inputs - match.outputs != offset { return nil }
                 } else {
@@ -238,7 +245,7 @@ struct DirectSpeechCadence {
         return match
     }
 
-    private func distinctiveRun(input i: Int, output j: Int, count: Int) -> Bool {
+    private func distinctiveRun(input i: Int, output j: Int, count: Int, needsAnchor: Bool) -> Bool {
         let a = source.closed, b = reply.closed
         var transitions = 0, literals = Set<String>()
         if i == 1, j == 1, a[0].question == b[0].question, a[0].question != a[1].question { transitions = 1 }
@@ -249,8 +256,9 @@ struct DirectSpeechCadence {
             // Count independent observations, not several tokens inside one answer.
             if !left.numbers.isEmpty, left.numbers == right.numbers { literals.insert(left.numbers) }
             else if let name = left.names.intersection(right.names).min() { literals.insert(name) }
+            if needsAnchor, k == 0, literals.isEmpty { return false }
         }
-        return transitions >= 2 || literals.count >= 2
+        return literals.count >= 2 || (!needsAnchor && transitions >= 2)
     }
 
     /// A short backchannel, missing line or merge can interrupt a run
@@ -327,14 +335,30 @@ struct DirectSpeechCadence {
             rows.append(span(a[i...i], b[j...k], from: from, review: split == i))
             from = input.end
         }
-        // Variable speech need not have a constant delay. Two replies
-        // beyond the last input resolve a queue with stable packet order.
-        // If depth changed, require an independently consistent response
-        // clock throughout, including across the suspected split.
+        // A split and an omission can exactly cancel in both the counts
+        // and queue depth. On the measured clock each partner must fit
+        // better than either neighbouring alternative.
+        func distinct(_ offsets: [Double], from start: Int, center: Double) -> Bool {
+            for i in 1..<offsets.count {
+                let spacing = a[start + i].observed - a[start + i - 1].observed
+                let earlier = offsets[i - 1] - center, later = offsets[i] - center
+                let alternative = min(abs(earlier - spacing), abs(later + spacing))
+                if max(abs(earlier), abs(later)) + Self.clockJitter >= alternative { return false }
+            }
+            return true
+        }
         let center = lags.sorted()[lags.count / 2]
-        let consistent = lags.allSatisfy { abs($0 - center) <= Self.clockJitter * 2 }
-        let caughtUp = (depth ?? 0) > 0 && steady && b[b.count - 2].lastPacket >= a.last!.lastPacket
-        guard (caughtUp && split == nil) || (consistent && a.count >= 3) else { return nil }
+        let supported = a.count >= 3 || delays.contains { abs($0 - center) <= Self.clockJitter }
+        if supported, lags.allSatisfy({ abs($0 - center) <= Self.clockJitter * 2 }),
+           distinct(lags, from: 0, center: center) { return rows }
+
+        // A second pattern is a reply following each subsequent input
+        // by a similar interval, even as sentence lengths vary. Only use
+        // it when the queue drains with the expected final replies.
+        guard let depth, depth > 0, steady, split == nil, a.count - depth >= 3,
+              b[b.count - 2].lastPacket >= a.last!.lastPacket else { return nil }
+        let offsets = (depth..<a.count).map { b[$0 - depth].observed - a[$0].observed }
+        guard distinct(offsets, from: depth, center: offsets.sorted()[offsets.count / 2]) else { return nil }
         return rows
     }
 
@@ -434,7 +458,8 @@ struct DirectSpeechCadence {
                 // A late anchor need not imply any pairing in the old,
                 // ambiguous prefix. Preserve its separate observations.
                 preview = Preview()
-                result.committed += independentRows(a, b, from: start ?? 0, gap: nil, frontier: 0)
+                result.committed += independentRows(a, b, from: start ?? 0, gap: nil,
+                                                   frontier: 0, boundary: a.last?.end)
                 recent.removeAll()
             } else {
                 var row = span(a, b, from: start ?? 0, review: cut.review)
@@ -498,7 +523,8 @@ struct DirectSpeechCadence {
     private var preview = Preview()
 
     private mutating func independentRows(_ inputs: ArraySlice<Phrase>, _ outputs: ArraySlice<Phrase>,
-                                          from: Double, gap: Int?, frontier: Int) -> [TranscriptSegment] {
+                                          from: Double, gap: Int?, frontier: Int,
+                                          boundary: Double? = nil) -> [TranscriptSegment] {
         var rows: [TranscriptSegment] = []
         // A detached reply has its own observation window. Moving the
         // source cursor to its arrival would shrink or erase the next cue.
@@ -514,9 +540,20 @@ struct DirectSpeechCadence {
                 left = left.dropFirst()
                 if input.lastPacket < frontier { preview.left += 1; preview.sourceEnd = row.end }
             } else if let output = right.first {
-                row = span([], right.prefix(1), from: outputTime, review: true)
+                // Once the next exchange is located, a late independent
+                // reply must not sort into that exchange. Keep the excess
+                // together in the last known interval of the disputed
+                // source range, without inventing individual cue times.
+                if let boundary, output.end >= boundary {
+                    var tail = span([], right, from: outputTime, review: true)
+                    tail.end = max(outputTime, boundary)
+                    row = tail
+                    right = right.dropFirst(right.count)
+                } else {
+                    row = span([], right.prefix(1), from: outputTime, review: true)
+                    right = right.dropFirst()
+                }
                 outputTime = row.end
-                right = right.dropFirst()
                 if output.lastPacket < frontier { preview.right += 1; preview.replyEnd = row.end }
             } else { break }
             rows.append(row)

@@ -865,7 +865,7 @@ public actor CloudSpeechSession {
         return allConfirmed
     }
 
-    private func publishTail(of connection: Connection) async throws {
+    private func publishTail(of connection: Connection, drained: Bool = false) async throws {
         guard connection.state.provider == .gemini, connection.state.direct else { return }
         // A reader, a failed send and a drain can all observe the same
         // closing socket. Serialize the last save before reporting failure.
@@ -875,7 +875,7 @@ public actor CloudSpeechSession {
         }
         connection.delivering += 1
         defer { connection.delivering -= 1 }
-        try await deliver(connection.state.settleDirectOutput())
+        try await deliver(connection.state.settleDirectOutput(drained: drained))
     }
 
     private func drain(_ id: UUID) async throws -> DrainResult {
@@ -950,7 +950,7 @@ public actor CloudSpeechSession {
                 if state.lines.isEmpty, flushed || now >= deadline { return .received }
                 let ready = state.directPairAvailable && flushed
                 if ready || now >= deadline {
-                    try await publishTail(of: connection)
+                    try await publishTail(of: connection, drained: ready)
                     guard ready else { return .incomplete }
                     // Quiet audio after an acknowledged pair does not
                     // revoke that acknowledgement once the flush is over.
