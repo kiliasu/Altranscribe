@@ -37,9 +37,14 @@ class ExportLabels {
     },
     this.generatedBy = 'Exported from Altranscribe',
     this.followPlayback = 'Follow playback',
+    this.unaligned,
   });
   final String summary, transcript, segments, sourceFile, generatedBy;
   final String followPlayback;
+
+  /// A localized caution in user exports. A raw transcript with no
+  /// annotations can still be requested for comparing provider text.
+  final String? unaligned;
   final Map<String, String> sources;
 }
 
@@ -65,7 +70,7 @@ class TranscriptExporter {
   const TranscriptExporter(this.labels);
   final ExportLabels labels;
 
-  static String timestamp(int ms) {
+  static String timestamp(int ms, {bool padMinutes = false}) {
     final total = ms ~/ 1000;
     final hours = total ~/ 3600;
     final minutes = (total % 3600) ~/ 60;
@@ -73,7 +78,7 @@ class TranscriptExporter {
     String two(int value) => value.toString().padLeft(2, '0');
     return hours > 0
         ? '$hours:${two(minutes)}:${two(seconds)}'
-        : '$minutes:${two(seconds)}';
+        : '${padMinutes ? two(minutes) : minutes}:${two(seconds)}';
   }
 
   static String fileName(TranscriptRecord record, ExportFormat format) =>
@@ -81,19 +86,35 @@ class TranscriptExporter {
 
   /// A record's title as a file name, without an extension.
   static String fileStem(TranscriptRecord record) {
-    final base = record.displayTitle
-        .replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1f]'), ' ')
+    var name = record.displayTitle;
+    if (record.inputFile != null &&
+        record.title?.trim().isNotEmpty != true &&
+        mediaMimeType(name) != 'application/octet-stream' &&
+        name.lastIndexOf('.') > 0) {
+      name = name.substring(0, name.lastIndexOf('.'));
+    }
+    final base = name
+        .replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1f]'), '-')
         .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
-    return base.isEmpty
-        ? 'transcript'
-        : base.length > 80
-        ? base.substring(0, 80).trim()
-        : base;
+    final stem = String.fromCharCodes(base.runes.take(80))
+        .replaceFirst(RegExp(r'[. ]+$'), '');
+    return stem.isEmpty ? 'transcript' : stem;
   }
 
-  String _time(TranscriptLine line) =>
-      '${line.timingEstimated ? '≈' : ''}${timestamp(line.startMs)}';
+  String _time(TranscriptLine line, {bool padMinutes = false}) =>
+      '${line.timingEstimated ? '≈' : ''}${timestamp(line.startMs, padMinutes: padMinutes)}';
+
+  // Use the same warning in every format. It is a presentation label,
+  // never a change to the captured track or an invented translation.
+  String? _translation(TranscriptLine line) {
+    final value = line.displayTranslation;
+    if (value == null || value.trim().isEmpty) return null;
+    final caution = labels.unaligned;
+    return line.translationStatus == 'unaligned' && caution != null
+        ? '[$caution] $value'
+        : value;
+  }
 
   bool _showSource(TranscriptRecord record) => record.sources.length > 1;
 
@@ -120,11 +141,15 @@ class TranscriptExporter {
     out.writeln(labels.transcript);
     for (final line in record.lines) {
       final prefix =
-          '[${_time(line)}]${_showSource(record) ? ' ${_source(line)}:' : ''} ';
-      out.writeln('$prefix${line.displayText}');
-      final translation = line.displayTranslation;
-      if (translation != null && translation.trim().isNotEmpty) {
-        out.writeln('${' ' * prefix.length}$translation');
+          '[${_time(line, padMinutes: true)}]${_showSource(record) ? ' ${_source(line)}:' : ''} ';
+      // Source labels can use full-width CJK characters.
+      final indent =
+          ' ' * prefix.runes.fold<int>(0, (n, r) => n + (r >= 0x2e80 ? 2 : 1));
+      String align(String value) =>
+          value.replaceAll(RegExp(r'\r\n?|\n'), '\n$indent');
+      out.writeln('$prefix${align(line.displayText)}');
+      if (_translation(line) case final translation?) {
+        out.writeln('$indent${align(translation)}');
       }
     }
     return out.toString();
@@ -141,7 +166,7 @@ class TranscriptExporter {
     for (final line in record.lines) {
       final text = [
         flat(line.displayText),
-        flat(line.displayTranslation ?? ''),
+        flat(_translation(line) ?? ''),
       ].where((part) => part.isNotEmpty).toList();
       if (text.isEmpty) continue;
       // A cue needs a length; an instant line stays a second.
@@ -207,8 +232,7 @@ class TranscriptExporter {
     for (final line in record.lines) {
       final source = _showSource(record) ? ' ${_source(line)} ·' : '';
       out.writeln('**${_time(line)}**$source ${line.displayText}  ');
-      final translation = line.displayTranslation;
-      if (translation != null && translation.trim().isNotEmpty) {
+      if (_translation(line) case final translation?) {
         out.writeln('$translation  ');
       }
       out.writeln();
@@ -268,8 +292,7 @@ class TranscriptExporter {
         out.write('<span class="source">${e(_source(line))}</span>');
       }
       out.write('<p class="text">${e(line.displayText)}</p>');
-      final translation = line.displayTranslation;
-      if (translation != null && translation.trim().isNotEmpty) {
+      if (_translation(line) case final translation?) {
         out.write('<p class="translation">${e(translation)}</p>');
       }
       out.writeln('</li>');

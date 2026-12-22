@@ -169,7 +169,7 @@ void main() {
     audio.events.addAll([
       frame(0, 1000, voice(24000)),
       frame(0, 1000, voice(24000), source: 'system'),
-      {'type': 'gap', 'source': 'microphone'},
+      {'type': 'gap', 'source': 'microphone', 'endMs': 1000},
       frame(1000, 2000, voice(24000), source: 'system'),
       frame(1300, 2300, voice(24000)),
     ]);
@@ -183,7 +183,9 @@ void main() {
         ('system', 0, 2000),
       ]),
     );
-    expect(live.warning, 'audioGap');
+    final gap = saved.captureGaps.single;
+    expect((gap.source, gap.issue, gap.atMs), ('microphone', 'audioGap', 1000));
+    expect(live.warning, isNull);
   });
 
   test('Gemini keeps delayed output with its source window and resumes after a joint reply', () async {
@@ -216,6 +218,12 @@ void main() {
     expect(fixture.requested.single.port, 443);
     expect(fixture.headers.single['x-goog-api-key']?.isNotEmpty, isTrue);
 
+    void input(String text) => live.handle({
+      'serverContent': {
+        'inputTranscription': {'text': text},
+      },
+    });
+
     void source(int at, String text, {String? delayed}) {
       live.add(voice(16000), at, at + 1000);
       if (delayed != null) {
@@ -225,11 +233,7 @@ void main() {
           },
         });
       }
-      live.handle({
-        'serverContent': {
-          'inputTranscription': {'text': text},
-        },
-      });
+      input(text);
     }
 
     void translation(String text, {bool end = true}) {
@@ -255,11 +259,7 @@ void main() {
     // The final input delta can arrive after the output receipt, even
     // across a pause. The trailing word is still part of this source.
     live.add(Uint8List(32000), 47000, 47000);
-    live.handle({
-      'serverContent': {
-        'inputTranscription': {'text': ' train.'},
-      },
-    });
+    input(' train.');
     // The next rendering can also lead the next source during continuous speech.
     live.add(voice(16000), 47000, 48000);
     live.handle({
@@ -268,11 +268,7 @@ void main() {
       },
     });
     translation('换乘地铁');
-    live.handle({
-      'serverContent': {
-        'inputTranscription': {'text': 'Change trains.'},
-      },
-    });
+    input('Change trains.');
     live.add(Uint8List(32000), 48000, 48000);
 
     // A receipt for the bus follows the boat source. Neither the receipt
@@ -295,7 +291,13 @@ void main() {
     source(58000, 'Ask Alice about the east gate.');
     translation('18号码头关闭，请向爱丽丝询问东门。', end: false);
     pause(59000);
-    source(60000, 'Feed the cat.');
+    // The complete suffix arrives as one packet after an internal pause.
+    // This cue must still cover the second run without taking the next one.
+    live.add(voice(4800), 60000, 60300);
+    input('Feed');
+    live.add(Uint8List(12800), 60300, 60700);
+    live.add(voice(4800), 60700, 61000);
+    input(' the cat.');
     translation('喂猫。');
     pause(61000);
     source(62000, 'Send Dr. Lee to example.com.');
@@ -351,7 +353,10 @@ void main() {
         (62000, 63000, 'Send Dr. Lee to example.com.', '请李医生访问 example.com。', false, true),
         (64000, 65000, 'Hmm.', '', true, false),
         (66000, 67000, 'Open the gate.', '请把门打开。', true, false),
-        (68000, 69000, 'Check the map.', '查看地图。', false, false),
+        // The translation starts during a third utterance. A full reply
+        // there could also be leading that source. Keep the text and clock
+        // intact, but don't silently pass this pairing as settled.
+        (68000, 69000, 'Check the map.', '查看地图。', true, false),
         (70000, 71000, 'Close the curtains.', '拉上', true, false),
         (72000, 73000, 'Meet at desk 308.', '在308号柜台见', false, false),
       ],

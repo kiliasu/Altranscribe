@@ -53,13 +53,16 @@ void main() {
     expect(text, startsWith('Solar / panels: intro?\n'));
     expect(text, contains('2 segments · lecture <1>.wav'));
     expect(text, contains('Summary\nSun & silicon.\nTwo lines.'));
-    expect(text, contains('[0:00] System audio: Good <morning>\n'));
-    expect(text, contains('\n                     大家早上好。\n'));
+    expect(text, contains('[00:00] System audio: Good <morning>\n'));
+    expect(text, contains('\n                      大家早上好。\n'));
     expect(text, contains('[≈1:02:05] Microphone: Later'));
-    expect(exporter.text(single), contains('[0:05] A --> B'));
+    expect(
+      exporter.text(single),
+      contains('[00:05] A --> B & C\n        next'),
+    );
     expect(
       TranscriptExporter.fileName(single, ExportFormat.text),
-      '2026-01-01 00 00 00.txt',
+      '2026-01-01 00-00-00.txt',
     );
   });
 
@@ -86,7 +89,12 @@ void main() {
     expect(ExportFormat.vtt.mimeType, 'text/vtt');
     expect(
       TranscriptExporter.fileName(record, ExportFormat.vtt),
-      'Solar panels intro.vtt',
+      'Solar - panels- intro-.vtt',
+    );
+    final imported = record.copy()..title = null;
+    expect(
+      TranscriptExporter.fileName(imported, ExportFormat.vtt),
+      'lecture -1-.vtt',
     );
   });
 

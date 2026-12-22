@@ -108,12 +108,12 @@ void main() {
     test(
       'a mixed batch numbers both formats alike and skips unfinished text',
       () async {
-        File('${folder.path}/notes.SRT').writeAsStringSync('mine');
+        File('${folder.path}/notes-.SRT').writeAsStringSync('mine');
         final result = await exportRecords(
           [
             record('a', title: 'Notes?', text: 'First.')
               ..status = 'interrupted',
-            record('b', title: 'notes', text: 'Second.'),
+            record('b', title: 'notes:', text: 'Second.'),
             record('c', title: 'Pending')..status = 'finishing',
           ],
           {ExportFormat.text, ExportFormat.srt},
@@ -127,17 +127,17 @@ void main() {
           unorderedEquals(['Pending.srt', 'Pending.txt']),
         );
         expect(names(), [
-          'Notes (2).srt',
-          'Notes (2).txt',
-          'notes (3).srt',
-          'notes (3).txt',
-          'notes.SRT',
+          'Notes- (2).srt',
+          'Notes- (2).txt',
+          'notes- (3).srt',
+          'notes- (3).txt',
+          'notes-.SRT',
         ]);
-        expect(read('notes.SRT'), 'mine');
-        expect(read('Notes (2).txt'), contains('First.'));
-        expect(read('notes (3).txt'), contains('Second.'));
+        expect(read('notes-.SRT'), 'mine');
+        expect(read('Notes- (2).txt'), contains('First.'));
+        expect(read('notes- (3).txt'), contains('Second.'));
         expect(
-          read('Notes (2).srt'),
+          read('Notes- (2).srt'),
           '1\n00:00:00,000 --> 00:00:01,000\nFirst.\n\n',
         );
       },

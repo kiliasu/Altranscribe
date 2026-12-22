@@ -36,6 +36,7 @@ ExportLabels exportLabels(bool english) {
     },
     generatedBy: t('exportedFrom'),
     followPlayback: t('exportFollowPlayback'),
+    unaligned: t('exportUnaligned'),
   );
 }
 
