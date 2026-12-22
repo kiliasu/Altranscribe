@@ -43,6 +43,11 @@ Windows、Mac 和 Android 有悬浮字幕，可以显示双语，也可以只显
 
 ![Windows 版悬浮字幕，显示最近两句英文和中文译文](../images/windows/captions-zh.webp)
 
+<p>
+  <img src="../images/android/live-zh.webp" width="24%" alt="Android 版实时转录">
+  <img src="../images/android/captions-zh.webp" width="24%" alt="Android 版悬浮字幕叠在另一个应用上">
+</p>
+
 iPhone 和 iPad 没有悬浮字幕。在录音页点右上角的「字幕」，会切换成黑底大字的全屏字幕。
 
 ## 转录文件

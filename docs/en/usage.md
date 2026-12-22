@@ -43,6 +43,11 @@ Windows, Mac and Android have floating captions. They show both languages or onl
 
 ![Floating captions on Windows with the last two English sentences and their Chinese translations](../images/windows/captions-en.webp)
 
+<p>
+  <img src="../images/android/live-en.webp" width="24%" alt="The Android app transcribing live">
+  <img src="../images/android/captions-en.webp" width="24%" alt="Floating captions on Android over another app">
+</p>
+
 iPhone and iPad have no floating captions. Tap **Captions** at the top right of the recording screen for large full-screen text on black.
 
 ## Transcribing files
