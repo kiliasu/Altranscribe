@@ -313,6 +313,8 @@ private actor RecordWriter {
     let api: APIClient
     let serviceKeys: ServiceKeys
     private let capture: any LiveCapture
+    /// Why the running session's recording ended by itself, once that has been said.
+    private var reportedEnd: LocalizedText?
     private var cloudSpeech: CloudSpeechSession?
     private(set) var reconnecting = false
     private var finishWithoutText = false
@@ -821,7 +823,8 @@ private actor RecordWriter {
                     automaticChunks: configuration.usesBatchLiveAudio && (configuration.liveChunkMode ?? .automatic) == .automatic,
                     adaptiveGain: configuration.adaptiveInputGain ?? true, voiceProcessing: configuration.microphoneVoiceProcessing ?? false,
                     microphoneUID: configuration.microphoneDeviceUID,
-                    recordingURL: configuration.keepsRecording ? activeRecord.map { paths.recording($0) } : nil) { [weak self] level, duration in
+                    recordingURL: configuration.keepsRecording ? activeRecord.map { paths.recording($0) } : nil,
+                    ended: { [weak self] cause in Task { @MainActor in self?.captureEnded(cause, recordID: id) } }) { [weak self] level, duration in
                     Task { @MainActor in
                         guard let self, self.phase == .recording else { return }
                         self.meter = level
@@ -847,10 +850,7 @@ private actor RecordWriter {
                     }
                     await failRecord(recordID, error: error)
                 }
-                self.error = LocalizedText(error: error)
-                // The alert waits for the window to come to the front. A recording that stopped by itself
-                // while the person is in another app must not go unnoticed until then.
-                if capturing, let app = NSApp, !app.isActive { app.requestUserAttention(.criticalRequest) }
+                report(error, ofRecording: capturing)
             }
             await capture.stop()
             if let id = recordID, !capturing {
@@ -878,9 +878,31 @@ private actor RecordWriter {
             sessionTranslationTerms = []
             if discard, let recordID { deleteRecord(recordID) }
             if saved { sessionSavedAt = .now }
-            phase = .idle; meter = 0; status = LocalizedText("Ready"); work = nil
+            phase = .idle; meter = 0; status = LocalizedText("Ready"); work = nil; reportedEnd = nil
             endActivity()
         }
+    }
+
+    /// The input ended by itself: its buffer ran full, its device went away, or the recording could not be written.
+    /// The stream says so only behind the sound it still holds, which can take a slow model minutes. That sound is
+    /// finished as after Stop, and a failure is told now. A session that was cancelled, or has failed already, closes
+    /// its input too: that says nothing new.
+    private func captureEnded(_ cause: Error, recordID: UUID) {
+        guard isCapturing, activeRecordID == recordID, reportedEnd == nil, !(cause is CancellationError) else { return }
+        stopAndSave()
+        if !(cause is CaptureSourceInterruption) { report(cause, ofRecording: true) }
+    }
+
+    private func report(_ failure: Error, ofRecording capturing: Bool) {
+        let message = LocalizedText(error: failure)
+        // Told when the recording ended, and perhaps dismissed since.
+        guard message != reportedEnd else { return }
+        error = message
+        guard capturing else { return }
+        reportedEnd = message
+        // The alert waits for the window to come to the front. A recording that stopped by itself
+        // while the person is in another app must not go unnoticed until then.
+        if let app = NSApp, !app.isActive { app.requestUserAttention(.criticalRequest) }
     }
 
     /// Only a recoverable source interruption delivers its tail. Encoding,

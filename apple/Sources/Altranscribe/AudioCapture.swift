@@ -29,12 +29,16 @@ final class CaptureSink: @unchecked Sendable {
     private var levelEnergy: Float = 0
     private var levelSamples = 0
     private let target = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false)!
+    /// Told why the input ended by itself, at that moment. The stream says it only behind the sound it still holds.
+    private let ended: @Sendable (Error) -> Void
     let meter: @Sendable (Float, Double) -> Void
 
-    init(chunkSeconds: Double = 8, automaticChunks: Bool = false, adaptiveGain: Bool = false, recordingURL: URL? = nil, meter: @escaping @Sendable (Float, Double) -> Void) {
+    init(chunkSeconds: Double = 8, automaticChunks: Bool = false, adaptiveGain: Bool = false, recordingURL: URL? = nil,
+         ended: @escaping @Sendable (Error) -> Void = { _ in }, meter: @escaping @Sendable (Float, Double) -> Void) {
         chunker = LiveAudioChunker(seconds: chunkSeconds, automatic: automaticChunks)
         self.adaptiveGain = adaptiveGain
         self.recordingURL = recordingURL
+        self.ended = ended
         // Keep the same 64-second audio budget for both streaming and batch engines.
         let capacity = max(1, Int(64 / chunkSeconds))
         let pair = AsyncThrowingStream<AudioChunk, Error>.makeStream(bufferingPolicy: .bufferingOldest(capacity))
@@ -241,6 +245,7 @@ final class CaptureSink: @unchecked Sendable {
             recording.close()
             self.recording = nil
         }
+        if let error { ended(error) }
         continuation.finish(throwing: error)
     }
 
@@ -281,6 +286,7 @@ final class CaptureSink: @unchecked Sendable {
     var recordedDuration: Double? { get }
     func start(source: AudioSource, chunkSeconds: Double, automaticChunks: Bool, adaptiveGain: Bool,
                voiceProcessing: Bool, microphoneUID: String?, recordingURL: URL?,
+               ended: @escaping @Sendable (Error) -> Void,
                meter: @escaping @Sendable (Float, Double) -> Void) async throws -> AsyncThrowingStream<AudioChunk, Error>
     func pause(_ value: Bool)
     func refreshMicrophone()
@@ -304,9 +310,9 @@ final class CaptureSink: @unchecked Sendable {
     private var stopping: Task<Double?, Never>?
     private(set) var recordedDuration: Double?
 
-    func start(source: AudioSource, chunkSeconds: Double = 8, automaticChunks: Bool = false, adaptiveGain: Bool = false, voiceProcessing: Bool = false, microphoneUID: String? = nil, recordingURL: URL? = nil, meter: @escaping @Sendable (Float, Double) -> Void) async throws -> AsyncThrowingStream<AudioChunk, Error> {
+    func start(source: AudioSource, chunkSeconds: Double = 8, automaticChunks: Bool = false, adaptiveGain: Bool = false, voiceProcessing: Bool = false, microphoneUID: String? = nil, recordingURL: URL? = nil, ended: @escaping @Sendable (Error) -> Void = { _ in }, meter: @escaping @Sendable (Float, Double) -> Void) async throws -> AsyncThrowingStream<AudioChunk, Error> {
         recordedDuration = nil
-        let sink = CaptureSink(chunkSeconds: chunkSeconds, automaticChunks: automaticChunks, adaptiveGain: adaptiveGain && !(source == .microphone && voiceProcessing), recordingURL: recordingURL, meter: meter)
+        let sink = CaptureSink(chunkSeconds: chunkSeconds, automaticChunks: automaticChunks, adaptiveGain: adaptiveGain && !(source == .microphone && voiceProcessing), recordingURL: recordingURL, ended: ended, meter: meter)
         self.sink = sink
         do {
             if source == .microphone {

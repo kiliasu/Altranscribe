@@ -1,5 +1,6 @@
 import XCTest
 import SwiftUI
+@preconcurrency import AVFoundation
 @testable import Altranscribe
 @testable import AltranscribeCore
 
@@ -568,7 +569,7 @@ private final class ResponseGate: @unchecked Sendable {
         private let pair = AsyncThrowingStream<AudioChunk, Error>.makeStream()
         private var paused = false
         func start(source: AudioSource, chunkSeconds: Double, automaticChunks: Bool, adaptiveGain: Bool,
-                   voiceProcessing: Bool, microphoneUID: String?, recordingURL: URL?,
+                   voiceProcessing: Bool, microphoneUID: String?, recordingURL: URL?, ended: @escaping @Sendable (Error) -> Void,
                    meter: @escaping @Sendable (Float, Double) -> Void) async throws -> AsyncThrowingStream<AudioChunk, Error> {
             XCTAssertNil(recordingURL)
             return pair.stream
@@ -629,6 +630,109 @@ private final class ResponseGate: @unchecked Sendable {
         XCTAssertEqual(interrupted.fullText, saved.fullText)
         XCTAssertEqual(interrupted.gaps, [TranscriptGap(start: 2.5, end: 2.5, reason: .input)])
         XCTAssertEqual(interrupted.retryableTextGaps, .summary)
+    }
+
+    /// The app's own way from sound to transcript and recording, on generated sound: no device is opened.
+    private final class GeneratedCapture: LiveCapture {
+        private(set) var recordedDuration: Double?
+        private(set) var sink: CaptureSink?
+        func start(source: AudioSource, chunkSeconds: Double, automaticChunks: Bool, adaptiveGain: Bool,
+                   voiceProcessing: Bool, microphoneUID: String?, recordingURL: URL?, ended: @escaping @Sendable (Error) -> Void,
+                   meter: @escaping @Sendable (Float, Double) -> Void) async throws -> AsyncThrowingStream<AudioChunk, Error> {
+            let sink = CaptureSink(chunkSeconds: chunkSeconds, automaticChunks: automaticChunks, recordingURL: recordingURL, ended: ended, meter: meter)
+            self.sink = sink
+            return sink.stream
+        }
+        /// Bursts with pauses between them, as speech has.
+        func hear(seconds: Int) {
+            let format = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1)!
+            for _ in 0..<seconds {
+                let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 16_000)!
+                buffer.frameLength = 16_000
+                for index in 0..<16_000 { buffer.floatChannelData![0][index] = index < 9_600 ? 0.12 * sin(Float(index) * 0.16) : 0 }
+                sink?.microphone(buffer)
+            }
+        }
+        func refreshMicrophone() {}
+        func pause(_ value: Bool) { sink?.setPaused(value) }
+        func stop() async { if let duration = await sink?.finish() { recordedDuration = duration } }
+    }
+
+    func testARecordingThatEndsByItselfIsNotShownAsRunningWhileItsBacklogIsTranscribed() async throws {
+        defer { WorkflowProtocol.handler = nil }
+        let overrun = LocalizedText("Transcription could not keep up. Capture stopped and text was retained. Try a smaller model.")
+        for (disconnects, waiting) in [(false, 16), (true, 3)] {
+            let root = temporaryRoot(), capture = GeneratedCapture(), model = ResponseGate()
+            let app = app(at: root, capture: capture)
+            app.source = .system
+            app.settings.speechProvider = .compatible
+            app.settings.speechBaseURL = "http://127.0.0.1:9/v1"
+            app.settings.liveChunkMode = .balanced
+            // The model is stuck on the first four seconds while the rest piles up behind them.
+            WorkflowProtocol.handler = { model.receive($0) }
+            app.startLive()
+            try await waitUntil { app.phase == .recording }
+            capture.hear(seconds: 4)
+            try await waitUntil { model.count == 1 }
+            capture.hear(seconds: 4 * waiting)
+            if disconnects { capture.sink?.microphoneChanged() } else { capture.hear(seconds: 8) }
+
+            try await waitUntil { !app.isCapturing }
+            XCTAssertEqual(app.phase, .finishing)
+            XCTAssertEqual(app.status, LocalizedText("Finishing remaining audio…"))
+            XCTAssertEqual(app.error, disconnects ? nil : overrun, "Told as soon as the recording has ended")
+            XCTAssertEqual(model.count, 1, "The sound before it is still waiting")
+            app.error = nil
+
+            WorkflowProtocol.handler = { $0.replyJSON(["text": "One line."]) }
+            model.last?.replyJSON(["text": "First line."])
+            try await waitUntil { !app.busy }
+            XCTAssertNil(app.error, "Told once")
+            let saved = try XCTUnwrap(app.store.load().records.first)
+            XCTAssertEqual(saved.segments.map(\.text), ["First line."] + Array(repeating: "One line.", count: waiting))
+            XCTAssertEqual(saved.status, disconnects ? .completed : .failed)
+            XCTAssertEqual(saved.error, disconnects ? nil : overrun)
+            // The recording holds what was heard until it ended, the stretch that no longer fitted included.
+            let length = Double(4 + 4 * waiting + (disconnects ? 0 : 4))
+            XCTAssertEqual(saved.hasRecording, true)
+            XCTAssertEqual(saved.recordingDuration ?? 0, length, accuracy: 0.01)
+            let file = try AVAudioFile(forReading: app.paths.recording(saved))
+            XCTAssertEqual(Double(file.length) / file.processingFormat.sampleRate, length, accuracy: 0.2)
+        }
+    }
+
+    func testACancelledOrFailedSessionSaysNothingAboutItsRecordingEnding() async throws {
+        defer { WorkflowProtocol.handler = nil }
+        for fails in [false, true] {
+            let capture = GeneratedCapture(), model = ResponseGate()
+            let app = app(at: temporaryRoot(), capture: capture)
+            app.source = .system
+            app.settings.speechProvider = .compatible
+            app.settings.speechBaseURL = "http://127.0.0.1:9/v1"
+            app.settings.liveChunkMode = .balanced
+            app.settings.saveRecording = false
+            WorkflowProtocol.handler = { model.receive($0) }
+            app.startLive()
+            try await waitUntil { app.phase == .recording }
+            if fails {
+                // The service gives up while the buffer is full and more has begun: only that is told.
+                capture.hear(seconds: 4)
+                try await waitUntil { model.count == 1 }
+                capture.hear(seconds: 65)
+                capture.sink?.queue.sync {}
+                model.last?.replyJSON(["error": ["message": "Overloaded."]], status: 500)
+                try await waitUntil { !app.busy }
+                XCTAssertNotNil(app.error)
+                XCTAssertEqual(app.error, app.records.first?.error)
+                XCTAssertNotEqual(app.error, LocalizedText("Transcription could not keep up. Capture stopped and text was retained. Try a smaller model."))
+            } else {
+                capture.hear(seconds: 2)
+                capture.sink?.queue.sync {}
+                app.cancel()
+                try await waitUntil { !app.busy }
+                XCTAssertNil(app.error, "Cancel is no failure")
+            }
+        }
     }
 
     func testTimestampedDirectTranslationStaysRecoverableUntilTheWindowIsFinal() async throws {
