@@ -39,4 +39,22 @@ final class TranscriptContractTests: XCTestCase {
             XCTAssertFalse(TranscriptExport.render(file, as: format).contains(file.id.uuidString), format.rawValue)
         }
     }
+
+    func testAnAppThatDoesNotShowReviewMarksExportsWithoutThem() {
+        var record = TranscriptRecord(title: "Live", source: .microphone, language: "en", speechModel: "fixture")
+        var unsure = TranscriptSegment(start: 0, end: 4, text: "Open the door.", estimated: true)
+        unsure.translation = "开门。"
+        unsure.translationNeedsReview = true
+        var reply = TranscriptSegment(start: 5, end: 7, text: "", estimated: true)
+        reply.translation = "关灯。"
+        reply.translationNeedsReview = true
+        record.segments = [unsure, reply]
+        for format in ExportFormat.allCases {
+            let marked = TranscriptExport.render(record, as: format, language: .english, marksReview: true)
+            let plain = TranscriptExport.render(record, as: format, language: .english, marksReview: false)
+            XCTAssertTrue(marked.contains("[Check alignment] Open the door.") && marked.contains("[Unpaired translation] 关灯。"), format.rawValue)
+            XCTAssertFalse(plain.contains("Check alignment") || plain.contains("Unpaired translation"), format.rawValue)
+            XCTAssertTrue(plain.contains("Open the door.") && plain.contains("开门。") && plain.contains("关灯。"), format.rawValue)
+        }
+    }
 }

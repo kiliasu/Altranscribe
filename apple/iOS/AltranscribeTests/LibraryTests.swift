@@ -164,6 +164,20 @@ struct FormattingTests {
             == ["claude-opus-4-1-20250805"])
     }
 
+    @Test func anExportSaysNothingThePageDoesNotShow() {
+        var record = TranscriptRecord(title: "Lecture", source: .microphone, language: "en", speechModel: "")
+        var unsure = TranscriptSegment(start: 0, end: 4, text: "Open the door.", estimated: true)
+        unsure.translation = "开门。"
+        unsure.translationNeedsReview = true
+        var reply = TranscriptSegment(start: 5, end: 7, text: "", estimated: true)
+        reply.translation = "关灯。"
+        reply.translationNeedsReview = true
+        record.segments = [unsure, reply]
+        #expect(TranscriptExport.render(record, as: .webVTT).components(separatedBy: "\n").filter { !$0.isEmpty }
+            == ["WEBVTT", "1", "00:00:00.000 --> 00:00:04.000", "Open the door.", "开门。",
+                "2", "00:00:05.000 --> 00:00:07.000", "关灯。"])
+    }
+
     @Test func missingTranslationsAreFoundOnlyInTranslatedTranscripts() {
         var record = TranscriptRecord(title: "Lecture", source: .microphone, language: "en", speechModel: "")
         var translated = TranscriptSegment(start: 0, end: 1, text: "Hello.")

@@ -21,14 +21,25 @@ extension TranscriptRecord {
 }
 
 public enum TranscriptExport {
-    public static func render(_ record: TranscriptRecord, as format: ExportFormat, language: InterfaceLanguage = .current) -> String {
+    /// Whether exports mark the translations that may belong to another line: where the app shows the same marks and
+    /// lets them be cleared, as the Mac app does. In a file from the iPhone app they would be the first anyone hears of it.
+    public static let marksReview: Bool = {
+        #if os(iOS)
+        false
+        #else
+        true
+        #endif
+    }()
+
+    public static func render(_ record: TranscriptRecord, as format: ExportFormat, language: InterfaceLanguage = .current,
+                              marksReview: Bool = marksReview) -> String {
         // An independent output has an observation time, not a source
         // interval. Label it in every format, including players that
         // overlay simultaneous SRT cues or strip WebVTT positioning.
         var record = record.committedSnapshot
         let independent = Localization.text("Unpaired translation", language: language)
         let review = Localization.text("Check alignment", language: language)
-        for i in record.segments.indices where record.segments[i].hasTranslation {
+        for i in record.segments.indices where marksReview && record.segments[i].hasTranslation {
             let segment = record.segments[i]
             if !segment.text.contains(where: { !$0.isWhitespace }), let words = segment.translation {
                 record.segments[i].translation = "[\(independent)] \(words)"

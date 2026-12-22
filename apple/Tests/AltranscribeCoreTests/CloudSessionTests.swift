@@ -1035,6 +1035,12 @@ final class CloudSessionTests: XCTestCase {
         await managed.cancel()
     }
 
+    func testOnlyACallerThatHearsTheOutageAgainWaitsForASlowNetwork() {
+        let managed = CloudSpeechTuning.production(for: .callerManaged), recording = CloudSpeechTuning.production(for: .keepRecording)
+        XCTAssertEqual([managed.pingInterval, managed.pongTimeout], [.seconds(15), .seconds(10)])
+        XCTAssertEqual([recording.pingInterval, recording.pongTimeout], [.seconds(3), .seconds(4)])
+    }
+
     func testAnErrorEventSaysWhatTheServiceMeant() {
         var openAI = CloudSpeechState(provider: .compatible, direct: false, model: "gpt-live-transcribe")
         _ = openAI.receive(["type": "error", "error": ["type": "invalid_request_error", "code": "model_not_found",

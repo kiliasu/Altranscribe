@@ -60,7 +60,8 @@ struct CloudSpeechTuning: Sendable {
     var directFlush: Duration = .seconds(5)
     /// Quiet time after which a direct translation line is finished and the next sentence starts a new one.
     var directSegmentGap: Duration = .seconds(2)
-    /// How often a connection is pinged, and how long its answer may take before it counts as lost.
+    /// How often a connection is pinged, and how long its answer may take before it counts as lost. What went to a
+    /// connection that died quietly is not sent again, so a session that keeps recording has to find out soon.
     var pingInterval: Duration = .seconds(3)
     var pongTimeout: Duration = .seconds(4)
     /// The Live API closes a session that has been sent nothing for 120 seconds, without notice, and pings
@@ -76,6 +77,14 @@ struct CloudSpeechTuning: Sendable {
     /// Only audio never handed to a transport can be sent after reconnect.
     var unsentSampleLimit = 64 * 16_000
     var initialBackoff: Duration = .milliseconds(250)
+
+    /// The timings a recording runs with. A caller that manages its own outages hears the unanswered stretch again
+    /// from its recording: it loses nothing by waiting, and a slow answer over a mobile network is no outage.
+    static func production(for recovery: CloudSpeechSession.RecoveryPolicy) -> Self {
+        var tuning = Self()
+        if recovery == .callerManaged { tuning.pingInterval = .seconds(15); tuning.pongTimeout = .seconds(10) }
+        return tuning
+    }
 }
 
 /// One recording across socket lifetimes. Each frame goes to exactly one connection;
@@ -177,7 +186,7 @@ public actor CloudSpeechSession {
         config.timeoutIntervalForRequest = 30; config.timeoutIntervalForResource = 3600
         let session = URLSession(configuration: config, delegate: NoRedirects(), delegateQueue: nil)
         self.init(settings: settings, key: key, renewAfter: renewAfter, renewBy: renewBy, drainTimeout: drainTimeout,
-                  tuning: CloudSpeechTuning(), session: session,
+                  tuning: .production(for: recovery), session: session,
                   makeSocket: { URLSessionSpeechSocket(session.webSocketTask(with: $0)) },
                   recovery: recovery, onUpdate: onUpdate, onFailure: onFailure, onRecovery: onRecovery)
     }
