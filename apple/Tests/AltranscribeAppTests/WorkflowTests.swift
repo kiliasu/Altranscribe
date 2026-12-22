@@ -771,17 +771,30 @@ private final class ResponseGate: @unchecked Sendable {
         XCTAssertNotNil(app.records.first?.segments.last?.translationError)
         XCTAssertEqual(app.records.first?.segments.last?.text, "Retain original 9")
         let finishingSettings = settings
-        let finish = Task { try await app.finishRecord(record.id, configuration: finishingSettings, textKey: "") }
-        await Task.yield()
-        XCTAssertEqual(app.records.first?.status, .inProgress, "Stop and Save must wait for pending translations")
+        var finished = false
+        let finish = Task {
+            try await app.finishRecord(record.id, configuration: finishingSettings, textKey: "")
+            finished = true
+        }
+        try await waitUntil { app.status == LocalizedText("Translating…") }
+        // The speech is complete and saved. Quitting now must leave lines to translate later, not an interrupted transcript.
+        let saved = try XCTUnwrap(app.store.load().records.first)
+        XCTAssertEqual(saved.status, .completed)
+        XCTAssertEqual(saved.fullText, app.records.first?.fullText)
+        XCTAssertEqual(saved.retryableTextGaps, .translation)
+        XCTAssertFalse(finished, "Stop and Save must wait for pending translations")
         backlog.reply("先完成的第二句", index: 1)
         try await waitUntil { app.records.first?.segments.contains(where: { $0.translation == "先完成的第二句" }) == true }
-        XCTAssertEqual(app.records.first?.status, .inProgress, "A later translation must arrive while the first is still pending")
+        XCTAssertFalse(finished, "A later translation must arrive while the first is still pending")
         backlog.reply("等待")
         try await finish.value
         XCTAssertEqual(app.pendingTranslations, 0)
-        XCTAssertEqual(app.records.first?.status, .completed)
-        XCTAssertEqual(try app.store.load().records.first?.segments, app.records.first?.segments)
+        let final = try XCTUnwrap(app.store.load().records.first)
+        XCTAssertEqual(final.status, .completed)
+        XCTAssertEqual(final.segments, app.records.first?.segments)
+        XCTAssertEqual(final.segments.suffix(11).map(\.translation),
+                       ["等待", "先完成的第二句"] + Array(repeating: "已翻译", count: 8) + [nil],
+                       "Only the line that found the queue full is left for later")
     }
 
     func testInterimSpeechIsCheckpointedWithoutExportingADraftTranslation() async throws {

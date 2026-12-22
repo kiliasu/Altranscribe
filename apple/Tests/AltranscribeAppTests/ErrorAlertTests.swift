@@ -70,9 +70,13 @@ import AltranscribeCore
         app.settings.textModel = "test-model"
         var empty = record
         empty.segments = []
-        app.postProcess(empty, summary: true)
-        XCTAssertFalse(app.busy)
-        XCTAssertNil(app.error)
+        app.records = [empty]
+        // A menu opened earlier can still hold the transcript with its old text. The library's version counts.
+        for shown in [empty, record] {
+            app.postProcess(shown, summary: true)
+            XCTAssertFalse(app.busy, "A transcript without text has nothing to send")
+            XCTAssertNil(app.error)
+        }
         app.error = LocalizedText("Save an API key for the text service.")
         settle(0.35)
         XCTAssertNotNil(second.attachedSheet)

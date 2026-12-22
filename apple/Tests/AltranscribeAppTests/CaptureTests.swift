@@ -127,13 +127,23 @@ final class CaptureTests: XCTestCase, @unchecked Sendable {
     func testBackpressureFailsInsteadOfSilentlyDroppingAudio() async throws {
         // The fixed-size path is covered by the interruption-during-flush test.
         let sink = CaptureSink(chunkSeconds: 4, automaticChunks: true) { _, _ in }
-        sink.microphone(buffer(seconds: 72))
+        let input = buffer(seconds: 72)
+        let samples = Array(UnsafeBufferPointer(start: input.floatChannelData![0], count: Int(input.frameLength)))
+        sink.microphone(input)
         await sink.finish()
-        var delivered = 0.0
+        var chunks: [AudioChunk] = []
         do {
-            for try await chunk in sink.stream { delivered += chunk.duration }
+            for try await chunk in sink.stream { chunks.append(chunk) }
             XCTFail("An overrun must be reported")
-        } catch { XCTAssertTrue(error is AppError) }
-        XCTAssertEqual(delivered, 64, accuracy: 0.01)
+        } catch {
+            XCTAssertEqual((error as? AppError)?.message,
+                           LocalizedText("Transcription could not keep up. Capture stopped and text was retained. Try a smaller model."))
+        }
+        // The buffer holds 16 slices of at most four seconds, 64 seconds in all. A steady tone counts as
+        // background noise after eight seconds, so the third slice is already cut at three: 63 seconds here.
+        XCTAssertEqual(chunks.map(\.duration), [4, 4, 3] + Array(repeating: 4, count: 13))
+        XCTAssertEqual(chunks.last.map { $0.start + $0.duration }, 63)
+        XCTAssertTrue(chunks.flatMap(\.samples).elementsEqual(samples.prefix(63 * 16_000)),
+                      "Everything before the overrun must arrive once and in order")
     }
 }
