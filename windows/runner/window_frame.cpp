@@ -104,6 +104,7 @@ void WindowFrame::Connect(flutter::BinaryMessenger* messenger) {
   channel_->SetMethodCallHandler([this](const auto& call, auto result) {
     const std::string& method = call.method_name();
     if (method == "state") {
+      connected_ = true;
       result->Success(flutter::EncodableValue(flutter::EncodableMap{
           {flutter::EncodableValue("maximized"),
            flutter::EncodableValue(maximized_)},
@@ -117,6 +118,10 @@ void WindowFrame::Connect(flutter::BinaryMessenger* messenger) {
       Press(Button::maximize);
     } else if (method == "close") {
       Press(Button::close);
+    } else if (method == "closeApproved") {
+      // Leave the channel callback before destroying its messenger.
+      close_approved_ = true;
+      PostMessage(window_, WM_CLOSE, 0, 0);
     } else if (method == "dark") {
       const auto* value = std::get_if<bool>(call.arguments());
       dark_ = value ? std::optional<bool>(*value) : std::nullopt;
@@ -127,6 +132,13 @@ void WindowFrame::Connect(flutter::BinaryMessenger* messenger) {
     }
     result->Success();
   });
+}
+
+bool WindowFrame::DeferClose() {
+  if (!connected_ || close_approved_) return false;
+  if (IsIconic(window_)) ShowWindow(window_, SW_RESTORE);
+  channel_->InvokeMethod("requestClose", nullptr);
+  return true;
 }
 
 void WindowFrame::AttachContent(HWND content) {

@@ -30,6 +30,9 @@ class WindowFrame {
   // Talks to the Flutter side once the engine is running.
   void Connect(flutter::BinaryMessenger* messenger);
 
+  // Ask the main engine even when a second top-level window exists.
+  bool DeferClose();
+
   // Takes the Flutter view, so that over the strip the frame answers for it.
   void AttachContent(HWND content);
 
@@ -59,6 +62,8 @@ class WindowFrame {
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> channel_;
   Button hover_ = Button::none;
   Button pressed_ = Button::none;
+  bool connected_ = false;
+  bool close_approved_ = false;
   bool tracking_ = false;
   bool maximized_ = false;
   bool active_ = true;

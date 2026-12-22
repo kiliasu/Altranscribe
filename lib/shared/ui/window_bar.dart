@@ -1,4 +1,5 @@
 import 'dart:io' show Platform;
+import 'dart:ui' show AppExitResponse;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -24,6 +25,17 @@ class AltWindowState extends ChangeNotifier {
   AltWindowState._() {
     _channel.setMethodCallHandler((call) async {
       if (call.method == 'state') _apply(call.arguments);
+      if (call.method == 'requestClose' && !_closing) {
+        _closing = true;
+        try {
+          final response = await WidgetsBinding.instance.handleRequestAppExit();
+          if (response == AppExitResponse.exit) {
+            await _channel.invokeMethod<void>('closeApproved');
+          }
+        } finally {
+          _closing = false;
+        }
+      }
     });
     _channel
         .invokeMethod<Object?>('state')
@@ -44,6 +56,7 @@ class AltWindowState extends ChangeNotifier {
   String hover = '';
   String pressed = '';
   bool? _dark;
+  bool _closing = false;
 
   void _apply(Object? state) {
     if (state is! Map) return;

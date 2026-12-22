@@ -144,8 +144,13 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
-  // Before Flutter sees it: the window is still whole.
-  if (message == WM_CLOSE) SavePlacement();
+  // Flutter only asks to exit on the last top-level window. Even a
+  // hidden captions engine counts, so always ask through the main frame.
+  if (message == WM_CLOSE) {
+    if (frame_ && frame_->DeferClose()) return 0;
+    SavePlacement();
+    return Win32Window::MessageHandler(hwnd, message, wparam, lparam);
+  }
 
   if (frame_) {
     if (const auto handled =
