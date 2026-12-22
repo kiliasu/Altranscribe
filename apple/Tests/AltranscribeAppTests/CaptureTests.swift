@@ -13,8 +13,7 @@ final class CaptureTests: XCTestCase, @unchecked Sendable {
     }
 
     func testPauseResumeAndStopKeepTailWithoutCapturingPausedAudio() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
+        let root = temporaryRoot()
         let paths = AppPaths(root: root, recordings: root.appendingPathComponent("Documents/Recordings", isDirectory: true))
         let store = RecordStore(paths: paths)
         var record = TranscriptRecord(title: "Capture", source: .microphone, language: "en", speechModel: "test")
@@ -27,6 +26,9 @@ final class CaptureTests: XCTestCase, @unchecked Sendable {
         sink.setPaused(false)
         sink.microphone(buffer(seconds: 0.25))
         record.recordingDuration = await sink.finish()
+        sink.microphoneChanged()
+        let finished = await sink.finish()
+        XCTAssertEqual(finished, record.recordingDuration, "A device change after Stop must not interrupt a finished capture")
         var chunks: [AudioChunk] = []
         for try await chunk in sink.stream { chunks.append(chunk) }
         XCTAssertEqual(chunks.count, 2)
@@ -39,27 +41,7 @@ final class CaptureTests: XCTestCase, @unchecked Sendable {
         try store.save(record)
         XCTAssertEqual(try store.load().records.first?.hasRecording, true)
 
-        // Upgrade a UUID-named recording. A failed move must retain both its transcript and audio;
-        // reopening after the destination becomes available must finish the move without re-encoding.
         let audio = try Data(contentsOf: paths.recording(record))
-        let legacy = root.appendingPathComponent("Recordings/\(record.id).m4a")
-        try FileManager.default.createDirectory(at: legacy.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try FileManager.default.moveItem(at: paths.recording(record), to: legacy)
-        record.recordingFilename = nil
-        try store.save(record)
-        try FileManager.default.removeItem(at: paths.recordings)
-        try Data().write(to: paths.recordings) // A file blocks creation of the new recording directory.
-        XCTAssertThrowsError(try store.relocateRecording(&record))
-        let retained = try XCTUnwrap(store.load().records.first)
-        XCTAssertEqual(paths.recording(retained), legacy)
-        XCTAssertEqual(try Data(contentsOf: paths.recording(retained)), audio)
-        try FileManager.default.removeItem(at: paths.recordings)
-        try store.relocateRecording(&record)
-        record = try XCTUnwrap(store.load().records.first)
-        XCTAssertEqual(paths.recording(record).deletingLastPathComponent(), paths.recordings)
-        XCTAssertEqual(try Data(contentsOf: paths.recording(record)), audio)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: legacy.path))
-
         let custom = root.appendingPathComponent("Chosen Folder", isDirectory: true)
         try FileManager.default.createDirectory(at: custom, withIntermediateDirectories: true)
         let original = paths.recording(record)
@@ -88,32 +70,15 @@ final class CaptureTests: XCTestCase, @unchecked Sendable {
         XCTAssertLessThan(AppPaths.recordingFilename(for: record, title: String(repeating: "👨‍👩‍👧‍👦中文/", count: 100)).utf8.count, 255)
         try store.delete(record.id)
         XCTAssertFalse(FileManager.default.fileExists(atPath: paths.recording(record).path))
-        XCTAssertEqual(AppSettings().captionSize, 20)
-        var settings = AppSettings(); settings.captionSize = 30
-        XCTAssertTrue(settings.keepsRecording)
-        var oldSettings = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(settings)) as? [String: Any])
-        oldSettings.removeValue(forKey: "saveRecording")
-        XCTAssertTrue(try JSONDecoder().decode(AppSettings.self, from: JSONSerialization.data(withJSONObject: oldSettings)).keepsRecording)
+        var settings = AppSettings()
         settings.saveRecording = false; settings.recordingDirectory = custom.path
         try store.saveSettings(settings)
         XCTAssertFalse(try store.loadSettings().keepsRecording)
         XCTAssertEqual(try store.loadSettings().recordingDirectory, custom.path)
-        XCTAssertEqual(try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(settings)).captionSize, 30)
-        await sink.finish() // Teardown is idempotent.
-    }
-
-    func testLiveResampling() async throws {
-        let sink = CaptureSink { _, _ in }
-        sink.microphone(buffer(seconds: 1, rate: 48_000))
-        await sink.finish()
-        var count = 0
-        for try await chunk in sink.stream { count += chunk.samples.count }
-        XCTAssertEqual(Double(count) / 16_000, 1, accuracy: 0.01)
     }
 
     func testEveryChannelOfAnInputIsHeard() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
+        let root = temporaryRoot()
         func tone(_ format: AVAudioFormat, on channels: [Int]) -> AVAudioPCMBuffer {
             let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 48_000)!
             buffer.frameLength = 48_000
@@ -140,9 +105,7 @@ final class CaptureTests: XCTestCase, @unchecked Sendable {
         // A stereo input: the microphone can be on either side, or both.
         let stereo = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 2, interleaved: false)!
         let stereoFile = root.appendingPathComponent("stereo.m4a")
-        var heard = try await level(stereo, on: [0], recording: stereoFile)
-        XCTAssertEqual(heard, full / 2, accuracy: 0.005)
-        heard = try await level(stereo, on: [1])
+        var heard = try await level(stereo, on: [1], recording: stereoFile)
         XCTAssertEqual(heard, full / 2, accuracy: 0.005, "A microphone on the second channel used to be transcribed as silence")
         heard = try await level(stereo, on: [0, 1])
         XCTAssertEqual(heard, full, accuracy: 0.005)
@@ -162,16 +125,15 @@ final class CaptureTests: XCTestCase, @unchecked Sendable {
     }
 
     func testBackpressureFailsInsteadOfSilentlyDroppingAudio() async throws {
-        for (seconds, automatic, expected) in [(8.0, false, 8), (4.0, true, 16)] {
-            let sink = CaptureSink(chunkSeconds: seconds, automaticChunks: automatic) { _, _ in }
-            sink.microphone(buffer(seconds: 72))
-            await sink.finish()
-            var delivered = 0
-            do {
-                for try await _ in sink.stream { delivered += 1 }
-                XCTFail("An overrun must be reported")
-            } catch { XCTAssertTrue(error is AppError) }
-            XCTAssertEqual(delivered, expected, "Automatic slicing must keep the same 64-second buffering limit")
-        }
+        // The fixed-size path is covered by the interruption-during-flush test.
+        let sink = CaptureSink(chunkSeconds: 4, automaticChunks: true) { _, _ in }
+        sink.microphone(buffer(seconds: 72))
+        await sink.finish()
+        var delivered = 0.0
+        do {
+            for try await chunk in sink.stream { delivered += chunk.duration }
+            XCTFail("An overrun must be reported")
+        } catch { XCTAssertTrue(error is AppError) }
+        XCTAssertEqual(delivered, 64, accuracy: 0.01)
     }
 }

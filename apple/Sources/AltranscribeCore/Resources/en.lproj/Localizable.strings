@@ -1,520 +1,376 @@
 /* Application-owned strings. Keep keys in sync between languages. */
-"%@ waiting" = "%@ waiting";
-"3.5 Multilingual" = "3.5 Multilingual";
-"A task is still running" = "A task is still running";
-"API Base URL" = "API Base URL";
+"%@ could not be downloaded (HTTP %@). Try again later." = "Try downloading %@ again later (HTTP %@).";
+"%@ could not be downloaded. Check the network connection and try again." = "Check your network and download %@ again.";
+"%@ Exported" = "%@ Exported";
+"%@ model checksum failed. The download was not installed." = "Download %@ again; the file was damaged on the way.";
+"%@ model download failed. Please try again." = "Try downloading %@ again.";
+"%@ needs %@ of free space, and %@ is available." = "Free up space to download %@ (it needs %@; %@ is available).";
+"%@ of %@" = "%@ of %@";
+"%@ of %@ Exported" = "%@ of %@ Exported";
+"%@ segment" = "%@ segment";
+"%@ segments" = "%@ segments";
+"25 European Languages" = "25 European Languages";
+"A renewed cloud connection ended before its final text was confirmed. Review the text around that point." = "Check the text around this point; the connection dropped briefly.";
+"About %@ left" = "About %@ left";
 "Add Files…" = "Add Files…";
-"Allow Altranscribe in System Settings → Privacy & Security → Microphone." = "Allow Altranscribe in System Settings → Privacy & Security → Microphone.";
-"Allow Altranscribe in System Settings → Privacy & Security → Screen & System Audio Recording, then reopen the app." = "Allow Altranscribe in System Settings → Privacy & Security → Screen & System Audio Recording, then reopen the app.";
+"Advanced" = "Advanced";
 "Allow Altranscribe in System Settings → %@ → %@, under %@." = "Allow Altranscribe in System Settings → %@ → %@, under %@.";
 "Allow Altranscribe in System Settings → %@ → %@." = "Allow Altranscribe in System Settings → %@ → %@.";
+"Allow Altranscribe in System Settings → Privacy & Security → Microphone." = "Allow Altranscribe in System Settings → Privacy & Security → Microphone.";
+"Allow Altranscribe in System Settings → Privacy & Security → Screen & System Audio Recording, then reopen the app." = "Allow Altranscribe in System Settings → Privacy & Security → Screen & System Audio Recording, then reopen the app.";
 "Altranscribe" = "Altranscribe";
 "Altranscribe Captions" = "Altranscribe Captions";
-"App text changes immediately. Reopen the app to update macOS menus and system dialogs." = "App text changes immediately. Reopen the app to update macOS menus and system dialogs.";
+"API Key" = "API Key";
 "Appearance" = "Appearance";
-"Attention" = "Attention";
+"Apple Intelligence" = "Apple Intelligence";
+"Apple Speech" = "Apple Speech";
+"Apple SpeechTranscriber could not select an audio format." = "Choose another microphone; Apple Speech can’t use this input.";
+"Apple SpeechTranscriber is unavailable on this Mac." = "Choose another engine; Apple Speech isn’t available on this Mac.";
+"Apple voice processing is unavailable for this input. Turn it off or select another microphone." = "Choose another microphone or turn off Reduce Background Noise.";
+"Apple's on-device model could not condense this transcript. Choose another text service for its summary." = "Choose another text service to summarize this transcript.";
+"Apple's on-device model could not finish this request. Try again or choose another text service." = "Try again or choose another text service.";
+"Apple's on-device model declined this content. Choose another text service to process it." = "Choose another text service; Apple Intelligence declined this content.";
+"Apple's on-device model does not support a language in this request." = "Choose another text service; Apple Intelligence doesn’t support this language.";
+"Apple's on-device model does not support the language: %@." = "Choose another text service; Apple Intelligence doesn’t support %@.";
+"Apple's on-device model is not ready. Check Apple Intelligence in System Settings and use the same language for Mac and Siri." = "Apple Intelligence isn’t ready yet; check it in System Settings.";
+"Apple's on-device text model is unavailable." = "Choose another text service; Apple Intelligence isn’t available right now.";
+"Audio" = "Audio";
+"Audio conversion failed." = "Try another file; this audio couldn’t be converted.";
 "Audio Source" = "Audio Source";
-"Audio conversion failed." = "Audio conversion failed.";
 "Audio timestamp" = "Audio timestamp";
-"Bring in a recording" = "Bring in a recording";
+"Automatic" = "Automatic";
+"Boost Quiet Audio" = "Boost Quiet Audio";
 "Cancel" = "Cancel";
-"Captions appear here when transcription starts." = "Captions appear here when transcription starts.";
-"Capture a lecture, a meeting, or a thought. Choose an audio source to begin." = "Capture a lecture, a meeting, or a thought. Choose an audio source to begin.";
-"Check the API key and model access." = "Check the API key and model access.";
-"Check the endpoint and model name." = "Check the endpoint and model name.";
-"Choose Existing Model…" = "Choose Existing Model…";
-"Choose Files…" = "Choose Files…";
+"Caption Options" = "Caption Options";
+"Captions" = "Captions";
+"Check alignment" = "Check alignment";
+"Check the API key and model access." = "Check the API key and that it can use this model.";
+"Check the endpoint and model name." = "Check the server address and model name.";
+"Check transcript from %@ to %@" = "Check transcript from %@ to %@";
+"Check transcript near %@" = "Check transcript near %@";
+"Choose" = "Choose";
+"Choose Folder" = "Choose Folder";
+"Choose Folder…" = "Choose Folder…";
+"Choose Model File…" = "Choose Model File…";
+"Choose…" = "Choose…";
 "Clear Completed" = "Clear Completed";
-"Close" = "Close";
+"Cloud speech ended before all audio was confirmed. The received text was retained." = "Check the end of the transcript; the service stopped early.";
+"Cloud transcription could not keep up. The received text was retained." = "Start a new session to continue; the service fell behind.";
+"Cohere Transcribe works on files only. Choose another engine for live sessions." = "Choose another engine for live transcription; Cohere Transcribe works with files only.";
 "Completed" = "Completed";
-"Compute" = "Compute";
-"Configure a text model in Settings." = "Configure a text model in Settings.";
+"Configure a text model in Settings." = "Choose a text model for translation and summaries.";
+"Copy" = "Copy";
 "Copy Transcript" = "Copy Transcript";
-"Could not connect. Check the API URL, network and local server." = "Could not connect. Check the API URL, network and local server.";
-"Could not convert the input audio format." = "Could not convert the input audio format.";
-"Could not create a Nemotron audio stream." = "Could not create a Nemotron audio stream.";
-"Could not load Nemotron. Download the model again and retry." = "Could not load Nemotron. Download the model again and retry.";
-"Could not load the Whisper model. Check the file, or try disabling Metal." = "Could not load the Whisper model. Check the file, or try disabling Metal.";
-"Could not read system audio." = "Could not read system audio.";
-"Could not read the API key from Keychain." = "Could not read the API key from Keychain.";
-"Could not remove the API key." = "Could not remove the API key.";
-"Could not save to Keychain." = "Could not save to Keychain.";
-"Could not update the API key." = "Could not update the API key.";
-"Creating summary…" = "Creating summary…";
-"Current Model" = "Current Model";
-"Custom Model Name" = "Custom Model Name";
+"Could not connect to the cloud speech service. Check the network and try again." = "Check your network and try again; the speech service couldn’t be reached.";
+"Could not connect. Check the API URL, network and local server." = "Check the server address and your network connection.";
+"Could not convert the input audio format." = "Choose another microphone; this input isn’t supported.";
+"Could not create a Nemotron audio stream." = "Nemotron couldn’t start; try again.";
+"Could not load Cohere Transcribe. Download the model again and retry." = "Delete Cohere Transcribe in Settings and download it again.";
+"Could not load Nemotron. Download the model again and retry." = "Delete the Nemotron model in Settings and download it again.";
+"Could not load the Whisper model. Check the file, or try disabling Metal." = "Download the Whisper model again, or turn off Use GPU in Settings.";
+"Could not read system audio." = "Try again, or restart your Mac if system audio still can’t be captured.";
+"Could not read the API key from Keychain." = "Enter the API key again in Settings.";
+"Could not remove the API key." = "The API key couldn’t be removed; try again.";
+"Could not save the recording. Capture stopped; the transcript and any recorded audio were retained." = "Check free space and the Recordings folder; the recording couldn’t be saved and the session stopped.";
+"Could not save to Keychain." = "The API key couldn’t be saved; try again.";
+"Could not update the API key." = "The API key couldn’t be saved; try again.";
+"Could not use the selected microphone. Choose another microphone or turn off Apple voice processing." = "Choose another microphone or turn off Reduce Background Noise.";
+"Couldn't export %@: %@" = "Couldn’t export %@: %@";
+"Created" = "Created";
+"Creating summary…" = "Summarizing…";
+"Custom Model" = "Custom Model";
+"Custom Server" = "Custom Server";
 "Dark" = "Dark";
-"Data & Privacy" = "Data & Privacy";
 "Delete" = "Delete";
-"Delete Model" = "Delete Model";
-"Delete Transcript…" = "Delete Transcript…";
-"Delete the downloaded model?" = "Delete the downloaded model?";
+"Delete Model…" = "Delete Model…";
+"Delete this model?" = "Delete this model?";
 "Delete this transcript?" = "Delete this transcript?";
+"Delete Transcript…" = "Delete Transcript…";
+"Deselect All" = "Deselect All";
 "Detect Automatically" = "Detect Automatically";
 "Discard" = "Discard";
 "Discard Recording…" = "Discard Recording…";
 "Discard this recording?" = "Discard this recording?";
+"Done" = "Done";
 "Download" = "Download";
-"Download a Local Model" = "Download a Local Model";
-"Download or select a Whisper model in Settings first." = "Download or select a Whisper model in Settings first.";
-"Download the selected Nemotron model in Settings first." = "Download the selected Nemotron model in Settings first.";
-"Drop audio or video here, or choose files from your Mac. Files are processed in order." = "Drop audio or video here, or choose files from your Mac. Files are processed in order.";
-"Engine" = "Engine";
-"English is the default. Captions update as you speak, settle after a pause, and finish the last sentence when stopped. Recognition runs offline." = "English is the default. Captions update as you speak, settle after a pause, and finish the last sentence when stopped. Recognition runs offline.";
-"English · Default" = "English · Default";
-"Enter a complete API URL without credentials, query parameters or a username." = "Enter a complete API URL without credentials, query parameters or a username.";
-"Enter a text model name in Settings." = "Enter a text model name in Settings.";
+"Download a FluidAudio model in Settings first." = "Download a Parakeet model in Settings.";
+"Download Cohere Transcribe in Settings first." = "Download Cohere Transcribe in Settings.";
+"Download or select a Whisper model in Settings first." = "Download a Whisper model in Settings.";
+"Download the selected Nemotron model in Settings first." = "Download a Nemotron model in Settings.";
+"Downloading…" = "Downloading…";
+"Drop Audio or Video" = "Drop Audio or Video";
+"Duration" = "Duration";
+"Enable Apple Intelligence in System Settings to use the on-device text model." = "Turn on Apple Intelligence in System Settings.";
+"English" = "English";
+"Enter a complete API URL without credentials, query parameters or a username." = "Enter only the server address, such as https://example.com/v1.";
+"Enter a text model name in Settings." = "Check the model name in Settings.";
+"Every 2 Seconds" = "Every 2 Seconds";
+"Every 4 Seconds" = "Every 4 Seconds";
+"Every 8 Seconds" = "Every 8 Seconds";
 "Export" = "Export";
+"Export Multiple…" = "Export Multiple…";
+"Export Transcripts" = "Export Transcripts";
 "Exported from Altranscribe" = "Exported from Altranscribe";
-"Failed" = "Failed";
-"Fetch Models" = "Fetch Models";
-"File Transcription" = "File Transcription";
-"Finishing remaining audio…" = "Finishing remaining audio…";
-"Floating Captions" = "Floating Captions";
-"Gemini did not return a complete text result." = "Gemini did not return a complete text result.";
+"Exporting %@ of %@" = "Exporting %@ of %@";
+"Export…" = "Export…";
+"File" = "File";
+"Files" = "Files";
+"Finishing remaining audio…" = "Finishing…";
+"Format" = "Format";
+"Gemini accepts up to 1,000 vocabulary terms." = "Shorten the vocabulary to 1,000 terms or fewer.";
+"Gemini did not return a complete text result." = "The service’s reply was incomplete; try again.";
 "General" = "General";
-"Generate Summary" = "Generate Summary";
-"HTTP %@. Check the API key and model access." = "HTTP %@. Check the API key and model access.";
-"HTTP %@. Check the endpoint and model name." = "HTTP %@. Check the endpoint and model name.";
-"HTTP %@. Rate limit or quota exceeded." = "HTTP %@. Rate limit or quota exceeded.";
-"HTTP %@. The request did not complete. It was not retried." = "HTTP %@. The request did not complete. It was not retried.";
-"Helps recognize names and terms without rewriting the original text." = "Helps recognize names and terms without rewriting the original text.";
-"Hide Caption Window" = "Hide Caption Window";
-"Hide Transcription Options" = "Hide Transcription Options";
+"Hide Captions" = "Hide Captions";
+"HTTP %@. Check the API key and model access." = "Check the API key and that it can use this model (HTTP %@).";
+"HTTP %@. Check the endpoint and model name." = "Check the server address and model name (HTTP %@).";
+"HTTP %@. Rate limit or quota exceeded." = "Wait a while or check your plan; the service’s limit was reached (HTTP %@).";
+"HTTP %@. The request did not complete. It was not retried." = "The request didn’t finish; try again (HTTP %@).";
+"HTTP %@. The service is temporarily unavailable. Try again later or choose another model." = "Try again later or choose another model; the service is unavailable (HTTP %@).";
 "Import" = "Import";
 "Import Audio or Video…" = "Import Audio or Video…";
-"Import audio or video ⌘O" = "Import audio or video ⌘O";
 "In Progress" = "In Progress";
+"Info" = "Info";
+"Input disconnected at %@" = "Input disconnected at %@";
 "Input Level" = "Input Level";
+"Install the Apple language model in Settings first." = "Download this language before starting.";
+"Installed" = "Installed";
 "Interrupted" = "Interrupted";
-"Invalid API URL." = "Invalid API URL.";
-"Invalid model name." = "Invalid model name.";
-"Its saved audio cannot be reached right now and stays where it is." = "Its saved audio cannot be reached right now and stays where it is.";
+"Invalid API URL." = "Enter only the server address, such as https://example.com/v1.";
+"Invalid model name." = "Check the model name in Settings.";
 "Jump to Latest" = "Jump to Latest";
 "Keep Working" = "Keep Working";
 "Language" = "Language";
+"Language model download required" = "This language needs a download.";
 "Light" = "Light";
 "Listening" = "Listening";
-"Live Transcription" = "Live Transcription";
-"Live audio is sent in approximately 8-second chunks; files in 20-second chunks. Timestamps are estimates. Paid inference requests are not retried automatically." = "Live audio is sent in approximately 8-second chunks; files in 20-second chunks. Timestamps are estimates. Paid inference requests are not retried automatically.";
-"Local transcription failed. Earlier text was retained." = "Local transcription failed. Earlier text was retained.";
+"Live" = "Live";
+"Local transcription failed. Earlier text was retained." = "Start a new session to continue; transcription stopped and the text so far is saved.";
+"macOS could not decode this media file. Convert it to WAV, M4A or MP4 first." = "Convert this file to M4A, WAV or MP4 and add it again.";
 "Make Text Bigger" = "Make Text Bigger";
 "Make Text Normal Size" = "Make Text Normal Size";
 "Make Text Smaller" = "Make Text Smaller";
-"Manage Models…" = "Manage Models…";
-"Media File" = "Media File";
+"Media File" = "File";
 "Microphone" = "Microphone";
 "Model" = "Model";
 "Model Card & License" = "Model Card & License";
-"Model checksum failed. The download was not installed." = "Model checksum failed. The download was not installed.";
-"Model download failed. Please try again." = "Model download failed. Please try again.";
-"Models found: %@" = "Models found: %@";
+"Model checksum failed. The download was not installed." = "Download the model again; the file was damaged on the way.";
+"Model download failed. Please try again." = "Try downloading the model again.";
+"Models…" = "Models…";
 "More" = "More";
-"Multilingual Whisper Models" = "Multilingual Whisper Models";
+"Multilingual" = "Multilingual";
 "Names and terms, separated by commas" = "Names and terms, separated by commas";
-"Nemotron 3.5 · Multilingual" = "Nemotron 3.5 · Multilingual";
-"Nemotron Models" = "Nemotron Models";
-"Nemotron is not loaded." = "Nemotron is not loaded.";
-"Nemotron model checksum failed. The download was not installed." = "Nemotron model checksum failed. The download was not installed.";
-"Nemotron model download failed. Please try again." = "Nemotron model download failed. Please try again.";
-"Nemotron · English" = "Nemotron · English";
-"Nemotron · On Device" = "Nemotron · On Device";
+"Nemotron is not loaded." = "The model isn’t ready; try again.";
+"No API key is saved for %@. Add one in Settings." = "Add an API key for %@.";
+"No display is available for system audio capture." = "Connect a display to capture system audio.";
+"No microphone is available." = "Connect a microphone.";
 "No Results" = "No Results";
-"No display is available for system audio capture." = "No display is available for system audio capture.";
-"No microphone is available." = "No microphone is available.";
-"No speech was transcribed." = "No speech was transcribed.";
-"No transcripts yet" = "No transcripts yet";
+"No Speech" = "No Speech";
+"No Transcript Selected" = "No Transcript Selected";
+"No Transcripts" = "No Transcripts";
+"None" = "None";
 "OK" = "OK";
-"On-device Compute" = "On-device Compute";
-"On-device Streaming" = "On-device Streaming";
-"Online APIs require HTTPS. HTTP is allowed only for loopback addresses." = "Online APIs require HTTPS. HTTP is allowed only for loopback addresses.";
+"On This Mac" = "On This Mac";
+"Online" = "Online";
+"Online APIs require HTTPS. HTTP is allowed only for loopback addresses." = "Use an https:// address for an online service.";
+"Open" = "Open";
 "Open System Settings" = "Open System Settings";
 "Open Transcript" = "Open Transcript";
-"Open in Finder" = "Open in Finder";
-"OpenAI / Ollama / Compatible" = "OpenAI / Ollama / Compatible";
+"Options" = "Options";
+"Paste Key" = "Paste Key";
 "Pause" = "Pause";
 "Pause / Resume" = "Pause / Resume";
 "Paused" = "Paused";
 "Pending translations: %@" = "Pending translations: %@";
-"Plain text (TXT)" = "Plain text (TXT)";
-"Preparing…" = "Preparing…";
+"Plain text (TXT)" = "Plain Text (TXT)";
+"Preparing…" = "Starting…";
 "Previous 30 Days" = "Previous 30 Days";
 "Previous 7 Days" = "Previous 7 Days";
-"Processing Failed" = "Processing Failed";
-"Quitting stops processing. Text already saved will be retained." = "Quitting stops processing. Text already saved will be retained.";
-"Rate limit or quota exceeded." = "Rate limit or quota exceeded.";
+"Processing Failed" = "Failed";
+"Quit and stop the current task?" = "Quit and stop the current task?";
+"Rate limit or quota exceeded." = "Wait a while or check your plan; the service’s limit was reached.";
 "Ready" = "Ready";
-"Recognition" = "Recognition";
+"Recording" = "Recording";
+"Recording could not be renamed: " = "Recording could not be renamed: ";
+"Recording Location" = "Recording Location";
+"Recordings" = "Recordings";
+"Recordings cannot be saved in %@. Allow Altranscribe to use that folder, choose another one in Settings, or turn off Save Recording." = "Choose another Recordings folder in Settings; “%@” can’t be written to.";
+"Recordings could not be moved. Existing audio is still available at its original location." = "Earlier recordings couldn’t be moved and stay in their old folder.";
+"Reduce Background Noise" = "Reduce Background Noise";
+"Refresh Models" = "Refresh Models";
+"Remove" = "Remove";
 "Remove from Queue" = "Remove from Queue";
 "Rename…" = "Rename…";
 "Resume" = "Resume";
 "Retry" = "Retry";
 "Save" = "Save";
+"Save an API key for the speech service." = "Add an API key for the speech service in Settings.";
+"Save an API key for the text service." = "Add an API key for the text service in Settings.";
+"Save an API key for this service in Settings first." = "Add an API key in Settings.";
 "Save As:" = "Save As:";
-"Save Key" = "Save Key";
-"Save an API key for the speech service." = "Save an API key for the speech service.";
-"Save an API key for the text service." = "Save an API key for the text service.";
-"Save an API key for this service in Settings first." = "Save an API key for this service in Settings first.";
+"Save Recording" = "Save Recording";
 "Saved" = "Saved";
-"Saved to Keychain" = "Saved to Keychain";
-"Search Transcripts" = "Search Transcripts";
-"Select Model" = "Select Model";
-"Select a transcript to read its text, translation and summary." = "Select a transcript to read its text, translation and summary.";
-"Selected" = "Selected";
+"Search" = "Search";
+"Select All" = "Select All";
+"Sentences" = "Sentences";
+"Server" = "Server";
 "Service" = "Service";
-"Settings could not be read. Defaults are in use; the original settings file was retained." = "Settings could not be read. Defaults are in use; the original settings file was retained.";
-"Show Caption Window" = "Show Caption Window";
-"Show Source in Finder" = "Show Source in Finder";
-"Show Transcription Options" = "Show Transcription Options";
+"Settings could not be read. Defaults are in use; the original settings file was retained." = "Set up the app again in Settings; your saved settings couldn’t be read.";
+"Settings…" = "Settings…";
+"Show Captions" = "Show Captions";
 "Show in Finder" = "Show in Finder";
-"Show only translation when available" = "Show only translation when available";
+"Show Recording in Finder" = "Show Recording in Finder";
+"Show Source in Finder" = "Show Source in Finder";
+"Size" = "Size";
+"Source" = "Source";
 "Speech" = "Speech";
-"Speech Engine" = "Speech Engine";
-"Start Queue" = "Start Queue";
+"Speech Settings…" = "Speech Settings…";
+"Split cloud audio into chunks of ten minutes or less." = "Choose another engine; this audio is too long for the service.";
+"Start" = "Start";
 "Start Transcription" = "Start Transcription";
-"Stop & Save" = "Stop & Save";
-"Stop Queue" = "Stop Queue";
+"Starting audio capture…" = "Starting…";
+"Starts from the beginning" = "Starts from the beginning";
+"Status" = "Status";
+"Stop" = "Stop";
 "Stop and Quit" = "Stop and Quit";
 "Stop and Save" = "Stop and Save";
-"Stopped; partial transcript retained" = "Stopped; partial transcript retained";
+"Stopped" = "Stopped";
 "Stopping…" = "Stopping…";
-"Summarize when finished" = "Summarize when finished";
+"Subtitles (SRT)" = "Subtitles (SRT)";
+"Subtitles (WebVTT)" = "Subtitles (WebVTT)";
+"Summarize" = "Summarize";
+"Summarizing" = "Summarizing";
 "Summary" = "Summary";
 "Summary failed: " = "Summary failed: ";
-"Supports audio and video that macOS can decode" = "Supports audio and video that macOS can decode";
 "System" = "System";
 "System Audio" = "System Audio";
-"System audio capture stopped. Check Screen Recording permission." = "System audio capture stopped. Check Screen Recording permission.";
-"System audio capture stopped. Start a new session to continue." = "System audio capture stopped. Start a new session to continue.";
-"System audio could not be captured. Try again, and restart the Mac if it keeps failing." = "System audio could not be captured. Try again, and restart the Mac if it keeps failing.";
-"Target Language" = "Target Language";
-"Text Models" = "Text Models";
-"Text Processing" = "Text Processing";
-"Text Service" = "Text Service";
-"Text Size" = "Text Size";
-"The API did not return a complete text result." = "The API did not return a complete text result.";
-"The API returned an invalid response." = "The API returned an invalid response.";
-"The English model recognizes English only; choose 3.5 Multilingual for Chinese and other languages. All four files must pass SHA-256 verification before installation." = "The English model recognizes English only; choose 3.5 Multilingual for Chinese and other languages. All four files must pass SHA-256 verification before installation.";
-"The local model is not loaded." = "The local model is not loaded.";
-"The model output was truncated. Use a larger output limit or shorter input." = "The model output was truncated. Use a larger output limit or shorter input.";
-"The original media file will be kept." = "The original media file will be kept.";
-"The request did not complete. It was not retried." = "The request did not complete. It was not retried.";
-"The selected model is not downloaded yet." = "The selected model is not downloaded yet.";
-"This file has no readable audio track." = "This file has no readable audio track.";
-"This legacy OpenAI model is scheduled to shut down on February 26, 2027. For new use, choose gpt-transcribe." = "This legacy OpenAI model is scheduled to shut down on February 26, 2027. For new use, choose gpt-transcribe.";
-"This model does not accept vocabulary hints. This app uses its text output without speaker labels." = "This model does not accept vocabulary hints. This app uses its text output without speaker labels.";
-"This model requires Realtime transcription. Choose a file transcription model instead." = "This model requires Realtime transcription. Choose a file transcription model instead.";
+"System audio capture stopped. Check Screen Recording permission." = "Allow Altranscribe under Screen & System Audio Recording in System Settings.";
+"System audio capture stopped. Start a new session to continue." = "Start a new session to continue; system audio stopped.";
+"System audio could not be captured. Try again, and restart the Mac if it keeps failing." = "Try again, or restart your Mac if system audio still can’t be captured.";
+"System Default" = "System Default";
+"Text" = "Text";
+"Text Model" = "Text Model";
+"Text Settings…" = "Text Settings…";
+"Text Updates" = "Text Updates";
+"The API did not return a complete text result." = "The service’s reply was incomplete; try again.";
+"The API returned an invalid response." = "Check the server address; its reply couldn’t be read.";
+"The cloud speech connection did not become ready." = "Check your network and try again; the speech service couldn’t be reached.";
+"The cloud speech connection was lost. The received text was retained." = "Reconnect and start a new session; the connection was lost.";
+"The cloud speech service closed the connection: %@" = "Start a new session to continue; the service ended this one (%@).";
+"The cloud speech service rejected the request. Check the model, language and credentials." = "Check the model, language and API key; the service refused the request.";
+"The cloud speech session could not be renewed before expiry. The received text was retained." = "Start a new session to continue; this one reached the service’s time limit.";
+"The local model is not loaded." = "The model isn’t ready; try again.";
+"The microphone changed or disconnected. Select a microphone and start a new recording." = "Choose a microphone and start again; the last one was disconnected.";
+"The model did not return a complete text result." = "The model’s reply was incomplete; try again.";
+"The model output was truncated. Use a larger output limit or shorter input." = "Choose a model with a larger output limit; the reply was cut off.";
+"The preview translation service did not confirm the final output. Review the last sentence." = "Check the last sentence; its translation may be incomplete.";
+"The recording is unavailable. Reconnect its drive before renaming." = "Reconnect the drive that holds the recording, then rename.";
+"The request did not complete. It was not retried." = "The request didn’t finish; try again.";
+"The request exceeds Apple's on-device context limit. Shorten vocabulary hints or choose another text service." = "Shorten the vocabulary or choose another text service.";
+"The selected microphone is unavailable. Connect it or choose another microphone." = "Connect the microphone or choose another one.";
+"The selected model is not downloaded yet." = "Download a model to start.";
+"The selected Whisper model file is missing." = "The model file is missing; choose another model.";
+"The service did not accept the API key. Check it in Settings." = "Check the API key in Settings; the service didn’t accept it.";
+"The service does not offer %@ to this API key. Choose another model in Settings." = "Choose another model; this API key can’t use %@.";
+"The service timed out. The request was not retried; try again later or choose another model." = "Try again or choose another model; the service took too long.";
+"The source file changed. Import it again." = "The source file changed. Import it again.";
+"The text model did not return a translation of this line. The original text was saved; translate it again from Library." = "Couldn’t translate this line.";
+"The text so far is kept." = "The text so far is kept.";
+"The transcript and its saved audio move to the Trash." = "The transcript and its recording move to the Trash.";
+"The transcript moves to the Trash." = "The transcript moves to the Trash.";
+"The transcript moves to the Trash; its recording can't be reached and stays where it is." = "The transcript moves to the Trash; its recording can’t be reached and stays where it is.";
+"The transcript moves to the Trash; the original file is kept." = "The transcript moves to the Trash; the original file is kept.";
+"The transcript was retained, but the temporary Gemini upload could not be deleted." = "The transcript is saved, but the audio uploaded to Gemini couldn’t be deleted.";
+"The translation service did not confirm the final output. Review the last sentence." = "Check the last sentence; its translation may be incomplete.";
+"The uploaded audio did not finish processing." = "The service didn’t finish processing the audio; try again.";
+"There is not enough free space to download %@." = "Free up space to download %@.";
+"This deletes the transcript and its saved audio." = "This deletes the transcript and its recording.";
+"This deletes the transcript." = "This deletes the transcript.";
+"This deletes the transcript; its recording can't be reached and stays where it is." = "This deletes the transcript; its recording can’t be reached and stays where it is.";
+"This deletes the transcript; the original file is kept." = "This deletes the transcript; the original file is kept.";
+"This file has no readable audio track." = "Choose a file that contains audio.";
+"This language is not supported by Apple SpeechTranscriber." = "Choose another language; Apple Speech doesn’t support this one.";
+"This Mac does not support Apple Intelligence." = "Choose another text service; Apple Intelligence isn’t available on this Mac.";
+"This Mac is not connected to the internet. Check the network and try again." = "Connect to the internet and try again.";
+"This Mac went offline. The received text was retained." = "Reconnect and start a new session; this Mac went offline.";
+"this model" = "this model";
+"This model requires Realtime transcription. Choose a file transcription model instead." = "Choose another model; this one can’t transcribe files.";
 "This timestamp is estimated" = "This timestamp is estimated";
-"Models are downloaded separately and verified with SHA-256. Large v3 is the full model; Turbo is smaller and faster." = "Models are downloaded separately and verified with SHA-256. Large v3 is the full model; Turbo is smaller and faster.";
 "Title" = "Title";
-"Titles and summaries use the app language at task start, independently of the translation language." = "Titles and summaries use the app language at task start, independently of the translation language.";
 "Today" = "Today";
 "Transcribing" = "Transcribing";
-"Transcribing %@ of %@" = "Transcribing %@ of %@";
 "Transcribing audio" = "Transcribing audio";
 "Transcript" = "Transcript";
-"Transcript Location" = "Transcript Location";
 "Transcription" = "Transcription";
-"Transcription Options" = "Transcription Options";
-"Transcription could not keep up. Capture stopped and text was retained. Try a smaller model." = "Transcription could not keep up. Capture stopped and text was retained. Try a smaller model.";
+"Transcription could not keep up. Capture stopped and text was retained. Try a smaller model." = "Choose a smaller model; this Mac couldn’t keep up and the session stopped.";
 "Transcripts" = "Transcripts";
+"Translate Unpaired Lines" = "Translate Unpaired Lines";
 "Translate" = "Translate";
-"Translate Transcript" = "Translate Transcript";
+"Translate With" = "Translate With";
+"Translating" = "Translating";
 "Translating %@/%@" = "Translating %@/%@";
 "Translating…" = "Translating…";
-"Translation" = "Translation";
-"Translation and summary use the same text model. For local services, fetch the installed models or use an override." = "Translation and summary use the same text model. For local services, fetch the installed models or use an override.";
-"Translation is falling behind. The original text was saved; translate it later from Library." = "Translation is falling behind. The original text was saved; translate it later from the transcript's menu.";
-"The text model did not return a translation of this line. The original text was saved; translate it again from Library." = "The text model did not return a translation of this line. The original text was saved; translate it again from the transcript's menu.";
-"Translation or summary is enabled. Configure a text model in Settings first." = "Translation or summary is enabled. Configure a text model in Settings first.";
-"Turn sound into words" = "Turn sound into words";
-"Unreadable record files: %@. The files were retained." = "Unreadable record files: %@. The files were retained.";
-"Use OpenAI Endpoint" = "Use OpenAI Endpoint";
-"Use" = "Use";
-"Use Metal GPU Acceleration" = "Use Metal GPU Acceleration";
-"View" = "View";
-"Vocabulary hints for this model cannot contain < or >." = "Vocabulary hints for this model cannot contain < or >.";
-"Vocabulary" = "Vocabulary";
-"Waiting" = "Waiting";
-"Web page (HTML)" = "Web page (HTML)";
-"Whisper · On Device" = "Whisper · On Device";
-"Yesterday" = "Yesterday";
-"Your words, kept close" = "Your words, kept close";
-"macOS could not decode this media file. Convert it to WAV, M4A or MP4 first." = "macOS could not decode this media file. Convert it to WAV, M4A or MP4 first.";
-
-"Apple SpeechTranscriber could not select an audio format." = "Apple SpeechTranscriber could not select an audio format.";
-"Apple SpeechTranscriber is unavailable on this Mac." = "Apple SpeechTranscriber is unavailable on this Mac.";
-"Checking availability…" = "Checking availability…";
-"Choose the spoken language explicitly. macOS manages and updates these on-device models; availability depends on this Mac. No speech API key is needed." = "Choose the spoken language explicitly. macOS manages and updates these on-device models; availability depends on this Mac. No speech API key is needed.";
-"Download a FluidAudio model in Settings first." = "Download a FluidAudio model in Settings first.";
-"Downloading…" = "Downloading…";
-"FluidAudio Models" = "FluidAudio Models";
-"FluidAudio · On Device" = "FluidAudio · On Device";
-"Install Language Model" = "Install Language Model";
-"Install the Apple language model in Settings first." = "Install the Apple language model in Settings first.";
-"Language model download required" = "Language model download required";
-"Live transcription updates about every 8 seconds; files are processed in 20-second chunks. Stopping also transcribes the remaining audio. Recognition stays on this Mac." = "Live transcription updates about every 8 seconds; files are processed in 20-second chunks. Stopping also transcribes the remaining audio. Recognition stays on this Mac.";
-"Managed by macOS" = "Managed by macOS";
-"Model Status" = "Model Status";
-"Parakeet v2 recognizes English. V3 and Ultra detect 25 European languages automatically; Chinese is not supported. Ultra uses further-trained v3 weights." = "Parakeet v2 recognizes English. V3 and Ultra detect 25 European languages automatically; Chinese is not supported. Ultra uses further-trained v3 weights.";
-"Parakeet v2 · English" = "Parakeet v2 · English";
-"Parakeet v3 · Multilingual" = "Parakeet v3 · Multilingual";
-"Parakeet Ultra · Multilingual" = "Parakeet Ultra · Multilingual";
-"Boost quiet audio" = "Boost quiet audio";
-"Checks the whole file and raises quiet audio by up to 25 dB without changing the original. Background noise also gets louder. Leave off for normal recordings." = "Checks the whole file and raises quiet audio by up to 25 dB without changing the original. Background noise also gets louder. Leave off for normal recordings.";
-"Ready for offline transcription" = "Ready for offline transcription";
-"Refresh Status" = "Refresh Status";
-"Settings" = "Settings";
-"System Language Model" = "System Language Model";
-"This language is not supported by Apple SpeechTranscriber." = "This language is not supported by Apple SpeechTranscriber.";
-
-"Split cloud audio into chunks of ten minutes or less." = "Split cloud audio into chunks of ten minutes or less.";
-
-"Gemini accepts up to 1,000 vocabulary terms." = "Gemini accepts up to 1,000 vocabulary terms.";
-
-"The uploaded audio did not finish processing." = "The uploaded audio did not finish processing.";
-
-"The transcript was retained, but the temporary Gemini upload could not be deleted." = "The transcript was retained, but the temporary Gemini upload could not be deleted.";
-
-"File Transcription Model" = "File Transcription Model";
-
-"Workspace ID (optional)" = "Workspace ID (optional)";
-
-"A renewed cloud connection ended before its final text was confirmed. Review the text around that point." = "A renewed cloud connection ended before its final text was confirmed. Review the text around that point.";
-"Cloud speech ended before all audio was confirmed. The received text was retained." = "Cloud speech ended before all audio was confirmed. The received text was retained.";
-
-"Cloud transcription could not keep up. The received text was retained." = "Cloud transcription could not keep up. The received text was retained.";
-
-"Files use chunks of up to ten minutes. Live cloud sessions renew before expiry. Timestamps are estimates; paid requests are not replayed automatically." = "Files use chunks of up to ten minutes. Live cloud sessions renew before expiry. Timestamps are estimates; paid requests are not replayed automatically.";
-
-"Gemini live translation is a preview. If the service does not confirm finalization, the saved record asks you to review the last sentence." = "Gemini live translation is a preview. If the service does not confirm finalization, the saved record asks you to review the last sentence.";
-
-"Live Speech" = "Live Speech";
-
-"The cloud speech connection did not become ready." = "The cloud speech connection did not become ready.";
-
-"The cloud speech connection was lost. The received text was retained." = "The cloud speech connection was lost. The received text was retained.";
-
-"The cloud speech service rejected the request. Check the model, language and credentials." = "The cloud speech service rejected the request. Check the model, language and credentials.";
-
-"The cloud speech session could not be renewed before expiry. The received text was retained." = "The cloud speech session could not be renewed before expiry. The received text was retained.";
-
-"The preview translation service did not confirm the final output. Review the last sentence." = "The preview translation service did not confirm the final output. Review the last sentence.";
-
-"File Transcription Language" = "File Transcription Language";
-"Used for live transcription only with the selected models." = "Used for live transcription only with the selected models.";
-"Used for file transcription. The selected live translation mode does not use these terms." = "Used for file transcription. The selected live translation mode does not use these terms.";
-
-"The service timed out. The request was not retried; try again later or choose another model." = "The service timed out. The request was not retried; try again later or choose another model.";
-
-"HTTP %@. The service is temporarily unavailable. Try again later or choose another model." = "HTTP %@. The service is temporarily unavailable. Try again later or choose another model.";
-
-"Custom endpoints use 8-second chunks for live audio and chunks of up to ten minutes for files." = "Custom endpoints use 8-second chunks for live audio and chunks of up to ten minutes for files.";
-
-/* Settings, home summary and inspector wording (2026-10-26). */
-"A custom endpoint must implement audio/transcriptions. Live audio is sent to it in 8-second chunks; Realtime transcription is OpenAI only." = "A custom endpoint must implement audio/transcriptions. Live audio is sent to it in 8-second chunks; Realtime transcription is OpenAI only.";
-
-"A custom model name is in use. The app has not checked it against the service." = "A custom model name is in use. The app has not checked it against the service.";
-
-"A session is running. Speech and text settings unlock when it ends." = "A session is running. Speech and text settings unlock when it ends.";
-
-"API Key" = "API Key";
-
-"Compatible Service" = "Compatible Service";
-
-"Created" = "Created";
-
-"Custom Name…" = "Custom Name…";
-
-"Direct from audio" = "Direct from audio";
-
-"Duration" = "Duration";
-
-"Enter a new key to replace the saved one" = "Enter a new key to replace the saved one";
-
-"Exactly as the service names it" = "Exactly as the service names it";
-
-"File translation and summaries use this text model; live direct speech translation uses the speech service. Keys are saved separately for each API base URL. Fetching the model list does not run inference." = "File translation and summaries use this text model; live direct speech translation uses the speech service. Keys are saved separately for each API base URL. Fetching the model list does not run inference.";
-
-"File translation and summaries use this text model; live direct speech translation uses the speech service. Ollama must be running with a text model installed; a local model list loads automatically. Online services use HTTPS, and keys are saved separately for each API base URL." = "File translation and summaries use this text model; live direct speech translation uses the speech service. Ollama must be running with a text model installed; a local model list loads automatically. Online services use HTTPS, and keys are saved separately for each API base URL.";
-
-"In Effect" = "In Effect";
-
-"legacy" = "legacy";
-
-"Live Mode" = "Live Mode";
-
-"Local Service" = "Local Service";
-
-"Model List" = "Model List";
-
-"Model list unavailable: %@" = "Model list unavailable: %@";
-
-"No key saved. Local services can go without one." = "No key saved. Local services can go without one.";
-
-"No model selected" = "No model selected";
-
-"Not configured" = "Not configured";
-
-"Paste the key for this service" = "Paste the key for this service";
-
-"Quick Fill" = "Quick Fill";
-
-"Remove" = "Remove";
-
-"Saved in Keychain for this API address." = "Saved in Keychain for this API address.";
-
-"Service URL" = "Service URL";
-
-"Source" = "Source";
-
-"Speech Model" = "Speech Model";
-
-"Speech Settings…" = "Speech Settings…";
-
-"Status" = "Status";
-
-"Text Model" = "Text Model";
-
-"Text Model Settings…" = "Text Model Settings…";
-
-"The saved key was removed." = "The saved key was removed.";
-
-"This model is not in the service's preset list. Fetch the model list to check it." = "This model is not in the service's preset list. Fetch the model list to check it.";
-
-"This Transcript" = "This Transcript";
-
-"Transcribe" = "Transcribe";
-
-"Translate or Summarize Again" = "Translate or Summarize Again";
-
-"Translation is off, so live sessions transcribe. Turn on Translate to translate directly from audio." = "Translation is off, so live sessions transcribe. Turn on Translate to translate directly from audio.";
-
-"Translation or summary needs a text model." = "Translation or summary needs a text model.";
-
-"Turn On Translate" = "Turn On Translate";
-
-/* Home session setup and live mode (2026-10-26). */
-"Choose a Text Model" = "Choose a Text Model";
-
-"Choose a Text Model…" = "Choose a Text Model…";
-
-"Creates a summary with the text model when the session ends." = "Creates a summary with the text model when the session ends.";
-
-"Directly from audio" = "Directly from audio";
-
-"Live Translation" = "Live Translation";
-
-"No Translation" = "No Translation";
-
-"Spoken Language" = "Spoken Language";
-
-"Transcribe, then use the text model" = "Transcribe, then use the text model";
-
-"Transcription uses %@. Direct translation uses %@, returns both the original and translated text, and needs only the speech key. Generated audio is never played, but the service still bills it." = "Transcription uses %@. Direct translation uses %@, returns both the original and translated text, and needs only the speech key. Generated audio is never played, but the service still bills it.";
-
-"Translate Directly" = "Translate Directly";
-
-"Translate to %@" = "Translate to %@";
-"No Whisper model is selected." = "No Whisper model is selected.";
-
-"The selected Whisper model file is missing." = "The selected Whisper model file is missing.";
-"Text" = "Text";
-
-/* File progress (2026-10-26). */
-"Translating" = "Translating";
-
-"File %@ of %@" = "File %@ of %@";
-
-"Processed %@ of %@" = "Processed %@ of %@";
-
-"Processed %@" = "Processed %@";
-
-"Elapsed %@" = "Elapsed %@";
-
-"%@× real time" = "%@× real time";
-
-"About %@ left" = "About %@ left";
-
-"Translated %@ of %@" = "Translated %@ of %@";
-
-/* In-place adjustments (2026-10-26). */
-"Not downloaded" = "Not downloaded";
-
-"Live translation uses %@." = "Live translation uses %@.";
-"These use the text model above and replace this transcript's existing translation or summary." = "These use the text model above and replace this transcript's existing translation or summary.";
-
-// Apple on-device text model
-"Apple Intelligence · On Device" = "Apple Intelligence · On Device";
-"This Mac does not support Apple Intelligence." = "This Mac does not support Apple Intelligence.";
-"Enable Apple Intelligence in System Settings to use the on-device text model." = "Enable Apple Intelligence in System Settings to use the on-device text model.";
-"Apple's on-device model is not ready. Check Apple Intelligence in System Settings and use the same language for Mac and Siri." = "Apple's on-device model is not ready. Check Apple Intelligence in System Settings and use the same language for Mac and Siri.";
-"Apple's on-device text model is unavailable." = "Apple's on-device text model is unavailable.";
-"Apple's on-device model does not support the language: %@." = "Apple's on-device model does not support the language: %@.";
-"Apple's on-device model could not condense this transcript. Choose another text service for its summary." = "Apple's on-device model could not condense this transcript. Choose another text service for its summary.";
-"Apple's on-device model does not support a language in this request." = "Apple's on-device model does not support a language in this request.";
-"Apple's on-device model could not finish this request. Try again or choose another text service." = "Apple's on-device model could not finish this request. Try again or choose another text service.";
-"Apple's on-device model declined this content. Choose another text service to process it." = "Apple's on-device model declined this content. Choose another text service to process it.";
-"Apple's content checks can reject ordinary quotations or sensitive topics. Translation and summaries may be refused; if this happens often, choose another text service." = "Apple's content checks can reject ordinary quotations or sensitive topics. Translation and summaries may be refused; if this happens often, choose another text service.";
-"The request exceeds Apple's on-device context limit. Shorten vocabulary hints or choose another text service." = "The request exceeds Apple's on-device context limit. Shorten vocabulary hints or choose another text service.";
-"The model did not return a complete text result." = "The model did not return a complete text result.";
-"Ready on this Mac" = "Ready on this Mac";
-"Translation and summaries run on this Mac with Apple's system model. No API key or bundled model is needed. Long transcripts are summarized in sections. Requires Apple Intelligence to be enabled and ready." = "Translation and summaries run on this Mac with Apple's system model. No API key or bundled model is needed. Long transcripts are summarized in sections. Requires Apple Intelligence to be enabled and ready.";
-
-// Live audio and caption controls
-"Automatic" = "Automatic";
-"2 seconds · Faster" = "2 seconds · Faster";
-"4 seconds · Balanced" = "4 seconds · Balanced";
-"8 seconds · More context" = "8 seconds · More context";
-"Live Audio" = "Live Audio";
-"Live Audio Chunks" = "Live Audio Chunks";
-"Automatic cuts at pauses and waits at most 4 seconds. Shorter chunks respond faster but have less context." = "Automatic cuts at pauses and waits at most 4 seconds. Shorter chunks respond faster but have less context.";
-"Continuous streaming · No audio slicing" = "Continuous streaming · No audio slicing";
-"Adaptive gain for quiet speech" = "Adaptive gain for quiet speech";
-"Apple microphone voice processing" = "Apple microphone voice processing";
-"Gain helps quiet or distant voices. Apple's microphone processing reduces noise but may suppress distant speakers; leave it off for lectures or virtual inputs. It only processes microphone input and may lower other apps' audio." = "Gain helps quiet or distant voices. Apple's microphone processing reduces noise but may suppress distant speakers; leave it off for lectures or virtual inputs. It only processes microphone input and may lower other apps' audio.";
-"Apple voice processing is unavailable for this input. Turn it off or select another microphone." = "Apple voice processing is unavailable for this input. Turn it off or select another microphone.";
-"Live audio follows the chunk setting above. Files use 20-second chunks. Stopping retains the final audio. Recognition stays on this Mac." = "Live audio follows the chunk setting above. Files use 20-second chunks. Stopping retains the final audio. Recognition stays on this Mac.";
-"Apple Speech streams words as you speak. Stable phrases are translated without waiting for a long pause; stopping finalizes the last words." = "Apple Speech streams words as you speak. Stable phrases are translated without waiting for a long pause; stopping finalizes the last words.";
-"A custom endpoint must implement audio/transcriptions. Live audio follows the chunk setting above; Realtime transcription is OpenAI only." = "A custom endpoint must implement audio/transcriptions. Live audio follows the chunk setting above; Realtime transcription is OpenAI only.";
-"Custom endpoints use the live chunk setting above and chunks of up to ten minutes for files." = "Custom endpoints use the live chunk setting above and chunks of up to ten minutes for files.";
-"Caption Settings" = "Caption Settings";
-"Visible Sentences" = "Visible Sentences";
-"Provisional translation" = "Provisional translation";
-
-"Starting audio capture…" = "Starting audio capture…";
-"Save Recording" = "Save Recording";
-"Keep an audio file alongside the transcript. Paused audio is excluded." = "Keep an audio file alongside the transcript. Paused audio is excluded.";
-"Show Recording in Finder" = "Show Recording in Finder";
-"This deletes the transcript and its saved audio." = "This deletes the transcript and its saved audio.";
-"Could not save the recording. Capture stopped; the transcript and any recorded audio were retained." = "Could not save the recording. Capture stopped; the transcript and any recorded audio were retained.";
-"System Default" = "System Default";
-"System Default · %@" = "System Default · %@";
+"Translation is falling behind. The original text was saved; translate it later from Library." = "Translation pending.";
+"Translation Only" = "Translation Only";
+"Translation or summary is enabled. Configure a text model in Settings first." = "Choose a text model for translation and summaries.";
+"Translation or summary needs a text model." = "Choose a text model for translation and summaries.";
 "Unavailable Microphone" = "Unavailable Microphone";
-"Microphone: %@" = "Microphone: %@";
-"The selected microphone is unavailable. Connect it or choose another microphone." = "The selected microphone is unavailable. Connect it or choose another microphone.";
-"The microphone changed or disconnected. Select a microphone and start a new recording." = "The microphone changed or disconnected. Select a microphone and start a new recording.";
-"Could not use the selected microphone. Choose another microphone or turn off Apple voice processing." = "Could not use the selected microphone. Choose another microphone or turn off Apple voice processing.";
-
-"Recording Location" = "Recording Location";
-"Recordings cannot be saved in %@. Allow Altranscribe to use that folder, choose another one in Settings, or turn off Save Recording." = "Recordings cannot be saved in %@. Allow Altranscribe to use that folder, choose another one in Settings, or turn off Save Recording.";
-"Recordings could not be moved. Existing audio is still available at its original location." = "Recordings could not be moved. Existing audio is still available at its original location.";
-
-"Choose Folder" = "Choose Folder";
-
-"Choose Folder…" = "Choose Folder…";
-
-"Use Default Location" = "Use Default Location";
-
-"New recordings use this folder. Existing recordings stay at their saved locations." = "New recordings use this folder. Existing recordings stay at their saved locations.";
-
-"The recording is unavailable. Reconnect its drive before renaming." = "The recording is unavailable. Reconnect its drive before renaming.";
-
-"Recording could not be renamed: " = "Recording could not be renamed: ";
-
-"Recordings are saved when Save Recording is on. Transcripts stay on this Mac; API keys are stored in macOS Keychain. Online services receive the relevant audio or text." = "Recordings are saved when Save Recording is on. Transcripts stay on this Mac; API keys are stored in macOS Keychain. Online services receive the relevant audio or text.";
-
-"Subtitles (SRT)" = "Subtitles (SRT)";
-"The transcript and its saved audio move to the Trash." = "The transcript and its saved audio move to the Trash.";
-"The transcript moves to the Trash." = "The transcript moves to the Trash.";
-"This deletes the transcript." = "This deletes the transcript.";
+"Unpaired translation" = "Unpaired translation";
+"Unreadable record files: %@. The files were retained." = "Some transcripts couldn’t be read and stay in the Transcripts folder: %@.";
+"Use Default Folder" = "Use Default Folder";
+"Use GPU" = "Use GPU";
+"Vocabulary" = "Vocabulary";
+"Vocabulary hints for this model cannot contain < or >." = "Remove < and > from the vocabulary.";
+"Web page (HTML)" = "Web Page (HTML)";
+"Workspace ID" = "Workspace ID";
+"Yesterday" = "Yesterday";
+"%@ waiting" = "%@ waiting";
+"Get Info" = "Get Info";
+"Off" = "Off";
+"On" = "On";
+"Options…" = "Options…";
+"Speech Model" = "Speech Model";
+"Summarize Again" = "Summarize Again";
+"Translate To" = "Translate To";
+"Translation" = "Translation";
+"Transcription Controls" = "Transcription Controls";
+"Add Files" = "Add Files";
+"%@ (legacy)" = "%@ (legacy)";
+"System Default (%@)" = "System Default (%@)";
+"Nemotron English" = "Nemotron English";
+"Nemotron 3.5 Multilingual" = "Nemotron 3.5 Multilingual";
+"Recent" = "Recent";
+"Could not move %@ to the Trash. Nothing was permanently deleted." = "Could not move %@ to the Trash. Nothing was permanently deleted.";
+"Deletion stopped. Restore %@ from the Trash." = "Deletion stopped. Restore %@ from the Trash.";
+"Multiple audio tracks. Export the track you want as a separate file." = "Multiple audio tracks. Export the track you want as a separate file.";
+"Unconfirmed translation (not exported)" = "Unconfirmed translation (not exported)";
+"Use these terms for this translation" = "Use these terms for this translation";
+"Only for this session with %@." = "Only for this session with %@.";
+"Waiting for translation…" = "Waiting for translation…";
+"Stop Download" = "Stop Download";
+"This server does not offer %@. Choose another model in Settings." = "This server does not offer %@. Choose another model in Settings.";
+"Transcript ready. Translation and summary incomplete." = "Translation and summary incomplete.";
+"Transcript ready. Translation incomplete." = "Translation incomplete.";
+"Transcript ready. Summary missing." = "Summary incomplete.";
+"Unconfirmed translations are omitted." = "Unconfirmed translations are omitted.";
+"Some lines have no translation." = "Some lines have no translation.";
+"A requested summary is missing." = "A requested summary is missing.";
+"Some subtitle times are estimated." = "Some subtitle times are estimated.";
+"Retry Text Tasks" = "Retry Text Tasks";
+"Select Entire Library" = "Select Entire Library";
+"%@ of %@ selected" = "%@ of %@ selected";
+"Could not move %@ recordings. Their original files were kept." = "Could not move %@ recordings. Their original files were kept.";
+"The transcript moves to the Trash. The audio is kept because its source could not be verified." = "The transcript moves to the Trash. The audio is kept because its source could not be verified.";
+"This deletes the transcript. Audio with an unverified source is kept." = "This deletes the transcript. Audio with an unverified source is kept.";
+"A recovery copy of the original was kept." = "A recovery copy of the original was kept.";
+"The transcript was saved. Later changes could not be saved. " = "The transcript was saved. Later changes could not be saved. ";
+"Check translation alignment." = "Check translation alignment.";
+"Some input and translation boundaries could not be matched." = "Some input and translation boundaries could not be matched.";
+"Mark Reviewed" = "Mark Reviewed";
+"Connection interrupted near %@. Check the transcript." = "Connection interrupted near %@. Check the transcript.";
+"Reconnecting…" = "Reconnecting…";
+"Translated %@ of %@ into %@." = "%@ of %@ lines translated into %@.";
+"The file or speech settings changed. Restore them or import the file again." = "The file or speech settings changed. Restore them or import the file again.";
+"Mark All Reviewed" = "Mark All Reviewed";
+"Translate This Line" = "Translate This Line";
+"Use the server's ts.net name for HTTP over Tailscale, or allow Tailscale IPs in Advanced settings." = "Use the server’s ts.net name for HTTP over Tailscale, or allow Tailscale IPs in Advanced settings.";
+"Allow HTTP to Tailscale IPs" = "Allow HTTP to Tailscale IPs";

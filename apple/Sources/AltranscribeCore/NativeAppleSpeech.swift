@@ -4,16 +4,6 @@ import Speech
 
 public enum AppleSpeechStatus: Sendable {
     case checking, unavailable, unsupported, downloadRequired, downloading, installed
-    public var title: String {
-        switch self {
-        case .checking: L("Checking availability…")
-        case .unavailable: L("Apple SpeechTranscriber is unavailable on this Mac.")
-        case .unsupported: L("This language is not supported by Apple SpeechTranscriber.")
-        case .downloadRequired: L("Language model download required")
-        case .downloading: L("Downloading…")
-        case .installed: L("Ready for offline transcription")
-        }
-    }
 }
 
 public struct AppleSpeechUpdate: Sendable {

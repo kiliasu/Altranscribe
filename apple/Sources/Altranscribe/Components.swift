@@ -8,8 +8,6 @@ struct FlowLayout: Layout {
     var alignment: HorizontalAlignment = .leading
     var spacing: CGFloat = 8
     var lineSpacing: CGFloat = 8
-    /// Rows of about the same length, instead of full rows followed by a short one.
-    var balanced = false
 
     private struct Row { var items: [(index: Int, size: CGSize)] = []; var width: CGFloat = 0; var height: CGFloat = 0 }
 
@@ -48,7 +46,7 @@ struct FlowLayout: Layout {
             return size
         }
         var rows: [Row] = [], index = 0
-        for count in Self.rowLengths(sizes.map(\.width), in: width, spacing: spacing, balanced: balanced) {
+        for count in Self.rowLengths(sizes.map(\.width), in: width, spacing: spacing) {
             let items = sizes[index..<index + count]
             rows.append(Row(items: items.enumerated().map { (index + $0.offset, $0.element) },
                             width: items.reduce(0) { $0 + $1.width } + spacing * CGFloat(count - 1),
@@ -58,34 +56,27 @@ struct FlowLayout: Layout {
         return rows
     }
 
-    /// How many items each row holds. Rows fill up in turn; balanced rows are as narrow as they can be
-    /// without needing a further row, which makes them about as long as each other.
-    static func rowLengths(_ widths: [CGFloat], in width: CGFloat, spacing: CGFloat, balanced: Bool) -> [Int] {
-        func fill(_ width: CGFloat) -> [Int] {
-            var rows = [0], used: CGFloat = 0
-            for item in widths {
-                if rows[rows.count - 1] > 0 && used + spacing + item > width { rows.append(0); used = 0 }
-                used += (rows[rows.count - 1] > 0 ? spacing : 0) + item
-                rows[rows.count - 1] += 1
-            }
-            return rows
+    /// How many items each row holds: rows fill up in turn.
+    static func rowLengths(_ widths: [CGFloat], in width: CGFloat, spacing: CGFloat) -> [Int] {
+        var rows = [0], used: CGFloat = 0
+        for item in widths {
+            if rows[rows.count - 1] > 0 && used + spacing + item > width { rows.append(0); used = 0 }
+            used += (rows[rows.count - 1] > 0 ? spacing : 0) + item
+            rows[rows.count - 1] += 1
         }
-        let rows = fill(width)
-        guard balanced, rows.count > 1, width.isFinite else { return rows }
-        var narrow = widths.max() ?? 0, wide = width
-        while wide - narrow > 1 {
-            let middle = (narrow + wide) / 2
-            if fill(middle).count > rows.count { narrow = middle } else { wide = middle }
-        }
-        return fill(wide)
+        return rows
     }
 }
 
 /// One corner radius per kind of surface in the content layer, so neighbouring shapes read as one family.
 /// Grouped content (a summary, a notice) matches the grouped Form sections beside it; a whole region is rounder.
 enum Radius {
+    /// A row of a list, as the system's own rows.
+    static let row: CGFloat = 10
     static let group: CGFloat = 12
     static let region: CGFloat = 18
+    /// A floating panel of controls, concentric with the capsules inside it.
+    static let panel: CGFloat = 26
 }
 
 /// Content dissolves where it passes under the window's toolbar and under a bar at the bottom of its page.
@@ -420,6 +411,7 @@ struct RecordActions: View {
         if includesSharing {
             Button(L("Copy Transcript"), systemImage: "doc.on.doc") { model.copy(record) }
             ExportMenu(model: model, record: record)
+            Button(L("Export Multiple…"), systemImage: "square.and.arrow.up.on.square") { model.chooseBatchExport(including: record.id) }
             Divider()
         }
         Button(L("Rename…"), systemImage: "pencil") {
@@ -427,14 +419,26 @@ struct RecordActions: View {
             model.renamingRecordID = record.id
         }
         .disabled(model.busy)
-        Button(L("Generate Summary"), systemImage: "text.append") {
+        Button(L("Summarize"), systemImage: "text.append") {
             model.destination = .transcript(record.id)
             model.postProcess(record, summary: true)
         }
         .disabled(model.busy || record.segments.isEmpty)
-        Button(L("Translate Transcript"), systemImage: "translate") {
-            model.destination = .transcript(record.id)
-            model.postProcess(record, summary: false)
+        if record.status != .inProgress, record.targetLanguage != nil, record.replacementLanguage == nil,
+           record.segments.lazy.filter(\.canTranslateUnpaired).prefix(2).count > 1 {
+            Button(L("Translate Unpaired Lines"), systemImage: "text.bubble") {
+                model.destination = .transcript(record.id)
+                model.translateUnpaired(record.id)
+            }
+            .disabled(model.busy)
+        }
+        Menu(L("Translate To"), systemImage: "translate") {
+            ForEach(AppSettings.languages.filter { $0.0 != "auto" }, id: \.0) { language in
+                Button(language.1) {
+                    model.destination = .transcript(record.id)
+                    model.postProcess(record, summary: false, into: language.0)
+                }
+            }
         }
         .disabled(model.busy || record.segments.isEmpty)
         if let path = record.sourcePath {
@@ -442,7 +446,7 @@ struct RecordActions: View {
                 NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
             }
         }
-        if record.hasRecording == true {
+        if record.hasManagedRecording {
             Button(L("Show Recording in Finder"), systemImage: "waveform") {
                 NSWorkspace.shared.activateFileViewerSelecting([model.paths.recording(record)])
             }
@@ -466,92 +470,78 @@ struct ExportMenu: View {
     }
 }
 
-/// Opens the Settings window on one page and leaves the main window where it is, so adjusting a setting
-/// never takes the person away from the page they were working on. Closing Settings returns them there.
-struct OpenSettingsButton: View {
-    let title: String
-    let page: SettingsPage
+/// The text model of the service chosen in Settings, chosen in place. Settings ▸ Text sets up the service, its other
+/// models and its key.
+struct TextModelPicker: View {
+    @Bindable var model: AppModel
+    @Environment(\.openSettings) private var openSettings
+
+    var body: some View {
+        let settings = model.settings
+        let current = settings.effectiveTextModel
+        let options = settings.textModelPresets
+        LabeledContent(L("Text Model")) {
+            Menu {
+                Picker(L("Text Model"), selection: Binding(get: { current }, set: { value in
+                    model.settings.textModel = value
+                    model.settings.textModelOverride = nil
+                })) {
+                    if !current.isEmpty && !options.contains(current) { Text(current).tag(current) }
+                    ForEach(options, id: \.self) { Text($0).tag($0) }
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+                Divider()
+                Button(L("Text Settings…")) {
+                    model.settingsPage = .text
+                    openSettings()
+                }
+            } label: {
+                Text(current.isEmpty ? L("Choose…") : current)
+            }
+            .fixedSize()
+        }
+    }
+}
+
+/// The one sentence that says why Start is unavailable, with the one action that fixes it, in the panel that holds Start.
+struct BlockerNotice: View {
+    let blocker: Blocker
     let model: AppModel
     @Environment(\.openSettings) private var openSettings
 
     var body: some View {
-        Button(title) {
+        HStack(spacing: 6) {
+            if blocker.working {
+                ProgressView().controlSize(.small)
+            } else {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            }
+            Text(blocker.text.text)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if let title = blocker.actionTitle {
+                Button(title, action: perform)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+            }
+        }
+        .font(.callout)
+    }
+
+    private func perform() {
+        switch blocker.action {
+        case .settings(let page, let engine):
             model.settingsPage = page
+            model.settingsFocus = engine
             openSettings()
+        case .downloadLanguage: model.installAppleSpeech()
+        case .cancelDownload: model.cancelDownload()
+        case nil: break
         }
     }
 }
 
-/// Shared quick choices in the home page and transcription inspector.
-struct TextModelMenuContent: View {
-    @Bindable var model: AppModel
-
-    var body: some View {
-        let settings = model.settings
-        Section(L("Text Service")) {
-            Picker(L("Text Service"), selection: Binding(get: { settings.textProvider }, set: {
-                model.settings.switchTextService(provider: $0)
-            })) {
-                ForEach(TextProvider.allCases) { provider in
-                    Text(serviceTitle(provider)).tag(provider)
-                }
-            }
-            .pickerStyle(.inline).labelsHidden()
-        }
-        if !settings.textModelPresets.isEmpty {
-            Section(L("Model")) {
-                Picker(L("Model"), selection: Binding(get: { settings.effectiveTextModel }, set: {
-                    model.settings.textModel = $0; model.settings.textModelOverride = nil
-                })) {
-                    if !settings.textModelPresets.contains(settings.effectiveTextModel) {
-                        Text(settings.effectiveTextModel.isEmpty ? L("Select Model") : settings.effectiveTextModel)
-                            .tag(settings.effectiveTextModel)
-                    }
-                    ForEach(settings.textModelPresets, id: \.self) { Text($0).tag($0) }
-                }
-                .pickerStyle(.inline).labelsHidden()
-            }
-        }
-        Divider()
-        OpenSettingsButton(title: L("Text Model Settings…"), page: .text, model: model)
-    }
-
-    private func serviceTitle(_ provider: TextProvider) -> String {
-        var settings = model.settings
-        settings.textProvider = provider
-        return settings.textServiceTitle
-    }
-}
-
-struct TextModelPicker: View {
-    @Bindable var model: AppModel
-
-    var body: some View {
-        LabeledContent(L("Text Model")) {
-            Menu { TextModelMenuContent(model: model) } label: {
-                Text(model.settings.effectiveTextModel.isEmpty ? L("Not configured") : model.settings.effectiveTextModel)
-                    .lineLimit(1).truncationMode(.middle)
-            }
-            .tint(model.settings.effectiveTextModel.isEmpty ? .orange : nil)
-            .help(model.settings.textServiceTitle)
-        }
-    }
-}
-
-/// Shows or hides the inspector. Every page ends its toolbar with it, as Apple's apps do.
-struct InspectorToggle: ToolbarContent {
-    @Binding var isPresented: Bool
-    var body: some ToolbarContent {
-        ToolbarItem {
-            Button { withAnimation(Motion.content) { isPresented.toggle() } } label: {
-                Label(L("Transcription Options"), systemImage: "sidebar.trailing")
-            }
-            .help((isPresented ? L("Hide Transcription Options") : L("Show Transcription Options")) + " ⌃⌘I")
-        }
-    }
-}
-
-/// Minutes and seconds the way Voice Memos shows a length: 0:42, 3:05, 1:02:10.
 func durationText(_ seconds: Double) -> String {
     let value = Duration.seconds(max(0, seconds.isFinite ? seconds : 0))
     return value.formatted(.time(pattern: seconds >= 3600 ? .hourMinuteSecond : .minuteSecond))
@@ -561,32 +551,31 @@ func languageName(_ code: String) -> String {
     AppSettings.languages.first { $0.0 == code }?.1 ?? code
 }
 
-extension AudioSource {
-    /// A filled variant for places where the symbol stands alone and needs more weight.
-    var heroSymbol: String {
-        switch self { case .microphone: "mic.fill"; case .system: "speaker.wave.2.fill"; case .file: "doc.text.fill" }
-    }
-}
-
 /// The same caption controls are available in Settings and directly on the floating panel.
+/// How the floating captions look. They are set on the caption panel itself, where the result shows.
 struct CaptionControls: View {
     @Bindable var model: AppModel
 
     var body: some View {
-        LabeledContent(L("Text Size")) {
-            HStack(spacing: 10) {
+        LabeledContent(L("Size")) {
+            HStack(spacing: 8) {
+                Image(systemName: "textformat.size.smaller").foregroundStyle(.secondary)
                 Slider(value: $model.settings.captionSize, in: 16...60, step: 1)
-                    .accessibilityLabel(L("Text Size"))
-                    .frame(maxWidth: 220)
-                Text("\(Int(model.settings.captionSize)) pt")
-                    .monospacedDigit().foregroundStyle(.secondary)
-                    .frame(width: 40, alignment: .trailing)
+                    .accessibilityLabel(L("Size"))
+                    .accessibilityValue("\(Int(model.settings.captionSize)) pt")
+                Image(systemName: "textformat.size.larger").foregroundStyle(.secondary)
             }
+            .frame(maxWidth: 200)
         }
-        Stepper(L("Visible Sentences") + " · " + String(model.settings.visibleCaptionCount),
-                value: Binding(get: { model.settings.visibleCaptionCount }, set: { model.settings.captionSentenceCount = $0 }), in: 1...8)
-            .accessibilityLabel(L("Visible Sentences"))
-            .accessibilityValue(String(model.settings.visibleCaptionCount))
-        Toggle(L("Show only translation when available"), isOn: $model.settings.captionTranslationOnly)
+        LabeledContent(L("Sentences")) {
+            HStack(spacing: 8) {
+                Text(String(model.settings.visibleCaptionCount)).monospacedDigit()
+                Stepper(L("Sentences"), value: Binding(get: { model.settings.visibleCaptionCount },
+                                                       set: { model.settings.captionSentenceCount = $0 }), in: 1...8)
+                    .labelsHidden()
+            }
+            .accessibilityElement(children: .combine)
+        }
+        Toggle(L("Translation Only"), isOn: $model.settings.captionTranslationOnly)
     }
 }

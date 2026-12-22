@@ -2,3 +2,4 @@
 "NSAudioCaptureUsageDescription" = "仅在你开始系统声音转写时，Altranscribe 才会采集系统音频。";
 "Audio or Video" = "音频或视频";
 "NSHumanReadableCopyright" = "Copyright © 2026 kiliasu。MIT 许可。";
+"NSLocalNetworkUsageDescription" = "Altranscribe 会连接你在局域网中添加的服务器。";

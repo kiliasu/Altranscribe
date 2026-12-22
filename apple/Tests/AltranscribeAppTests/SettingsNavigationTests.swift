@@ -9,73 +9,43 @@ import AltranscribeCore
         KeychainStore.service = "app.altranscribe.mac.api.tests"
     }
 
-    func testChangingSettingsPagesKeepsTheToolbarAndScrollContainer() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let model = AppModel(paths: AppPaths(root: root))
-        let host = NSHostingController(rootView: SettingsView(model: model, embedded: true))
-        let window = NSWindow(contentViewController: host)
-        window.setContentSize(NSSize(width: 700, height: 620))
+    /// Settings opens on the tab and the engine the main window asks for, and moves between its tabs, with each
+    /// engine's group, without SwiftUI having to give a control a size it cannot have.
+    func testSettingsOpensWhereTheMainWindowAsksAndSettlesOnEachTab() throws {
+        let start = Date()
+        let model = AppModel(paths: AppPaths(root: temporaryRoot()))
+        model.settingsPage = .speech
+        model.settingsFocus = .whisper
+        let window = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(model: model)))
         window.orderFront(nil)
         defer { window.close() }
-        settle()
-
-        let original = try XCTUnwrap(views(in: window).compactMap { $0 as? NSSegmentedControl }.first)
-        let scroll = try XCTUnwrap(views(in: window).compactMap { $0 as? NSScrollView }.first)
-        XCTAssertEqual(original.segmentCount, 3)
-        for page in [SettingsPage.speech, .text, .general, .text, .speech] {
+        func checkLayout(file: StaticString = #filePath, line: UInt = #line) {
+            XCTAssertEqual(window.contentView?.bounds.width ?? 0, 560, accuracy: 1, file: file, line: line)
+            for view in views(in: window) where !view.isHiddenOrHasHiddenAncestor {
+                let size = view.frame.size
+                XCTAssertTrue(size.width.isFinite && size.height.isFinite && size.width >= 0 && size.height >= 0,
+                              "Invalid frame in \(type(of: view)) on \(model.settingsPage)", file: file, line: line)
+            }
+        }
+        settle(0.4)
+        checkLayout()
+        XCTAssertNil(model.settingsFocus, "The Speech tab takes the engine it was asked to open")
+        model.settingsFocus = .gemini
+        settle(0.25)
+        checkLayout()
+        XCTAssertNil(model.settingsFocus, "Asked again while it is open")
+        for page in [SettingsPage.text, .general, .speech] {
             model.settingsPage = page
-            settle()
-            let current = try XCTUnwrap(views(in: window).compactMap { $0 as? NSSegmentedControl }.first)
-            XCTAssertTrue(current === original, "Changing the page must not recreate the toolbar control")
-            XCTAssertTrue(views(in: window).compactMap { $0 as? NSScrollView }.first === scroll,
-                          "Changing the page must keep the scroll container that supplies the toolbar edge effect")
+            settle(0.3)
+            checkLayout()
         }
-    }
-
-    /// Opening Settings in the main window hides the inspector, and the hiding finishes a moment later. Leaving
-    /// Settings before then must neither turn the saved inspector preference off nor leave the inspector closed.
-    func testLeavingSettingsQuicklyKeepsTheInspector() throws {
-        let previous = UserDefaults.standard.object(forKey: "showInspector")
-        UserDefaults.standard.set(true, forKey: "showInspector")
-        defer { UserDefaults.standard.set(previous, forKey: "showInspector") }
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let model = AppModel(paths: AppPaths(root: root))
-        let window = NSWindow(contentViewController: NSHostingController(rootView: ContentView(model: model)))
-        window.styleMask.insert(.fullSizeContentView)
-        window.setContentSize(NSSize(width: 1316, height: 855))
-        window.makeKeyAndOrderFront(nil)
-        defer { window.close() }
-        wait(0.6)
-        XCTAssertTrue(inspectorIsOpen(in: window))
-        for destination in [Destination.live, .files, .live] {
-            model.destination = .settings
-            wait(0.3)
-            model.destination = destination
-            wait(1.2)
-            XCTAssertTrue(UserDefaults.standard.bool(forKey: "showInspector"), "Saved preference after leaving Settings for \(destination)")
-            XCTAssertTrue(inspectorIsOpen(in: window), "Inspector after leaving Settings for \(destination)")
+        model.settingsPage = .text
+        for service in TextService.allCases {
+            model.settings.switchTextService(to: service)
+            settle(0.2)
+            checkLayout()
         }
-    }
-
-    private func inspectorIsOpen(in window: NSWindow) -> Bool {
-        views(in: window).contains {
-            String(describing: type(of: $0)).contains("InspectorStyleContext") && !$0.isHiddenOrHasHiddenAncestor
-                && $0.visibleRect.width > 100
-        }
-    }
-
-    private func wait(_ seconds: Double) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
-
-    private func views(in window: NSWindow) -> [NSView] {
-        func descendants(of view: NSView) -> [NSView] {
-            [view] + view.subviews.flatMap { descendants(of: $0) }
-        }
-        return window.contentView?.superview.map { descendants(of: $0) } ?? []
-    }
-
-    private func settle() {
-        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        let faults = try invalidSizeReports(since: start)
+        XCTAssertTrue(faults.isEmpty, "SwiftUI reported \(faults.count) invalid control sizes, such as: \(faults.prefix(2))")
     }
 }

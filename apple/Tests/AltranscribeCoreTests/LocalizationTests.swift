@@ -38,24 +38,42 @@ final class LocalizationTests: XCTestCase {
         XCTAssertEqual(status.rendered(language: .simplifiedChinese), "正在翻译 1/3")
         XCTAssertEqual(LocalizedText(verbatim: "Ready").rendered(language: .simplifiedChinese), "Ready")
 
-        var record = TranscriptRecord(title: "English source", source: .file, language: "en", speechModel: "nemotron-en-0.6b")
+        var record = TranscriptRecord(title: "English source", source: .file, language: "en", speechModel: "Apple SpeechTranscriber · en-US")
+        XCTAssertEqual(record.titleOrigin, .generated)
         var line = TranscriptSegment(start: 0, end: 1, text: "Hello <world>")
         line.translation = "你好"
         record.segments = [line]; record.summary = "A summary"; record.summaryLanguage = "en"; record.targetLanguage = "zh"
         var old = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(record)) as? [String: Any])
         old["version"] = 1
         old.removeValue(forKey: "summaryLanguage")
+        old.removeValue(forKey: "titleOrigin")
+        old.removeValue(forKey: "summaryRequested")
         old["error"] = "The API returned an invalid response."
         var oldLines = old["segments"] as! [[String: Any]]
-        oldLines[0]["translationError"] = "模型名称无效。"
+        oldLines[0]["translationError"] = "请在设置中检查模型名称。"
         old["segments"] = oldLines
         let restored = try JSONDecoder().decode(TranscriptRecord.self, from: JSONSerialization.data(withJSONObject: old))
         XCTAssertNil(restored.summaryLanguage)
-        XCTAssertEqual(restored.error?.rendered(language: .simplifiedChinese), "API 返回了无法识别的响应。")
-        XCTAssertEqual(restored.segments[0].translationError?.rendered(language: .english), "Invalid model name.")
+        XCTAssertNil(restored.summaryRequested)
+        XCTAssertNil(restored.titleOrigin)
+        XCTAssertEqual(restored.title, record.title)
+        XCTAssertEqual(AppSettings.speechModelDisplayName(restored.speechModel), SpeechProvider.appleSpeech.title)
+        XCTAssertEqual(AppSettings.appleSpeechLocale(of: restored.speechModel), "en-US")
+        XCTAssertEqual(restored.error?.rendered(language: .simplifiedChinese), "无法读取服务的回复，请检查服务器地址。")
+        XCTAssertEqual(restored.segments[0].translationError?.rendered(language: .english), "Check the model name in Settings.")
         XCTAssertEqual(try JSONDecoder().decode(TranscriptRecord.self, from: JSONEncoder().encode(restored)), restored)
         let failure = LocalizedText(error: AppError("HTTP %@. Rate limit or quota exceeded.", "429"), context: "Summary failed: ")
-        XCTAssertEqual(failure.rendered(language: .simplifiedChinese), "摘要失败：HTTP 429。请求限流或额度不足。")
+        XCTAssertEqual(failure.rendered(language: .simplifiedChinese), "摘要失败：已达到服务限额，请稍后再试或检查套餐（HTTP 429）。")
+        // No code names this text any more, but transcripts saved up to 1.0.1 do.
+        XCTAssertEqual(LocalizedText("The preview translation service did not confirm the final output. Review the last sentence.")
+            .rendered(language: .simplifiedChinese), "最后一句的译文可能不完整，请检查。")
+
+        record.sourcePath = "Classes/English.m4a"
+        record.segments[0].text += "\nGood morning."
+        record.segments[0].translation = "你好\n早上好"
+        let plain = TranscriptExport.render(record, as: .text, language: .simplifiedChinese)
+        XCTAssertTrue(plain.hasSuffix(" · 1 段 · English.m4a\n\n摘要\nA summary\n\n文稿\n" +
+                                    "[00:00] Hello <world>\n        Good morning.\n        你好\n        早上好\n"))
 
         let html = TranscriptExport.render(record, as: .html, language: .simplifiedChinese)
         XCTAssertTrue(html.contains("<html lang=\"zh-Hans\">"))

@@ -2,483 +2,253 @@ import SwiftUI
 import UniformTypeIdentifiers
 import AltranscribeCore
 
+/// The Settings window holds what is set up once: the app's language and look, its folders, the models on this
+/// Mac and the keys of online services. Choices about a session live in the main window's inspector.
 struct SettingsView: View {
     @Bindable var model: AppModel
-    var embedded = false
-    @AppStorage("interfaceLanguage") private var language = "system"
-    @AppStorage("appearance") private var appearance = "system"
-    @State private var models: [String] = []
-    @State private var loadingModels = false
-    @State private var connectionStatus: LocalizedText?
-    @State private var removeModel: URL?
 
     var body: some View {
-        // Keep the scroll container (and its toolbar edge effect) alive when changing pages;
-        // only the sections inside rise into place.
-        Form { pane }
-        .formStyle(.grouped)
-        .fadesUnderBars()
-        .frame(width: embedded ? nil : 600, height: embedded ? nil : 620)
-        .background { if !embedded { UnifiedToolbarWindow() } }
-        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
-        .animation(Motion.content, value: model.settingsPage)
-        .toolbar {
-            ToolbarItem(placement: .principal) {
-                Picker(L("Settings"), selection: $model.settingsPage) {
-                    Text(L("General")).tag(SettingsPage.general)
-                    Text(L("Speech")).tag(SettingsPage.speech)
-                    Text(L("Text Models")).tag(SettingsPage.text)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
+        TabView(selection: $model.settingsPage) {
+            Tab(L("General"), systemImage: "gearshape", value: SettingsPage.general) {
+                GeneralSettings(model: model)
+            }
+            Tab(L("Speech"), systemImage: "waveform", value: SettingsPage.speech) {
+                SpeechSettings(model: model)
+            }
+            Tab(L("Text"), systemImage: "translate", value: SettingsPage.text) {
+                TextSettings(model: model)
             }
         }
-        .onChange(of: model.settings) { _, _ in if !embedded { model.saveSettings() } }
-        .task(id: model.settings.appleSpeechLocale + model.settings.speechProvider.rawValue) {
-            if !embedded && model.settings.speechProvider == .appleSpeech { await model.refreshAppleSpeech() }
-        }
-        // A local text service costs nothing to ask, so its model list loads as soon as the page opens.
-        .task(id: "\(model.settingsPage)|\(model.settings.textEndpoint)") {
-            guard model.settingsPage == .text, model.settings.textProvider == .compatible, models.isEmpty,
-                  (try? APIEndpoint(model.settings.textEndpoint).isLoopback) == true else { return }
-            fetchModels(quietly: true)
-        }
-        .modifier(ErrorAlert(model: model, enabled: !embedded))
-        .confirmationDialog(L("Delete the downloaded model?"), isPresented: Binding(get: { removeModel != nil }, set: { if !$0 { removeModel = nil } })) {
-            Button(L("Delete Model"), role: .destructive) {
-                guard let url = removeModel else { return }
-                do {
-                    try FileManager.default.removeItem(at: url)
-                    if model.settings.modelPath == url.path { model.settings.modelPath = "" }
-                    model.modelRevision += 1
-                } catch { model.error = LocalizedText(error: error) }
-                removeModel = nil
-            }
-        }
+        .tint(Color.ink)
+        .frame(width: 560)
+        .modifier(ErrorAlert(model: model))
+        .onChange(of: model.settings) { _, _ in model.saveSettings() }
     }
+}
 
-    @ViewBuilder private var pane: some View {
-        if model.busy && model.settingsPage != .general {
+// MARK: - General
+
+private struct GeneralSettings: View {
+    @Bindable var model: AppModel
+    @AppStorage("interfaceLanguage") private var language = "system"
+    @AppStorage("appearance") private var appearance = "system"
+
+    var body: some View {
+        Form {
             Section {
-                Label(L("A session is running. Speech and text settings unlock when it ends."), systemImage: "lock.fill")
-                    .foregroundStyle(.secondary)
-            }
-            .transition(.swap)
-        }
-        switch model.settingsPage {
-        case .general: general.transition(.swap)
-        case .speech: speech.transition(.swap)
-        case .text: text.transition(.swap)
-        }
-    }
-
-    private var general: some View {
-        Group {
-            Section(L("Appearance")) {
                 Picker(L("Language"), selection: $language) {
                     Text(L("System")).tag("system")
                     Text("简体中文").tag("zh-Hans")
                     Text("English").tag("en")
                 }
-                Text(L("App text changes immediately. Reopen the app to update macOS menus and system dialogs."))
-                    .font(.caption).foregroundStyle(.secondary)
                 Picker(L("Appearance"), selection: $appearance) {
                     Text(L("System")).tag("system")
                     Text(L("Light")).tag("light")
                     Text(L("Dark")).tag("dark")
                 }
             }
-            Section(L("Floating Captions")) {
-                CaptionControls(model: model)
-                Button(L("Show Caption Window")) { model.showCaptions() }
-            }
-            Section(L("Data & Privacy")) {
-                HStack {
-                    Text(L("Recording Location"))
-                    Spacer()
-                    HStack {
-                        Button(L("Choose Folder…")) { model.chooseRecordingFolder() }.disabled(model.busy)
-                        Menu {
-                            Button(L("Open in Finder")) {
-                                do {
-                                    try FileManager.default.createDirectory(at: model.recordingFolder, withIntermediateDirectories: true)
-                                    NSWorkspace.shared.open(model.recordingFolder)
-                                } catch { model.error = LocalizedText(error: error) }
-                            }
-                            Button(L("Use Default Location")) { model.settings.recordingDirectory = nil; model.saveSettings() }
-                                .disabled(model.busy || model.settings.recordingDirectory == nil)
-                        } label: { Label(L("Recording Location"), systemImage: "ellipsis") }
-                        .labelStyle(.iconOnly)
-                        .menuIndicator(.hidden)
-                        .help(L("Recording Location"))
+            Section {
+                LabeledContent(L("Recordings")) {
+                    Menu {
+                        Button(L("Choose Folder…")) { model.chooseRecordingFolder() }
+                            .disabled(model.busy)
+                        Button(L("Show in Finder")) { reveal(model.recordingFolder) }
+                        Divider()
+                        Button(L("Use Default Folder")) { model.settings.recordingDirectory = nil }
+                            .disabled(model.busy || model.settings.recordingDirectory == nil)
+                    } label: {
+                        Label(FileManager.default.displayName(atPath: model.recordingFolder.path), systemImage: "folder")
                     }
+                    .fixedSize()
+                    .help(model.recordingFolder.path)
                 }
-                Text(model.recordingFolder.path).font(.caption).foregroundStyle(.secondary)
-                    .lineLimit(2).truncationMode(.middle).textSelection(.enabled)
-                Text(L("New recordings use this folder. Existing recordings stay at their saved locations."))
-                    .font(.caption).foregroundStyle(.secondary)
-                LabeledContent(L("Transcript Location")) {
-                    Button(L("Open in Finder")) {
+                LabeledContent(L("Transcripts")) {
+                    Button(L("Show in Finder")) {
                         do { try model.paths.prepare(); NSWorkspace.shared.open(model.paths.root) }
                         catch { model.error = LocalizedText(error: error) }
                     }
                 }
-                Text(L("Recordings are saved when Save Recording is on. Transcripts stay on this Mac; API keys are stored in macOS Keychain. Online services receive the relevant audio or text."))
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            Section {
-                HStack(spacing: 14) {
-                    Image(nsImage: NSApp.applicationIconImage)
-                        .resizable()
-                        .frame(width: 52, height: 52)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Altranscribe").font(.headline)
-                        Text((Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0.1") + " · macOS")
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .padding(.vertical, 4)
             }
         }
+        .formStyle(.grouped)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
-    // MARK: - Speech
+    private func reveal(_ folder: URL) {
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            NSWorkspace.shared.open(folder)
+        } catch { model.error = LocalizedText(error: error) }
+    }
+}
 
-    /// This page serves live sessions and files alike, and the two can use different models. Say which
-    /// of them the terms reach when it is only one.
-    private var vocabularyNote: String {
-        if !model.settings.supportsVocabulary { return L("Used for live transcription only with the selected models.") }
-        if !model.settings.supportsVocabulary(live: true) {
-            return L("Used for file transcription. The selected live translation mode does not use these terms.")
-        }
-        return L("Helps recognize names and terms without rewriting the original text.")
+// MARK: - Speech
+
+/// Every engine with what it needs before it can be used: models to download, or a key. The engine in use,
+/// or the one the main window asked about, starts open.
+private struct SpeechSettings: View {
+    @Bindable var model: AppModel
+    @State private var expanded: Set<SpeechProvider> = []
+    @State private var keys: [String: Bool] = [:]
+    @State private var deletion: ModelDeletion?
+
+    private struct ModelDeletion: Identifiable {
+        let url: URL
+        let engine: SpeechProvider
+        var id: String { url.path }
     }
 
-    private var speech: some View {
-        Group {
-            Section {
-                Picker(L("Speech Engine"), selection: $model.settings.speechProvider) {
-                    ForEach(SpeechProvider.allCases) { Text($0.title).tag($0) }
-                }
-                if model.settings.offersLanguageChoice {
-                    Picker(model.settings.offersLanguageChoice(live: true) ? L("Language") : L("File Transcription Language"),
-                           selection: $model.settings.sourceLanguage) {
-                        ForEach(AppSettings.languages, id: \.0) { Text($0.1).tag($0.0) }
+    var body: some View {
+        Form {
+            Section(L("On This Mac")) {
+                engine(.nemotron) {
+                    ForEach(NemotronModel.catalog) { item in
+                        ModelRow(title: item.shortTitle, fact: Localization.byteCount(item.bytes), card: item.modelCard,
+                                 state: state(id: item.id, installed: installed(item)), model: model,
+                                 download: { model.download(item) },
+                                 delete: { deletion = ModelDeletion(url: item.directory(in: model.paths.models), engine: .nemotron) })
                     }
                 }
-            }
-            Section {
-                if model.settings.usesBatchLiveAudio {
-                    Picker(L("Live Audio Chunks"), selection: Binding(get: { model.settings.liveChunkMode ?? .automatic },
-                        set: { model.settings.liveChunkMode = $0 })) {
-                        ForEach(LiveChunkMode.allCases) { Text($0.title).tag($0) }
+                engine(.fluidAudio) {
+                    ForEach(FluidAudioModel.allCases) { item in
+                        ModelRow(title: item.shortTitle, fact: item.languages, card: item.modelCard,
+                                 state: state(id: item.id, installed: installed(item)), model: model,
+                                 download: { model.download(item) },
+                                 delete: { deletion = ModelDeletion(url: item.directory(in: model.paths.models), engine: .fluidAudio) })
                     }
-                    Text(L("Automatic cuts at pauses and waits at most 4 seconds. Shorter chunks respond faster but have less context."))
-                        .font(.caption).foregroundStyle(.secondary)
-                } else {
-                    Label(L("Continuous streaming · No audio slicing"), systemImage: "waveform")
-                        .foregroundStyle(.secondary)
                 }
-                Toggle(L("Adaptive gain for quiet speech"), isOn: Binding(get: { model.settings.adaptiveInputGain ?? true },
-                    set: { model.settings.adaptiveInputGain = $0 }))
-                Toggle(L("Apple microphone voice processing"), isOn: Binding(get: { model.settings.microphoneVoiceProcessing ?? false },
-                    set: { model.settings.microphoneVoiceProcessing = $0 }))
-            } header: { Text(L("Live Audio")) }
-              footer: { Text(L("Gain helps quiet or distant voices. Apple's microphone processing reduces noise but may suppress distant speakers; leave it off for lectures or virtual inputs. It only processes microphone input and may lower other apps' audio.")) }
-            switch model.settings.speechProvider {
-            case .whisper: whisper
-            case .nemotron: nemotron
-            case .fluidAudio: fluidAudio
-            case .appleSpeech: appleSpeech
-            case .compatible, .gemini: cloudSpeech
+                engine(.whisper) {
+                    ForEach(WhisperModel.catalog) { item in
+                        ModelRow(title: item.title, fact: Localization.byteCount(item.bytes), card: nil,
+                                 state: state(id: item.id, installed: installed(item)), model: model,
+                                 download: { model.download(item) },
+                                 delete: { deletion = ModelDeletion(url: model.paths.models.appendingPathComponent(item.filename), engine: .whisper) })
+                    }
+                    Toggle(L("Use GPU"), isOn: $model.settings.useGPU)
+                        .padding(.top, 8)
+                    Button(L("Choose Model File…"), action: chooseWhisperFile)
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                engine(.cohere) {
+                    ModelRow(title: CohereModel.title,
+                             fact: Localization.byteCount(CohereModel.pinned.bytes), card: CohereModel.modelCard,
+                             state: state(id: CohereModel.id, installed: cohereInstalled), model: model,
+                             download: { model.downloadCohere() },
+                             delete: { deletion = ModelDeletion(url: CohereModel.pinned.directory(in: model.paths.models), engine: .cohere) })
+                }
             }
-            if model.settings.supportsVocabulary || model.settings.supportsVocabulary(live: true) {
-                Section {
-                    SettingsTextField(L("Vocabulary"), text: $model.settings.vocabulary,
-                                      prompt: L("Names and terms, separated by commas"), multiline: true)
-                } header: { Text(L("Vocabulary")) }
-                  footer: { Text(vocabularyNote) }
+            Section(L("Online")) {
+                engine(.compatible) {
+                    APIKeyRow(endpoint: model.settings.speechEndpoint(for: .compatible))
+                        .id(model.settings.speechEndpoint(for: .compatible))
+                    DisclosureGroup(L("Advanced")) {
+                        SettingsTextField(L("Server"), text: Binding(
+                            get: { model.settings.speechBaseURL == TextService.openAIAddress ? "" : model.settings.speechBaseURL },
+                            set: { value in
+                                let address = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                                model.settings.speechBaseURL = address.isEmpty ? TextService.openAIAddress : address
+                            }), prompt: TextService.openAIAddress)
+                        SettingsTextField(L("Custom Model"), text: Binding(
+                            get: { model.settings.speechModelOverride ?? "" },
+                            set: { model.settings.speechModelOverride = $0.isEmpty ? nil : $0 }), prompt: L("None"))
+                    }
+                }
+                engine(.gemini) {
+                    APIKeyRow(endpoint: model.settings.speechEndpoint(for: .gemini))
+                }
             }
         }
+        .formStyle(.grouped)
         .disabled(model.busy)
-        // Switching engines, downloads finishing and models being deleted all rearrange the pane as content.
-        .animation(Motion.content, value: model.settings.speechProvider)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            // A download belongs to the app, independent of the session locking these settings.
+            if let title = model.downloadingModelTitle {
+                HStack(spacing: 10) {
+                    if let progress = model.downloadProgress {
+                        ProgressView(value: progress).progressViewStyle(.circular).controlSize(.small)
+                    } else { ProgressView().controlSize(.small) }
+                    Text(title).lineLimit(1).truncationMode(.middle)
+                    Spacer()
+                    Button(L("Stop Download"), action: model.cancelDownload)
+                }
+                .padding(.horizontal, 20).padding(.vertical, 12)
+                .background(.bar)
+            }
+        }
+        .frame(height: 560)
         .animation(Motion.quick, value: model.downloadID)
         .animation(Motion.quick, value: model.modelRevision)
-    }
-
-    @ViewBuilder private var whisper: some View {
-        Section(L("On-device Compute")) {
-            Toggle(L("Use Metal GPU Acceleration"), isOn: $model.settings.useGPU)
-            LabeledContent(L("Current Model")) {
-                Text(model.settings.speechModelTitle(live: true)).lineLimit(1).truncationMode(.middle)
-                    .foregroundStyle(model.settings.effectiveModelPath.isEmpty ? AnyShapeStyle(Color.orange) : AnyShapeStyle(.primary))
-            }
-            Button(L("Choose Existing Model…")) { chooseModel() }
+        .onAppear { open(model.settingsFocus ?? model.settings.speechProvider) }
+        .onChange(of: model.settingsFocus) { _, engine in if let engine { open(engine) } }
+        .task {
+            await refreshKeys()
+            for await _ in NotificationCenter.default.notifications(named: KeychainStore.changed) { await refreshKeys() }
         }
-        Section {
-            ForEach(WhisperModel.catalog) { item in
-                ModelRow(title: item.title, detail: Localization.byteCount(item.bytes), symbol: "waveform",
-                         inUse: installed(item) && model.settings.modelPath == model.paths.models.appendingPathComponent(item.filename).path) {
-                    if model.downloadID == item.id {
-                        DownloadStatus(model: model)
-                    } else if installed(item) {
-                        if model.settings.modelPath != model.paths.models.appendingPathComponent(item.filename).path {
-                            Button(L("Use")) { model.settings.modelPath = model.paths.models.appendingPathComponent(item.filename).path }
-                        }
-                        Button(role: .destructive) { removeModel = model.paths.models.appendingPathComponent(item.filename) } label: { Image(systemName: "trash") }
-                            .buttonStyle(.borderless).help(L("Delete Model"))
-                    } else {
-                        Button(L("Download"), systemImage: "arrow.down.circle") { model.download(item) }.disabled(model.downloadID != nil)
-                    }
-                }
-            }
-        } header: { Text(L("Multilingual Whisper Models")) }
-          footer: { Text(L("Models are downloaded separately and verified with SHA-256. Large v3 is the full model; Turbo is smaller and faster.")) }
-    }
-
-    @ViewBuilder private var nemotron: some View {
-        Section(L("On-device Streaming")) {
-            LabeledContent(L("Current Model")) {
-                Text(model.settings.nemotronModel.multilingual ? L("Nemotron 3.5 · Multilingual") : L("Nemotron · English")).lineLimit(1)
-            }
-            LabeledContent(L("Compute"), value: "CPU · INT8")
-            Text(L("English is the default. Captions update as you speak, settle after a pause, and finish the last sentence when stopped. Recognition runs offline."))
-                .font(.caption).foregroundStyle(.secondary)
-        }
-        Section {
-            ForEach(NemotronModel.catalog) { item in
-                ModelRow(title: item.multilingual ? L("3.5 Multilingual") : L("English · Default"),
-                         detail: Localization.byteCount(item.bytes), symbol: item.multilingual ? "globe" : "character.bubble",
-                         link: item.modelCard, inUse: installed(item) && model.settings.nemotronModel.id == item.id) {
-                    if model.downloadID == item.id {
-                        DownloadStatus(model: model)
-                    } else if installed(item) {
-                        if model.settings.nemotronModel.id != item.id {
-                            Button(L("Use")) { model.settings.nemotronModelID = item.id }
-                        }
-                        Button(role: .destructive) { removeModel = item.directory(in: model.paths.models) } label: { Image(systemName: "trash") }
-                            .buttonStyle(.borderless).help(L("Delete Model"))
-                    } else {
-                        Button(L("Download"), systemImage: "arrow.down.circle") { model.download(item) }
-                            .disabled(model.downloadID != nil)
-                    }
-                }
-            }
-        } header: { Text(L("Nemotron Models")) }
-          footer: { Text(L("The English model recognizes English only; choose 3.5 Multilingual for Chinese and other languages. All four files must pass SHA-256 verification before installation.")) }
-    }
-
-    @ViewBuilder private var fluidAudio: some View {
-        Section(L("On-device Compute")) {
-            LabeledContent(L("Current Model"), value: model.settings.fluidAudioModel.title)
-            LabeledContent(L("Compute"), value: "Core ML · CPU + Neural Engine")
-            Text(L("Parakeet v2 recognizes English. V3 and Ultra detect 25 European languages automatically; Chinese is not supported. Ultra uses further-trained v3 weights."))
-                .font(.caption).foregroundStyle(.secondary)
-        }
-        Section(L("FluidAudio Models")) {
-            ForEach(FluidAudioModel.allCases) { item in
-                ModelRow(title: item.title, detail: "Parakeet TDT · 0.6B", symbol: "cpu", link: item.modelCard,
-                         inUse: item.isInstalled(in: model.paths.models) && model.settings.fluidAudioModel == item) {
-                    if model.downloadID == item.id {
-                        DownloadStatus(model: model)
-                    } else if item.isInstalled(in: model.paths.models) {
-                        if model.settings.fluidAudioModel != item {
-                            Button(L("Use")) { model.settings.fluidAudioModelID = item.id }
-                        }
-                        Button(role: .destructive) { removeModel = item.directory(in: model.paths.models) } label: { Image(systemName: "trash") }
-                            .buttonStyle(.borderless).help(L("Delete Model")).disabled(model.downloadID != nil)
-                    } else {
-                        Button(L("Download"), systemImage: "arrow.down.circle") { model.download(item) }.disabled(model.downloadID != nil)
-                    }
-                }
-            }
-        }
-        chunkedLocalNote
-    }
-
-    @ViewBuilder private var appleSpeech: some View {
-        Section(L("System Language Model")) {
-            Picker(L("Language"), selection: Binding(get: { model.settings.appleSpeechLocale },
-                                                     set: { model.settings.appleSpeechLocaleID = $0 })) {
-                if !model.appleSpeechLocales.contains(model.settings.appleSpeechLocale) {
-                    Text(localeName(model.settings.appleSpeechLocale)).tag(model.settings.appleSpeechLocale)
-                }
-                ForEach(model.appleSpeechLocales, id: \.self) { Text(localeName($0)).tag($0) }
-            }.disabled(model.downloadID == "apple-speech")
-            LabeledContent(L("Model Status"), value: model.appleSpeechStatus.title)
-            LabeledContent(L("Compute"), value: L("Managed by macOS"))
-            HStack {
-                if model.downloadID == "apple-speech" {
-                    ProgressView().controlSize(.small)
-                    Button(L("Cancel")) { model.downloadTask?.cancel() }
-                } else if model.appleSpeechStatus == .downloadRequired || model.appleSpeechStatus == .downloading {
-                    Button(L("Install Language Model"), systemImage: "arrow.down.circle") { model.installAppleSpeech() }
-                        .disabled(model.downloadID != nil)
-                }
-                Button(L("Refresh Status")) { Task { await model.refreshAppleSpeech() } }
-                    .disabled(model.downloadID == "apple-speech")
-            }
-            Text(L("Choose the spoken language explicitly. macOS manages and updates these on-device models; availability depends on this Mac. No speech API key is needed."))
-                .font(.caption).foregroundStyle(.secondary)
-        }
-        Section {
-            Text(L("Apple Speech streams words as you speak. Stable phrases are translated without waiting for a long pause; stopping finalizes the last words."))
-                .font(.caption).foregroundStyle(.secondary)
+        .confirmationDialog(L("Delete this model?"), isPresented: Binding(get: { deletion != nil }, set: { if !$0 { deletion = nil } }),
+                            presenting: deletion) { item in
+            Button(L("Delete"), role: .destructive) { model.deleteModel(at: item.url, of: item.engine) }
         }
     }
 
-    @ViewBuilder private var cloudSpeech: some View {
-        let provider = model.settings.speechProvider
-        Section(L("Service")) {
-            if provider == .compatible {
-                SettingsTextField(L("Service URL"), text: $model.settings.speechBaseURL, prompt: "https://api.openai.com/v1")
-                if !model.settings.usesCloudLive {
-                    Label(L("A custom endpoint must implement audio/transcriptions. Live audio follows the chunk setting above; Realtime transcription is OpenAI only."),
-                          systemImage: "exclamationmark.triangle.fill")
-                        .font(.caption).foregroundStyle(.orange)
-                    Button(L("Use OpenAI Endpoint")) { model.settings.speechBaseURL = "https://api.openai.com/v1" }
+    /// One engine's group. Its label says whether the engine can be used.
+    private func engine<Content: View>(_ engine: SpeechProvider, @ViewBuilder content: () -> Content) -> some View {
+        let rows = content()
+        return DisclosureGroup(isExpanded: Binding(get: { expanded.contains(engine) }, set: { open in
+            if open { expanded.insert(engine) } else { expanded.remove(engine) }
+        })) {
+            // The engine's rows start where its name does, not under the disclosure arrow.
+            Group { rows }.padding(.leading, 12)
+        } label: {
+            HStack(spacing: 8) {
+                Text(engine.title)
+                Spacer(minLength: 8)
+                if usable(engine) {
+                    // In the same column as the models' marks below it.
+                    Image(systemName: "checkmark")
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 28)
+                        .accessibilityLabel(L("Ready"))
                 }
-            }
-            CredentialEditor(endpoint: model.settings.speechEndpoint).id(model.settings.speechEndpoint)
-        }
-        if model.settings.usesCloudLive {
-            Section {
-                // Two short segments behave the same for every provider; the models are named underneath.
-                Picker(L("Live Mode"), selection: Binding(get: { model.settings.cloudDirectTranslation ?? true },
-                                                          set: { model.settings.cloudDirectTranslation = $0 })) {
-                    Text(L("Transcribe")).tag(false)
-                    Text(L("Translate Directly")).tag(true)
-                }
-                .pickerStyle(.segmented)
-                LabeledContent(L("In Effect")) {
-                    Label(model.settings.liveSpeechModel, systemImage: "checkmark.circle.fill")
-                        .foregroundStyle(.tint)
-                }
-                if (model.settings.cloudDirectTranslation ?? true) && !model.settings.translate {
-                    HStack(alignment: .firstTextBaseline, spacing: 12) {
-                        Label(L("Translation is off, so live sessions transcribe. Turn on Translate to translate directly from audio."), systemImage: "info.circle")
-                            .font(.caption).foregroundStyle(.secondary)
-                        Spacer(minLength: 0)
-                        Button(L("Turn On Translate")) { model.settings.translate = true }
-                    }
-                }
-            } header: { Text(L("Live Speech")) }
-              footer: { Text(L("Transcription uses %@. Direct translation uses %@, returns both the original and translated text, and needs only the speech key. Generated audio is never played, but the service still bills it.",
-                               AppSettings.liveSpeechModel(provider: provider, direct: false), AppSettings.liveSpeechModel(provider: provider, direct: true))) }
-        }
-        Section(L("File Transcription")) {
-            if provider == .compatible {
-                ModelChoice(presets: OpenAITranscriptionModel.allCases.map(\.rawValue),
-                            label: { name in OpenAITranscriptionModel(rawValue: name)?.isDeprecated == true ? name + " · " + L("legacy") : name },
-                            selection: $model.settings.speechModel, custom: $model.settings.speechModelOverride)
-                if model.settings.openAITranscriptionModel?.isDeprecated == true {
-                    Text(L("This legacy OpenAI model is scheduled to shut down on February 26, 2027. For new use, choose gpt-transcribe."))
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                if model.settings.openAITranscriptionModel == .diarize {
-                    Text(L("This model does not accept vocabulary hints. This app uses its text output without speaker labels."))
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-            } else {
-                LabeledContent(L("File Transcription Model"), value: model.settings.effectiveGeminiSpeechModel)
-            }
-        }
-        Section {
-            Text(model.settings.usesCloudLive ?
-                 L("Files use chunks of up to ten minutes. Live cloud sessions renew before expiry. Timestamps are estimates; paid requests are not replayed automatically.") :
-                 L("Custom endpoints use the live chunk setting above and chunks of up to ten minutes for files."))
-                .font(.caption).foregroundStyle(.secondary)
-            if provider == .gemini {
-                Text(L("Gemini live translation is a preview. If the service does not confirm finalization, the saved record asks you to review the last sentence."))
-                    .font(.caption).foregroundStyle(.secondary)
             }
         }
     }
 
-    // MARK: - Text
-
-    private var text: some View {
-        Group {
-            Section(L("Text Processing")) {
-                Toggle(L("Translate"), isOn: $model.settings.translate)
-                Picker(L("Target Language"), selection: $model.settings.targetLanguage) {
-                    ForEach(AppSettings.languages.filter { $0.0 != "auto" }, id: \.0) { Text($0.1).tag($0.0) }
-                }
-                Toggle(L("Summarize when finished"), isOn: $model.settings.summarize)
-            }
-            Section {
-                Picker(L("Text Service"), selection: Binding(get: { model.settings.textProvider },
-                                                             set: { switchService(provider: $0) })) {
-                    ForEach(TextProvider.allCases) { Text($0.title).tag($0) }
-                }
-                if model.settings.textProvider == .compatible {
-                    SettingsTextField(L("API Base URL"), text: $model.settings.textBaseURL, prompt: "http://127.0.0.1:11434/v1")
-                    LabeledContent(L("Quick Fill")) {
-                        HStack(spacing: 8) {
-                            Button("Ollama") { switchService(baseURL: "http://127.0.0.1:11434/v1") }
-                            Button("OpenAI") { switchService(baseURL: "https://api.openai.com/v1") }
-                        }
-                    }
-                }
-                if model.settings.textProvider == .apple {
-                    LabeledContent(L("Model"), value: NativeAppleText.modelName)
-                    if let issue = NativeAppleText.availabilityIssue {
-                        Label(issue.text, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
-                    } else {
-                        Label(L("Ready on this Mac"), systemImage: "checkmark.circle").foregroundStyle(.secondary)
-                    }
-                } else {
-                    ModelChoice(presets: model.settings.textModelPresets, fetched: models,
-                            selection: $model.settings.textModel, custom: $model.settings.textModelOverride)
-                    LabeledContent(L("Model List")) {
-                        HStack(spacing: 8) {
-                            if let connectionStatus {
-                                Text(connectionStatus.text).font(.caption).foregroundStyle(.secondary).transition(.opacity)
-                            }
-                            if loadingModels { ProgressView().controlSize(.small).transition(.opacity) }
-                            Button(L("Fetch Models")) { fetchModels() }.disabled(loadingModels)
-                        }
-                        .animation(Motion.quick, value: loadingModels)
-                    }
-                    if model.settings.textProvider == .anthropic {
-                        SettingsTextField(L("Workspace ID (optional)"),
-                                          text: Binding(get: { model.settings.anthropicWorkspaceID ?? "" }, set: { model.settings.anthropicWorkspaceID = $0 }),
-                                          prompt: "wrkspc_…")
-                    }
-                    CredentialEditor(endpoint: model.settings.textEndpoint).id(model.settings.textEndpoint)
-                }
-            } header: { Text(L("Service")) } footer: { Text(serviceNote) }
-        }
-        .disabled(model.busy)
-        .animation(Motion.content, value: models)
-        .animation(Motion.content, value: model.settings.textProvider)
-        .onChange(of: model.settings.textEndpoint) { _, _ in models = []; connectionStatus = nil }
+    private func open(_ engine: SpeechProvider) {
+        if engine != .appleSpeech { expanded.insert(engine) }
+        model.settingsFocus = nil
     }
 
-    private var serviceNote: String {
-        switch model.settings.textProvider {
-        case .compatible:
-            L("File translation and summaries use this text model; live direct speech translation uses the speech service. Ollama must be running with a text model installed; a local model list loads automatically. Online services use HTTPS, and keys are saved separately for each API base URL.")
-        case .gemini, .anthropic:
-            L("File translation and summaries use this text model; live direct speech translation uses the speech service. Keys are saved separately for each API base URL. Fetching the model list does not run inference.")
-        case .apple:
-            L("Translation and summaries run on this Mac with Apple's system model. No API key or bundled model is needed. Long transcripts are summarized in sections. Requires Apple Intelligence to be enabled and ready.") + "\n\n" +
-            L("Apple's content checks can reject ordinary quotations or sensitive topics. Translation and summaries may be refused; if this happens often, choose another text service.")
+    private func usable(_ engine: SpeechProvider) -> Bool {
+        _ = model.modelRevision
+        let models = model.paths.models
+        switch engine {
+        case .nemotron: return NemotronModel.catalog.contains { $0.isInstalled(in: models) }
+        case .fluidAudio: return FluidAudioModel.allCases.contains { $0.isInstalled(in: models) }
+        case .whisper: return WhisperModel.catalog.contains { installed($0) } || FileManager.default.fileExists(atPath: model.settings.modelPath)
+        case .cohere: return cohereInstalled
+        case .appleSpeech: return true
+        case .compatible, .gemini:
+            let endpoint = model.settings.speechEndpoint(for: engine)
+            return (try? APIEndpoint(endpoint).isLoopback) == true || keys[endpoint] == true
+                || (engine == .compatible && model.settings.speechKeyOptional)
         }
     }
-    private func switchService(provider: TextProvider? = nil, baseURL: String? = nil) {
-        model.settings.switchTextService(provider: provider, baseURL: baseURL)
-        models = []; connectionStatus = nil
-    }
-    private var chunkedLocalNote: some View {
-        Section {
-            Text(L("Live audio follows the chunk setting above. Files use 20-second chunks. Stopping retains the final audio. Recognition stays on this Mac."))
-                .font(.caption).foregroundStyle(.secondary)
+
+    private func refreshKeys() async {
+        var found: [String: Bool] = [:]
+        for engine in SpeechProvider.online {
+            let endpoint = model.settings.speechEndpoint(for: engine)
+            found[endpoint] = (try? await model.serviceKeys.contains(endpoint)) ?? false
         }
+        keys = found
     }
-    private func localeName(_ identifier: String) -> String {
-        InterfaceLanguage.current.locale.localizedString(forIdentifier: identifier) ?? identifier
+
+    private func state(id: String, installed: Bool) -> ModelRow.State {
+        if model.downloadID == id { return .downloading(model.downloadProgress) }
+        return installed ? .installed : .available
     }
     private func installed(_ item: WhisperModel) -> Bool {
         _ = model.modelRevision
@@ -488,234 +258,373 @@ struct SettingsView: View {
         _ = model.modelRevision
         return item.isInstalled(in: model.paths.models)
     }
-    private func chooseModel() {
+    private func installed(_ item: FluidAudioModel) -> Bool {
+        _ = model.modelRevision
+        return item.isInstalled(in: model.paths.models)
+    }
+    private var cohereInstalled: Bool {
+        _ = model.modelRevision
+        return CohereModel.pinned.isInstalled(in: model.paths.models)
+    }
+    private func chooseWhisperFile() {
         let panel = NSOpenPanel()
-        panel.title = L("Choose Existing Model…")
-        panel.prompt = L("Use")
+        panel.title = L("Choose Model File…")
+        panel.prompt = L("Choose")
         panel.allowedContentTypes = [.data]
         panel.allowsMultipleSelection = false
-        if panel.runModal() == .OK, let url = panel.url { model.settings.modelPath = url.path }
-    }
-    /// Lists the service's models. A quiet fetch, run on the page's behalf, reports failure inline
-    /// instead of raising the app's alert.
-    private func fetchModels(quietly: Bool = false) {
-        loadingModels = true; connectionStatus = nil
-        let endpoint = model.settings.textEndpoint
-        let provider = model.settings.textProvider
-        let workspace = model.settings.anthropicWorkspaceID
-        Task {
-            defer { loadingModels = false }
-            do {
-                let key = try await KeychainStore.read(endpoint: endpoint)
-                let fetched = try await APIClient().models(endpoint: endpoint, provider: provider, key: key, workspace: workspace)
-                guard endpoint == model.settings.textEndpoint, provider == model.settings.textProvider else { return }
-                models = fetched
-                connectionStatus = LocalizedText("Models found: %@", String(models.count))
-            } catch {
-                if quietly { connectionStatus = LocalizedText("Model list unavailable: %@", LocalizedText(error: error).text) }
-                else { model.error = LocalizedText(error: error) }
-            }
+        if panel.runModal() == .OK, let url = panel.url {
+            model.settings.modelPath = url.path
+            model.modelRevision += 1
         }
     }
 }
 
-/// A labelled row with a visible, bordered field, so the prompt reads as a placeholder and
-/// never as the row's title.
-struct SettingsTextField: View {
+/// One downloadable model: its name, one fact about it, and a fixed place on the right for its state, so a
+/// download, its progress and the installed mark appear in the same spot. The model card and Delete appear
+/// on hover and in the row's menu.
+private struct ModelRow: View {
+    enum State: Equatable { case available, downloading(Double?), installed }
     let title: String
-    @Binding var text: String
-    var prompt: String
-    var multiline = false
-
-    init(_ title: String, text: Binding<String>, prompt: String, multiline: Bool = false) {
-        self.title = title; _text = text; self.prompt = prompt; self.multiline = multiline
-    }
-
-    var body: some View {
-        LabeledContent(title) {
-            TextField("", text: $text, prompt: Text(prompt), axis: multiline ? .vertical : .horizontal)
-                .lineLimit(multiline ? 2...4 : 1...1)
-                .textFieldStyle(.roundedBorder)
-                .multilineTextAlignment(.leading)
-                .frame(maxWidth: 420)
-        }
-    }
-}
-
-/// The service's models plus a Custom entry that reveals a name field. A custom name, or a chosen
-/// name the service's list does not confirm, is flagged where it is chosen.
-private struct ModelChoice: View {
-    let presets: [String]
-    var fetched: [String] = []
-    var label: (String) -> String = { $0 }
-    @Binding var selection: String
-    @Binding var custom: String?
-    private static let customTag = "\u{1}custom"
-
-    private var options: [String] { presets + fetched.filter { !presets.contains($0) } }
-
-    var body: some View {
-        Picker(L("Model"), selection: Binding(get: { custom != nil ? Self.customTag : selection }, set: { value in
-            if value == Self.customTag { custom = custom ?? selection } else { custom = nil; selection = value }
-        })) {
-            if custom == nil && !options.contains(selection) {
-                Text(selection.isEmpty ? L("Select Model") : selection).tag(selection)
-            }
-            ForEach(options, id: \.self) { Text(label($0)).tag($0) }
-            Divider()
-            Text(L("Custom Name…")).tag(Self.customTag)
-        }
-        if custom != nil {
-            SettingsTextField(L("Custom Model Name"), text: Binding(get: { custom ?? "" }, set: { custom = $0 }),
-                              prompt: L("Exactly as the service names it"))
-            Label(L("A custom model name is in use. The app has not checked it against the service."), systemImage: "exclamationmark.triangle.fill")
-                .font(.caption).foregroundStyle(.orange)
-        } else if !presets.isEmpty && !selection.isEmpty && !options.contains(selection) {
-            Label(L("This model is not in the service's preset list. Fetch the model list to check it."), systemImage: "exclamationmark.triangle.fill")
-                .font(.caption).foregroundStyle(.orange)
-        }
-    }
-}
-
-/// A download in progress: how far it has got, once the first part has arrived, and the way to stop it.
-private struct DownloadStatus: View {
+    let fact: String
+    let card: URL?
+    let state: State
     let model: AppModel
-    var body: some View {
-        if let progress = model.downloadProgress {
-            Text(progress.formatted(.percent.precision(.fractionLength(0)).locale(InterfaceLanguage.current.locale)))
-                .font(.callout.monospacedDigit())
-                .foregroundStyle(.secondary)
-            ProgressView(value: progress)
-                .progressViewStyle(.circular)
-                .controlSize(.small)
-        } else {
-            ProgressView().controlSize(.small)
-        }
-        Button(L("Cancel")) { model.downloadTask?.cancel() }
-    }
-}
+    let download: () -> Void
+    let delete: () -> Void
+    @SwiftUI.State private var hovering = false
+    @SwiftUI.State private var initiallyInstalled: Bool
 
-/// One downloadable model: an icon tile that fills in when the model is in use, its name and size, and its actions.
-/// Choosing a model, or finishing its download, draws the Selected checkmark.
-private struct ModelRow<Accessory: View>: View {
-    let title: String
-    let detail: String
-    let symbol: String
-    var link: URL?
-    let inUse: Bool
-    var accessory: Accessory
-    @State private var initiallyInUse: Bool
-
-    init(title: String, detail: String, symbol: String, link: URL? = nil, inUse: Bool, @ViewBuilder accessory: () -> Accessory) {
-        self.title = title; self.detail = detail; self.symbol = symbol; self.link = link; self.inUse = inUse
-        self.accessory = accessory()
-        _initiallyInUse = State(initialValue: inUse)
+    init(title: String, fact: String, card: URL?, state: State, model: AppModel,
+         download: @escaping () -> Void, delete: @escaping () -> Void) {
+        self.title = title; self.fact = fact; self.card = card; self.state = state; self.model = model
+        self.download = download; self.delete = delete
+        _initiallyInstalled = SwiftUI.State(initialValue: state == .installed)
     }
 
     var body: some View {
         HStack(spacing: 12) {
-            // The tile stays the same; the Selected mark alone says which model is in use.
-            Image(systemName: symbol)
-                .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(.tint)
-                .frame(width: 32, height: 32)
-                .background(.tint.opacity(0.12), in: .rect(cornerRadius: 8))
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                HStack(spacing: 8) {
-                    Text(detail)
-                    if let link { Link(L("Model Card & License"), destination: link) }
-                }
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                Text(fact).font(.caption).foregroundStyle(.secondary)
             }
             Spacer(minLength: 8)
-            if inUse {
-                HStack(spacing: 5) {
-                    DrawnCheckmark(animated: !initiallyInUse)
-                    Text(L("Selected"))
+            HStack(spacing: 4) {
+                slot {
+                    if let card {
+                        Link(destination: card) { Image(systemName: "info.circle") }
+                            .help(L("Model Card & License"))
+                            .accessibilityLabel(L("Model Card & License"))
+                            .opacity(hovering ? 1 : 0)
+                            .allowsHitTesting(hovering)
+                    }
                 }
-                .font(.callout)
-                .foregroundStyle(.tint)
-                .transition(.opacity)
+                slot {
+                    switch state {
+                    case .downloading(let fraction):
+                        if let fraction { ProgressView(value: fraction).progressViewStyle(.circular).controlSize(.small) }
+                        else { ProgressView().controlSize(.small) }
+                    case .installed:
+                        Button(role: .destructive, action: delete) { Image(systemName: "trash") }
+                            .help(L("Delete Model…"))
+                            .accessibilityLabel(L("Delete Model…"))
+                            .opacity(hovering ? 1 : 0)
+                            .allowsHitTesting(hovering)
+                    case .available:
+                        EmptyView()
+                    }
+                }
+                slot {
+                    switch state {
+                    case .available:
+                        Button(action: download) { Image(systemName: "arrow.down.circle") }
+                            .foregroundStyle(.primary)
+                            .help(L("Download"))
+                            .accessibilityLabel(L("Download"))
+                            .disabled(model.downloadID != nil)
+                    case .downloading:
+                        if !model.busy {
+                            Button(action: model.cancelDownload) { Image(systemName: "stop.circle") }
+                                .help(L("Stop"))
+                                .accessibilityLabel(L("Stop"))
+                        }
+                    case .installed:
+                        DrawnCheckmark(animated: !initiallyInstalled)
+                            .foregroundStyle(.tint)
+                            .accessibilityLabel(L("Installed"))
+                    }
+                }
             }
-            accessory
+            .font(.title3)
+            .buttonStyle(.borderless)
         }
-        .padding(.vertical, 3)
-        .animation(Motion.quick, value: inUse)
+        .padding(.vertical, 2)
+        .contentShape(.rect)
+        .onHover { hovering = $0 }
+        .contextMenu {
+            if let card { Link(L("Model Card & License"), destination: card) }
+            if state == .installed { Button(L("Delete Model…"), role: .destructive, action: delete) }
+        }
+        .animation(Motion.quick, value: hovering)
+        .animation(Motion.quick, value: state)
+    }
+
+    private func slot<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        content().frame(width: 28, height: 28)
     }
 }
 
-/// Saves one API key for an endpoint. The stored key is never shown again; the row says whether
-/// one is saved, and a new entry replaces it.
-struct CredentialEditor: View {
-    let endpoint: String
-    @State private var key = ""
-    @State private var configured = false
-    @State private var saving = false
-    @State private var message: LocalizedText?
+// MARK: - Text
+
+/// The service that translates and summarizes, its model and its key.
+private struct TextSettings: View {
+    @Bindable var model: AppModel
+    @State private var fetched: [String] = []
+    @State private var loading = false
+    @State private var failure: LocalizedText?
+    /// The latest request for the model list; only its answer is shown.
+    @State private var request = 0
 
     var body: some View {
-        LabeledContent(L("API Key")) {
-            HStack(spacing: 8) {
-                SecureField("", text: $key, prompt: Text(configured ? L("Enter a new key to replace the saved one") : L("Paste the key for this service")))
-                    .textFieldStyle(.roundedBorder)
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: 360)
-                    .onSubmit(save)
-                Button(L("Save Key"), action: save)
-                    .disabled(key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                if configured {
-                    Button(L("Remove"), action: remove)
+        let service = model.settings.textService
+        Form {
+            Section {
+                VStack(alignment: .leading, spacing: 4) {
+                    Picker(L("Service"), selection: Binding(get: { service }, set: { choose($0) })) {
+                        Section(L("On This Mac")) { ForEach(TextService.onThisMac) { Text($0.title).tag($0) } }
+                        Section(L("Online")) { ForEach(TextService.online) { Text($0.title).tag($0) } }
+                        Divider()
+                        Text(TextService.custom.title).tag(TextService.custom)
+                    }
+                    if service == .appleIntelligence, let issue = NativeAppleText.availabilityIssue {
+                        Text(issue.text).font(.caption).foregroundStyle(.orange)
+                    }
+                }
+                if service != .appleIntelligence {
+                    if service == .custom {
+                        SettingsTextField(L("Server"), text: Binding(
+                            get: { model.settings.textBaseURL },
+                            set: { address in
+                                model.settings.switchTextService(baseURL: address)
+                                invalidateModels()
+                            }), prompt: "https://example.com/v1")
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        LabeledContent(L("Model")) {
+                            // The picker's arrows line up with the Service picker's above it.
+                            HStack(spacing: 8) {
+                                ZStack {
+                                    if loading {
+                                        ProgressView().controlSize(.small).transition(.opacity)
+                                    } else {
+                                        Button { fetch() } label: { Image(systemName: "arrow.clockwise") }
+                                            .buttonStyle(.borderless)
+                                            .help(L("Refresh Models"))
+                                            .accessibilityLabel(L("Refresh Models"))
+                                            .transition(.opacity)
+                                    }
+                                }
+                                .frame(width: 20)
+                                modelPicker
+                            }
+                        }
+                        if let failure {
+                            Text(failure.text).font(.caption).foregroundStyle(.orange).transition(.opacity)
+                        }
+                    }
+                    if service.takesKey, (try? APIEndpoint(model.settings.textEndpoint)) != nil {
+                        APIKeyRow(endpoint: model.settings.textEndpoint).id(model.settings.textEndpoint)
+                    }
+                }
+                // Shown for every text service: the switch also reaches a speech server of one's own.
+                DisclosureGroup(L("Advanced")) {
+                    if service != .appleIntelligence {
+                        SettingsTextField(L("Custom Model"), text: Binding(
+                            get: { model.settings.textModelOverride ?? "" },
+                            set: { model.settings.textModelOverride = $0.isEmpty ? nil : $0 }), prompt: L("None"))
+                    }
+                    if service == .anthropic {
+                        SettingsTextField(L("Workspace ID"), text: Binding(
+                            get: { model.settings.anthropicWorkspaceID ?? "" },
+                            set: { model.settings.anthropicWorkspaceID = $0.isEmpty ? nil : $0 }), prompt: "wrkspc_…")
+                    }
+                    Toggle(L("Allow HTTP to Tailscale IPs"), isOn: Binding(
+                        get: { model.settings.allowsTailscaleHTTP == true },
+                        set: { model.settings.allowsTailscaleHTTP = $0 ? true : nil }))
                 }
             }
         }
-        .disabled(saving)
-        HStack(spacing: 6) {
-            Image(systemName: configured ? "checkmark.seal.fill" : "key")
-                .foregroundStyle(configured ? AnyShapeStyle(.green) : AnyShapeStyle(.secondary))
-            Text(message?.text ?? (configured ? L("Saved in Keychain for this API address.") : L("No key saved. Local services can go without one.")))
+        .formStyle(.grouped)
+        .fixedSize(horizontal: false, vertical: true)
+        .disabled(model.busy)
+        .animation(Motion.content, value: service)
+        .animation(Motion.quick, value: loading)
+        .animation(Motion.quick, value: failure)
+        // The list is asked for whenever the service or its address changes, and again when a key is saved. An
+        // address being typed is asked about once the typing pauses.
+        .task(id: model.settings.textEndpoint + service.rawValue + String(model.settings.allowsTailscaleHTTP == true)) {
+            // Another service or address: what was listed, or is still on its way, belongs to the one before.
+            invalidateModels()
+            if service == .custom {
+                try? await Task.sleep(for: .milliseconds(700))
+                guard !Task.isCancelled else { return }
+            }
+            fetch()
+            for await _ in NotificationCenter.default.notifications(named: KeychainStore.changed) { fetch() }
         }
-        .font(.caption).foregroundStyle(.secondary)
-        .animation(Motion.quick, value: configured)
+    }
+
+    private var modelPicker: some View {
+        let settings = model.settings
+        let current = settings.effectiveTextModel
+        let options = settings.textModelPresets + fetched.filter { !settings.textModelPresets.contains($0) }
+        return Picker(L("Model"), selection: Binding(get: { current }, set: { value in
+            model.settings.textModel = value
+            model.settings.textModelOverride = nil
+        })) {
+            if current.isEmpty { Text(L("Choose…")).tag("") }
+            else if !options.contains(current) { Text(current).tag(current) }
+            ForEach(options, id: \.self) { Text($0).tag($0) }
+        }
+        .labelsHidden()
+        .fixedSize()
+    }
+
+    private func choose(_ service: TextService) {
+        model.settings.switchTextService(to: service)
+        invalidateModels()
+    }
+
+    private func invalidateModels() {
+        request += 1; fetched = []; failure = nil; loading = false
+    }
+
+    /// Lists the service's models. A service without a saved key is not asked; a failure is said under the row.
+    /// A new request replaces one still on its way, so the list always belongs to the service shown.
+    private func fetch() {
+        let settings = model.settings
+        request += 1
+        let current = request
+        guard settings.textService != .appleIntelligence else { loading = false; failure = nil; return }
+        let endpoint = settings.textEndpoint
+        let address: APIEndpoint
+        do { address = try APIEndpoint(endpoint) } catch {
+            // An address not yet typed is not wrong; any other says what to change.
+            loading = false
+            failure = endpoint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : LocalizedText(error: error)
+            return
+        }
+        let provider = settings.textProvider
+        let workspace = settings.anthropicWorkspaceID
+        loading = true
+        Task {
+            defer { if current == request { loading = false } }
+            do {
+                let key = try await model.serviceKeys.read(endpoint)
+                // A server of one's own may want no key; the other services are asked once one is saved.
+                let keyless = provider == .compatible && address.base.host?.lowercased() != "api.openai.com"
+                guard !key.isEmpty || address.isLoopback || keyless else { if current == request { failure = nil }; return }
+                guard current == request else { return }
+                let models = try await model.api.models(endpoint: endpoint, provider: provider, key: key, workspace: workspace)
+                guard current == request else { return }
+                fetched = models; failure = nil
+            } catch is CancellationError {
+            } catch {
+                guard current == request else { return }
+                failure = LocalizedText(error: error)
+            }
+        }
+    }
+}
+
+// MARK: - Shared rows
+
+/// A labelled row with a visible, bordered field, so the prompt reads as a placeholder and never as the row's title.
+struct SettingsTextField: View {
+    let title: String
+    @Binding var text: String
+    var prompt: String
+
+    init(_ title: String, text: Binding<String>, prompt: String) {
+        self.title = title; _text = text; self.prompt = prompt
+    }
+
+    var body: some View {
+        // A row of its own rather than LabeledContent, which sets the title on the field's first baseline and so
+        // a few points above the middle of the bordered field.
+        HStack(spacing: 12) {
+            Text(title)
+            Spacer(minLength: 8)
+            TextField(title, text: $text, prompt: Text(prompt))
+                .labelsHidden()
+                .textFieldStyle(.roundedBorder)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: 300)
+        }
+    }
+}
+
+/// One service's API key. A saved key is never shown again: the row says it is there and offers to remove it.
+struct APIKeyRow: View {
+    let endpoint: String
+    @State private var key = ""
+    @State private var saved: Bool?
+    @State private var working = false
+    @State private var failure: LocalizedText?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 12) {
+                Text(L("API Key"))
+                Spacer(minLength: 8)
+                ZStack(alignment: .trailing) {
+                    if saved == true {
+                        HStack(spacing: 8) {
+                            Text("••••••••").foregroundStyle(.secondary).accessibilityLabel(L("Saved"))
+                            Button(L("Remove")) { update("") }
+                        }
+                        .transition(.swap)
+                    } else if saved == false {
+                        HStack(spacing: 8) {
+                            SecureField(L("API Key"), text: $key, prompt: Text(L("Paste Key")))
+                                .labelsHidden()
+                                .textFieldStyle(.roundedBorder)
+                                .multilineTextAlignment(.leading)
+                                .frame(maxWidth: 220)
+                                .onSubmit(save)
+                            Button(L("Save"), action: save)
+                                .disabled(key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        }
+                        .transition(.swap)
+                    }
+                }
+            }
+            .disabled(working)
+            if let failure {
+                Text(failure.text).font(.caption).foregroundStyle(.orange)
+            }
+        }
+        .animation(Motion.quick, value: saved)
         .task(id: endpoint) {
-            do { configured = try await KeychainStore.contains(endpoint: endpoint) }
+            do { saved = try await KeychainStore.contains(endpoint: endpoint) }
             catch is CancellationError { }
-            catch { message = LocalizedText(error: error) }
+            catch { saved = false; failure = LocalizedText(error: error) }
         }
     }
 
     private func save() {
         let value = key.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty else { return }
-        updateKey(value)
+        update(value)
     }
-    private func remove() { updateKey("") }
-    private func updateKey(_ value: String) {
-        guard !saving else { return }
-        saving = true
+    private func update(_ value: String) {
+        guard !working else { return }
+        working = true
         Task {
-            defer { saving = false }
+            defer { working = false }
             do {
                 try await KeychainStore.save(value, endpoint: endpoint)
-                key = ""; configured = !value.isEmpty
-                message = LocalizedText(value.isEmpty ? "The saved key was removed." : "Saved to Keychain")
-            } catch { message = LocalizedText(error: error) }
-        }
-    }
-}
-
-/// Gives the Settings window the main window's unified toolbar, so its page picker is the same large toolbar control
-/// on a glass platter beside the window buttons. SwiftUI's Settings scene keeps the preference toolbar style whatever
-/// the scene asks for, and that style puts a smaller picker in a row of its own below the window buttons.
-private struct UnifiedToolbarWindow: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSView { WindowStyler() }
-    func updateNSView(_ view: NSView, context: Context) {}
-
-    private final class WindowStyler: NSView {
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            if let window, window.toolbarStyle != .unified { window.toolbarStyle = .unified }
+                key = ""; saved = !value.isEmpty; failure = nil
+            } catch { failure = LocalizedText(error: error) }
         }
     }
 }

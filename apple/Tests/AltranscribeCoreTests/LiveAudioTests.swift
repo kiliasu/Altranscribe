@@ -15,6 +15,13 @@ final class LiveAudioTests: XCTestCase {
         let fragment = TranscriptSegment(start: 0, end: 2, text: "the maximum number of")
         XCTAssertTrue(SpeechSentenceBoundary.shouldMerge(fragment, nextStart: 2.3))
         XCTAssertFalse(SpeechSentenceBoundary.shouldMerge(fragment, nextStart: 7))
+        var clipped = fragment
+        clipped.text += "." // A recognizer may punctuate a half sentence.
+        let rest = TranscriptSegment(start: 2.3, end: 4, text: "connections.")
+        var batch = LiveSentenceAssembler()
+        XCTAssertEqual(batch.update([clipped, rest], partial: nil).finalized.map(\.text), ["the maximum number of connections."])
+        clipped.text = "the minimum number of."
+        XCTAssertEqual(batch.update([clipped], partial: nil).finalized.map(\.text), ["the minimum number of connections."])
         XCTAssertFalse(SpeechSentenceBoundary.shouldMerge(TranscriptSegment(start: 0, end: 2, text: "That is correct."), nextStart: 2.3))
         let explanation = TranscriptSegment(start: 0, end: 5, text: "Since the transistor itself is a nonlinear device we need")
         XCTAssertTrue(SpeechSentenceBoundary.shouldMerge(explanation, nextStart: 5.2),

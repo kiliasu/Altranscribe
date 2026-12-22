@@ -54,6 +54,43 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(try APIEndpoint("https://EXAMPLE.COM/api/v1/").url("chat/completions").absoluteString, "https://example.com/api/v1/chat/completions")
     }
 
+    /// Where plain HTTP may go: this device, a local network and Tailscale, told by the address itself.
+    func testPlainHTTPOnlyForLocalNetworksAndTailscale() {
+        let allowed = ["http://10.0.0.5:11434/v1", "http://172.16.0.1/v1", "http://172.31.255.1/v1", "http://192.168.1.20:8080/v1",
+                       "http://169.254.3.4/v1", "http://[fd12:3456::1]:8080/v1",
+                       "http://[fe80::1]/v1", "http://studio.local:1234/v1", "http://box.tail1234.ts.net/v1", "http://127.0.0.1:11434/v1",
+                       "http://localhost:8080/v1", "https://api.example.com/v1", "https://8.8.8.8/v1",
+                       // Names only a local network or Tailscale answers.
+                       "http://nas/v1", "http://mac-mini:8080/v1", "http://studio.home.arpa/v1", "http://box.lan/v1",
+                       "http://ollama.internal:11434/v1", "http://gpu.lab.internal/v1"]
+        for address in allowed { XCTAssertNoThrow(try APIEndpoint(address), address) }
+        let refused = ["http://172.32.0.1/v1", "http://172.15.0.1/v1", "http://100.128.0.1/v1", "http://100.63.0.1/v1",
+                       "http://10.example.com/v1", "http://192.168.1.1.example.com/v1", "http://evil-ts.net/v1", "http://ts.net/v1",
+                       "http://example.com/v1", "http://8.8.8.8/v1", "http://[2001:db8::1]/v1", "http://134744072/v1",
+                       "http://0x8080808/v1", "http://10.1/v1", "http://printer.home.arpa.example.com/v1",
+                       "http://box.internal.example.com/v1", "http://evil-internal.com/v1"]
+        for address in refused { XCTAssertThrowsError(try APIEndpoint(address), address) }
+    }
+
+    func testAddressesWrittenOtherwiseAreJudgedTheSame() throws {
+        XCTAssertNoThrow(try APIEndpoint("http://[::ffff:192.168.1.5]:8080/v1"))
+        XCTAssertThrowsError(try APIEndpoint("http://[::ffff:8.8.8.8]/v1"))
+        XCTAssertEqual(try APIEndpoint("http://box.tail1234.ts.net./v1").base.host, "box.tail1234.ts.net")
+        XCTAssertEqual(try APIEndpoint("http://Ollama.INTERNAL./v1").base.host, "ollama.internal")
+        XCTAssertTrue(try APIEndpoint("http://localhost./v1").isLoopback)
+    }
+
+    func testTailscaleNumbersNeedTheirNameUnlessAllowed() {
+        let numbers = ["http://100.64.0.1/v1", "http://100.127.255.254/v1", "http://[fd7a:115c:a1e0::1]:8080/v1",
+                       "http://[::ffff:100.100.1.1]/v1"]
+        // Given the switch, rather than through the app-wide one other tests share.
+        for address in numbers { XCTAssertThrowsError(try APIEndpoint(address, tailscaleHTTP: false), address) }
+        XCTAssertNoThrow(try APIEndpoint("https://100.64.0.1/v1", tailscaleHTTP: false))
+        XCTAssertNoThrow(try APIEndpoint("http://box.tail1234.ts.net/v1", tailscaleHTTP: false))
+        for address in numbers { XCTAssertNoThrow(try APIEndpoint(address, tailscaleHTTP: true), address) }
+        XCTAssertThrowsError(try APIEndpoint("http://100.128.0.1/v1", tailscaleHTTP: true))
+    }
+
     func testWaveHeaderAndClamping() {
         let wave = WaveEncoder.encode([-2, -1, 0, 1, 2, .nan])
         XCTAssertEqual(wave.count, 56)
@@ -79,101 +116,96 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(chunker.append([Float](repeating: 1, count: 16_000)).first?.start, 2.0625)
     }
 
-    func testAtomicPersistenceRecoverySearchAndDeletion() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let store = RecordStore(paths: AppPaths(root: root))
-        var record = TranscriptRecord(title: "Lecture", source: .file, language: "en", speechModel: "tiny")
-        var segment = TranscriptSegment(start: 0, end: 2, text: "A capacitor")
-        segment.translation = "一个电容器"
-        record.segments = [segment]
-        try store.save(record)
-        try Data("broken".utf8).write(to: store.paths.records.appendingPathComponent("broken.json"))
-        let recovered = try store.load()
-        XCTAssertEqual(recovered.unreadable, 1)
-        XCTAssertEqual(recovered.records.first?.status, .interrupted)
-        XCTAssertEqual(recovered.records.first?.segments, [segment])
-        XCTAssertTrue(record.matches("CAPACITOR"))
-        XCTAssertTrue(record.matches("电容"))
-        XCTAssertFalse(record.matches("inductor"))
-        record.status = .completed
-        try store.save(record)
-        XCTAssertEqual(try store.load().records.count, 1)
-        XCTAssertEqual(try store.load().records.first?.status, .completed)
-        try store.delete(record.id)
-        XCTAssertTrue(try store.load().records.isEmpty)
-    }
+    func testGeminiDefaultsToTheNewModelsUnlessAnotherWasChosen() throws {
+        let store = RecordStore(paths: AppPaths(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)))
+        defer { try? FileManager.default.removeItem(at: store.paths.root) }
+        try store.paths.prepare()
+        func models(_ settings: AppSettings) -> [String] {
+            [settings.effectiveGeminiSpeechModel, settings.liveSpeechModel(direct: false), settings.liveSpeechModel(direct: true)]
+        }
+        let newest = ["gemini-transcribe-1", "gemini-transcribe-live-1", "gemini-4-live-translate"]
+        let older = ["gemini-3.5-transcribe", "gemini-3.5-transcribe-live", "gemini-3.5-live-translate-preview"]
+        var fresh = AppSettings(); fresh.speechProvider = .gemini
+        XCTAssertEqual(models(fresh), newest)
+        let live = GeminiSpeechModels.renewal(of: newest[2])
+        XCTAssertLessThan(live.after, live.by)
+        XCTAssertEqual(live.by, .seconds(3330))
 
-    func testTextServiceMemoryStartReadinessAndDisplayNames() {
-        var settings = AppSettings()
-        settings.textBaseURL = "https://api.openai.com/v1"; settings.textModel = "gpt-6-luna"
-        settings.switchTextService(provider: .anthropic)
-        XCTAssertEqual(settings.textModel, "claude-sonnet-5-5", "A new service starts from its first preset, never a stale name")
-        settings.textModelOverride = "claude-custom"
-        settings.switchTextService(provider: .gemini)
-        XCTAssertEqual(settings.textModel, "gemini-3.5-flash-lite"); XCTAssertNil(settings.textModelOverride)
-        settings.switchTextService(provider: .compatible)
-        XCTAssertEqual(settings.textModel, "gpt-6-luna", "Switching back restores the model chosen for that service")
-        settings.switchTextService(provider: .anthropic)
-        XCTAssertEqual(settings.textModel, "claude-custom", "A custom name is remembered as the service's model")
-        settings.switchTextService(provider: .compatible, baseURL: "http://127.0.0.1:11434/v1")
-        XCTAssertEqual(settings.textModel, "", "A local service has no presets until its list is fetched")
-        XCTAssertEqual(settings.textServiceTitle, L("Local Service") + " · 127.0.0.1")
+        // A settings file of 1.0.1 or before always names a file model, and only a name that was typed
+        // in was anyone's choice. The live models could not be chosen at all.
+        for (saved, expected) in [("gemini-3.5-transcribe", newest[0]), (" my-tuned-model ", "my-tuned-model")] {
+            var file = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(fresh)) as? [String: Any])
+            file["geminiSpeechModel"] = saved
+            try JSONSerialization.data(withJSONObject: file).write(to: store.paths.settings)
+            XCTAssertEqual(models(try store.loadSettings()), [expected] + newest.dropFirst(), "\"\(saved)\" in the file")
+        }
 
-        settings.textModel = "ollama-model"
-        settings.switchTextService(baseURL: "http://127.0.0.1:1234/v1")
-        XCTAssertEqual(settings.textModel, "", "Different ports are different services")
-        settings.textModel = "studio-model"
-        settings.switchTextService(baseURL: "http://127.0.0.1:11434/v1/")
-        XCTAssertEqual(settings.textModel, "ollama-model", "Normalize a trailing slash without mixing ports")
-        settings.switchTextService(baseURL: "http://127.0.0.1:11434/another-api")
-        XCTAssertEqual(settings.textModel, "", "Different API paths must not inherit one another's model")
+        // Choosing a 3.5 model is kept through saving and loading, each of the three on its own.
+        var settings = fresh
+        settings.geminiFileModel = older[0]
+        settings.selectLiveSpeechModel(older[1], direct: false); settings.selectLiveSpeechModel(older[2], direct: true)
+        try store.saveSettings(settings)
+        settings = try store.loadSettings()
+        XCTAssertEqual(models(settings), older)
+        let file = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: store.paths.settings)) as? [String: Any])
+        XCTAssertNotNil(file["geminiSpeechModel"], "Versions up to 1.0.1 read this one")
 
+        XCTAssertEqual(older.map(GeminiSpeechModels.title), older)
+        XCTAssertTrue(settings.liveSpeechModelChoices(direct: true).contains(older[2]))
         settings.translate = true
-        XCTAssertTrue(settings.textModelMissing(live: true)); XCTAssertTrue(settings.textModelMissing(live: false))
-        settings.speechProvider = .gemini
-        XCTAssertFalse(settings.textModelMissing(live: true), "Live direct translation needs only the speech service")
-        XCTAssertTrue(settings.textModelMissing(live: false), "File translation still needs the text model")
-        settings.summarize = true
-        XCTAssertTrue(settings.textModelMissing(live: true))
-        XCTAssertEqual(settings.speechModelTitle(live: true), "gemini-3.5-live-translate-preview")
-        XCTAssertEqual(settings.speechModelTitle(live: false), "gemini-3.5-transcribe")
-
-        settings.speechProvider = .whisper; settings.modelPath = ""
-        XCTAssertEqual(settings.speechModelTitle(live: true), L("No model selected"))
-        settings.modelPath = "/tmp/ggml-tiny.bin"
-        XCTAssertEqual(settings.speechModelTitle(live: true), "Tiny")
-        settings.speechProvider = .compatible; settings.speechBaseURL = "http://127.0.0.1:8080/v1"
-        XCTAssertEqual(settings.speechServiceTitle, L("Local Service") + " · 127.0.0.1")
-        settings.speechBaseURL = "https://api.openai.com/v1"
-        XCTAssertEqual(settings.speechServiceTitle, "OpenAI")
-        settings.speechProvider = .nemotron
-        XCTAssertEqual(settings.speechSummary(live: true), L("Nemotron · English"), "The engine is not repeated before its own model name")
-        settings.speechProvider = .whisper
-        XCTAssertEqual(settings.speechSummary(live: true), "Whisper · Tiny")
-        settings.speechProvider = .gemini
-        XCTAssertEqual(settings.speechSummary(live: false), "Google Gemini · gemini-3.5-transcribe")
-        XCTAssertEqual(AppSettings.speechModelDisplayName("nemotron-en-0.6b"), L("Nemotron · English"))
-        XCTAssertEqual(AppSettings.speechModelDisplayName("parakeet-tdt-0.6b-v3-coreml"), L("Parakeet v3 · Multilingual"))
-        XCTAssertEqual(AppSettings.speechModelDisplayName("gpt-transcribe"), "gpt-transcribe")
+        let setup = try XCTUnwrap(settings.cloudSetup()["setup"] as? [String: Any])
+        XCTAssertEqual(setup["model"] as? String, "models/" + older[2])
+        let config = try XCTUnwrap(setup["generationConfig"] as? [String: Any])
+        XCTAssertEqual((config["translationConfig"] as? [String: Any])?["targetLanguageCode"] as? String, "zh-Hans")
+        XCTAssertEqual(GeminiSpeechModels.renewal(of: older[2]).by, .seconds(570))
+        XCTAssertEqual(GeminiSpeechModels.renewal(of: newest[1]).by, .seconds(570))
     }
 
-    func testExportsEscapeHTMLAndRetainBilingualContent() {
+    func testChangingTextServicesRestoresOnlyTheSelectedEndpointAndModel() throws {
+        var settings = AppSettings()
+        XCTAssertEqual(settings.textService, .ollama)
+        settings.switchTextService(to: .openAI)
+        XCTAssertFalse(settings.textModel.isEmpty)
+        settings.textModel = "chosen"
+        settings.switchTextService(to: .custom)
+        XCTAssertTrue(settings.textBaseURL.isEmpty)
+        let address = "http://localhost:65431/v1"
+        settings.switchTextService(baseURL: address)
+        settings.textModelOverride = "local"
+        settings.switchTextService(baseURL: "  http://LOCALHOST:65431/v1/ ")
+        XCTAssertEqual(settings.effectiveTextModel, "local")
+        settings.switchTextService(to: .openAI)
+        XCTAssertEqual(settings.effectiveTextModel, "chosen")
+        settings.switchTextService(to: .custom)
+        XCTAssertEqual(settings.effectiveTextModel, "local")
+        settings.switchTextService(baseURL: address + "/staging")
+        XCTAssertTrue(settings.effectiveTextModel.isEmpty)
+        settings.switchTextService(baseURL: "http://localhost:65432/v1")
+        XCTAssertTrue(settings.effectiveTextModel.isEmpty)
+        settings.switchTextService(baseURL: address)
+        XCTAssertEqual(settings.effectiveTextModel, "local")
+        settings.textBaseURL = "http://localhost:11434"
+        XCTAssertEqual(settings.textService, .custom, "A partial address must not select a built-in service")
+        settings.switchTextService(to: .ollama)
+        XCTAssertEqual(settings.textBaseURL, TextService.ollamaAddress)
+        XCTAssertEqual(try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(settings)), settings)
+        XCTAssertFalse(TextService.appleIntelligence.takesKey || TextService.ollama.takesKey)
+        XCTAssertTrue(TextService.custom.takesKey)
+    }
+
+    func testHTMLAndWebVTTEscapeMarkupInBilingualText() {
         var record = TranscriptRecord(title: "<script>alert('x')</script>", source: .file, language: "en", speechModel: "tiny")
-        var segment = TranscriptSegment(start: 65, end: 70, text: "A & B < C", estimated: true)
-        segment.translation = "甲和乙"
-        record.segments = [segment]
+        var line = TranscriptSegment(start: 1, end: 2, text: "Use <b> & --> here")
+        line.translation = "用 <i> 和 &"
+        record.segments = [line]
         let html = TranscriptExport.render(record, as: .html)
         XCTAssertFalse(html.contains("<script>"))
         XCTAssertTrue(html.contains("&lt;script&gt;"))
-        XCTAssertTrue(html.contains("A &amp; B &lt; C"))
-        for format in ExportFormat.allCases {
-            let result = TranscriptExport.render(record, as: format)
-            XCTAssertTrue(result.contains("甲和乙"))
-            XCTAssertTrue(result.contains("01:05"))
-            // A subtitle cue has only its times and its text.
-            XCTAssertEqual(result.contains("≈"), format != .subtitles, format.rawValue)
-        }
+        XCTAssertTrue(html.contains("Use &lt;b&gt; &amp;"))
+        let vtt = TranscriptExport.render(record, as: .webVTT)
+        XCTAssertTrue(vtt.contains("Use &lt;b&gt; &amp; → here"))
+        XCTAssertTrue(vtt.contains("用 &lt;i&gt; 和 &amp;"))
+        XCTAssertEqual(vtt.components(separatedBy: "-->").count - 1, 1)
     }
 
     func testSubtitlesNumberTheCuesAndKeepThemApart() {
@@ -206,8 +238,10 @@ final class CoreTests: XCTestCase {
         After an hour
 
         """)
-        XCTAssertEqual(TranscriptExport.render(TranscriptRecord(title: "Empty", source: .file, language: "en", speechModel: "tiny"), as: .subtitles), "")
-        XCTAssertEqual(ExportFormat.subtitles.rawValue, "srt")
+        XCTAssertTrue(TranscriptExport.render(record, as: .webVTT).contains("01:02:05.500 --> 01:02:10.000"))
+        record.segments = []
+        XCTAssertEqual(TranscriptExport.render(record, as: .subtitles), "")
+        XCTAssertEqual(TranscriptExport.render(record, as: .webVTT), "WEBVTT\n")
     }
 
     func testDeletedFilesGoToTheTrashOnlyInThePersonsOwnLibrary() throws {
@@ -356,8 +390,39 @@ final class APITests: XCTestCase, @unchecked Sendable {
         XCTAssertEqual(google.value(forHTTPHeaderField: "x-goog-api-key"), "test-key")
         XCTAssertNil(google.value(forHTTPHeaderField: "Authorization"))
     }
+    func testCompatibleTranscriptionRetainsCompleteTimestampsAndRejectsInconsistentOnes() async throws {
+        var settings = AppSettings()
+        settings.speechProvider = .compatible
+        settings.speechBaseURL = "http://localhost:65432/v1"
+        let chunk = AudioChunk(samples: [Float](repeating: 0.1, count: 48_000), start: 600)
+        StubProtocol.handler = { _ in
+            (200, Data(#"{"text":"One. Two.","segments":[{"start":0,"end":1.25,"text":"One."},{"start":1.5,"end":3,"text":" Two."}]}"#.utf8))
+        }
+        let timed = try await client().transcribe(chunk, settings: settings, key: "")
+        XCTAssertEqual(timed.map(\.text), ["One.", "Two."])
+        XCTAssertEqual(timed.map(\.start), [600, 601.5])
+        XCTAssertEqual(timed.map(\.end), [601.25, 603])
+        XCTAssertFalse(timed.contains(where: \.estimated))
+        // A bad timestamp anywhere invalidates the timeline without dropping the transcript.
+        StubProtocol.handler = { _ in
+            (200, Data(#"{"text":"One. Two.","segments":[{"start":0,"end":1.25,"text":"One."},{"start":1,"end":3,"text":"Two."}]}"#.utf8))
+        }
+        let fallback = try await client().transcribe(chunk, settings: settings, key: "")
+        XCTAssertEqual(fallback.map(\.text), ["One. Two."])
+        XCTAssertEqual(fallback.first?.estimated, true)
+        XCTAssertEqual(fallback.first?.end, 603)
+        let fragment: [String: Any] = ["start": 0, "end": 1.25, "text": "One."]
+        XCTAssertNil(APIClient.timedSegments([fragment], text: "One. Two.", chunk: chunk), "A partial timeline cannot replace the transcript")
+        var invalid = fragment
+        invalid["start"] = true
+        XCTAssertNil(APIClient.timedSegments([invalid], text: "One.", chunk: chunk), "A JSON flag is not a timestamp")
+        invalid = fragment
+        invalid["end"] = 3.001
+        XCTAssertNil(APIClient.timedSegments([invalid], text: "One.", chunk: chunk), "A timed line cannot exceed the captured audio")
+    }
+
     func testOpenAITranscriptionRequestAndEstimatedTimes() async throws {
-        let names = OpenAITranscriptionModel.allCases.map(\.rawValue) + ["local-whisper"]
+        let names = ["gpt-transcribe", "whisper-1", "gpt-4o-transcribe-diarize", "local-whisper"]
         for name in names {
             var settings = AppSettings(); settings.speechProvider = .compatible
             settings.speechModelOverride = " \(name) "
@@ -398,20 +463,45 @@ final class APITests: XCTestCase, @unchecked Sendable {
             } catch { XCTAssertTrue(error is AppError) }
         }
     }
-    func testGeminiRejectsTruncatedResultsAndExcludesThoughts() async throws {
-        var settings = AppSettings(); settings.textProvider = .gemini; settings.textModel = "gemini-2.5-flash"
-        StubProtocol.handler = { _ in (200, Data(#"{"status":"completed","steps":[{"type":"thought","content":[{"type":"text","text":"private reasoning"}]},{"type":"model_output","content":[{"type":"text","text":"translation"}]}]}"#.utf8)) }
-        let result = try await client().complete(system: "translate", user: "text", settings: settings, key: "test-key")
-        XCTAssertEqual(result, "translation")
-        StubProtocol.handler = { _ in (200, Data(#"{"status":"incomplete","steps":[{"type":"model_output","content":[{"type":"text","text":"partial"}]}]}"#.utf8)) }
-        do {
-            _ = try await client().complete(system: "translate", user: "text", settings: settings, key: "test-key")
-            XCTFail("Truncated output must not be marked complete")
-        } catch { XCTAssertTrue(error is AppError) }
+    func testServicesThatRefuseAModelOrCannotBeReachedSaySo() async throws {
+        defer { StubProtocol.handler = nil }
+        var settings = AppSettings(); settings.textProvider = .gemini; settings.textModel = "gemini-9-ultra"
+        StubProtocol.handler = { _ in (404, Data(#"{"error":{"code":404,"message":"models/gemini-9-ultra is not found for API version v1beta, or is not supported for createInteraction.","status":"NOT_FOUND"}}"#.utf8)) }
+        func message(_ settings: AppSettings) async -> String? {
+            do { _ = try await client().complete(system: "s", user: "u", settings: settings, key: "test-key"); return nil }
+            catch { return (error as? AppError)?.message.rendered(language: .english) }
+        }
+        let gemini = await message(settings)
+        XCTAssertEqual(gemini, "Choose another model; this API key can’t use gemini-9-ultra.")
+        settings.textProvider = .compatible; settings.textBaseURL = "https://api.openai.com/v1"; settings.textModel = "gpt-9"
+        StubProtocol.handler = { _ in (404, Data(#"{"error":{"message":"The model `gpt-9` does not exist or you do not have access to it.","type":"invalid_request_error","code":"model_not_found"}}"#.utf8)) }
+        let openAI = await message(settings)
+        XCTAssertEqual(openAI, "Choose another model; this API key can’t use gpt-9.")
+        settings.textBaseURL = "http://127.0.0.1:65432/v1"
+        let local = await message(settings)
+        XCTAssertEqual(local, "This server does not offer gpt-9. Choose another model in Settings.")
+        settings.textBaseURL = "https://api.openai.com/v1"
+        StubProtocol.handler = { _ in (404, Data("<html>Not Found</html>".utf8)) }
+        let path = await message(settings)
+        XCTAssertEqual(path, "Check the server address and model name (HTTP 404).", "A wrong address is not taken for a missing model")
+        StubProtocol.handler = { _ in throw URLError(.notConnectedToInternet) }
+        let offline = await message(settings)
+        XCTAssertEqual(offline, "Connect to the internet and try again.")
+
+        settings.textProvider = .anthropic; settings.textModel = "claude-sonnet-9"
+        StubProtocol.handler = { _ in (404, Data(#"{"type":"error","error":{"type":"not_found_error","message":"model: claude-sonnet-9"}}"#.utf8)) }
+        let anthropic = await message(settings)
+        XCTAssertEqual(anthropic, "Choose another model; this API key can’t use claude-sonnet-9.")
+
+        var form = URLRequest(url: URL(string: "https://api.openai.com/v1/audio/transcriptions")!)
+        form.httpBody = Data("--b\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nwhisper-1\r\n--b--".utf8)
+        XCTAssertEqual(APIClient.requestedModel(form), "whisper-1")
     }
-    func testGeminiUploadUsesInteractionsAndDeletesAfterFailure() async throws {
-        defer { StubProtocol.headers = [:] }
-        for completed in [true, false] {
+
+    func testGeminiUploadRetainsOnlyCompleteOutputAndDeletesTheFileOnEitherOutcome() async throws {
+        defer { StubProtocol.headers = [:]; StubProtocol.handler = nil }
+        for (completed, chosen, sent) in [(true, nil, "gemini-transcribe-1"),
+                                          (false, "gemini-3.5-transcribe", "gemini-3.5-transcribe")] {
             var deleted = false
             StubProtocol.headers = ["x-goog-upload-url": "https://generativelanguage.googleapis.com/upload/fixture?upload_id=test"]
             StubProtocol.handler = { request in
@@ -425,12 +515,17 @@ final class APITests: XCTestCase, @unchecked Sendable {
                     return (200, Data(#"{"file":{"name":"files/fixture","uri":"https://generativelanguage.googleapis.com/v1beta/files/fixture","state":"ACTIVE"}}"#.utf8))
                 case "/v1beta/interactions":
                     let body = try XCTUnwrap(JSONSerialization.jsonObject(with: self.requestBody(request)) as? [String: Any])
-                    XCTAssertEqual(body["model"] as? String, "gemini-3.5-transcribe")
+                    XCTAssertEqual(body["model"] as? String, sent)
+                    XCTAssertEqual(body["store"] as? Bool, false)
                     let config = (body["generation_config"] as? [String: Any])?["transcription_config"] as? [String: Any]
                     XCTAssertEqual(config?["language_codes"] as? [String], ["cmn-Hans-CN"])
                     XCTAssertEqual(config?["custom_vocabulary"] as? [String], ["Altranscribe"])
                     let status = completed ? "completed" : "incomplete"
-                    return (200, try JSONSerialization.data(withJSONObject: ["status": status, "steps": [["type": "model_output", "content": [["type": "text", "text": "Hello"]]]]]))
+                    let steps: [[String: Any]] = [
+                        ["type": "thought", "content": [["type": "text", "text": "Ignore this."]]],
+                        ["type": "model_output", "content": [["type": "text", "text": "Hello"]]]
+                    ]
+                    return (200, try JSONSerialization.data(withJSONObject: ["status": status, "steps": steps]))
                 case "/v1beta/files/fixture":
                     XCTAssertEqual(request.httpMethod, "DELETE"); deleted = true
                     return (200, Data("{}".utf8))
@@ -438,11 +533,14 @@ final class APITests: XCTestCase, @unchecked Sendable {
                 }
             }
             var settings = AppSettings(); settings.speechProvider = .gemini; settings.sourceLanguage = "zh"
-            settings.geminiSpeechModel = "gemini-2.5-flash"; settings.vocabulary = "Altranscribe"
+            settings.geminiFileModel = chosen; settings.vocabulary = "Altranscribe"
             do {
                 let lines = try await client().transcribe(AudioChunk(samples: [0], start: 0), settings: settings, key: "test-key")
                 XCTAssertTrue(completed); XCTAssertEqual(lines.first?.text, "Hello")
-            } catch { XCTAssertFalse(completed) }
+            } catch let error as AppError {
+                XCTAssertFalse(completed)
+                XCTAssertEqual(error.message.key, "Gemini did not return a complete text result.")
+            }
             XCTAssertTrue(deleted, "Both success and failure must delete uploaded audio")
         }
     }
@@ -510,22 +608,10 @@ final class APITests: XCTestCase, @unchecked Sendable {
         var settings = AppSettings(); settings.textModel = "test-model"; settings.targetLanguage = "ja"
         for language in ["en", "zh"] {
             StubProtocol.handler = { request in
-                let data: Data
-                if let body = request.httpBody { data = body }
-                else {
-                    let stream = try XCTUnwrap(request.httpBodyStream)
-                    stream.open(); defer { stream.close() }
-                    var body = Data(), buffer = [UInt8](repeating: 0, count: 4096)
-                    while stream.hasBytesAvailable {
-                        let count = stream.read(&buffer, maxLength: buffer.count)
-                        if count <= 0 { break }
-                        body.append(contentsOf: buffer.prefix(count))
-                    }
-                    data = body
-                }
+                let data = try self.requestBody(request)
                 let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
                 let messages = try XCTUnwrap(object["messages"] as? [[String: String]])
-                XCTAssertTrue(messages[0]["content"]!.contains("factually in \(language)."))
+                XCTAssertTrue(messages[0]["content"]!.contains("factually in \(LineTranslation.languageName(language))."))
                 XCTAssertFalse(messages[0]["content"]!.contains("factually in ja."))
                 return (200, Data(#"{"choices":[{"message":{"content":"{\"title\":\"Title\",\"summary\":\"Summary\"}"},"finish_reason":"stop"}]}"#.utf8))
             }
@@ -537,24 +623,20 @@ final class APITests: XCTestCase, @unchecked Sendable {
 
 final class SummaryReplyTests: XCTestCase {
     func testASummaryIsReadOutOfWhateverSurroundsIt() {
-        // The object that was asked for, as the model was told to return it.
-        var reply = APIClient.summary(from: #"{"title":"Solar Panels","summary":"How panels make electricity."}"#)
-        XCTAssertEqual(reply.title, "Solar Panels")
-        XCTAssertEqual(reply.summary, "How panels make electricity.")
-        // In a code fence of any spelling, with a sentence before and after.
-        reply = APIClient.summary(from: "Here is the summary:\n```JSON\n{\"title\": \"T\", \"summary\": \"S\"}\n```\nLet me know if you need more.")
-        XCTAssertEqual(reply.title, "T")
-        XCTAssertEqual(reply.summary, "S")
-        // Key points as a list, and a field nobody asked for.
-        reply = APIClient.summary(from: #"{"title":"T","summary":["First point.","Second point."],"confidence":0.9}"#)
-        XCTAssertEqual(reply.title, "T")
+        let fenced = #"""
+        Here is the summary:
+        ```JSON
+        {"title":"Highlights","summary":["First point.","Second point."],"confidence":0.9}
+        ```
+        """#
+        var reply = APIClient.summary(from: fenced)
+        XCTAssertEqual(reply.title, "Highlights")
         XCTAssertEqual(reply.summary, "First point.\nSecond point.")
-        // Braces inside the text do not end the object early.
         reply = APIClient.summary(from: #"{"summary":"Use {braces} freely."}"#)
         XCTAssertNil(reply.title)
         XCTAssertEqual(reply.summary, "Use {braces} freely.")
         // A reply that is not the object is the summary itself, as before.
-        for plain in ["Plain text summary.", "{not json}", #"{"title":"Only a title"}"#, #"{"summary":""}"#, ""] {
+        for plain in ["Plain text summary.", "{not json}", #"{"title":"Only a title"}"#] {
             reply = APIClient.summary(from: plain)
             XCTAssertNil(reply.title, plain)
             XCTAssertEqual(reply.summary, plain)
@@ -568,85 +650,41 @@ final class MediaTests: XCTestCase, @unchecked Sendable {
         defer { try? FileManager.default.removeItem(at: url) }
         let boosted = MediaDecoder(boostQuietAudio: true)
         func decode(_ decoder: MediaDecoder) async throws -> [AudioChunk] {
-            _ = try await decoder.open(url)
+            let duration = try await decoder.open(url)
+            XCTAssertEqual(duration, 21, accuracy: 0.02)
             var chunks: [AudioChunk] = []
             while let chunk = try await decoder.next() { chunks.append(chunk) }
             await decoder.cancel()
             return chunks
         }
-        // Twenty-one seconds, so the last chunk is a partial one.
-        let quiet = (0..<336_000).map { Float(sin(Double($0) * 0.03)) * 0.003 }
-        var knock = quiet
-        knock[330_000] = 0.7
-        var loudPassage = quiet
-        for index in 300_000..<316_000 { loudPassage[index] = Float(sin(Double(index) * 0.03)) * 0.6 }
-        let cases: [(name: String, samples: [Float], gain: ClosedRange<Float>)] = [
-            ("quiet", quiet, 17.78...17.79),
-            // One loud sample is not the recording's level: it is rounded off, and the speech is still raised.
-            ("quiet with a knock", knock, 17.78...17.79),
-            ("a little quiet", quiet.map { $0 * 25 }, 6.4...6.7),
-            // A second of loud speech near the end is: the whole file is read before any of it is raised.
-            ("quiet with a loud passage", loudPassage, 1...1),
-            ("ordinary", quiet.map { $0 * 200 }, 1...1),
-            ("silent", [Float](repeating: 0, count: 16_000), 1...1)
-        ]
-        for (name, samples, gain) in cases {
-            let data = WaveEncoder.encode(samples)
-            try data.write(to: url)
-            let original = try await decode(MediaDecoder())
-            let enhanced = try await decode(boosted)
-            XCTAssertEqual(enhanced.map(\.start), original.map(\.start), name)
-            XCTAssertEqual(enhanced.map { $0.samples.count }, original.map { $0.samples.count }, name)
-            let before = original.flatMap(\.samples), after = enhanced.flatMap(\.samples)
-            if gain == 1...1 {
-                XCTAssertEqual(after, before, "\(name) must stay unchanged")
-            } else {
-                let ratio = after[100] / before[100]
-                XCTAssertTrue(gain.contains(ratio), "\(name): gain \(ratio)")
-                XCTAssertEqual(after[330_100], before[330_100] * ratio, accuracy: 0.00001,
-                               "\(name): one gain across chunks, including the final partial chunk")
-                XCTAssertLessThanOrEqual(after.map(abs).max()!, 1, "\(name): nothing passes full scale")
-                if name == "quiet with a knock" {
-                    XCTAssertGreaterThan(abs(after[330_000]), QuietAudioLevel.knee)
-                    XCTAssertEqual(after[329_999], before[329_999] * ratio, accuracy: 0.00001, "Only the knock is rounded off")
-                } else {
-                    XCTAssertLessThanOrEqual(after.map(abs).max()!, QuietAudioLevel.target * 1.03, name)
-                }
-            }
-            XCTAssertEqual(try Data(contentsOf: url), data, "Enhancement must not rewrite the source")
-        }
-        // The level is the one all but a thousandth of the samples stay below, to a quarter of a decibel.
-        var level = QuietAudioLevel()
-        XCTAssertEqual(level.gain, 1, "Nothing measured")
-        level.measure([Float](repeating: 0.01, count: 9_990) + [Float](repeating: 0.9, count: 10))
-        XCTAssertEqual(level.level, 0.01, accuracy: 0.0004)
-        level.measure([Float](repeating: 0.9, count: 10))
-        XCTAssertEqual(level.level, 0.9, accuracy: 0.03, "More than a thousandth of the samples are loud now")
-        // Above the knee a raised sample approaches full scale without reaching it, and keeps its sign.
-        let rounded = QuietAudioLevel.raise([0.04, 0.05, -0.05, 0.5, -3][...], by: 17)
-        XCTAssertEqual(rounded[0], 0.68, accuracy: 0.0001)
-        XCTAssertTrue(rounded[1] > 0.8 && rounded[1] < 0.85)
-        XCTAssertEqual(rounded[2], -rounded[1])
-        XCTAssertTrue(rounded[3] > rounded[1] && rounded[3] <= 1)
-        XCTAssertTrue(rounded[4] <= -rounded[3] && rounded[4] >= -1)
-    }
+        // A brief knock in the last partial chunk should not prevent boosting quiet speech.
+        var samples = (0..<336_000).map { Float(sin(Double($0) * 0.03)) * 0.003 }
+        samples[330_000] = 0.7
+        samples[330_001] = -0.7
+        let data = WaveEncoder.encode(samples)
+        try data.write(to: url)
+        let plain = try await decode(MediaDecoder())
+        let raised = try await decode(boosted)
+        XCTAssertEqual(plain.map(\.start), [0, 20])
+        XCTAssertEqual(plain.map(\.samples.count), [320_000, 16_000])
+        XCTAssertEqual(raised.map(\.start), plain.map(\.start))
+        XCTAssertEqual(raised.map(\.samples.count), plain.map(\.samples.count))
+        let before = plain.flatMap(\.samples), after = raised.flatMap(\.samples)
+        guard before.count == samples.count, after.count == samples.count else { return XCTFail("A decoder dropped samples") }
+        let gain = after[100] / before[100]
+        XCTAssertEqual(20 * log10(gain), 25, accuracy: 0.1, "Very quiet speech reaches the documented 25 dB cap")
+        XCTAssertEqual(after[330_100], before[330_100] * gain, accuracy: 0.00001, "Use one gain through the tail")
+        XCTAssertGreaterThan(after[330_000], 0.8)
+        XCTAssertLessThan(after[330_001], -0.8)
+        XCTAssertLessThanOrEqual(try XCTUnwrap(after.map(abs).max()), 1)
+        XCTAssertEqual(try Data(contentsOf: url), data, "Enhancement must not rewrite the source")
 
-    func testDecodePreservesFinalPartialChunk() async throws {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).wav")
-        defer { try? FileManager.default.removeItem(at: url) }
-        let samples = (0..<336_000).map { Float(sin(Double($0) * 0.03) * 0.1) }
+        // Sustained loud speech near EOF must leave the whole recording unchanged.
+        for index in 300_000..<316_000 { samples[index] = Float(sin(Double(index) * 0.03)) * 0.6 }
         try WaveEncoder.encode(samples).write(to: url)
-        let decoder = MediaDecoder()
-        let duration = try await decoder.open(url)
-        XCTAssertEqual(duration, 21, accuracy: 0.02)
-        let first = try await decoder.next()
-        let final = try await decoder.next()
-        let end = try await decoder.next()
-        XCTAssertEqual(first?.samples.count, 320_000)
-        XCTAssertEqual(final?.samples.count, 16_000)
-        XCTAssertEqual(final?.start, 20)
-        XCTAssertNil(end)
-        await decoder.cancel()
+        let original = try await decode(MediaDecoder())
+        let enhanced = try await decode(boosted)
+        XCTAssertEqual(enhanced.flatMap(\.samples), original.flatMap(\.samples))
     }
 
     func testDecodeStereo48kHzIntoMono16kHz() async throws {

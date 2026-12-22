@@ -11,8 +11,7 @@ import AltranscribeCore
         let decoder = JSONDecoder(); decoder.dateDecodingStrategy = .iso8601
         var record = try decoder.decode(TranscriptRecord.self, from: Data(contentsOf: URL(fileURLWithPath: path)))
         record.id = UUID(); record.status = .inProgress
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
+        let root = temporaryRoot()
         let app = AppModel(paths: AppPaths(root: root))
         app.records = [record]; app.activeRecordID = record.id; app.phase = .recording
         var settings = AppSettings(); settings.translate = false

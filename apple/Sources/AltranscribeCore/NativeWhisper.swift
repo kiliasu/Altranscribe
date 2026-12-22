@@ -1,4 +1,5 @@
 import Foundation
+#if canImport(WhisperBridge)
 import WhisperBridge
 
 private final class WhisperHandle: @unchecked Sendable {
@@ -67,6 +68,7 @@ public actor NativeWhisper {
 
     public func unload() { handle = nil; liveTail = nil }
 }
+#endif
 
 public struct AudioChunker: Sendable {
     private var pending: [Float] = []

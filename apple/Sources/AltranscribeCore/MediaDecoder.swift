@@ -17,34 +17,66 @@ public actor MediaDecoder {
         self.boostQuietAudio = boostQuietAudio
     }
 
-    public func open(_ url: URL) async throws -> Double {
+    /// Opens a file for decoding, from its start or, to go on where an earlier pass stopped, from `start` seconds in:
+    /// the audio before it is not decoded again.
+    public func open(_ url: URL, from start: Double = 0) async throws -> Double {
         try Task.checkCancellation()
+        cancel()
         gain = 1
-        let duration = try await openReader(url)
+        let asset = AVURLAsset(url: url)
+        let track = try await audioTrack(in: asset)
+        let duration = try await asset.load(.duration).seconds
+        let range = try await track.load(.timeRange)
+        let sourceOrigin = max(0, range.start.seconds.isFinite ? range.start.seconds : 0)
+        let from = start.isFinite && start > sourceOrigin ? start : sourceOrigin
+        // Nothing left after where the earlier pass stopped: there is nothing to decode.
+        if from > sourceOrigin, duration.isFinite, from >= duration - 0.05 { return max(duration, 0) }
+        try openReader(asset, track: track, origin: sourceOrigin, from: from)
         if boostQuietAudio {
             // One gain for the whole file keeps its dynamics, chunks and timing, and a loud passage
             // near the end limits it too. So the file is read through once before it is decoded.
             var level = QuietAudioLevel()
             while let chunk = try next() { level.measure(chunk.samples) }
             gain = level.gain
-            _ = try await openReader(url)
+            try openReader(asset, track: track, origin: sourceOrigin, from: from)
         }
-        return duration
+        return duration.isFinite ? max(duration, 0) : 0
     }
 
-    private func openReader(_ url: URL) async throws -> Double {
-        let asset = AVURLAsset(url: url)
-        guard let track = try await asset.loadTracks(withMediaType: .audio).first else {
+    /// AVFoundation exposes the container's default playback state through isEnabled.
+    /// An alternate language or a silent stem can precede the intended audio in the file.
+    private func audioTrack(in asset: AVURLAsset) async throws -> AVAssetTrack {
+        var decodable: [AVAssetTrack] = []
+        var enabled: [AVAssetTrack] = []
+        for track in try await asset.loadTracks(withMediaType: .audio) {
+            try Task.checkCancellation()
+            let (canDecode, isEnabled) = try await track.load(.isDecodable, .isEnabled)
+            guard canDecode else { continue }
+            decodable.append(track)
+            if isEnabled { enabled.append(track) }
+        }
+        // Some files lack an enabled track. A single decodable track is still unambiguous.
+        let choices = enabled.isEmpty ? decodable : enabled
+        guard let track = choices.first else {
             throw AppError("This file has no readable audio track.")
         }
-        let duration = try await asset.load(.duration).seconds
-        let range = try await track.load(.timeRange)
-        let sourceOrigin = max(0, range.start.seconds.isFinite ? range.start.seconds : 0)
-        delivered = Int(sourceOrigin * 16_000)
+        guard choices.count == 1 else {
+            throw AppError("Multiple audio tracks. Export the track you want as a separate file.")
+        }
+        return track
+    }
+
+    private func openReader(_ asset: AVURLAsset, track: AVAssetTrack, origin: Double, from start: Double) throws {
+        try Task.checkCancellation()
+        let skipping = start > origin
+        delivered = Int(start * 16_000)
         expectedSamples = delivered
         pending = []
         deferredBuffer = nil
         let reader = try AVAssetReader(asset: asset)
+        if skipping {
+            reader.timeRange = CMTimeRange(start: CMTime(seconds: start, preferredTimescale: 16_000), duration: .positiveInfinity)
+        }
         let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
             AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 16_000,
             AVNumberOfChannelsKey: 1, AVLinearPCMBitDepthKey: 32,
@@ -54,10 +86,17 @@ public actor MediaDecoder {
         output.alwaysCopiesSampleData = false
         guard reader.canAdd(output) else { throw decodeError() }
         reader.add(output)
-        guard reader.startReading() else { throw decodeError() }
+        guard reader.startReading() else {
+            // A file that won't start partway is read from its start; the caller passes over what it already has.
+            if skipping { return try openReader(asset, track: track, origin: origin, from: origin) }
+            throw decodeError()
+        }
         self.reader = reader; self.output = output
-        return duration.isFinite ? max(duration, 0) : 0
     }
+
+    /// A file is complete only after AVFoundation explicitly reaches EOF and every buffered sample
+    /// was delivered. Duration metadata can include video after the audio track ends.
+    public var reachedEnd: Bool { reader?.status == .completed && pending.isEmpty && deferredBuffer == nil }
 
     public func next() throws -> AudioChunk? {
         try Task.checkCancellation()
@@ -68,7 +107,8 @@ public actor MediaDecoder {
             expectedSamples = delivered + pending.count
             deferredBuffer = nil
         }
-        while pending.count < chunkSize, let sample = output.copyNextSampleBuffer() {
+        // Look one buffer ahead at an exact chunk boundary, so the last full chunk also sees EOF.
+        while pending.count <= chunkSize, let sample = output.copyNextSampleBuffer() {
             try Task.checkCancellation()
             guard let block = CMSampleBufferGetDataBuffer(sample) else { continue }
             let length = CMBlockBufferGetDataLength(block)

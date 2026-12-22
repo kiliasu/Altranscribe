@@ -27,8 +27,7 @@ private actor LiveProbe {
               let file = ProcessInfo.processInfo.environment["ALTRANSCRIBE_TEST_AUDIO"] else {
             throw XCTSkip("Opt in with the installed Parakeet Ultra model and a JFK speech fixture.")
         }
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
+        let root = temporaryRoot()
         let paths = AppPaths(root: root)
         try paths.prepare()
         let model = FluidAudioModel.ultra

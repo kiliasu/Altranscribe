@@ -15,6 +15,25 @@ enum LiveState: Equatable {
     }
 }
 
+/// Rename and search can arrive together when a sidebar command opens another transcript.
+/// Leaving the editor or finishing a session must not replay a search the reader already made.
+struct TranscriptNavigation: Equatable {
+    enum Target: Equatable { case title, line(UUID) }
+
+    let recordID: UUID
+    let highlight: String
+    let editingTitle: Bool
+    let growing: Bool
+
+    func target(after previous: Self?, in record: TranscriptRecord) -> Target? {
+        guard !growing else { return nil }
+        if editingTitle { return .title }
+        guard previous?.recordID != recordID || previous?.highlight != highlight,
+              let line = SearchHighlight.firstLine(with: highlight, in: record) else { return nil }
+        return .line(line)
+    }
+}
+
 /// A transcript laid out for reading: one measure-limited column of timestamped lines, each followed by its translation.
 ///
 /// A growing transcript stays on its latest line by anchoring the scroll view's bottom edge. The position
@@ -29,6 +48,9 @@ struct TranscriptScroll<Header: View>: View {
     /// The title is being edited. It is the first thing in the transcript, so the view goes to the top:
     /// chosen from a menu while reading further down, the field would otherwise open out of sight.
     var editingTitle = false
+    /// Offered on the summary card while the pointer is on it.
+    var summarizeAgain: (() -> Void)?
+    private let reviewModel: AppModel?
     private let header: (TranscriptRecord) -> Header
     @AppStorage("transcriptTextSize") private var textSize = 15.0
     @Environment(\.appearsActive) private var appearsActive
@@ -38,10 +60,12 @@ struct TranscriptScroll<Header: View>: View {
     @State private var position = ScrollPosition()
     @State private var scrollPhase = ScrollPhase.idle
     @State private var surroundings = Surroundings()
+    @State private var lastNavigation: TranscriptNavigation?
 
     init(record: TranscriptRecord, live: LiveState? = nil, highlight: String = "", editingTitle: Bool = false,
-         @ViewBuilder header: @escaping (TranscriptRecord) -> Header) {
-        self.record = record; self.live = live; self.highlight = highlight; self.editingTitle = editingTitle; self.header = header
+         summarizeAgain: (() -> Void)? = nil, reviewModel: AppModel? = nil, @ViewBuilder header: @escaping (TranscriptRecord) -> Header) {
+        self.record = record; self.live = live; self.highlight = highlight; self.editingTitle = editingTitle
+        self.summarizeAgain = summarizeAgain; self.header = header; self.reviewModel = reviewModel
         _follow = State(initialValue: live != nil)
     }
 
@@ -53,43 +77,98 @@ struct TranscriptScroll<Header: View>: View {
     }
 
     var body: some View {
-        ScrollViewReader { reader in
+        let navigation = TranscriptNavigation(recordID: record.id, highlight: highlight, editingTitle: editingTitle,
+                                              growing: live != nil)
+        return ScrollViewReader { reader in
             transcript
-                // Opened from a search, or searched while open: the first line that has the words comes
-                // into view. A transcript that is still growing stays with its latest line.
-                .onChange(of: highlight, initial: true) { _, words in
-                    guard live == nil, let line = SearchHighlight.firstLine(with: words, in: record) else { return }
-                    Task { @MainActor in reader.scrollTo(line, anchor: .center) }
+                // Changing the query, opening Rename or leaving the page cancels a pending scroll.
+                .task(id: navigation) { @MainActor in
+                    guard !Task.isCancelled else { return }
+                    let target = navigation.target(after: lastNavigation, in: record)
+                    lastNavigation = navigation
+                    switch target {
+                    case .title:
+                        follow = false
+                        position.scrollTo(edge: .top)
+                    case .line(let line):
+                        // Let the lazy stack register its rows before scrolling to one.
+                        await Task.yield()
+                        guard !Task.isCancelled else { return }
+                        reader.scrollTo(line, anchor: .center)
+                    case nil: break
+                    }
                 }
         }
     }
 
+    /// The timestamp column: wide enough for the longest time in the transcript at the current text size, so the
+    /// times start on the same edge as the title above them and the text starts on one edge of its own.
+    private var stampWidth: CGFloat {
+        let size = SegmentRow.stampSize(textSize)
+        let hours = (record.segments.last?.start ?? 0) >= 3600
+        let estimated = record.segments.contains { record.timeIsEstimated($0) }
+        let width = size * ((hours ? 3.6 : 2.7) + (estimated ? 1 : 0)) + 12
+        return (width / 4).rounded(.up) * 4
+    }
+
+    /// Keep markers outside the transcript text and off the translation
+    /// queue. Index them once so a large transcript is still lazy.
+    private var gapLocations: [UUID?: [TranscriptGap]] {
+        guard let gaps = record.gaps, !gaps.isEmpty else { return [:] }
+        var result: [UUID?: [TranscriptGap]] = [:]
+        var cursor = record.segments.startIndex
+        for gap in gaps {
+            while cursor < record.segments.endIndex && record.segments[cursor].start < gap.start { cursor += 1 }
+            let id = cursor == record.segments.endIndex ? nil : record.segments[cursor].id
+            result[id, default: []].append(gap)
+        }
+        return result
+    }
+
+    private func markers(_ gaps: [TranscriptGap]) -> some View {
+        ForEach(gaps, id: \.self) { gap in
+            let from = timestamp(gap.start), to = timestamp(gap.end)
+            let label = gap.reason == .input ? L("Input disconnected at %@", from) :
+                from == to ? L("Check transcript near %@", from) : L("Check transcript from %@ to %@", from, to)
+            Label(label, systemImage: gap.reason == .input ? "mic.slash" : "wifi.exclamationmark")
+                .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+                .padding(.vertical, 6)
+        }
+    }
+
     private var transcript: some View {
-        ScrollView {
+        let stamp = stampWidth
+        let locations = gapLocations
+        return ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 header(record)
                 if let summary = record.summary {
-                    SummaryCard(summary: summary, textSize: textSize, highlight: highlight)
-                        .padding(.bottom, 20)
+                    SummaryCard(summary: summary, textSize: textSize, highlight: highlight, summarizeAgain: summarizeAgain)
+                        .padding(.bottom, 24)
                 }
                 ForEach(record.segments) { segment in
-                    SegmentRow(segment: segment, textSize: textSize,
+                    if let gaps = locations[segment.id] { markers(gaps) }
+                    SegmentRow(segment: segment, textSize: textSize, stampWidth: stamp,
+                               estimatedTime: record.timeIsEstimated(segment),
                                streaming: live != nil && appearsActive && segment.id == record.segments.last?.id,
                                current: following ? segment.id == record.segments.last?.id : nil,
-                               highlight: highlight).equatable()
+                               highlight: highlight, showReview: record.status != .inProgress,
+                               actions: reviewModel.map { SegmentRow.Actions(model: $0, recordID: record.id,
+                                                                           replacing: record.replacementLanguage != nil) }).equatable()
                 }
+                if let gaps = locations[nil] { markers(gaps) }
                 if record.segments.isEmpty && live == nil {
-                    Text(L("No speech was transcribed."))
+                    Text(L("No Speech"))
                         .font(.system(size: textSize))
                         .foregroundStyle(.tertiary)
                         .padding(.top, 8)
                 }
                 if let live, live != .finishing {
-                    ListeningIndicator(state: live, textSize: textSize)
+                    ListeningIndicator(state: live, textSize: textSize, stampWidth: stamp)
                 }
             }
-            .frame(maxWidth: 760, alignment: .leading)
-            .padding(.horizontal, 36)
+            .frame(maxWidth: Measure.column, alignment: .leading)
+            .padding(.horizontal, 32)
             .frame(maxWidth: .infinity)
         }
         .contentMargins(.top, 28, for: .scrollContent)
@@ -144,18 +223,18 @@ struct TranscriptScroll<Header: View>: View {
         .onChange(of: live != nil) { _, growing in
             if growing, !follow { follow = true; position.scrollTo(edge: .bottom) }
         }
-        .onChange(of: editingTitle) { _, editing in
-            if editing { follow = false; position.scrollTo(edge: .top) }
-        }
         .fadesUnderBars()
         .overlay(alignment: .bottom) {
             ZStack {
                 if live != nil && !follow {
                     // The latest line can be thousands of lines away, most of them never laid out: go there at once.
                     Button { follow = true; position.scrollTo(edge: .bottom) } label: {
-                        Label(L("Jump to Latest"), systemImage: "arrow.down")
+                        Label(L("Jump to Latest"), systemImage: "arrow.down").labelStyle(.iconOnly)
                     }
                     .buttonStyle(.glass)
+                    .buttonBorderShape(.circle)
+                    .controlSize(.large)
+                    .help(L("Jump to Latest"))
                     .transition(.rise)
                 }
             }
@@ -175,9 +254,22 @@ private final class Surroundings {
 struct SegmentRow: View, Equatable {
     let segment: TranscriptSegment
     let textSize: Double
+    var stampWidth: CGFloat = 44
+    /// Whether the line's time is a guess, as a file's sentences are.
+    var estimatedTime = false
     var streaming = false
     var current: Bool?
     var highlight = ""
+    var showReview = false
+    struct Actions: Equatable {
+        let model: AppModel
+        let recordID: UUID
+        let replacing: Bool
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.model === rhs.model && lhs.recordID == rhs.recordID && lhs.replacing == rhs.replacing
+        }
+    }
+    var actions: Actions?
 
     /// A line's words: settling in as they arrive, or with the searched words marked.
     @ViewBuilder private func words(_ text: String) -> some View {
@@ -185,25 +277,110 @@ struct SegmentRow: View, Equatable {
         else { Text(SearchHighlight.marked(text, highlight)) }
     }
 
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 18) {
-            Text((segment.estimated ? "≈ " : "") + timestamp(segment.start))
-                .font(.system(size: max(10, textSize - 4)).monospacedDigit())
-                .foregroundStyle(.tertiary)
-                .frame(width: 58, alignment: .trailing)
-                .help(segment.estimated ? L("This timestamp is estimated") : L("Audio timestamp"))
+    static func stampSize(_ textSize: Double) -> Double { max(10, textSize - 4) }
+
+    @ViewBuilder var body: some View {
+        if showReview, let actions, segment.needsAlignmentReview || (segment.canTranslateUnpaired && !actions.replacing) {
+            InteractiveLine(row: self, actions: actions)
+        } else {
+            line { EmptyView() }
+        }
+    }
+
+    private struct InteractiveLine: View {
+        let row: SegmentRow
+        let actions: Actions
+        @State private var inside = false
+        @State private var hovering = false
+        @FocusState private var focused: Bool
+        @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+
+        private var review: Bool { row.segment.needsAlignmentReview }
+        private var translate: Bool { row.segment.canTranslateUnpaired && !actions.replacing }
+
+        private var title: String {
+            if review && translate { return L("Check translation alignment.") }
+            return review ? L("Mark Reviewed") : L("Translate This Line")
+        }
+
+        private var icon: some View {
+            Image(systemName: review ? "text.bubble" : "translate")
+                .font(.caption).frame(width: 24, height: 20)
+                .background(hovering || focused ? Color.primary.opacity(0.09) : .clear, in: .rect(cornerRadius: 5))
+                .contentShape(.rect)
+        }
+
+        @ViewBuilder private var control: some View {
+            if review && translate {
+                Menu {
+                    Button(L("Mark Reviewed")) { mark() }
+                    Button(L("Translate This Line")) { request() }
+                } label: { icon }
+                .menuStyle(.button).menuIndicator(.hidden)
+            } else {
+                Button { if review { mark() } else { request() } } label: { icon }
+            }
+        }
+
+        var body: some View {
+            row.line {
+                control.buttonStyle(.plain).foregroundStyle(.secondary)
+                    .disabled(actions.model.busy)
+                    .onHover { hovering = $0 }
+                    .focused($focused)
+                    .accessibilityLabel(title).help(title)
+                    .opacity(review || inside || focused || voiceOver ? 1 : 0)
+            }
+            .contentShape(.rect)
+            .onHover { inside = $0 }
+        }
+
+        private func mark() { actions.model.markTranslationReviewed(actions.recordID, lineID: row.segment.id) }
+        private func request() { actions.model.translateUnpaired(actions.recordID, lineID: row.segment.id) }
+    }
+
+    private func line<Control: View>(@ViewBuilder control: () -> Control) -> some View {
+        let translation = segment.displayedTranslation
+        return HStack(alignment: .firstTextBaseline, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text((estimatedTime ? "≈ " : "") + timestamp(segment.start))
+                    .font(.system(size: Self.stampSize(textSize)).monospacedDigit())
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+                    .help(estimatedTime ? L("This timestamp is estimated") : L("Audio timestamp"))
+                control()
+            }
+            .frame(width: stampWidth, alignment: .leading)
             VStack(alignment: .leading, spacing: textSize * 0.4) {
-                words(segment.text)
+                let source = segment.liveParagraphs(segment.text)
+                let target = translation.map { segment.liveParagraphs($0.text) }
+                if segment.translationIsProvisional == true, segment.recoveredTranslation != nil,
+                   source.contains("\n"), let target, target.contains("\n") {
+                    // A disputed range still has one estimated timestamp. Keep both
+                    // advancing ends in view without assigning provisional text to a neighbour.
+                    HStack(alignment: .bottom, spacing: textSize * 1.2) {
+                        words(source).frame(maxWidth: .infinity, alignment: .leading)
+                        words(target).foregroundStyle(.tertiary).frame(maxWidth: .infinity, alignment: .leading)
+                    }
                     .font(.system(size: textSize))
                     .lineSpacing(textSize * 0.3)
-                if let translation = segment.translation {
-                    if segment.translationIsProvisional == true {
-                        Text(L("Provisional translation")).font(.caption).foregroundStyle(.tertiary)
+                } else {
+                    if !source.isEmpty {
+                        words(source)
+                            .font(.system(size: textSize))
+                            .lineSpacing(textSize * 0.3)
                     }
-                    words(translation)
-                        .font(.system(size: textSize))
-                        .lineSpacing(textSize * 0.3)
-                        .foregroundStyle(.secondary)
+                    if let translation, let target {
+                        if translation.recovered {
+                            Label(L("Unconfirmed translation (not exported)"), systemImage: "exclamationmark.circle")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        words(target)
+                            .font(.system(size: textSize))
+                            .lineSpacing(textSize * 0.3)
+                            .foregroundStyle(translation.recovered || segment.translationIsProvisional == true ? .tertiary : .secondary)
+                    }
                 }
                 if let error = segment.translationError {
                     Label(error.text, systemImage: "exclamationmark.triangle.fill")
@@ -217,7 +394,7 @@ struct SegmentRow: View, Equatable {
             .modifier(SentenceEmphasis(current: current))
         }
         .padding(.vertical, textSize * 0.55)
-        .animation(Motion.content, value: segment.translation != nil || segment.translationError != nil)
+        .animation(Motion.content, value: translation != nil || segment.translationError != nil)
     }
 }
 
@@ -225,6 +402,7 @@ struct SegmentRow: View, Equatable {
 private struct ListeningIndicator: View {
     let state: LiveState
     let textSize: Double
+    let stampWidth: CGFloat
     @Environment(\.appearsActive) private var appearsActive
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -241,14 +419,14 @@ private struct ListeningIndicator: View {
         case .paused: L("Paused")
         case .transcribing: L("Transcribing")
         case .translating: L("Translating")
-        case .summarizing: L("Creating summary…")
+        case .summarizing: L("Summarizing")
         default: L("Listening")
         }
     }
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 18) {
-            Color.clear.frame(width: 58, height: 1)
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Color.clear.frame(width: stampWidth, height: 1)
             HStack(spacing: 6) {
                 ActivitySymbol(name: symbol, animating: appearsActive && !reduceMotion && state != .paused,
                                pointSize: max(11, textSize - 2), side: max(16, textSize))
@@ -284,9 +462,7 @@ enum SearchHighlight {
     }
     static func firstLine(with words: String, in record: TranscriptRecord) -> UUID? {
         guard !words.isEmpty else { return nil }
-        return record.segments.first {
-            $0.text.localizedStandardContains(words) || $0.translation?.localizedStandardContains(words) == true
-        }?.id
+        return record.segments.first { $0.matches(words) }?.id
     }
 }
 
@@ -294,35 +470,60 @@ struct SummaryCard: View {
     let summary: String
     let textSize: Double
     var highlight = ""
+    var summarizeAgain: (() -> Void)?
+    @State private var hovering = false
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Label(L("Summary"), systemImage: "sparkles")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.tint)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Label(L("Summary"), systemImage: "sparkles")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 8)
+                if let summarizeAgain {
+                    Button(action: summarizeAgain) { Image(systemName: "arrow.clockwise") }
+                        .buttonStyle(.borderless)
+                        .foregroundStyle(.secondary)
+                        .help(L("Summarize Again"))
+                        .accessibilityLabel(L("Summarize Again"))
+                        .opacity(hovering ? 1 : 0)
+                        .animation(Motion.quick, value: hovering)
+                }
+            }
             Text(SearchHighlight.marked(summary, highlight))
                 .font(.system(size: textSize))
                 .lineSpacing(textSize * 0.3)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(18)
+        .padding(16)
         // Content layer: a standard fill in the grouped radius, no outline.
         .background(.fill.quaternary, in: .rect(cornerRadius: Radius.group))
+        .onHover { hovering = $0 }
     }
 }
 
-/// The title and facts at the top of a transcript. Double-click the title, or choose Rename, to edit it in place.
+/// The title at the top of a transcript, over one quiet line: when it was made and how long it is. Double-click the
+/// title, or choose Rename, to edit it in place. The other facts are in the Info popover. A live session's header
+/// is its title alone; the bar below has its time.
 struct RecordHeader: View {
     @Bindable var model: AppModel
     let record: TranscriptRecord
     var compact = false
     @State private var draft = ""
+    @State private var originalFolder: URL?
     @FocusState private var editing: Bool
+
+    private struct RecoveryCheck: Equatable {
+        let id: UUID
+        let busy: Bool
+        let duration: Double?
+    }
 
     private var renaming: Bool { model.renamingRecordID == record.id }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: compact ? 8 : 12) {
+        VStack(alignment: .leading, spacing: 8) {
             Group {
                 if renaming {
                     TextField(L("Title"), text: $draft)
@@ -330,7 +531,13 @@ struct RecordHeader: View {
                         .focused($editing)
                         .onSubmit(commit)
                         .onExitCommand { model.renamingRecordID = nil }
-                        .onAppear { draft = record.title; editing = true }
+                        .task {
+                            draft = record.title
+                            // Request focus once the editor is mounted, including on a newly opened page.
+                            await Task.yield()
+                            guard !Task.isCancelled, renaming else { return }
+                            editing = true
+                        }
                         .onChange(of: editing) { _, focused in if !focused { commit() } }
                 } else {
                     Text(record.title)
@@ -339,47 +546,81 @@ struct RecordHeader: View {
                 }
             }
             .font(compact ? .title2.weight(.semibold) : .largeTitle.weight(.bold))
-            FlowLayout(spacing: 16, lineSpacing: 6) {
-                // A live header leaves the time to the transport bar.
-                if !compact {
-                    Label(Localization.date(record.createdAt), systemImage: "calendar")
-                    if record.duration > 0 { Label(durationText(record.duration), systemImage: "clock") }
-                }
-                Label(record.source.title, systemImage: record.source.symbol)
-                if record.hasRecording == true {
-                    Button(L("Show Recording in Finder"), systemImage: "waveform") {
-                        NSWorkspace.shared.activateFileViewerSelecting([model.paths.recording(record)])
+            // A large title's first stroke starts inside its box: line the stroke up with the edge below.
+            .padding(.leading, compact ? -0.5 : -1.5)
+            if !compact {
+                FlowLayout(spacing: 10, lineSpacing: 4) {
+                    facts
+                    if record.status == .interrupted || record.status == .failed {
+                        Label(record.status.title, systemImage: "exclamationmark.triangle.fill")
+                            .labelStyle(StatusTagStyle())
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(Color(nsColor: record.status == .failed ? .systemRed : .systemOrange))
                     }
-                    .buttonStyle(.link)
-                    .disabled(model.busy)
-                }
-                Label(languageName(record.language) + (record.targetLanguage.map { " → " + languageName($0) } ?? ""),
-                      systemImage: record.targetLanguage == nil ? "globe" : "translate")
-                if !compact { Label(AppSettings.speechModelDisplayName(record.speechModel), systemImage: "cpu") }
-                if record.status == .interrupted || record.status == .failed {
-                    Label(record.status.title, systemImage: record.status == .failed ? "xmark.octagon.fill" : "exclamationmark.triangle.fill")
-                        .foregroundStyle(record.status == .failed ? .red : .orange)
-                        .transition(.pop)
                 }
             }
-            .font(.callout)
-            .foregroundStyle(.secondary)
-            if let error = record.error {
+            if let originalFolder {
+                HStack {
+                    Label(L("A recovery copy of the original was kept."), systemImage: "doc.on.doc")
+                        .foregroundStyle(.secondary)
+                    Button(L("Show in Finder")) { model.showInFinder([originalFolder]) }
+                }
+                .font(.callout)
+            }
+            if record.needsAlignmentReview {
+                HStack {
+                    Label(L("Check translation alignment."), systemImage: "text.bubble")
+                        .foregroundStyle(.secondary)
+                        .help(L("Some input and translation boundaries could not be matched."))
+                    let multiple = record.segments.lazy.filter(\.needsAlignmentReview).prefix(2).count > 1
+                    Button(multiple ? L("Mark All Reviewed") : L("Mark Reviewed")) { model.markTranslationReviewed(record.id) }
+                        .disabled(model.busy)
+                }
+                .font(.callout)
+            }
+            let message = record.retryMessage
+            let summaryFailure = record.error?.context == "Summary failed: " && message != nil
+            if let message {
+                HStack {
+                    let detail = summaryFailure ? record.error?.text : nil
+                    let title = summaryFailure && record.retryableTextGaps == .summary ? detail ?? message : message
+                    Label(title, systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .help(detail ?? message)
+                    Spacer(minLength: 8)
+                    Button(L("Retry Text Tasks")) { model.retryTextTasks(record.id) }.disabled(model.busy)
+                }
+                .font(.callout)
+            }
+            if let error = record.error, !summaryFailure {
                 Label(error.text, systemImage: "exclamationmark.bubble")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 12)
-                    .padding(.vertical, 9)
+                    .padding(.vertical, 8)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(.orange.opacity(0.1), in: .rect(cornerRadius: Radius.group))
+                    .padding(.top, 4)
                     .transition(.rise)
             }
         }
-        .padding(.bottom, compact ? 18 : 26)
+        .padding(.bottom, 24)
+        .task(id: RecoveryCheck(id: record.id, busy: model.busy || renaming, duration: record.recordingDuration)) {
+            guard !model.busy, !renaming else { return }
+            originalFolder = model.store.recoveryFolder(for: record.id)
+        }
         // A generated title, a new status or an error settle in like other content; renaming itself stays immediate.
         .animation(Motion.content, value: record.title)
         .animation(Motion.content, value: record.status)
         .animation(Motion.content, value: record.error)
+    }
+
+    /// When and how long: two facts of one rank on one line, the one place they are joined by a dot.
+    private var facts: some View {
+        Text(Localization.date(record.createdAt) + (record.duration > 0 ? " · " + durationText(record.duration) : ""))
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
     }
 
     private func commit() {
@@ -393,7 +634,7 @@ struct RecordHeader: View {
 struct TranscriptPage: View {
     @Bindable var model: AppModel
     let record: TranscriptRecord
-    @AppStorage("showInspector") private var showInspector = true
+    @State private var infoClosedAt = Date.distantPast
 
     private var live: LiveState? {
         if let run = model.fileRun, run.recordID == record.id { return LiveState(run.stage) }
@@ -407,24 +648,11 @@ struct TranscriptPage: View {
     }
 
     var body: some View {
-        TranscriptScroll(record: record, live: live, highlight: model.search, editingTitle: model.renamingRecordID == record.id) { record in
+        TranscriptScroll(record: record, live: live, highlight: model.search, editingTitle: model.renamingRecordID == record.id,
+                         summarizeAgain: model.busy || live != nil ? nil : { model.postProcess(record, summary: true) },
+                         reviewModel: model) { record in
             RecordHeader(model: model, record: record)
-            if model.postProcessingID == record.id {
-                HStack(spacing: 10) {
-                    ProgressView().controlSize(.small)
-                    Text(model.status.text).foregroundStyle(.secondary).rollingNumbers(model.status.text)
-                    Spacer()
-                    Button(L("Cancel")) { model.cancel() }
-                }
-                .font(.callout)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(.fill.quaternary, in: .rect(cornerRadius: Radius.group))
-                .padding(.bottom, 20)
-                .transition(.rise)
-            }
         }
-        .animation(Motion.content, value: model.postProcessingID)
         // A title left in editing must not still be when the person comes back to this transcript.
         .onDisappear { if model.renamingRecordID == record.id { model.renamingRecordID = nil } }
         .navigationTitle(record.title)
@@ -432,7 +660,7 @@ struct TranscriptPage: View {
         .toolbar {
             ToolbarSpacer(.flexible)
             ToolbarItemGroup {
-                Button { model.copy(record) } label: { Label(L("Copy Transcript"), systemImage: "doc.on.doc") }
+                Button { model.copy(record) } label: { Label(L("Copy"), systemImage: "doc.on.doc") }
                     .help(L("Copy Transcript"))
                 Menu {
                     ForEach(ExportFormat.allCases) { format in
@@ -441,6 +669,7 @@ struct TranscriptPage: View {
                 } label: {
                     Label(L("Export"), systemImage: "square.and.arrow.up")
                 }
+                .menuStyle(.button)
                 .menuIndicator(.hidden)
                 .help(L("Export"))
             }
@@ -450,11 +679,68 @@ struct TranscriptPage: View {
                 } label: {
                     Label(L("More"), systemImage: "ellipsis")
                 }
+                .menuStyle(.button)
                 .menuIndicator(.hidden)
                 .help(L("More"))
             }
             ToolbarSpacer(.fixed)
-            InspectorToggle(isPresented: $showInspector)
+            ToolbarItem {
+                Button {
+                    // A click on the button first closes the open popover as a click outside it; it must not open it again.
+                    if model.showsInfo { model.showsInfo = false }
+                    else if Date.now.timeIntervalSince(infoClosedAt) > 0.3 { model.showsInfo = true }
+                } label: { Label(L("Info"), systemImage: "info.circle") }
+                    .help(L("Info") + " ⌘I")
+                    .popover(isPresented: $model.showsInfo, arrowEdge: .bottom) { RecordInfo(model: model, record: record) }
+                    .onChange(of: model.showsInfo) { _, shown in if !shown { infoClosedAt = .now } }
+            }
+        }
+    }
+}
+
+/// A saved transcript's facts, in the popover of the toolbar's Info button.
+private struct RecordInfo: View {
+    let model: AppModel
+    let record: TranscriptRecord
+
+    var body: some View {
+        Form {
+            Section {
+                LabeledContent(L("Created"), value: Localization.date(record.createdAt))
+                if record.duration > 0 { LabeledContent(L("Duration"), value: durationText(record.duration)) }
+                LabeledContent(L("Source"), value: record.source.title)
+                LabeledContent(L("Language"), value: spokenLanguage + (record.targetLanguage.map { " → " + languageName($0) } ?? ""))
+                LabeledContent(L("Model"), value: AppSettings.speechModelDisplayName(record.speechModel))
+                if record.status != .completed { LabeledContent(L("Status"), value: record.status.title) }
+                if record.hasManagedRecording {
+                    FileRow(title: L("Recording"), url: model.paths.recording(record)).disabled(model.busy)
+                }
+                if let path = record.sourcePath {
+                    FileRow(title: L("File"), url: URL(fileURLWithPath: path))
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
+        .scrollDisabled(true)
+        .frame(width: 300)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// The language that was spoken; Apple's transcriber also keeps its region.
+    private var spokenLanguage: String {
+        if let locale = AppSettings.appleSpeechLocale(of: record.speechModel),
+           let name = InterfaceLanguage.current.locale.localizedString(forIdentifier: locale) { return name }
+        return languageName(record.language)
+    }
+}
+
+/// A status after a line of facts: its mark close to its word.
+private struct StatusTagStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 4) {
+            configuration.icon
+            configuration.title
         }
     }
 }

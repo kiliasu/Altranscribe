@@ -1,0 +1,135 @@
+/* Strings of the iPhone and iPad app. The shared core supplies the rest; a key here replaces the core's wording. */
+"Settings" = "Settings";
+"Share" = "Share";
+"Version %@" = "Version %@";
+"File Transcription" = "File Transcription";
+"Finishing…" = "Finishing…";
+"Rename" = "Rename";
+"Failed" = "Failed";
+"Discard this recording?" = "Discard this recording?";
+"Discard" = "Discard";
+"Allow microphone access in Settings." = "Allow microphone access in Settings.";
+"Open Settings" = "Open Settings";
+"Apple SpeechTranscriber is unavailable on this Mac." = "Choose another speech model; Apple Speech isn’t available on this device.";
+"This Mac is not connected to the internet. Check the network and try again." = "Connect to the internet and try again.";
+"This Mac went offline. The received text was retained." = "Reconnect and start a new session; this device went offline.";
+"Transcription could not keep up. Capture stopped and text was retained. Try a smaller model." = "Choose another speech model; this device couldn’t keep up and the session stopped.";
+"No API key is saved for %@. Add one in Settings." = "Add an API key for %@.";
+"New Recording" = "New Recording";
+"Turn off Reduce Background Noise and try again." = "Turn off Reduce Background Noise and try again.";
+"Free up space or turn off Save Recording, then try again." = "Free up space or turn off Save Recording, then try again.";
+"No microphone is available." = "Connect a microphone and try again.";
+"Remove the API key?" = "Remove the API key?";
+"Collapse" = "Collapse";
+"Timestamps" = "Timestamps";
+"Offline" = "Offline";
+"Auto" = "Auto";
+"Display" = "Display";
+"Original" = "Original";
+"Original and Translation" = "Original and Translation";
+
+/* App Shortcut and Live Activity */
+"Start Transcription" = "Start Transcription";
+"Stop" = "Stop";
+
+/* Translation after the session, and Apple Intelligence on iPhone and iPad */
+"Complete Translation" = "Translate the Rest";
+"This Mac does not support Apple Intelligence." = "Choose another LLM in Settings; this device doesn’t have Apple Intelligence.";
+"Enable Apple Intelligence in System Settings to use the on-device text model." = "Turn on Apple Intelligence in Settings.";
+"Apple's on-device model is not ready. Check Apple Intelligence in System Settings and use the same language for Mac and Siri." = "Apple Intelligence isn’t ready yet; check it in Settings.";
+
+/* Files */
+"Transcribe Again" = "Transcribe Again";
+"Choose another file; this one couldn't be opened." = "Choose another file; this one couldn’t be opened.";
+"Connect to the internet and try again." = "Connect to the internet and try again.";
+"Free up space, then try again." = "Free up space, then try again.";
+
+/* Choosing several, and Info */
+"Select" = "Select";
+"%@ Selected" = "%@ Selected";
+"Delete %@ transcripts?" = "Delete %@ transcripts?";
+"Words" = "Words";
+"The transcript and its recording stay in Recently Deleted for 30 days." = "The transcript and its recording stay in Recently Deleted for 30 days.";
+"The transcript stays in Recently Deleted for 30 days." = "The transcript stays in Recently Deleted for 30 days.";
+"The transcripts and their recordings stay in Recently Deleted for 30 days." = "The transcripts and their recordings stay in Recently Deleted for 30 days.";
+"The transcripts stay in Recently Deleted for 30 days." = "The transcripts stay in Recently Deleted for 30 days.";
+"Recently Deleted" = "Recently Deleted";
+"Recover" = "Recover";
+"Recover All" = "Recover All";
+"Delete All" = "Delete All";
+"This can't be undone." = "This can’t be undone.";
+
+/* Translation that failed */
+"Not translated" = "Not translated";
+
+/* Import */
+"Files" = "Files";
+"Pause" = "Pause";
+"Resume" = "Resume";
+"Start or Stop Transcription" = "Start or Stop Transcription";
+"Transcribe" = "Transcribe";
+"Video" = "Video";
+
+/* Captions */
+"Captions" = "Captions";
+"Caption Options" = "Caption Options";
+"Size" = "Size";
+"Bigger" = "Bigger";
+"Smaller" = "Smaller";
+"Sentences" = "Sentences";
+"Translation Only" = "Translation Only";
+
+/* 0.6 */
+"Some lines weren't translated" = "Some lines weren’t translated";
+"Some lines weren't translated: %@" = "Some lines weren’t translated: %@";
+"Recorded" = "Recorded";
+"Apple Intelligence doesn't support %@; choose another language or text model." = "Apple Intelligence doesn’t support %@; choose another language or LLM.";
+"Experimental" = "Experimental";
+"Server Address" = "Server Address";
+"Close" = "Close";
+"Translation stopped" = "Translation stopped";
+"Choose the file again; it wasn't fully imported." = "Choose the file again; it wasn’t fully imported.";
+"Stop Transcription" = "Stop Transcription";
+"Allow HTTP to Tailscale IPs" = "Allow HTTP to Tailscale IPs";
+"Allow Local Network access in Settings." = "Allow Local Network access in Settings.";
+
+/* 0.9.1 */
+"Translation" = "Translation";
+"Discard Recording…" = "Discard Recording…";
+"Recording Now" = "Recording";
+"Remove API Key" = "Remove API Key";
+"End the call or close other apps using the microphone, then try again." = "End the call or close other apps using the microphone, then try again.";
+"Multiple audio tracks. Export the track you want as a separate file." = "Export the audio track you want as a separate file; this file has several.";
+
+/* The speech model and the LLM */
+"LLM" = "LLM";
+"Live Transcription" = "Live Transcription";
+"Live Translation" = "Live Translation";
+"Languages" = "Languages";
+"Remove the %@ API key?" = "Remove the %@ API key?";
+"Apple's on-device model could not condense this transcript. Choose another text service for its summary." = "Choose another LLM to summarize this transcript.";
+"Apple's on-device model could not finish this request. Try again or choose another text service." = "Try again or choose another LLM.";
+"Apple's on-device model declined this content. Choose another text service to process it." = "Choose another LLM; Apple Intelligence declined this content.";
+"Apple's on-device model does not support a language in this request." = "Choose another LLM; Apple Intelligence doesn’t support this language.";
+"Apple's on-device model does not support the language: %@." = "Choose another LLM; Apple Intelligence doesn’t support %@.";
+"Apple's on-device text model is unavailable." = "Choose another LLM; Apple Intelligence isn’t available right now.";
+"The request exceeds Apple's on-device context limit. Shorten vocabulary hints or choose another text service." = "Shorten the vocabulary or choose another LLM.";
+"Configure a text model in Settings." = "Choose an LLM for translation and summaries.";
+"Translation or summary is enabled. Configure a text model in Settings first." = "Choose an LLM for translation and summaries.";
+"Translation or summary needs a text model." = "Choose an LLM for translation and summaries.";
+"Save an API key for the text service." = "Add an API key for the LLM in Settings.";
+"Save an API key for the speech service." = "Add an API key for the speech model in Settings.";
+"Could not connect to the cloud speech service. Check the network and try again." = "Check your network and try again; the speech model couldn’t be reached.";
+"The cloud speech connection did not become ready." = "Check your network and try again; the speech model couldn’t be reached.";
+"Split cloud audio into chunks of ten minutes or less." = "Choose another speech model; this audio is too long for the service.";
+
+/* 0.11 */
+"Videos from Photos" = "Videos from Photos";
+"Speech Model and Language" = "Speech Model and Language";
+"Needs Setup" = "Needs Setup";
+"Translating line %@ of %@" = "Translating line %@ of %@";
+"Waiting for network %@/%@" = "Waiting for network %@/%@";
+"Waiting for network at line %@ of %@" = "Waiting for network at line %@ of %@";
+"Add %@ API Key…" = "Add %@ API Key…";
+"Allow Microphone…" = "Allow Microphone…";
+"Download %@" = "Download %@";

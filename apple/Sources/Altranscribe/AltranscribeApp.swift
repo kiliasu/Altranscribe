@@ -2,20 +2,66 @@ import SwiftUI
 import AltranscribeCore
 
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
-    var model: AppModel?
+    private weak var model: AppModel?
+    private var pendingFiles: [URL] = []
+    private var showMainWindow: (() -> Void)?
+
+    /// Launch Services may deliver the whole selection before the first window has appeared.
+    func connect(_ model: AppModel, showMainWindow: @escaping () -> Void) {
+        self.showMainWindow = showMainWindow
+        guard self.model == nil else { return }
+        // Finish the first view update before publishing the launch selection. During
+        // onAppear the detail can update before the lazy sidebar subscribes to it.
+        // Keep collecting open events until both can observe the same transition.
+        DispatchQueue.main.async { [weak self, weak model] in
+            guard let self, let model, self.model == nil else { return }
+            self.model = model
+            guard !self.pendingFiles.isEmpty else { return }
+            let files = self.pendingFiles
+            self.pendingFiles.removeAll()
+            model.addFiles(files)
+        }
+    }
+    func application(_ application: NSApplication, open urls: [URL]) {
+        let files = urls.filter(\.isFileURL)
+        guard !files.isEmpty else { return }
+        guard let model else {
+            pendingFiles.append(contentsOf: files)
+            return
+        }
+        model.addFiles(files)
+        showMainWindow?()
+    }
     func applicationDidFinishLaunching(_ notification: Notification) {
         AppAppearance.apply(UserDefaults.standard.string(forKey: "appearance") ?? "system", animated: false)
+        let center = NSWorkspace.shared.notificationCenter
+        center.addObserver(self, selector: #selector(willSleep(_:)), name: NSWorkspace.willSleepNotification, object: nil)
+        center.addObserver(self, selector: #selector(didWake(_:)), name: NSWorkspace.didWakeNotification, object: nil)
     }
+    @objc private func willSleep(_ notification: Notification) { model?.systemWillSleep() }
+    @objc private func didWake(_ notification: Notification) { model?.systemDidWake() }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let model, model.busy else { return .terminateNow }
+        guard let model else { return .terminateNow }
+        if !model.busy {
+            guard let download = model.downloadTask else { return .terminateNow }
+            model.cancelDownload()
+            Task {
+                await download.value
+                sender.reply(toApplicationShouldTerminate: true)
+            }
+            return .terminateLater
+        }
         let alert = NSAlert()
-        alert.messageText = L("A task is still running")
-        alert.informativeText = L("Quitting stops processing. Text already saved will be retained.")
+        alert.messageText = L("Quit and stop the current task?")
+        alert.informativeText = L("The text so far is kept.")
         alert.addButton(withTitle: L("Keep Working"))
         alert.addButton(withTitle: L("Stop and Quit"))
         guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
-        model.cancel()
+        model.stopForQuit()
+        let download = model.downloadTask
+        model.cancelDownload()
         Task {
+            await download?.value
             while model.busy { try? await Task.sleep(for: .milliseconds(100)) }
             sender.reply(toApplicationShouldTerminate: true)
         }
@@ -24,9 +70,22 @@ import AltranscribeCore
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 }
 
+/// Only the main window presents the source or the file list. Settings and a closed
+/// main window must not start capturing from the page that happened to be open last.
+private struct StartTranscriptionCommand: View {
+    @FocusedValue(AppModel.self) private var model
+
+    var body: some View {
+        Button(L("Start Transcription")) { model?.startTranscription() }
+            .keyboardShortcut("r", modifiers: [.command, .shift])
+            .disabled(model?.startAction == nil)
+    }
+}
+
 @main struct AltranscribeApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @State private var model = AppModel()
+    @Environment(\.openWindow) private var openWindow
     @AppStorage("interfaceLanguage") private var interfaceLanguage = "system"
     @AppStorage("appearance") private var appearance = "system"
     @AppStorage("transcriptTextSize") private var textSize = 15.0
@@ -54,8 +113,10 @@ import AltranscribeCore
             ContentView(model: model)
                 .id(interfaceLanguage)
                 .environment(\.locale, InterfaceLanguage.current.locale)
-                .onAppear { delegate.model = model }
-                .onOpenURL { model.addFiles([$0]) }
+                .focusedSceneValue(model)
+                .onAppear {
+                    delegate.connect(model) { [openWindow] in openWindow(id: "main") }
+                }
         }
         .defaultSize(width: 1240, height: 800)
         .windowResizability(.contentMinSize)
@@ -82,13 +143,24 @@ import AltranscribeCore
                     }
                 }
                 .disabled(selectedTranscript == nil)
+                Button(L("Export Multiple…")) { model.chooseBatchExport() }
+                    .keyboardShortcut("e", modifiers: [.command, .shift])
                 Divider()
+                Button(L("Get Info")) { model.showsInfo.toggle() }
+                    .keyboardShortcut("i")
+                    .disabled(selectedTranscript == nil)
                 Button(L("Rename…")) { model.renamingRecordID = selectedTranscript }
                     .disabled(selectedTranscript == nil || model.busy)
-                Button(L("Generate Summary")) { if let record = selectedRecord() { model.postProcess(record, summary: true) } }
+                Button(L("Summarize")) { if let record = selectedRecord() { model.postProcess(record, summary: true) } }
                     .disabled(selectedTranscript == nil || model.busy)
-                Button(L("Translate Transcript")) { if let record = selectedRecord() { model.postProcess(record, summary: false) } }
-                    .disabled(selectedTranscript == nil || model.busy)
+                Menu(L("Translate To")) {
+                    ForEach(AppSettings.languages.filter { $0.0 != "auto" }, id: \.0) { language in
+                        Button(language.1) {
+                            if let record = selectedRecord() { model.postProcess(record, summary: false, into: language.0) }
+                        }
+                    }
+                }
+                .disabled(selectedTranscript == nil || model.busy)
                 Divider()
                 // No shortcut: ⌘⌫ belongs to the text being edited, a title or the search. The Delete key
                 // deletes the transcript selected in the sidebar.
@@ -98,9 +170,9 @@ import AltranscribeCore
             // There is no help book; the Help menu keeps its search field.
             CommandGroup(replacing: .help) { }
             CommandGroup(before: .toolbar) {
-                Button(L("Live Transcription")) { model.destination = .live }
+                Button(L("Live")) { model.destination = .live }
                     .keyboardShortcut("1")
-                Button(L("File Transcription")) { model.destination = .files }
+                Button(L("Files")) { model.destination = .files }
                     .keyboardShortcut("2")
                 Divider()
                 Button(L("Make Text Bigger")) { textSize = min(28, textSize + 1) }
@@ -112,10 +184,8 @@ import AltranscribeCore
                 Divider()
             }
             SidebarCommands()
-            InspectorCommands()
             CommandMenu(L("Transcription")) {
-                Button(L("Start Transcription")) { model.startLive() }
-                    .keyboardShortcut("r", modifiers: [.command, .shift]).disabled(model.busy)
+                StartTranscriptionCommand()
                 Button(L("Pause / Resume")) { model.togglePause() }
                     .keyboardShortcut("p", modifiers: [.command, .shift])
                     .disabled(model.phase != .recording && model.phase != .paused)
@@ -123,7 +193,14 @@ import AltranscribeCore
                     .keyboardShortcut("s", modifiers: [.command, .shift])
                     .disabled(model.phase != .recording && model.phase != .paused)
                 Divider()
-                Toggle(L("Floating Captions"), isOn: $model.captionsVisible)
+                // The options of the next session, on the page it starts from.
+                Button(L("Options…")) {
+                    if case .transcript = model.destination { model.destination = .live }
+                    model.showsOptions = true
+                }
+                .keyboardShortcut("o", modifiers: [.command, .shift])
+                .disabled(model.busy || (model.destination == .files && !model.hasSessionOptions(live: false)))
+                Toggle(L("Captions"), isOn: $model.captionsVisible)
                     .keyboardShortcut("c", modifiers: [.command, .shift])
             }
         }
@@ -132,8 +209,5 @@ import AltranscribeCore
                 .id(interfaceLanguage)
                 .environment(\.locale, InterfaceLanguage.current.locale)
         }
-        // Only the page picker sits in the title bar, as in the main window's Settings page. (SwiftUI applies the
-        // hidden title here but keeps the preference toolbar style; SettingsView switches the window to unified.)
-        .windowToolbarStyle(.unified(showsTitle: false))
     }
 }

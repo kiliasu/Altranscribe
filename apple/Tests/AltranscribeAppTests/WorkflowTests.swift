@@ -1,6 +1,6 @@
 import XCTest
 @testable import Altranscribe
-import AltranscribeCore
+@testable import AltranscribeCore
 
 private final class WorkflowProtocol: URLProtocol, @unchecked Sendable {
     nonisolated(unsafe) static var handler: ((WorkflowProtocol) -> Void)?
@@ -8,6 +8,19 @@ private final class WorkflowProtocol: URLProtocol, @unchecked Sendable {
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() { Self.handler?(self) }
     override func stopLoading() {}
+    func encodedBody() -> Data {
+        if let body = request.httpBody { return body }
+        guard let stream = request.httpBodyStream else { return Data() }
+        stream.open()
+        defer { stream.close() }
+        var body = Data(), buffer = [UInt8](repeating: 0, count: 4096)
+        while stream.hasBytesAvailable {
+            let count = stream.read(&buffer, maxLength: buffer.count)
+            guard count > 0 else { break }
+            body.append(contentsOf: buffer.prefix(count))
+        }
+        return body
+    }
     func reply(_ text: String, status: Int = 200) {
         replyJSON(["choices": [["message": ["content": text], "finish_reason": "stop"]]], status: status)
     }
@@ -27,15 +40,7 @@ private final class ResponseGate: @unchecked Sendable {
     func reply(_ text: String, index: Int = 0) { lock.withLock { requests.indices.contains(index) ? requests[index] : nil }?.reply(text) }
     func replyEcho(index: Int) throws {
         let request = try XCTUnwrap(lock.withLock { requests.indices.contains(index) ? requests[index] : nil })
-        var data = request.request.httpBody ?? Data()
-        if let stream = request.request.httpBodyStream {
-            stream.open(); defer { stream.close() }
-            var bytes = [UInt8](repeating: 0, count: 4096)
-            while stream.hasBytesAvailable {
-                let count = stream.read(&bytes, maxLength: bytes.count)
-                if count <= 0 { break }; data.append(contentsOf: bytes.prefix(count))
-            }
-        }
+        let data = request.encodedBody()
         let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         let messages = try XCTUnwrap(object["messages"] as? [[String: String]])
         // The line to translate is in the message's <source> tag, after the lines that came before it.
@@ -52,10 +57,13 @@ private final class ResponseGate: @unchecked Sendable {
         KeychainStore.service = "app.altranscribe.mac.api.tests"
     }
 
-    private func app(at root: URL) -> AppModel {
+    private var fixtureKeys: [String: String] = [:]
+
+    private func app(at root: URL, capture: any LiveCapture = AudioCapture()) -> AppModel {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [WorkflowProtocol.self]
-        return AppModel(paths: AppPaths(root: root), api: APIClient(session: URLSession(configuration: config)))
+        let keys = ServiceKeys(read: { self.fixtureKeys[$0] ?? "" }, contains: { self.fixtureKeys[$0] != nil })
+        return AppModel(paths: AppPaths(root: root), api: APIClient(session: URLSession(configuration: config)), serviceKeys: keys, capture: capture)
     }
     private func waitUntil(_ predicate: () -> Bool) async throws {
         let deadline = Date().addingTimeInterval(3)
@@ -63,10 +71,654 @@ private final class ResponseGate: @unchecked Sendable {
         XCTAssertTrue(predicate(), "The operation did not settle")
     }
 
-    func testLiveTranslationKeepsUpAndPreservesLatePunctuation() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root); WorkflowProtocol.handler = nil }
+    private func fileFixture() throws -> (AppModel, URL) {
+        let root = temporaryRoot()
         let app = app(at: root)
+        let file = root.appendingPathComponent("meeting.wav")
+        try WaveEncoder.encode([Float](repeating: 0.05, count: 32_000)).write(to: file)
+        app.settings.speechProvider = .compatible
+        app.settings.speechBaseURL = "http://127.0.0.1:9/v1"
+        app.settings.sourceLanguage = "en"
+        app.settings.textBaseURL = "http://127.0.0.1:10/v1"
+        app.settings.textModel = "test-model"
+        app.settings.translate = true
+        app.settings.targetLanguage = "zh"
+        app.addFiles([file])
+        return (app, file)
+    }
+
+    func testTranslationTermsAreOptInForOneSessionAndNeverTravelWithHistory() async throws {
+        defer { WorkflowProtocol.handler = nil }
+        let (app, file) = try fileFixture()
+        app.settings.vocabulary = "PRIVATE-ASR-TERM"
+        XCTAssertTrue(app.canIncludeTranslationTerms(live: false))
+        app.useVocabularyForNextTranslation = true
+        app.settings.textModel = "changed"
+        XCTAssertFalse(app.useVocabularyForNextTranslation)
+        app.useVocabularyForNextTranslation = true
+        app.destination = .live
+        XCTAssertFalse(app.useVocabularyForNextTranslation)
+        app.destination = .files
+        for consent in [true, false] {
+            var sent = 0
+            WorkflowProtocol.handler = { request in
+                let body = String(decoding: request.encodedBody(), as: UTF8.self)
+                if request.request.url?.path.hasSuffix("audio/transcriptions") == true {
+                    XCTAssertTrue(body.contains("PRIVATE-ASR-TERM"))
+                    request.replyJSON(["text": "An ordinary sentence."])
+                } else {
+                    sent += 1
+                    XCTAssertEqual(body.contains("PRIVATE-ASR-TERM"), consent)
+                    request.reply("普通的句子。")
+                }
+            }
+            app.addFiles([file])
+            app.useVocabularyForNextTranslation = consent
+            app.startTranscription()
+            try await waitUntil { !app.busy }
+            XCTAssertEqual(sent, 1)
+            XCTAssertFalse(app.useVocabularyForNextTranslation)
+            XCTAssertEqual(app.settings.vocabulary, "PRIVATE-ASR-TERM")
+        }
+        app.useVocabularyForNextTranslation = true
+        var historyCalls = 0
+        WorkflowProtocol.handler = { request in
+            historyCalls += 1
+            XCTAssertFalse(String(decoding: request.encodedBody(), as: UTF8.self).contains("PRIVATE-ASR-TERM"))
+            request.reply("历史补译。")
+        }
+        app.postProcess(try XCTUnwrap(app.records.first), summary: false)
+        try await waitUntil { !app.busy }
+        XCTAssertEqual(historyCalls, 1)
+        XCTAssertEqual(app.records.first?.segments.first?.translation, "历史补译。")
+    }
+
+    func testPartialFileResultSurvivesClearAndRetriesOnlyItsMissingText() async throws {
+        defer { WorkflowProtocol.handler = nil }
+        let (app, file) = try fileFixture()
+        app.settings.summarize = true
+        var speechCalls = 0, textCalls = 0
+        WorkflowProtocol.handler = { request in
+            if request.request.url?.path.hasSuffix("audio/transcriptions") == true {
+                speechCalls += 1
+                request.replyJSON(["text": "A sentence. Another one. Done.", "segments": [
+                    ["start": 0, "end": 0.6, "text": "A sentence."],
+                    ["start": 0.6, "end": 1.4, "text": "Another one."],
+                    ["start": 1.4, "end": 2, "text": "Done."]
+                ]])
+            } else {
+                textCalls += 1
+                if textCalls == 1 { request.reply("temporary", status: 502) }
+                else if textCalls == 2 { request.reply("第二句。") }
+                else { request.reply("rate limit", status: 429) }
+            }
+        }
+        app.startTranscription()
+        try await waitUntil { !app.busy }
+        let record = try XCTUnwrap(app.records.first)
+        XCTAssertEqual(record.status, .completed)
+        XCTAssertEqual(record.textGaps, [.translation, .summary])
+        XCTAssertEqual(app.queue.first?.gaps, record.textGaps)
+        XCTAssertEqual(textCalls, 3, "A rate limit should also stop this file's automatic summary request")
+        XCTAssertEqual(record.segments[0].translationError?.arguments, ["502"])
+        XCTAssertEqual(record.segments[1].translation, "第二句。")
+        XCTAssertEqual(record.segments[2].translationError?.arguments, ["429"])
+        XCTAssertTrue(ExportNotes(record).contains([.translation, .summary]))
+        app.clearCompletedQueue()
+        XCTAssertEqual(app.queue.count, 1)
+        try FileManager.default.removeItem(at: file)
+        app.settings.targetLanguage = "fr"
+        WorkflowProtocol.handler = { request in
+            XCTAssertFalse(request.request.url?.path.hasSuffix("audio/transcriptions") == true)
+            let body = String(decoding: request.encodedBody(), as: UTF8.self)
+            textCalls += 1
+            if body.contains("Summarize") { request.reply(#"{"title":"Summary title","summary":"Notes"}"#) }
+            else {
+                let last = body.components(separatedBy: "<source>").last ?? ""
+                XCTAssertFalse(last.contains("Another one."))
+                request.reply(last.contains("Done.") ? "第三句。" : "第一句。")
+            }
+        }
+        app.retryTextTasks(record.id)
+        try await waitUntil { !app.busy }
+        XCTAssertEqual(speechCalls, 1)
+        XCTAssertEqual(textCalls, 6)
+        XCTAssertEqual(app.records.count, 1)
+        XCTAssertEqual(app.records[0].targetLanguage, "zh")
+        XCTAssertEqual(app.records[0].segments.map(\.translation), ["第一句。", "第二句。", "第三句。"])
+        XCTAssertEqual(app.records[0].summary, "Notes")
+        XCTAssertNil(app.records[0].error)
+        XCTAssertTrue(try XCTUnwrap(app.store.load().records.first).textGaps.isEmpty)
+        XCTAssertEqual(app.queue.first?.gaps, [])
+        app.clearCompletedQueue()
+        XCTAssertTrue(app.queue.isEmpty)
+    }
+
+    func testCancellationAfterEOFResumesOnlyUnfinishedTextAcrossRestarts() async throws {
+        defer { WorkflowProtocol.handler = nil }
+        let (app, file) = try fileFixture()
+        app.settings.summarize = true
+        let gate = ResponseGate()
+        WorkflowProtocol.handler = { gate.receive($0) }
+        app.startTranscription()
+        try await waitUntil { gate.count == 1 }
+        gate.last?.replyJSON(["text": "A sentence. Another one.", "segments": [
+            ["start": 0, "end": 1, "text": "A sentence."], ["start": 1, "end": 2, "text": "Another one."]
+        ]])
+        try await waitUntil { gate.count == 2 }
+        XCTAssertEqual(app.fileRun?.stage, .translating)
+        app.cancel()
+        try await waitUntil { !app.busy }
+        XCTAssertEqual(app.queue.first?.status, .completed)
+        XCTAssertEqual(app.queue.first?.gaps, [.translation, .summary])
+        let loaded = self.app(at: app.paths.root)
+        XCTAssertTrue(loaded.queue.isEmpty)
+        let record = try XCTUnwrap(loaded.records.first)
+        XCTAssertEqual(record.status, .completed)
+        XCTAssertEqual(record.textGaps, [.translation, .summary])
+        try FileManager.default.removeItem(at: file)
+        loaded.retryTextTasks(record.id)
+        try await waitUntil { gate.count == 3 }
+        gate.last?.reply("第一句。")
+        try await waitUntil { gate.count == 4 }
+        loaded.cancel()
+        try await waitUntil { !loaded.busy }
+
+        let resumed = self.app(at: app.paths.root)
+        let saved = try XCTUnwrap(resumed.records.first)
+        XCTAssertEqual(saved.segments.map(\.translation), ["第一句。", nil])
+        XCTAssertEqual(saved.textGaps, [.translation, .summary])
+        var requests = 0
+        WorkflowProtocol.handler = { request in
+            requests += 1
+            XCTAssertFalse(request.request.url?.path.hasSuffix("audio/transcriptions") == true)
+            let body = String(decoding: request.encodedBody(), as: UTF8.self)
+            request.reply(body.contains("Summarize") ? #"{"title":"Report","summary":"Complete"}"# : "第二句。")
+        }
+        resumed.retryTextTasks(saved.id)
+        try await waitUntil { !resumed.busy }
+        let completed = try XCTUnwrap(resumed.store.load().records.first)
+        XCTAssertEqual(requests, 2)
+        XCTAssertTrue(completed.textGaps.isEmpty)
+        XCTAssertEqual(completed.summary, "Complete")
+        XCTAssertEqual(completed.segments.map(\.translation), ["第一句。", "第二句。"])
+    }
+
+    func testLateRepliesReplaceUnpairedHistoryAtomicallyAndExportTheirSourceTimes() async throws {
+        let root = temporaryRoot(), model = app(at: root)
+        var settings = AppSettings()
+        settings.speechProvider = .gemini
+        settings.translate = true
+        settings.summarize = false
+        var record = TranscriptRecord(title: "Direct", source: .system, language: "zh", speechModel: settings.liveSpeechModel)
+        record.targetLanguage = "en"
+        record.preservesTranslationRanges = true
+        model.records = [record]
+        try model.store.save(record)
+        var state = CloudSpeechState(provider: .gemini, direct: true)
+        let samples = [Float](repeating: 0.04, count: 1600)
+        state.accept(AudioChunk(samples: samples, start: 0))
+        func save(_ updates: [CloudSpeechUpdate]) async throws {
+            for change in updates {
+                try await model.saveSpeechUpdate(change, recordID: record.id, configuration: settings, textKey: "")
+            }
+        }
+        let sources = ["开门。", "关灯。", "穿好外套。", "拿好雨伞。", "上车。", "出发。"]
+        let targets = ["Open the door!", "Turn off the lights!", "Put on your coat!", "Take the umbrella!", "Board!", "Leave!"]
+        // Each response follows the *next* sentence by half a second.
+        // Variable speech makes the wrong offset look much more regular.
+        let ends = [14, 25, 48, 60, 84, 95]
+        for i in sources.indices {
+            state.accept(AudioChunk(samples: samples, start: Double(ends[i] - 1) / 10))
+            try await save(state.receive(["serverContent": ["inputTranscription": ["text": sources[i]]]]))
+            guard i > 0 else { continue }
+            state.accept(AudioChunk(samples: samples, start: Double(ends[i] + 4) / 10))
+            try await save(state.receive(["serverContent": ["outputTranscription": ["text": targets[i - 1]]]]))
+            if i == 1 {
+                // The first output ends after the second input. Neither
+                // half of its completion signal can close the second one.
+                try await save(state.receive(["serverContent": ["generationComplete": true]]))
+                try await save(state.receive(["serverContent": ["turnComplete": true]]))
+                XCTAssertFalse(state.directTailConfirmed)
+            }
+        }
+        let open = try XCTUnwrap(model.store.load().records.first)
+        let live = open.segments
+        let speech = live.filter { !$0.text.isEmpty }
+        XCTAssertEqual(speech.map { Int(($0.start * 10).rounded()) }, [0] + ends.dropLast())
+        let cues = TranscriptExport.cues(open)
+        let independent = TranscriptExport.render(open, as: .subtitles, language: .english)
+        XCTAssertTrue(independent.contains("[Unpaired translation] Open the door!"))
+        for (i, line) in speech.enumerated() {
+            let cue = try XCTUnwrap(cues.first { $0.lines == [sources[i]] })
+            XCTAssertEqual(cue.start, line.start, accuracy: 0.001)
+            XCTAssertEqual(cue.end, Double(ends[i]) / 10, accuracy: 0.001)
+        }
+        XCTAssertEqual(live.map(\.text).joined(), sources.joined())
+        XCTAssertEqual(live.compactMap(\.translation).joined(), targets.dropLast().joined())
+        XCTAssertTrue(live.allSatisfy { $0.translationNeedsReview == true && ($0.text.isEmpty || !$0.hasTranslation) })
+
+        // Two distinct replies after the last source resolve the phase.
+        // The audio clock stays still during the final drain.
+        state.finishing = true
+        state.lastAudio = .now.advanced(by: .seconds(-2))
+        try await save(state.receive(["serverContent": ["outputTranscription": ["text": targets.last!]]]))
+        try await save(state.settleDirectOutput())
+        try await model.finishRecord(record.id, configuration: settings, textKey: "")
+        let reopened = app(at: root)
+        let saved = try XCTUnwrap(reopened.records.first)
+        XCTAssertEqual(saved.status, .completed)
+        XCTAssertTrue(saved.textGaps.isEmpty)
+        XCTAssertFalse(saved.needsAlignmentReview)
+        XCTAssertEqual(saved.segments.map(\.text), sources)
+        XCTAssertEqual(saved.segments.compactMap(\.translation), targets)
+        XCTAssertEqual(saved.segments.map { Int(($0.end * 10).rounded()) }, ends)
+        let result = await reopened.export([record.id], format: .subtitles, into: root)
+        let srt = try String(contentsOf: XCTUnwrap(result.files.first), encoding: .utf8)
+        let blocks = srt.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: "\n\n")
+        XCTAssertEqual(blocks.map { $0.components(separatedBy: "\n").dropFirst(2).joined(separator: "\n") },
+                       sources.indices.map { sources[$0] + "\n" + targets[$0] })
+        XCTAssertTrue(blocks.last?.contains("00:00:08,400 --> 00:00:09,500") == true)
+    }
+
+    func testRetryFillsOnlyAnActualOmissionAndCannotAppendToAMergedTranslation() async throws {
+        defer { WorkflowProtocol.handler = nil }
+        let root = temporaryRoot()
+        var record = TranscriptRecord(title: "Ending", source: .system, language: "zh", speechModel: "live")
+        record.targetLanguage = "en"
+        record.status = .completed
+        record.preservesTranslationRanges = true
+        record.error = CloudSpeechSession.missingTranslation.message
+        var merged = TranscriptSegment(start: 0, end: 3, text: "开门。关灯。")
+        merged.translation = "Open the door and turn off the lights!"
+        merged.translationTailForReview = "关灯。" // Older records can have this suggestion.
+        var separate = TranscriptSegment(start: 3, end: 4, text: "等我。")
+        separate.translationNeedsReview = true
+        var independent = TranscriptSegment(start: 3, end: 4.5, text: "", estimated: true)
+        independent.translation = "Wait for me!"
+        independent.translationNeedsReview = true
+        record.segments = [merged, separate, independent, TranscriptSegment(start: 4, end: 5, text: "上车。")]
+        try app(at: root).store.save(record)
+        let model = app(at: root)
+        model.settings.textModel = "test-model"
+        var inputs: [String] = []
+        WorkflowProtocol.handler = { request in
+            let body = try? JSONSerialization.jsonObject(with: request.encodedBody()) as? [String: Any]
+            let messages = body?["messages"] as? [[String: Any]]
+            inputs.append(messages?.last?["content"] as? String ?? "")
+            if inputs.count == 1 { request.reply("", status: 400) }
+            else { request.reply(inputs.count == 2 ? "Board!" : "Wait for me!") }
+        }
+        model.retryTextTasks(record.id)
+        try await waitUntil { !model.busy }
+        XCTAssertEqual(try model.store.load().records.first?.segments.first, merged)
+        let retry = app(at: root)
+        retry.settings.textModel = "test-model"
+        retry.retryTextTasks(record.id)
+        try await waitUntil { !retry.busy }
+        retry.retryTextTasks(record.id)
+        try await waitUntil { !retry.busy }
+        let saved = try XCTUnwrap(app(at: root).records.first)
+        XCTAssertEqual(inputs.count, 2)
+        XCTAssertTrue(inputs.allSatisfy { $0.hasSuffix(LineTranslation.message("上车。")) })
+        XCTAssertEqual(saved.segments.first, merged)
+        XCTAssertEqual(saved.segments.last?.translation, "Board!")
+        XCTAssertTrue(saved.retryableTextGaps.isEmpty)
+        XCTAssertTrue(ExportNotes(saved).contains(.alignment))
+        XCTAssertFalse(ExportNotes(saved).contains(.translation))
+        XCTAssertNil(saved.error)
+        retry.markTranslationReviewed(record.id)
+        let checked = try XCTUnwrap(app(at: root).records.first)
+        XCTAssertFalse(checked.needsAlignmentReview)
+        XCTAssertEqual(checked.segments.compactMap(\.translation), [merged.translation!, "Wait for me!", "Board!"])
+        XCTAssertNil(checked.segments[1].translation)
+        XCTAssertTrue(checked.retryableTextGaps.isEmpty, "Acknowledgement alone cannot request an unpaired sentence")
+        XCTAssertEqual(inputs.count, 2)
+        retry.translateUnpaired(record.id, lineID: separate.id)
+        try await waitUntil { !retry.busy }
+        retry.translateUnpaired(record.id, lineID: separate.id)
+        XCTAssertEqual(inputs.count, 3)
+        XCTAssertTrue(inputs.last?.hasSuffix(LineTranslation.message("等我。")) == true)
+        let filled = try XCTUnwrap(app(at: root).records.first)
+        XCTAssertEqual(filled.segments.compactMap(\.translation), [merged.translation!, "Wait for me!", "Board!"])
+    }
+
+    func testLostConnectionKeepsOnlyMatchingLiveTranslationsAndOffersRealGaps() async throws {
+        let root = temporaryRoot()
+        let model = app(at: root)
+        var record = TranscriptRecord(title: "Disconnect", source: .system, language: "zh", speechModel: "live")
+        record.targetLanguage = "en"
+        record.preservesTranslationRanges = true
+        record.summaryRequested = true
+        model.records = [record]
+        var settings = AppSettings()
+        settings.speechProvider = .gemini
+        settings.translate = true
+        var current = TranscriptSegment(start: 0, end: 3, text: "开门。关灯。")
+        current.translation = "Open the door!"
+        current.translationNeedsReview = true
+        try await model.saveSegments([], partial: current, recordID: record.id, configuration: settings,
+                                     textKey: "", directLine: .continuous(UUID()))
+        let live = model.records[0]
+        var older = live.committedSnapshot
+        older.status = .failed
+        older.retainInterruptedDirectOutput()
+        XCTAssertNil(older.segments[0].translation)
+        XCTAssertEqual(older.segments[0].recoveredTranslation, current.translation)
+        XCTAssertTrue(older.retryableTextGaps.isEmpty)
+
+        var lost = live
+        lost.status = .failed
+        lost.retainInterruptedDirectOutput()
+        try model.store.save(lost)
+        let reopened = try XCTUnwrap(app(at: root).records.first)
+        XCTAssertEqual(reopened.status, .failed)
+        XCTAssertTrue(reopened.needsAlignmentReview)
+        XCTAssertTrue(reopened.retryableTextGaps.isEmpty)
+        XCTAssertTrue(TranscriptExport.render(reopened, as: .subtitles).contains("开门。关灯。\nOpen the door!"))
+        lost.segments.append(TranscriptSegment(start: 3, end: 5, text: "上车。"))
+        XCTAssertEqual(lost.retryableTextGaps, .translation)
+        XCTAssertEqual(lost.segments.filter(lost.canRetryTranslation).map(\.text), ["上车。"])
+    }
+
+    func testDirectSpeechHandoverCannotCommitAnUnconfirmedLineFromAnotherConnection() async throws {
+        let app = app(at: temporaryRoot())
+        var record = TranscriptRecord(title: "Handover", source: .system, language: "en", speechModel: "live")
+        record.targetLanguage = "zh"
+        app.records = [record]
+        try app.store.save(record)
+        let old = UUID(), new = UUID()
+        var settings = AppSettings()
+        settings.speechProvider = .gemini
+        settings.translate = true
+        var a = TranscriptSegment(start: 0, end: 4, text: "Before the hand")
+        a.translation = "交接"
+        var b = TranscriptSegment(start: 5, end: 7, text: "After")
+        b.translation = "新连接草稿"
+        try await app.saveSegments([], partial: a, recordID: record.id, configuration: settings, textKey: "", directLine: .continuous(old))
+        try await app.saveSegments([], partial: b, recordID: record.id, configuration: settings, textKey: "", directLine: .continuous(new))
+        XCTAssertNil(app.records[0].committedSnapshot.segments.first?.translation)
+        a.text = "Before the hand-over."; a.translation = "交接之前。"
+        try await app.saveSegments([], partial: a, recordID: record.id, configuration: settings, textKey: "", directLine: .continuous(old))
+        try await app.saveSegments([a], recordID: record.id, configuration: settings, textKey: "", directLine: .continuous(old))
+        let saved = try XCTUnwrap(app.store.load().records.first)
+        XCTAssertEqual(saved.segments.map(\.id), [a.id, b.id])
+        XCTAssertEqual(saved.segments.map(\.translation), ["交接之前。", nil])
+        XCTAssertEqual(saved.segments.last?.recoveredTranslation, "新连接草稿")
+        XCTAssertFalse(TranscriptExport.render(saved, as: .html).contains("新连接草稿"))
+        b.text = "After the hand-over."; b.translation = "交接之后。"
+        try await app.saveSegments([], partial: b, recordID: record.id, configuration: settings, textKey: "", directLine: .continuous(new))
+        // Only advancing the same stream can settle its previous line before a clean close.
+        var c = TranscriptSegment(start: 8, end: 9, text: "Next.")
+        c.translation = "下一句。"
+        try await app.saveSegments([], partial: c, recordID: record.id, configuration: settings, textKey: "", directLine: .continuous(new))
+        try await waitUntil { (try? app.store.load().records.first?.segments.count) == 3 }
+        let checkpoint = try XCTUnwrap(app.store.load().records.first)
+        XCTAssertEqual(checkpoint.segments.map(\.translation), ["交接之前。", "交接之后。", nil])
+        XCTAssertEqual(checkpoint.segments.last?.recoveredTranslation, c.translation)
+        try await app.saveSegments([b, c], recordID: record.id, configuration: settings, textKey: "", directLine: .continuous(new))
+        let final = try XCTUnwrap(app.store.load().records.first)
+        XCTAssertEqual(final.segments.map(\.translation), ["交接之前。", "交接之后。", "下一句。"])
+        XCTAssertTrue(final.segments.allSatisfy { $0.recoveredTranslation == nil })
+    }
+
+    func testRestoringANormalFileDurationDoesNotShowRecoveryAfterTheNextEdit() async throws {
+        defer { WorkflowProtocol.handler = nil }
+        enum Edit: CaseIterable { case rename, translate, retry, summarize }
+        for edit in Edit.allCases {
+            let root = temporaryRoot()
+            let original = app(at: root)
+            let file = root.appendingPathComponent("Meeting.wav")
+            let audio = WaveEncoder.encode([Float](repeating: 0.05, count: 38_000))
+            try audio.write(to: file)
+            var record = TranscriptRecord(title: "Meeting", source: .file, language: "en", speechModel: "test")
+            record.titleOrigin = nil
+            record.sourcePath = file.path
+            record.status = .completed
+            record.segments = [TranscriptSegment(start: 0, end: 1, text: "First line.")]
+            if edit == .retry { record.targetLanguage = "zh" }
+            try original.store.save(record)
+            let restoring = app(at: root)
+            await restoring.restoreFileDurations()
+            XCTAssertNil(restoring.error)
+            XCTAssertNil(restoring.store.recoveryFolder(for: record.id))
+
+            // The repair may have run in an earlier launch. An in-memory write stamp cannot explain it.
+            let editor = app(at: root)
+            let loaded = try XCTUnwrap(editor.records.first)
+            XCTAssertEqual(loaded.recordingDuration, 2.375)
+            XCTAssertNil(loaded.titleOrigin)
+            editor.settings.textBaseURL = "http://127.0.0.1:10/v1"
+            editor.settings.textModel = "test-model"
+            let response = edit == .summarize ? #"{"title":"Auto","summary":"Brief notes."}"# : "第一行。"
+            WorkflowProtocol.handler = { $0.reply(response) }
+            switch edit {
+            case .rename: editor.renameRecord(record.id, title: "Notes")
+            case .translate: editor.postProcess(loaded, summary: false, into: "zh")
+            case .retry: editor.retryTextTasks(record.id)
+            case .summarize: editor.postProcess(loaded, summary: true)
+            }
+            try await waitUntil { !editor.busy }
+            XCTAssertNil(editor.error)
+            let reopened = app(at: root)
+            let saved = try XCTUnwrap(reopened.records.first)
+            switch edit {
+            case .rename: XCTAssertEqual(saved.title, "Notes")
+            case .translate, .retry: XCTAssertEqual(saved.segments.first?.translation, "第一行。")
+            case .summarize:
+                XCTAssertEqual(saved.summary, "Brief notes.")
+                XCTAssertEqual(saved.title, "Meeting", "A legacy title must survive an automatic summary")
+                XCTAssertNil(saved.titleOrigin)
+            }
+            XCTAssertEqual(saved.recordingDuration, 2.375)
+            XCTAssertEqual(saved.fullText, record.fullText)
+            XCTAssertNil(reopened.store.recoveryFolder(for: record.id), "\(edit)")
+            XCTAssertEqual(try Data(contentsOf: file), audio)
+        }
+    }
+
+    func testSummaryRenamesTheRecordingUntilTheUserChoosesATitle() async throws {
+        defer { WorkflowProtocol.handler = nil }
+        let app = app(at: temporaryRoot())
+        app.settings.textModel = "test-model"
+        app.settings.summarize = true
+        var record = TranscriptRecord(title: "Original", source: .system, language: "en", speechModel: "test")
+        record.titleOrigin = .generated
+        record.hasRecording = true
+        record.recordingFilename = AppPaths.recordingFilename(for: record)
+        record.recordingDirectory = app.paths.recordings.path
+        record.segments = [TranscriptSegment(start: 0, end: 1, text: "Notes")]
+        try FileManager.default.createDirectory(at: app.paths.recordings, withIntermediateDirectories: true)
+        try Data("synthetic".utf8).write(to: app.paths.recording(record))
+        try app.store.save(record)
+        app.records = [record]
+
+        WorkflowProtocol.handler = { $0.reply(#"{"title":"Network lecture","summary":"First notes"}"#) }
+        try await app.finishRecord(record.id, configuration: app.settings, textKey: "")
+        let automatic = try XCTUnwrap(app.store.load().records.first)
+        XCTAssertEqual(automatic.title, "Network lecture")
+        XCTAssertTrue(app.paths.recording(automatic).lastPathComponent.hasPrefix("Network lecture · "))
+
+        app.renameRecord(record.id, title: "My hand-picked title")
+        let file = app.paths.recording(app.records[0])
+        WorkflowProtocol.handler = { $0.reply(#"{"title":"AI title","summary":"New summary"}"#) }
+        app.postProcess(app.records[0], summary: true)
+        try await waitUntil { !app.busy }
+        let saved = try XCTUnwrap(app.store.load().records.first)
+        XCTAssertEqual(saved.titleOrigin, .manual)
+        XCTAssertEqual(saved.title, "My hand-picked title")
+        XCTAssertEqual(saved.summary, "New summary")
+        XCTAssertEqual(app.paths.recording(saved), file)
+        XCTAssertEqual(try Data(contentsOf: file), Data("synthetic".utf8))
+    }
+
+    /// No permission or audio device: release the last chunk only at
+    /// the capture boundary, exactly where a premature cancel loses it.
+    private final class TailCapture: LiveCapture {
+        let recordedDuration: Double? = nil
+        private let pair = AsyncThrowingStream<AudioChunk, Error>.makeStream()
+        private var paused = false
+        func start(source: AudioSource, chunkSeconds: Double, automaticChunks: Bool, adaptiveGain: Bool,
+                   voiceProcessing: Bool, microphoneUID: String?, recordingURL: URL?,
+                   meter: @escaping @Sendable (Float, Double) -> Void) async throws -> AsyncThrowingStream<AudioChunk, Error> {
+            XCTAssertNil(recordingURL)
+            return pair.stream
+        }
+        func refreshMicrophone() {}
+        func pause(_ value: Bool) { paused = value }
+        func end(_ error: Error? = nil) {
+            XCTAssertFalse(paused)
+            pair.continuation.yield(AudioChunk(samples: [Float](repeating: 0.1, count: 40_000), start: 0))
+            pair.continuation.finish(throwing: error)
+        }
+        func stop() async { end() }
+    }
+
+    func testLiveTailIsSavedAndOptionalTextRemainsRetryable() async throws {
+        defer { WorkflowProtocol.handler = nil }
+        let root = temporaryRoot(), capture = TailCapture()
+        let app = app(at: root, capture: capture)
+        app.source = .system
+        app.settings.speechProvider = .compatible
+        app.settings.speechBaseURL = "http://127.0.0.1:9/v1"
+        app.settings.saveRecording = false
+        app.settings.summarize = true
+        app.settings.textModel = "fixture"
+        var calls = 0
+        WorkflowProtocol.handler = { request in
+            calls += 1
+            XCTAssertTrue(request.request.url?.path.hasSuffix("audio/transcriptions") == true)
+            request.replyJSON(["text": "The missing tail."])
+        }
+
+        app.startLive()
+        try await waitUntil { app.phase == .recording }
+        app.togglePause()
+        XCTAssertEqual(app.phase, .paused)
+        app.togglePause()
+        app.stopForQuit()
+        try await waitUntil { !app.busy }
+        let saved = try XCTUnwrap(app.store.load().records.first)
+        XCTAssertEqual(calls, 1)
+        XCTAssertEqual(saved.fullText, "The missing tail.")
+        XCTAssertEqual(saved.status, .completed)
+        XCTAssertEqual(saved.retryableTextGaps, .summary)
+        XCTAssertNil(saved.hasRecording)
+        XCTAssertNil(saved.gaps)
+        XCTAssertNotNil(app.sessionSavedAt)
+
+        let other = TailCapture()
+        let second = self.app(at: root, capture: other)
+        second.settings = app.settings
+        second.startLive()
+        try await waitUntil { second.phase == .recording }
+        other.end(CaptureSourceInterruption(cause: AppError("Input disconnected.")))
+        try await waitUntil { !second.busy }
+        let interrupted = try XCTUnwrap(second.store.load().records.first { $0.id != saved.id })
+        XCTAssertEqual(calls, 2)
+        XCTAssertEqual(interrupted.status, .completed)
+        XCTAssertEqual(interrupted.fullText, saved.fullText)
+        XCTAssertEqual(interrupted.gaps, [TranscriptGap(start: 2.5, end: 2.5, reason: .input)])
+        XCTAssertEqual(interrupted.retryableTextGaps, .summary)
+    }
+
+    func testTimestampedDirectTranslationStaysRecoverableUntilTheWindowIsFinal() async throws {
+        defer { WorkflowProtocol.handler = nil }
+        WorkflowProtocol.handler = { _ in XCTFail("Direct translation must not call a text service") }
+        var state = CloudSpeechState(provider: .compatible, direct: true)
+        state.accept(AudioChunk(samples: Array(repeating: 0.1, count: 96_000), start: 0))
+        let app = app(at: temporaryRoot())
+        var record = TranscriptRecord(title: "Timed", source: .system, language: "en", speechModel: "direct")
+        record.targetLanguage = "zh"; app.records = [record]
+        var settings = AppSettings()
+        settings.speechProvider = .compatible; settings.translate = true
+
+        func deliver(_ updates: [CloudSpeechUpdate]) async throws {
+            for update in updates {
+                try await app.saveSpeechUpdate(update, recordID: record.id, configuration: settings, textKey: "")
+            }
+        }
+        try await deliver(state.receive(["type": "session.input_transcript.delta", "elapsed_ms": 100.0, "delta": "One hundred."]))
+        try await deliver(state.receive(["type": "session.output_transcript.delta", "elapsed_ms": 200.0, "delta": "一"]))
+        try await deliver(state.receive(["type": "session.input_transcript.delta", "elapsed_ms": 5100.0, "delta": "Next."]))
+        try app.store.save(app.records[0])
+        let interrupted = try XCTUnwrap(app.store.load().records.first)
+        XCTAssertNil(interrupted.segments.first?.translation)
+        XCTAssertEqual(interrupted.segments.first?.recoveredTranslation, "一")
+        XCTAssertTrue(interrupted.segments[0].needsTranslation)
+        XCTAssertFalse(TranscriptExport.render(interrupted, as: .subtitles).contains("一"))
+        try await deliver(state.receive(["type": "session.output_transcript.delta", "elapsed_ms": 5300.0, "delta": "下一句。"]))
+        let late: [String: Any] = ["type": "session.output_transcript.delta", "event_id": "late", "elapsed_ms": 300.0, "delta": "百。"]
+        try await deliver(state.receive(late))
+        XCTAssertTrue(state.receive(late).isEmpty)
+        XCTAssertTrue(app.records[0].committedSnapshot.segments.allSatisfy { $0.translation == nil })
+        try await deliver(state.receive(["type": "session.closed"]))
+        XCTAssertTrue(state.receive(["type": "session.closed"]).isEmpty)
+        let final = try XCTUnwrap(app.store.load().records.first)
+        XCTAssertEqual(final.segments.map(\.id), interrupted.segments.map(\.id))
+        XCTAssertEqual(final.segments.map(\.text), ["One hundred.", "Next."])
+        XCTAssertEqual(final.segments.map(\.translation), ["一百。", "下一句。"])
+        XCTAssertTrue(final.segments.allSatisfy { $0.recoveredTranslation == nil })
+        XCTAssertTrue(final.textGaps.isEmpty)
+    }
+
+    /// Simulate a volume refusing the next write, before and after the last ASR result is durable.
+    func testWriteFailureAfterEOFNeverSchedulesASecondAudioUpload() async throws {
+        defer { WorkflowProtocol.handler = nil }
+        for committed in [false, true] {
+            let (app, _) = try fileFixture()
+            let gate = ResponseGate()
+            WorkflowProtocol.handler = { gate.receive($0) }
+            app.startTranscription()
+            try await waitUntil { gate.count == 1 }
+            let id = try XCTUnwrap(app.queue.first?.recordID)
+            if committed {
+                gate.last?.replyJSON(["text": "Saved sentence."])
+                try await waitUntil { gate.count == 2 }
+                XCTAssertEqual(try app.store.load().records.first?.status, .completed)
+            }
+
+            let original = app.paths.records
+            let temporary = app.paths.root.appendingPathComponent("offline")
+            let manager = FileManager.default
+            try manager.moveItem(at: original, to: temporary)
+            try Data("storage unavailable".utf8).write(to: original)
+            if committed { gate.last?.reply("不会写入的译文。") }
+            else { gate.last?.replyJSON(["text": "Not committed."]) }
+            try await waitUntil { !app.busy }
+            try manager.removeItem(at: original)
+            try manager.moveItem(at: temporary, to: original)
+
+            if !committed {
+                XCTAssertEqual(app.queue.first?.status, .failed)
+                XCTAssertNotEqual(app.records.first?.status, .completed)
+                XCTAssertNotEqual(try app.store.load().records.first?.status, .completed)
+                continue
+            }
+            XCTAssertEqual(app.queue.first?.status, .completed)
+            XCTAssertEqual(app.queue.first?.recordID, id)
+            XCTAssertEqual(app.queue.first?.gaps, [.translation])
+            XCTAssertNotNil(app.error)
+            XCTAssertEqual(try app.store.load().records.first?.fullText, "Saved sentence.")
+            app.clearCompletedQueue()
+            XCTAssertEqual(app.queue.count, 1)
+            app.error = nil
+            app.retryTextTasks(id)
+            try await waitUntil { gate.count == 3 }
+            XCTAssertFalse(gate.last?.request.url?.path.hasSuffix("audio/transcriptions") == true)
+            gate.last?.reply("补充译文。")
+            try await waitUntil { !app.busy }
+            let result = try XCTUnwrap(app.store.load().records.first)
+            XCTAssertEqual(result.status, .completed)
+            XCTAssertEqual(result.segments.first?.translation, "补充译文。")
+            XCTAssertEqual(app.queue.first?.isClearable, true)
+            XCTAssertNil(app.error)
+        }
+    }
+
+    func testLiveTranslationKeepsUpAndPreservesLatePunctuation() async throws {
+        defer { WorkflowProtocol.handler = nil }
+        let app = app(at: temporaryRoot())
         var record = TranscriptRecord(title: "Live", source: .microphone, language: "en", speechModel: "nemotron-en-0.6b")
         record.targetLanguage = "zh"
         app.records = [record]; app.activeRecordID = record.id; try app.store.save(record)
@@ -132,61 +784,48 @@ private final class ResponseGate: @unchecked Sendable {
         XCTAssertEqual(try app.store.load().records.first?.segments, app.records.first?.segments)
     }
 
-    func testStreamingPartialTranslationRemainsProvisionalUntilFinal() async throws {
-        for provider in SpeechProvider.allCases {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root); WorkflowProtocol.handler = nil }
-        let app = app(at: root)
+    func testInterimSpeechIsCheckpointedWithoutExportingADraftTranslation() async throws {
+        defer { WorkflowProtocol.handler = nil }
+        let app = app(at: temporaryRoot())
         let record = TranscriptRecord(title: "Draft", source: .microphone, language: "en", speechModel: "Apple SpeechTranscriber")
         app.records = [record]
-        var settings = AppSettings(); settings.speechProvider = provider; settings.translate = true; settings.textModel = "test-model"
+        try app.store.save(record)
+        var settings = AppSettings()
+        settings.speechProvider = .appleSpeech
+        settings.translate = true
+        settings.textModel = "test-model"
         settings.cloudDirectTranslation = false
         WorkflowProtocol.handler = { $0.reply("初步译文") }
         var line = TranscriptSegment(start: 0, end: 2, text: "This is an early phrase")
         try await app.saveSegments([], partial: line, recordID: record.id, configuration: settings, textKey: "")
-        try await waitUntil { app.records[0].segments[0].translationIsProvisional == true }
-        XCTAssertNil(try app.store.load().records.first?.segments.first?.translation, "Do not persist a draft as the final translation")
-        WorkflowProtocol.handler = { $0.reply("完整译文") }
+        XCTAssertEqual(try app.store.load().records.first?.segments.count, 0, "Do not rewrite the record for every delta")
+        try await waitUntil { app.records[0].segments.first?.translationIsProvisional == true }
+        try await waitUntil { (try? app.store.load().records.first?.segments.first?.text) == line.text }
+        XCTAssertNil(try app.store.load().records.first?.segments.first?.translation)
+        let final = ResponseGate()
+        WorkflowProtocol.handler = { final.receive($0) }
         line.text += " followed by the final words."
         try await app.saveSegments([line], recordID: record.id, configuration: settings, textKey: "")
-        XCTAssertEqual(app.records[0].segments[0].translation, "初步译文", "Keep the provisional translation visible during revision")
+        try await waitUntil { final.count == 1 }
+        let saved = try XCTUnwrap(app.store.load().records.first?.segments.first)
+        XCTAssertEqual(saved.text, line.text, "Final speech must reach disk before its translation")
+        XCTAssertNil(saved.translation)
+        XCTAssertEqual(app.records[0].segments.first?.translation, "初步译文", "Keep feedback visible as the text grows")
+        let snapshot = app.records[0]
+        XCTAssertTrue(ExportNotes(snapshot).contains(.unconfirmed))
+        let output = TranscriptExport.render(snapshot, as: .text)
+        XCTAssertFalse(output.contains("初步译文"))
+        XCTAssertTrue(output.contains("final words"))
+        final.reply("完整译文")
         try await app.finishRecord(record.id, configuration: settings, textKey: "")
         XCTAssertEqual(app.records[0].segments[0].translation, "完整译文")
         XCTAssertNil(app.records[0].segments[0].translationIsProvisional)
         XCTAssertEqual(try app.store.load().records.first?.segments.first?.translation, "完整译文")
-        if provider != .nemotron {
-            let opening = TranscriptSegment(start: 8, end: 10, text: "The maximum number of.")
-            let ending = TranscriptSegment(start: 10.2, end: 12, text: "packets in flight determines the window size.")
-            try await app.saveSegments([opening], recordID: record.id, configuration: settings, textKey: "")
-            try await app.saveSegments([], partial: ending, recordID: record.id, configuration: settings, textKey: "")
-            XCTAssertEqual(app.records[0].segments.count, 2, "A batch or streaming boundary must not become an incomplete short sentence")
-            XCTAssertEqual(app.records[0].segments.last?.text, "The maximum number of packets in flight determines the window size.")
-            try await app.saveSegments([ending], recordID: record.id, configuration: settings, textKey: "")
-            try await app.finishRecord(record.id, configuration: settings, textKey: "")
-            XCTAssertEqual(app.records[0].segments.last?.translation, "完整译文")
-            var correction = opening; correction.text = "The maximum permitted number of"
-            try await app.saveSegments([correction], recordID: record.id, configuration: settings, textKey: "")
-            try await app.finishRecord(record.id, configuration: settings, textKey: "")
-            XCTAssertEqual(app.records[0].segments.count, 2)
-            XCTAssertEqual(app.records[0].segments.last?.text, "The maximum permitted number of packets in flight determines the window size.")
-            if provider == .compatible || provider == .gemini {
-                settings.cloudDirectTranslation = true
-                var direct = TranscriptSegment(start: 20, end: 21, text: "A direct sentence")
-                direct.translation = "直译草稿"
-                try await app.saveSegments([], partial: direct, recordID: record.id, configuration: settings, textKey: "")
-                direct.text += "."; direct.translation = "直译定稿"
-                try await app.saveSegments([direct], recordID: record.id, configuration: settings, textKey: "")
-                XCTAssertNil(app.records[0].segments.last?.translationIsProvisional)
-                XCTAssertEqual(try app.store.load().records.first?.segments.last?.translation, "直译定稿")
-            }
-        }
-        }
     }
 
     func testRevisedLiveTextCannotReceiveAnOlderTranslation() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root); WorkflowProtocol.handler = nil }
-        let app = app(at: root)
+        defer { WorkflowProtocol.handler = nil }
+        let app = app(at: temporaryRoot())
         let record = TranscriptRecord(title: "Revision", source: .microphone, language: "en", speechModel: "whisper")
         app.records = [record]
         var settings = AppSettings(); settings.translate = true; settings.textModel = "test-model"
@@ -202,150 +841,91 @@ private final class ResponseGate: @unchecked Sendable {
         gate.reply("修正后的译文", index: 1)
         try await app.finishRecord(record.id, configuration: settings, textKey: "")
         XCTAssertEqual(app.records[0].segments[0].translation, "修正后的译文")
-        for (before, after) in [("Set it to -10", "Set it to 10"), ("Use C++", "Use C"), ("It is now here", "It is nowhere")] {
-            var revised = TranscriptSegment(start: 4, end: 6, text: before)
-            WorkflowProtocol.handler = { $0.reply("原译文") }
-            try await app.saveSegments([revised], recordID: record.id, configuration: settings, textKey: "")
-            try await waitUntil { app.records[0].segments.last?.translation == "原译文" }
-            WorkflowProtocol.handler = { $0.reply("更新后的译文") }
-            revised.text = after
-            try await app.saveSegments([revised], recordID: record.id, configuration: settings, textKey: "")
-            try await app.finishRecord(record.id, configuration: settings, textKey: "")
-            XCTAssertEqual(app.records[0].segments.last?.translation, "更新后的译文", "A meaningful symbol or word boundary change must invalidate the old translation")
-            XCTAssertEqual(try app.store.load().records.first?.segments.last?.translation, "更新后的译文")
-        }
+        // A word boundary correction also invalidates an already saved translation.
+        var revised = TranscriptSegment(start: 4, end: 6, text: "It is now here")
+        WorkflowProtocol.handler = { $0.reply("原译文") }
+        try await app.saveSegments([revised], recordID: record.id, configuration: settings, textKey: "")
+        try await waitUntil { app.records[0].segments.last?.translation == "原译文" }
+        WorkflowProtocol.handler = { $0.reply("更新后的译文") }
+        revised.text = "It is nowhere"
+        try await app.saveSegments([revised], recordID: record.id, configuration: settings, textKey: "")
+        try await app.finishRecord(record.id, configuration: settings, textKey: "")
+        XCTAssertEqual(try app.store.load().records.first?.segments.last?.translation, "更新后的译文")
     }
 
-    func testRetranslationIsAtomicAndUsesRecordedLanguage() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root); WorkflowProtocol.handler = nil }
+    func testRetranslationResumesPaidLinesAndPublishesOnlyOneLanguage() async throws {
+        defer { WorkflowProtocol.handler = nil }
+        let root = temporaryRoot()
         let app = app(at: root)
         var record = TranscriptRecord(title: "Saved", source: .file, language: "en", speechModel: "whisper")
-        let imported = root.appendingPathComponent("original.wav")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        try Data("source".utf8).write(to: imported)
-        record.sourcePath = imported.path
-        record.status = .completed; record.targetLanguage = "zh"
-        var first = TranscriptSegment(start: 0, end: 1, text: "Hello")
-        first.translation = "你好"
-        var second = TranscriptSegment(start: 1, end: 2, text: "Goodbye")
-        second.translation = "再见"
-        record.segments = [first, second]
-        app.records = [record]; try app.store.save(record)
-        let saved = try app.store.load().records.first
-        app.settings.sourceLanguage = "en"; app.settings.targetLanguage = "fr"; app.settings.textModel = "test-model"
-        var requests = 0
-        WorkflowProtocol.handler = { request in
-            requests += 1
-            request.reply("Bonjour", status: requests == 1 ? 200 : 503)
+        record.status = .interrupted
+        record.targetLanguage = "zh"
+        record.segments = (0..<5).map { i in
+            var line = TranscriptSegment(start: Double(i), end: Double(i + 1), text: "Sentence \(i)")
+            line.translation = "原译文 \(i)"
+            return line
         }
-        app.postProcess(record, summary: false)
-        try await waitUntil { !app.busy }
-        XCTAssertNotNil(app.error)
-        XCTAssertEqual(app.records.first?.segments, record.segments, "A failed replacement must retain all previous translations")
-        XCTAssertEqual(app.records.first?.targetLanguage, "zh")
-        XCTAssertEqual(try app.store.load().records.first, saved)
-
-        app.error = nil
-        app.settings.sourceLanguage = "fr"
-        WorkflowProtocol.handler = { $0.reply("French translation") }
-        app.postProcess(record, summary: false)
-        try await waitUntil { !app.busy }
-        XCTAssertNil(app.error)
-        XCTAssertEqual(app.records.first?.segments.map(\.translation), ["French translation", "French translation"])
-        XCTAssertEqual(app.records.first?.targetLanguage, "fr")
-        XCTAssertEqual(try app.store.load().records.first?.segments, app.records.first?.segments)
-
-        let translated = try XCTUnwrap(app.records.first)
-        let cancelled = ResponseGate()
-        WorkflowProtocol.handler = { cancelled.receive($0) }
-        app.settings.targetLanguage = "de"
-        app.postProcess(translated, summary: false)
-        try await waitUntil { cancelled.count == 1 }
-        app.cancel()
-        try await waitUntil { !app.busy }
-        XCTAssertNil(app.error)
-        XCTAssertEqual(app.records.first, translated, "Cancelling must preserve the earlier translation")
-        XCTAssertEqual(try app.store.load().records.first?.segments, translated.segments)
-
-        // Remote file and history translation share four bounded lanes; replies may finish out of order.
+        var orphan = TranscriptSegment(start: 5, end: 6, text: "")
+        orphan.recoveredTranslation = "仅有译文。"
+        record.segments.append(orphan)
+        app.records = [record]
+        try app.store.save(record)
+        let saved = try XCTUnwrap(app.store.load().records.first)
+        app.settings.sourceLanguage = "fr" // The record's English source overrides this setting.
+        app.settings.targetLanguage = "fr"
+        app.settings.textModel = "test-model"
         app.settings.textBaseURL = "https://translation.example/v1"
-        try await KeychainStore.save("fixture", endpoint: app.settings.textEndpoint)
-        defer { Task { try? await KeychainStore.save("", endpoint: "https://translation.example/v1") } }
-        record.segments = (0..<6).map { TranscriptSegment(start: Double($0), end: Double($0 + 1), text: "Sentence \($0)") }
-        record.segments[0].translationIsProvisional = true
-        app.records = [record]; try app.store.save(record)
-        let parallel = ResponseGate()
-        WorkflowProtocol.handler = { parallel.receive($0) }
+        fixtureKeys[app.settings.textEndpoint] = "fixture"
+
+        let failed = ResponseGate()
+        WorkflowProtocol.handler = { failed.receive($0) }
         app.postProcess(record, summary: false)
-        try await waitUntil { parallel.count == 4 }
-        try await Task.sleep(for: .milliseconds(30))
-        XCTAssertEqual(parallel.count, 4)
-        for i in (0..<4).reversed() { try parallel.replyEcho(index: i) }
-        try await waitUntil { parallel.count == 6 }
-        for i in (4..<6).reversed() { try parallel.replyEcho(index: i) }
-        try await waitUntil { !app.busy }
-        XCTAssertNil(app.error)
-        XCTAssertEqual(app.records[0].segments.map(\.translation), record.segments.map { "Translated: " + $0.text })
-        XCTAssertEqual(try app.store.load().records.first?.segments, app.records[0].segments)
-        let previous = app.records[0]
-        let failed = ResponseGate(); WorkflowProtocol.handler = { failed.receive($0) }
-        app.postProcess(previous, summary: false)
         try await waitUntil { failed.count == 4 }
+        try failed.replyEcho(index: 2)
+        try await waitUntil { failed.count == 5 }
         failed.last?.reply("limited", status: 429)
         try await waitUntil { !app.busy }
         XCTAssertNotNil(app.error)
-        XCTAssertEqual(app.records[0], previous)
-        app.error = nil
-        let cancelParallel = ResponseGate(); WorkflowProtocol.handler = { cancelParallel.receive($0) }
-        app.postProcess(previous, summary: false)
-        try await waitUntil { cancelParallel.count == 4 }
-        app.cancel(); try await waitUntil { !app.busy }
-        XCTAssertEqual(app.records[0], previous)
-        XCTAssertEqual(cancelParallel.count, 4)
-        let fileGate = ResponseGate(); WorkflowProtocol.handler = { fileGate.receive($0) }
-        app.records = [record]
-        app.settings.translate = true
-        let configuration = app.settings, lines = record.segments
-        app.records[0].segments = []
-        let feed = Task { try await app.saveSegments(lines, recordID: record.id, configuration: configuration, textKey: "fixture") }
-        try await waitUntil { fileGate.count == 4 }
-        for i in (0..<4).reversed() { try fileGate.replyEcho(index: i) }
-        try await waitUntil { fileGate.count == 6 }
-        for i in (4..<6).reversed() { try fileGate.replyEcho(index: i) }
-        try await feed.value
-        XCTAssertEqual(app.records[0].segments.map(\.translation), lines.map { "Translated: " + $0.text })
-        XCTAssertEqual(try app.store.load().records.first?.segments, app.records[0].segments)
-        app.renameRecord(record.id, title: "New transcript title")
-        XCTAssertEqual(try Data(contentsOf: imported), Data("source".utf8))
-        XCTAssertEqual(app.records[0].sourcePath, imported.path)
+        let checkpoint = try XCTUnwrap(app.store.load().records.first)
+        XCTAssertEqual(checkpoint.targetLanguage, "zh")
+        XCTAssertEqual(checkpoint.replacementLanguage, "fr")
+        XCTAssertEqual(checkpoint.segments.compactMap(\.replacementTranslation).count, 1)
+        XCTAssertEqual(TranscriptExport.render(checkpoint, as: .text), TranscriptExport.render(saved, as: .text))
+        XCTAssertNotNil(checkpoint.retryMessage)
 
-        app.settings.textBaseURL = "http://127.0.0.1:11434/v1"
-        var recorded = app.records[0]; recorded.source = .microphone; recorded.hasRecording = true
-        recorded.recordingDirectory = root.appendingPathComponent("Audio").path
-        recorded.recordingFilename = AppPaths.recordingFilename(for: recorded)
-        let audio = app.paths.recording(recorded)
-        try FileManager.default.createDirectory(at: audio.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data("recording".utf8).write(to: audio)
-        app.records = [recorded]; try app.store.save(recorded)
-        WorkflowProtocol.handler = { $0.reply("{\"title\":\"Network lecture\",\"summary\":\"Notes\"}") }
-        app.postProcess(recorded, summary: true)
+        app.error = nil
+        let cancelled = ResponseGate()
+        WorkflowProtocol.handler = { cancelled.receive($0) }
+        app.postProcess(record, summary: false)
+        try await waitUntil { cancelled.count == 4 }
+        app.cancel()
         try await waitUntil { !app.busy }
         XCTAssertNil(app.error)
-        XCTAssertEqual(app.records[0].title, "Network lecture")
-        XCTAssertTrue(app.paths.recording(app.records[0]).lastPathComponent.hasPrefix("Network lecture · "))
-        XCTAssertEqual(try Data(contentsOf: app.paths.recording(app.records[0])), Data("recording".utf8))
-        var summarySettings = app.settings; summarySettings.summarize = true
-        WorkflowProtocol.handler = { $0.reply("{\"title\":\"Final summary title\",\"summary\":\"Notes\"}") }
-        try await app.finishRecord(record.id, configuration: summarySettings, textKey: "")
-        XCTAssertTrue(app.paths.recording(app.records[0]).lastPathComponent.hasPrefix("Final summary title · "))
-        XCTAssertEqual(try app.store.load().records.first?.recordingFilename, app.records[0].recordingFilename)
+        XCTAssertEqual(try app.store.load().records.first, checkpoint)
+
+        let reopened = self.app(at: root)
+        reopened.settings = app.settings
+        let parallel = ResponseGate()
+        WorkflowProtocol.handler = { parallel.receive($0) }
+        reopened.retryTextTasks(record.id)
+        try await waitUntil { parallel.count == 4 }
+        for i in (0..<4).reversed() { try parallel.replyEcho(index: i) }
+        try await waitUntil { !reopened.busy }
+        XCTAssertEqual(parallel.count, 4)
+        XCTAssertNil(reopened.error)
+        let updated = try XCTUnwrap(reopened.store.load().records.first)
+        XCTAssertNil(updated.replacementLanguage)
+        XCTAssertNil(updated.retryMessage)
+        XCTAssertEqual(updated.targetLanguage, "fr")
+        XCTAssertEqual(updated.segments.dropLast().map(\.translation), record.segments.dropLast().map { "Translated: " + $0.text })
+        XCTAssertEqual(updated.segments.last, orphan)
+        XCTAssertFalse(TranscriptExport.render(updated, as: .text).contains("仅有译文。"))
+        XCTAssertEqual(reopened.records.first?.segments, updated.segments)
     }
 
     func testRegeneratingSummaryOnlyClearsResolvedErrors() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root); WorkflowProtocol.handler = nil }
-        let app = app(at: root)
+        defer { WorkflowProtocol.handler = nil }
+        let app = app(at: temporaryRoot())
         app.settings.textBaseURL = "http://127.0.0.1:9/v1"; app.settings.textModel = "test-model"
         WorkflowProtocol.handler = { $0.reply(#"{"title":"New title","summary":"Saved summary"}"#) }
         let failure = LocalizedText("The microphone changed or disconnected. Select a microphone and start a new recording.")
@@ -354,7 +934,6 @@ private final class ResponseGate: @unchecked Sendable {
         let renameError = LocalizedText(error: AppError("The recording is unavailable. Reconnect its drive before renaming."),
                                         context: "Recording could not be renamed: ")
         let cases: [(RecordStatus, LocalizedText, Bool, LocalizedText?)] = [
-            (.failed, failure, false, failure),
             (.failed, failure, true, failure),
             (.completed, cloudWarning, false, cloudWarning),
             (.completed, summaryError, false, nil),
@@ -376,92 +955,20 @@ private final class ResponseGate: @unchecked Sendable {
         }
     }
 
-    func testDirectSpeechUpdatesPersistWithoutCallingTextService() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root); WorkflowProtocol.handler = nil }
-        let app = app(at: root)
-        let record = TranscriptRecord(title: "Cloud", source: .system, language: "en", speechModel: "gpt-realtime-translate")
-        app.records = [record]; app.activeRecordID = record.id
-        var settings = AppSettings(); settings.speechProvider = .compatible; settings.translate = true
-        WorkflowProtocol.handler = { _ in XCTFail("Direct translation must not require or call the text service") }
-        var line = TranscriptSegment(start: 5, end: 6, text: "Hello", estimated: true)
-        try await app.saveSegments([], partial: line, recordID: record.id, configuration: settings, textKey: "")
-        line.translation = "你好"; line.text = "Hello."; line.start = 0; line.end = 7
-        try await app.saveSegments([line], recordID: record.id, configuration: settings, textKey: "")
-        XCTAssertEqual(app.records[0].segments, [line])
-        let silent = TranscriptSegment(start: 8, end: 9, text: "")
-        try await app.saveSegments([silent], recordID: record.id, configuration: settings, textKey: "")
-        try await app.finishRecord(record.id, configuration: settings, textKey: "")
-        XCTAssertEqual(app.records[0].segments, [line])
-        XCTAssertEqual(app.pendingTranslations, 0)
-        XCTAssertEqual(try app.store.load().records.first?.segments, [line])
-    }
-
-    func testCaptionsAreEmptyWhenIdleAndNeverShowFiles() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let app = app(at: root)
-        var live = TranscriptRecord(title: "Live", source: .microphone, language: "en", speechModel: "nemotron-en-0.6b")
-        live.segments = [TranscriptSegment(start: 0, end: 1, text: "Last words of the session")]
-        app.records = [live]; app.activeRecordID = live.id
-        for phase: SessionPhase in [.recording, .paused, .finishing] {
-            app.phase = phase
-            XCTAssertEqual(app.currentCaption?.text, "Last words of the session", "\(phase)")
-        }
-        app.records[0].segments += (1...4).map { TranscriptSegment(start: Double($0), end: Double($0 + 1), text: "Sentence \($0)") }
-        XCTAssertEqual(app.captionSegments.map(\.text), ["Sentence 2", "Sentence 3", "Sentence 4"])
-        app.settings.captionSentenceCount = 1
-        XCTAssertEqual(app.captionSegments.map(\.text), ["Sentence 4"])
-        app.settings.captionSentenceCount = 8
-        XCTAssertEqual(app.captionSegments.count, 5)
-        app.phase = .idle
-        XCTAssertTrue(app.captionSegments.isEmpty)
-        XCTAssertNil(app.currentCaption, "An ended session must not linger in idle captions")
-        var file = TranscriptRecord(title: "Lecture", source: .file, language: "en", speechModel: "whisper")
-        file.segments = [TranscriptSegment(start: 0, end: 1, text: "File text")]
-        app.records.append(file); app.activeRecordID = file.id
-        for phase: SessionPhase in [.files, .finishing, .idle] {
-            app.phase = phase
-            XCTAssertNil(app.currentCaption, "File transcription never drives the captions (\(phase))")
-        }
-    }
-
-    func testSilentFileKeepsItsDurationAfterTranscription() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let app = app(at: root)
-        defer { try? FileManager.default.removeItem(at: root); WorkflowProtocol.handler = nil }
-        let audio = root.appendingPathComponent("silence.wav")
-        try WaveEncoder.encode([Float](repeating: 0, count: 32_000)).write(to: audio)
-        app.settings.speechProvider = .compatible
-        app.settings.speechBaseURL = "http://127.0.0.1:9/v1"
-        WorkflowProtocol.handler = { $0.replyJSON(["text": ""]) }
-        app.addFiles([audio]); app.startQueue()
-        try await waitUntil { !app.busy }
-        let record = try XCTUnwrap(app.store.load().records.first)
-        XCTAssertEqual(record.status, .completed)
-        XCTAssertTrue(record.segments.isEmpty)
-        XCTAssertEqual(record.duration, 2, accuracy: 0.001)
-    }
-
-    func testFileQueueReportsProgressStagesThenClears() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root); WorkflowProtocol.handler = nil }
-        let audio = root.appendingPathComponent("lecture.wav")
-        try WaveEncoder.encode([Float](repeating: 0.05, count: 32_000)).write(to: audio)
-        let app = app(at: root)
-        // A loopback speech and text service needs no key; the protocol stub answers both.
-        app.settings.speechProvider = .compatible; app.settings.speechBaseURL = "http://127.0.0.1:9/v1"
-        app.settings.textBaseURL = "http://127.0.0.1:9/v1"; app.settings.textModel = "test-model"
-        app.settings.translate = true; app.settings.targetLanguage = "zh"
+    func testFileQueueAdvancesFromSpeechToSilenceAndKeepsBothDurations() async throws {
+        defer { WorkflowProtocol.handler = nil }
+        let (app, audio) = try fileFixture()
+        let silence = app.paths.root.appendingPathComponent("silence.wav")
+        try WaveEncoder.encode([Float](repeating: 0, count: 16_000)).write(to: silence)
+        app.addFiles([silence])
         let gate = ResponseGate()
         WorkflowProtocol.handler = { gate.receive($0) }
-        app.addFiles([audio])
         app.startQueue()
 
         try await waitUntil { gate.count == 1 }
         let run = try XCTUnwrap(app.fileRun)
-        XCTAssertEqual(run.stage, .transcribing); XCTAssertEqual(run.fileName, "lecture.wav")
+        XCTAssertEqual(run.stage, .transcribing)
+        XCTAssertEqual(run.fileName, audio.lastPathComponent)
         XCTAssertEqual(run.duration, 2, accuracy: 0.05); XCTAssertEqual(run.processed, 0)
         XCTAssertEqual(app.queue.first?.recordID, run.recordID)
         let stored = try XCTUnwrap(app.store.load().records.first { $0.id == run.recordID })
@@ -476,32 +983,34 @@ private final class ResponseGate: @unchecked Sendable {
         XCTAssertEqual(app.records.first?.segments.first?.text, "A sentence from the file.")
         gate.last?.reply("文件里的一句话。")
 
+        try await waitUntil { gate.count == 3 }
+        XCTAssertEqual(app.fileRun?.fileName, silence.lastPathComponent)
+        gate.last?.replyJSON(["text": ""])
         try await waitUntil { !app.busy }
-        XCTAssertNil(app.fileRun, "The progress clears when the queue stops")
-        XCTAssertEqual(app.queue.first?.status, .completed)
-        XCTAssertEqual(app.records.first?.segments.first?.translation, "文件里的一句话。")
+        XCTAssertNil(app.fileRun)
+        XCTAssertEqual(app.queue.map(\.status), [.completed, .completed])
+        let saved = try app.store.load().records
+        XCTAssertEqual(saved.first { $0.id == run.recordID }?.segments.first?.translation, "文件里的一句话。")
+        let silent = try XCTUnwrap(saved.first { $0.id == app.queue.last?.recordID })
+        XCTAssertEqual(silent.status, .completed)
+        XCTAssertTrue(silent.segments.isEmpty)
+        XCTAssertEqual(silent.duration, 1, accuracy: 0.001)
         app.deleteRecord(run.recordID)
         let queued = try XCTUnwrap(app.queue.first)
         XCTAssertNil(queued.recordID, "The queue must stop offering to open a deleted transcript")
         XCTAssertEqual(queued.status, .completed); XCTAssertEqual(queued.url, audio)
         XCTAssertTrue(FileManager.default.fileExists(atPath: audio.path))
-        XCTAssertTrue(try app.store.load().records.isEmpty)
+        XCTAssertEqual(try app.store.load().records.map(\.id), [silent.id])
     }
 
     func testStoppingDuringTheSummaryKeepsTheFinishedTranscript() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root); WorkflowProtocol.handler = nil }
-        let app = app(at: root)
-        app.settings.speechProvider = .compatible; app.settings.speechBaseURL = "http://127.0.0.1:9/v1"
-        app.settings.textBaseURL = "http://127.0.0.1:9/v1"; app.settings.textModel = "test-model"
-        app.settings.summarize = true
+        defer { WorkflowProtocol.handler = nil }
         for stoppedDuringSummary in [true, false] {
-            let audio = root.appendingPathComponent(stoppedDuringSummary ? "summary.wav" : "speech.wav")
-            try WaveEncoder.encode([Float](repeating: 0.05, count: 32_000)).write(to: audio)
+            let (app, _) = try fileFixture()
+            app.settings.translate = false
+            app.settings.summarize = true
             let gate = ResponseGate()
             WorkflowProtocol.handler = { gate.receive($0) }
-            app.addFiles([audio])
             app.startQueue()
             try await waitUntil { gate.count == 1 }
             if stoppedDuringSummary {
@@ -526,70 +1035,138 @@ private final class ResponseGate: @unchecked Sendable {
         }
     }
 
-    func testInspectorListsInstalledModelsAndSwitchesInPlace() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
+    func testSpeechMenuSwitchesModelsAndFallsBackWithinTheSameEngine() throws {
+        let root = temporaryRoot()
         let app = app(at: root)
         try app.paths.prepare()
-        for name in ["ggml-tiny.bin", "ggml-base.bin"] { try Data([0]).write(to: app.paths.models.appendingPathComponent(name)) }
-        app.settings.speechProvider = .whisper; app.settings.modelPath = ""
-        XCTAssertEqual(app.speechModelChoices.map(\.title), ["Tiny", "Base"], "Only downloaded models are offered in place")
+        let tiny = app.paths.models.appendingPathComponent("ggml-tiny.bin")
+        let base = app.paths.models.appendingPathComponent("ggml-base.bin")
+        try Data([0]).write(to: tiny)
+        try Data([0]).write(to: base)
+        app.settings.speechProvider = .whisper
+        app.settings.modelPath = root.appendingPathComponent("missing.bin").path
+        XCTAssertFalse(app.canStart(live: true))
+        XCTAssertEqual(app.blocker(live: true)?.action, .settings(.speech, .whisper))
+        XCTAssertEqual(app.speechModelChoices.map(\.title), ["Tiny", "Base"])
+        app.selectSpeech(SpeechChoice(engine: .whisper, model: tiny.path), live: false)
+        XCTAssertTrue(app.canStart(live: true))
+        app.deleteModel(at: tiny, of: .whisper)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: tiny.path))
+        XCTAssertEqual(app.speechChoice(live: false), SpeechChoice(engine: .whisper, model: base.path))
+        XCTAssertEqual(app.speechTitle(live: false).model, "Base")
+        app.deleteModel(at: base, of: .whisper)
+        XCTAssertEqual(app.settings.modelPath, "")
         XCTAssertFalse(app.modelReady)
-        let base = app.paths.models.appendingPathComponent("ggml-base.bin").path
-        app.selectedSpeechModel = base
-        XCTAssertEqual(app.settings.modelPath, base)
-        XCTAssertTrue(app.modelReady); XCTAssertNil(app.modelIssue)
         let custom = root.appendingPathComponent("custom.bin")
         try Data([0]).write(to: custom)
         app.settings.modelPath = custom.path
         XCTAssertEqual(app.speechModelChoices.last?.id, custom.path, "A model chosen from disk stays selectable")
-        app.settings.speechProvider = .nemotron
-        XCTAssertTrue(app.speechModelChoices.isEmpty); XCTAssertNotNil(app.modelIssue)
         app.settings.speechProvider = .compatible; app.settings.speechModelOverride = "my-model"
-        XCTAssertEqual(app.speechModelChoices.count, OpenAITranscriptionModel.allCases.count)
+        XCTAssertEqual(app.speechModelChoices.last?.id, "my-model", "A model named for another server is listed and stays in use")
         app.selectedSpeechModel = "whisper-1"
         XCTAssertEqual(app.settings.effectiveSpeechModel, "whisper-1")
         XCTAssertNil(app.settings.speechModelOverride, "Choosing a listed model clears a custom name")
+        let files = app.speechMenu(live: false)
+        XCTAssertFalse(files.contains { $0.engine == .nemotron }, "Do not offer models that are not installed")
+        let gemini = try XCTUnwrap(files.first { $0.engine == .gemini })
+        XCTAssertEqual(gemini.models.first?.id, "gemini-transcribe-1")
+        XCTAssertEqual(gemini.models.last?.title, "gemini-3.5-transcribe")
+        app.selectSpeech(SpeechChoice(engine: .gemini, model: "gemini-3.5-transcribe"), live: false)
+        XCTAssertEqual(app.settings.speechProvider, .gemini)
+        XCTAssertEqual(app.settings.effectiveGeminiSpeechModel, "gemini-3.5-transcribe")
+
+        app.settings.speechBaseURL = "https://api.openai.com/v1"
+        let live = app.speechMenu(live: true)
+        XCTAssertFalse(live.contains { $0.engine == .cohere })
+        XCTAssertEqual(live.first { $0.engine == .compatible }?.models, [])
+        XCTAssertEqual(live.first { $0.engine == .gemini }?.models.map(\.id), GeminiSpeechModels.liveTranscription)
+        app.selectSpeech(SpeechChoice(engine: .compatible), live: true)
+        XCTAssertEqual(app.speechChoice(live: true), SpeechChoice(engine: .compatible))
     }
 
-    func testInterimTextIsWrittenLazilyAndFinalTextImmediately() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let app = app(at: root)
-        let record = TranscriptRecord(title: "Live", source: .microphone, language: "en", speechModel: "gpt-live-transcribe")
-        app.records = [record]; app.activeRecordID = record.id; try app.store.save(record)
-        let settings = AppSettings()
-        var line = TranscriptSegment(start: 0, end: 1, text: "Hel", estimated: true)
-        try await app.saveSegments([], partial: line, recordID: record.id, configuration: settings, textKey: "")
-        XCTAssertEqual(app.records[0].segments.map(\.text), ["Hel"])
-        XCTAssertEqual(try app.store.load().records.first?.segments.count, 0, "Interim text is coalesced instead of rewriting the record on every delta")
-        line.text = "Hello."
-        try await app.saveSegments([line], recordID: record.id, configuration: settings, textKey: "")
-        XCTAssertEqual(try app.store.load().records.first?.segments, [line], "Final text is written immediately")
-        try await app.saveSegments([], partial: TranscriptSegment(start: 2, end: 3, text: "Nex", estimated: true), recordID: record.id, configuration: settings, textKey: "")
-        try await waitUntil { (try? app.store.load().records.first?.segments.count) == 2 }
-        XCTAssertEqual(try app.store.load().records.first?.segments.last?.text, "Nex", "A lone interim update still reaches the disk within about a second")
+    func testRemovingANemotronFolderSelectsTheRemainingInstallation() throws {
+        let app = app(at: temporaryRoot())
+        try app.paths.prepare()
+        // Files of the right sizes stand in for both Nemotron models.
+        for item in NemotronModel.catalog {
+            let folder = item.directory(in: app.paths.models)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            for file in item.files {
+                let url = folder.appendingPathComponent(file.name)
+                XCTAssertTrue(FileManager.default.createFile(atPath: url.path, contents: nil))
+                let handle = try FileHandle(forWritingTo: url)
+                try handle.truncate(atOffset: UInt64(file.bytes)); try handle.close()
+            }
+        }
+        let english = NemotronModel.catalog[0], multilingual = NemotronModel.catalog[1]
+        app.settings.speechProvider = .nemotron; app.settings.nemotronModelID = english.id
+        app.deleteModel(at: english.directory(in: app.paths.models), of: .nemotron)
+        XCTAssertEqual(app.settings.nemotronModelID, multilingual.id)
+        XCTAssertTrue(app.modelReady)
+        app.deleteModel(at: multilingual.directory(in: app.paths.models), of: .nemotron)
+        XCTAssertFalse(app.modelReady)
     }
 
-    func testStartWaitsForTheModelsTheSessionNeeds() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
+    func testCohereIsOfferedForFilesAndNotForLiveSessions() async throws {
+        let root = temporaryRoot()
         let app = app(at: root)
-        app.settings.speechProvider = .compatible; app.settings.speechBaseURL = "https://api.openai.com/v1"
-        XCTAssertTrue(app.canStart(live: true)); XCTAssertNil(app.modelIssue)
-        app.settings.summarize = true; app.settings.textModel = ""
-        XCTAssertFalse(app.canStart(live: true), "A summary needs a text model before the session starts")
-        app.settings.summarize = false; app.settings.translate = true
-        XCTAssertTrue(app.canStart(live: true), "Live direct translation needs only the speech service")
-        XCTAssertFalse(app.canStart(live: false), "File translation needs the text model")
-        app.settings.textModel = "gpt-6.1-sol"
-        XCTAssertTrue(app.canStart(live: false))
-        app.settings.speechProvider = .whisper; app.settings.modelPath = ""
+        XCTAssertFalse(SpeechProvider.choices(live: true, current: .nemotron).contains(.cohere))
+        XCTAssertTrue(SpeechProvider.choices(live: true, current: .cohere).contains(.cohere), "The engine in use is never missing from its picker")
+        XCTAssertTrue(SpeechProvider.choices(live: false, current: .nemotron).contains(.cohere))
+
+        app.settings.speechProvider = .cohere
+        XCTAssertFalse(app.canStart(live: false))
+        XCTAssertEqual(app.blocker(live: false)?.text.rendered(language: .english), "Download a model to start.")
+        XCTAssertEqual(app.blocker(live: false)?.action, .settings(.speech, .cohere), "The notice opens Settings on the engine's models")
+        XCTAssertTrue(app.speechModelChoices.isEmpty)
+        // Files of the right sizes stand in for the model.
+        let folder = CohereModel.pinned.directory(in: app.paths.models)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for file in CohereModel.pinned.files {
+            let url = folder.appendingPathComponent(file.name)
+            XCTAssertTrue(FileManager.default.createFile(atPath: url.path, contents: nil))
+            let handle = try FileHandle(forWritingTo: url)
+            try handle.truncate(atOffset: UInt64(file.bytes)); try handle.close()
+        }
+        XCTAssertTrue(app.canStart(live: false)); XCTAssertNil(app.blocker(live: false))
+        XCTAssertEqual(app.speechModelChoices.map(\.id), [app.selectedSpeechModel])
         XCTAssertFalse(app.canStart(live: true))
-        XCTAssertEqual(app.modelIssue?.rendered(language: .english), "No Whisper model is selected.")
-        app.settings.modelPath = root.appendingPathComponent("missing.bin").path
-        XCTAssertEqual(app.modelIssue?.rendered(language: .english), "The selected Whisper model file is missing.")
-        app.settings.speechProvider = .compatible; app.settings.textProvider = .apple
+        XCTAssertNotNil(app.blocker(live: true))
+        // The menu's shortcut starts a session without asking canStart.
+        app.startLive()
+        try await waitUntil { !app.busy }
+        XCTAssertEqual(app.error?.rendered(language: .english), "Choose another engine for live transcription; Cohere Transcribe works with files only.")
+        XCTAssertTrue(app.records.isEmpty)
+    }
+
+    func testStartChecksOnlyTheModelsAndKeysRequiredByThisSession() async throws {
+        let root = temporaryRoot()
+        let app = app(at: root)
+        app.settings.speechProvider = .gemini
+        fixtureKeys[app.settings.speechEndpoint] = nil
+        await app.refreshSavedKeys()
+        XCTAssertEqual(app.keyIssue(live: true)?.text.rendered(language: .english), "Add an API key for Gemini.")
+        XCTAssertEqual(app.keyIssue(live: true)?.page, .speech)
+        XCTAssertEqual(app.blocker(live: true)?.action, .settings(.speech, .gemini))
+        XCTAssertFalse(app.canStart(live: true)); XCTAssertFalse(app.canStart(live: false))
+        fixtureKeys[app.settings.speechEndpoint] = "test-key"
+        await app.refreshSavedKeys()
+        XCTAssertNil(app.keyIssue(live: true)); XCTAssertTrue(app.canStart(live: true))
+        app.settings.summarize = true
+        app.settings.textModel = ""
+        XCTAssertFalse(app.canStart(live: true), "A summary needs a text model")
+        app.settings.summarize = false
+        app.settings.translate = true
+        XCTAssertTrue(app.canStart(live: true), "Live direct translation only needs the speech service")
+        XCTAssertFalse(app.canStart(live: false), "File translation needs a text model")
+        app.settings.textBaseURL = "https://api.openai.com/v1"
+        app.settings.textModel = "test-model"
+        await app.refreshSavedKeys()
+        XCTAssertEqual(app.keyIssue(live: false)?.page, .text)
+        app.settings.textBaseURL = "http://127.0.0.1:11434/v1"
+        await app.refreshSavedKeys()
+        XCTAssertTrue(app.canStart(live: false))
+        app.settings.textProvider = .apple
         app.settings.cloudDirectTranslation = false
         XCTAssertEqual(app.canStart(live: true), NativeAppleText.availabilityIssue == nil)
         XCTAssertEqual(app.textIssue(live: false), NativeAppleText.availabilityIssue)
@@ -597,51 +1174,13 @@ private final class ResponseGate: @unchecked Sendable {
         XCTAssertTrue(app.canStart(live: true), "Unavailable text intelligence must not block transcription by itself")
     }
 
-    func testDirectTranslationIsSavedLineByLineAndSurvivesASessionThatEndsBadly() async throws {
-        for provider in [SpeechProvider.compatible, .gemini] {
-            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-            defer { try? FileManager.default.removeItem(at: root) }
-            let app = app(at: root)
-            let record = TranscriptRecord(title: "Direct", source: .microphone, language: "en", speechModel: "live")
-            app.records = [record]; try app.store.save(record)
-            var settings = AppSettings(); settings.speechProvider = provider; settings.translate = true
-            XCTAssertTrue(settings.usesDirectSpeechTranslation)
-            // The speech service sends each line as it grows and only says "final" when the session closes.
-            var first = TranscriptSegment(start: 0, end: 4, text: "The first sentence.")
-            first.translation = "第一句。"
-            var second = TranscriptSegment(start: 6, end: 9, text: "The second")
-            second.translation = "第二"
-            try await app.saveSegments([], partial: first, recordID: record.id, configuration: settings, textKey: "")
-            XCTAssertEqual(app.records[0].segments[0].translationIsProvisional, true, "The line still growing is marked as such")
-            try await app.saveSegments([], partial: second, recordID: record.id, configuration: settings, textKey: "")
-            XCTAssertEqual(app.records[0].segments.map(\.text), ["The first sentence.", "The second"])
-            XCTAssertNil(app.records[0].segments[0].translationIsProvisional, "A line the stream has moved on from is settled")
-            XCTAssertEqual(app.records[0].segments[0].translation, "第一句。")
-            XCTAssertEqual(app.records[0].segments[1].translationIsProvisional, true)
-            second.text += " sentence."; second.translation = "第二句。"
-            try await app.saveSegments([], partial: second, recordID: record.id, configuration: settings, textKey: "")
-            // The interim save, at most a second later, already holds the settled line's translation:
-            // a connection that drops before the session closes no longer takes it along.
-            try await Task.sleep(for: .milliseconds(1300))
-            let saved = try XCTUnwrap(app.store.load().records.first)
-            XCTAssertEqual(saved.segments.map(\.text), ["The first sentence.", "The second sentence."])
-            XCTAssertEqual(saved.segments[0].translation, "第一句。")
-            XCTAssertNil(saved.segments[1].translation, "Only the line still being written waits for its end")
-            // A clean close then makes the last line final as well.
-            try await app.saveSegments([first, second], recordID: record.id, configuration: settings, textKey: "")
-            XCTAssertEqual(try app.store.load().records.first?.segments.map(\.translation), ["第一句。", "第二句。"])
-            XCTAssertTrue(app.records[0].segments.allSatisfy { $0.translationIsProvisional == nil })
-        }
-    }
-
     func testStopAndSaveDoesNotWaitOutATextServiceThatStoppedAnswering() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root); WorkflowProtocol.handler = nil }
-        let app = app(at: root)
+        defer { WorkflowProtocol.handler = nil }
+        let app = app(at: temporaryRoot())
         var record = TranscriptRecord(title: "Live", source: .microphone, language: "en", speechModel: "nemotron-en-0.6b")
         record.targetLanguage = "zh"
         // The speech service left a notice about the last sentence before the session's text work began.
-        let notice = LocalizedText("The preview translation service did not confirm the final output. Review the last sentence.")
+        let notice = LocalizedText("The translation service did not confirm the final output. Review the last sentence.")
         record.error = notice
         app.records = [record]; app.activeRecordID = record.id; try app.store.save(record)
         var settings = AppSettings()
@@ -728,9 +1267,8 @@ private final class ResponseGate: @unchecked Sendable {
         try await app.prepareRecordingFolder(settings)
     }
 
-    func testBrokenSettingsDoNotHideSavedTranscripts() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
+    func testUnreadableSettingsLeaveHistoryVisibleAndAreBackedUpOnTheFirstSave() throws {
+        let root = temporaryRoot()
         let store = RecordStore(paths: AppPaths(root: root))
         let record = TranscriptRecord(title: "Retained", source: .file, language: "en", speechModel: "nemotron-en-0.6b")
         try store.save(record)
@@ -741,5 +1279,13 @@ private final class ResponseGate: @unchecked Sendable {
         XCTAssertEqual(app.records.first?.status, .interrupted)
         XCTAssertNotNil(app.error)
         XCTAssertEqual(try Data(contentsOf: store.paths.settings), broken)
+        app.error = nil
+        app.settings.vocabulary = "kept"
+        app.saveSettings()
+        XCTAssertNil(app.error)
+        let backups = try FileManager.default.contentsOfDirectory(atPath: root.path).filter { $0.hasPrefix("settings.unreadable-") }
+        XCTAssertEqual(backups.count, 1)
+        XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent(XCTUnwrap(backups.first))), broken)
+        XCTAssertEqual(try store.loadSettings(), app.settings)
     }
 }

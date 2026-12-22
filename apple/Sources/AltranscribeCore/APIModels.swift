@@ -15,6 +15,26 @@ public enum OpenAITranscriptionModel: String, CaseIterable, Identifiable, Sendab
     public var isDeprecated: Bool { self != .transcribe }
 }
 
+/// Gemini's dedicated speech models, checked against Google's documentation on 2026-12-11. The first of
+/// each kind is the default. Google has announced no shutdown date for the 3.5 models, which stay selectable.
+public enum GeminiSpeechModels {
+    public static let file = ["gemini-transcribe-1", "gemini-3.5-transcribe"]
+    public static let liveTranscription = ["gemini-transcribe-live-1", "gemini-3.5-transcribe-live"]
+    public static let liveTranslation = ["gemini-4-live-translate", "gemini-3.5-live-translate-preview"]
+    /// File models that settings from before there was a choice can name without anyone having chosen
+    /// them: the defaults of those versions, and general models the dedicated transcription replaced.
+    static let unchosenFile: Set<String> = ["gemini-3.5-transcribe", "gemini-2.5-flash", "gemini-2.5-pro"]
+
+    public static func title(_ model: String) -> String { model }
+
+    /// How long one connection may carry a session before a new one takes over: when the replacement is
+    /// prepared, and when it is switched to at the latest. The service ends most Live API connections
+    /// after 10 minutes, and those of Gemini 4 Live Translate after 60.
+    static func renewal(of model: String) -> (after: Duration, by: Duration) {
+        model == "gemini-4-live-translate" ? (.seconds(3300), .seconds(3330)) : (.seconds(540), .seconds(570))
+    }
+}
+
 /// General text models from the providers' official catalogs, checked on 2026-10-25.
 public enum TextModelPresets {
     public static let openAI = ["gpt-6.1-sol", "gpt-6-luna", "gpt-6-astra"]
