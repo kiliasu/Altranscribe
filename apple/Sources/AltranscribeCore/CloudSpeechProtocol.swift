@@ -173,11 +173,15 @@ struct CloudSpeechState {
         }
     }
 
+    static func hasSignal(_ chunk: AudioChunk) -> Bool {
+        !chunk.samples.isEmpty && sqrt(chunk.samples.reduce(Float.zero) { $0 + $1 * $1 } / Float(chunk.samples.count)) >= 0.002
+    }
+
     mutating func accept(_ chunk: AudioChunk) {
         if first == nil { first = chunk.start; windowStart = chunk.start }
         let resumed = direct && hasVoice && (quietBoundary || chunk.start - end >= Self.quietBoundarySeconds)
         end = chunk.start + chunk.duration; lastAudio = .now
-        let voice = !chunk.samples.isEmpty && sqrt(chunk.samples.reduce(Float.zero) { $0 + $1 * $1 } / Float(chunk.samples.count)) >= 0.002
+        let voice = Self.hasSignal(chunk)
         if voice {
             if !windowHasVoice { unansweredActivities += 1 }
             hasVoice = true; windowHasVoice = true; awaitingOutput = true

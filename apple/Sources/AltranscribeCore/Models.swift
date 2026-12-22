@@ -398,6 +398,20 @@ public enum RecordStatus: String, Codable, Sendable {
 
 public enum TitleOrigin: String, Codable, Sendable { case generated, manual }
 
+/// A location on the capture clock, independent of sentence boundaries.
+/// A zero-length input interruption marks where the source stopped.
+public struct TranscriptGap: Codable, Hashable, Sendable {
+    public enum Reason: String, Codable, Sendable { case connection, input }
+    public let start: Double, end: Double
+    public let reason: Reason
+
+    public init(start: Double, end: Double, reason: Reason) {
+        self.start = start
+        self.end = max(start, end)
+        self.reason = reason
+    }
+}
+
 public struct TranscriptRecord: Codable, Equatable, Identifiable, Sendable {
     public var version = 2
     public var id = UUID()
@@ -422,6 +436,7 @@ public struct TranscriptRecord: Codable, Equatable, Identifiable, Sendable {
     public var preservesTranslationRanges: Bool?
     public var status: RecordStatus = .inProgress
     public var segments: [TranscriptSegment] = []
+    public var gaps: [TranscriptGap]?
     public var summary: String?
     public var summaryLanguage: String?
     public var summaryRequested: Bool?
