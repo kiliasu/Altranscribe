@@ -24,6 +24,8 @@ private final class FakeSpeechServer: @unchecked Sendable {
         var closeAtSetup: String?
         /// The connection fails on this side at setup, such as with no network.
         var failAtSetup: URLError?
+        /// As the Live API does, the service closes a connection that was sent nothing for this long.
+        var idleClose: Duration?
     }
     private let lock = NSLock()
     private let options: Options
@@ -46,6 +48,10 @@ private final class FakeSpeechServer: @unchecked Sendable {
     }
 
     func handle(_ event: [String: Any], from socket: FakeSocket) {
+        if let limit = options.idleClose {
+            let received = socket.sentCount
+            Task { try? await Task.sleep(for: limit); if socket.sentCount == received { socket.drop() } }
+        }
         if event["type"] as? String == "session.update" {
             socket.push(["type": "session.updated"])
             return
@@ -152,6 +158,7 @@ private final class FakeSocket: CloudSpeechSocket, @unchecked Sendable {
         lock.withLock { sent.filter { ($0["realtimeInput"] as? [String: Any])?[key] != nil }.count }
     }
     var commitCount: Int { lock.withLock { sent.filter { $0["type"] as? String == "input_audio_buffer.commit" }.count } }
+    var sentCount: Int { lock.withLock { sent.count } }
     private func close(with error: Error) {
         lock.lock(); closed = error; let waiter = self.waiter; self.waiter = nil; lock.unlock()
         waiter?.resume(throwing: error)
@@ -191,10 +198,11 @@ final class CloudSessionTests: XCTestCase {
     private func session(_ server: FakeSpeechServer, capture: Capture,
                          renewAfter: Duration = .seconds(600), renewBy: Duration = .seconds(630),
                          drainTimeout: Duration = .seconds(5), settings: AppSettings? = nil,
-                         idleLimit: Duration = .seconds(90), recovery: CloudSpeechSession.RecoveryPolicy = .keepRecording,
+                         idleLimit: Duration = .seconds(90), pausedLoss: Duration = .seconds(30),
+                         resumeLimit: Duration = .seconds(40), recovery: CloudSpeechSession.RecoveryPolicy = .keepRecording,
                          directFlush: Duration = .milliseconds(200)) -> CloudSpeechSession {
         var tuning = CloudSpeechTuning()
-        tuning.idleLimit = idleLimit
+        tuning.idleLimit = idleLimit; tuning.pausedLoss = pausedLoss; tuning.resumeLimit = resumeLimit
         tuning.trailingSilenceFrames = 1
         tuning.directSettle = .milliseconds(200); tuning.directSegmentGap = .milliseconds(50)
         tuning.directFlush = directFlush
@@ -779,6 +787,76 @@ final class CloudSessionTests: XCTestCase {
         XCTAssertEqual(capture.text, "turn 1 on 1 turn 1 on 3")
         XCTAssertEqual(server.connectionCount, 3)
         XCTAssertEqual(capture.failureCount, 0)
+    }
+
+    /// The iPhone app records an outage itself: every failure it hears of shows the offline mark and opens another
+    /// session. A pause is no outage, however long it lasts.
+    func testALongPauseIsNoOutageToACallerThatManagesItsOwn() async throws {
+        let server = FakeSpeechServer(.init(failConnections: [2], idleClose: .seconds(1.2))), capture = Capture()
+        let speech = session(server, capture: capture, idleLimit: .milliseconds(200), recovery: .callerManaged)
+        try await speech.start()
+        try await feed(speech, seconds: 1, voice: true, from: 0)
+        try await Task.sleep(for: .seconds(2.5))
+        XCTAssertEqual(capture.failureCount, 0)
+        XCTAssertEqual(server.connectionCount, 1, "Nothing is opened while the pause lasts")
+        XCTAssertEqual(capture.text, "turn 1 on 1", "The words before the pause were waited for")
+
+        // The first handshake after the pause fails; the next one carries the recording on.
+        try await feed(speech, seconds: 1, voice: true, from: 1)
+        XCTAssertEqual(server.connectionCount, 3)
+        let confirmed = try await speech.finish()
+        XCTAssertTrue(confirmed)
+        let warning = await speech.warning
+        XCTAssertNil(warning)
+        XCTAssertEqual(capture.text, "turn 1 on 1 turn 1 on 3")
+        XCTAssertEqual(capture.failureCount, 0)
+
+        // The same when the network goes during a pause, before the connection was given up.
+        let other = FakeSpeechServer(), heard = Capture()
+        let paused = session(other, capture: heard, pausedLoss: .milliseconds(100), recovery: .callerManaged)
+        try await paused.start()
+        var at = try await feed(paused, seconds: 1, voice: true, from: 0)
+        at = try await feed(paused, seconds: 0.7, voice: false, from: at)
+        try await wait(for: { heard.finalizedCount == 1 })
+        try await Task.sleep(for: .milliseconds(200))
+        other.socket(1).drop()
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(heard.failureCount, 0)
+        try await feed(paused, seconds: 1, voice: true, from: at)
+        let complete = try await paused.finish()
+        XCTAssertTrue(complete)
+        XCTAssertEqual(heard.text, "turn 1 on 1 turn 1 on 2")
+        XCTAssertEqual(heard.failureCount, 0)
+    }
+
+    func testAnOutageAfterAPauseStillReachesTheCallerThatManagesItsOwn() async throws {
+        // No network when sound returns: once it has been tried for, the caller hears of it and keeps that sound.
+        let offline = FakeSpeechServer(.init(failConnections: [2])), capture = Capture()
+        let speech = session(offline, capture: capture, idleLimit: .milliseconds(200), resumeLimit: .zero, recovery: .callerManaged)
+        try await speech.start()
+        try await feed(speech, seconds: 0.5, voice: true, from: 0)
+        try await wait(for: { offline.socket(1).isClosed })
+        XCTAssertEqual(capture.failureCount, 0)
+        do {
+            try await feed(speech, seconds: 0.1, voice: true, from: 0.5)
+            XCTFail("No connection was opened for this sound")
+        } catch let error as AppError {
+            XCTAssertEqual(error.message.key, "Could not connect to the cloud speech service. Check the network and try again.")
+        }
+        XCTAssertEqual(capture.failureCount, 1)
+
+        // Back from a pause, a connection lost while it is sent sound is an outage at once.
+        let server = FakeSpeechServer(), owner = Capture()
+        let resumed = session(server, capture: owner, idleLimit: .milliseconds(500), recovery: .callerManaged)
+        try await resumed.start()
+        try await feed(resumed, seconds: 0.5, voice: true, from: 0)
+        try await wait(for: { server.socket(1).isClosed })
+        try await feed(resumed, seconds: 0.5, voice: true, from: 0.5)
+        let second = try XCTUnwrap(server.connectionCount == 2 ? server.socket(2) : nil)
+        second.drop()
+        try await wait(for: { owner.failureCount == 1 })
+        XCTAssertEqual(server.connectionCount, 2)
+        await resumed.cancel()
     }
 
     // MARK: Gemini 4 Live Translate: one session for up to 60 minutes, and nothing sent for 120 seconds closes it.

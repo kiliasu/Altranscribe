@@ -67,6 +67,12 @@ struct CloudSpeechTuning: Sendable {
     /// do not count. A recording paused for this long gives up its connection first and opens a new one
     /// when sound returns.
     var idleLimit: Duration = .seconds(90)
+    /// For a caller that manages its own outages: a connection lost after this long without audio belongs to a
+    /// paused recording. Nothing was on its way, so it is no outage.
+    var pausedLoss: Duration = .seconds(30)
+    /// How long such a recording, once sound returns, keeps trying to connect before the caller hears of it. The
+    /// capture stream holds its audio meanwhile.
+    var resumeLimit: Duration = .seconds(40)
     /// Only audio never handed to a transport can be sent after reconnect.
     var unsentSampleLimit = 64 * 16_000
     var initialBackoff: Duration = .milliseconds(250)
@@ -76,7 +82,8 @@ struct CloudSpeechTuning: Sendable {
 /// retiring connections only drain. No automatic replay of paid inference requests.
 public actor CloudSpeechSession {
     public enum RecoveryPolicy: Sendable {
-        /// Surface the first drop to a caller that manages its own offline recording.
+        /// Surface the first drop to a caller that manages its own offline recording. A pause is no drop: the
+        /// session gives up its connection and opens another one by itself, whatever the policy.
         case callerManaged
         /// Keep consuming capture during an outage, up to a bounded unsent window.
         case keepRecording
@@ -281,14 +288,13 @@ public actor CloudSpeechSession {
         guard !stopping, !chunk.samples.isEmpty else { return }
         // On wake the next input can run before either the timer or the
         // workspace notification. Never send it down an expired connection.
-        if recoveryPolicy == .keepRecording, let id = active, let current = connections[id], isIdle(current, for: tuning.idleLimit) {
+        if let id = active, let current = connections[id], isIdle(current, for: tuning.idleLimit) {
             park(id, alive: true)
         }
         if offlineAtStop { noteUnsent(chunk); return }
         if parked || recovery != nil {
-            if recoveryPolicy == .callerManaged { throw Self.connectionLost }
-            enqueue(chunk)
-            return
+            guard recoveryPolicy == .callerManaged else { enqueue(chunk); return }
+            try await resume()
         }
         try await forward(chunk)
     }
@@ -537,6 +543,12 @@ public actor CloudSpeechSession {
             if state.finishing, state.provider == .compatible, !state.direct, !connection.sending,
                !state.completed.isEmpty, connection.transcriptionAcknowledged { return }
         }
+        // Lost while the recording is paused: the next sound opens another connection.
+        if recoveryPolicy == .callerManaged, id == active, status == nil || status == 101,
+           isIdle(connection, for: tuning.pausedLoss) {
+            park(id, alive: false)
+            return
+        }
         let problem = ended(connection.socket, ready: state.ready)
         if recoverTransport(connection, from: problem) { return }
         if id == active {
@@ -623,7 +635,7 @@ public actor CloudSpeechSession {
     }
 
     private func watchForIdleness() {
-        guard recoveryPolicy == .keepRecording, settings.speechProvider == .gemini else { return }
+        guard settings.speechProvider == .gemini else { return }
         idleWatch = Task { [weak self] in
             while !Task.isCancelled {
                 guard let next = await self?.parkIfIdle() else { return }
@@ -665,6 +677,28 @@ public actor CloudSpeechSession {
             }
         }
         Task { [weak self] in await self?.finishRetiring(id) }
+    }
+
+    /// Opens a connection for the sound after a pause while its caller waits. One that can't be had in time is an
+    /// outage, the caller's to manage from this sound on.
+    private func resume() async throws {
+        let limit = ContinuousClock.now.advanced(by: tuning.resumeLimit)
+        while true {
+            do {
+                let id = try await connect()
+                try check()
+                active = id; candidate = nil; parked = false; resumeCount += 1
+                scheduleRenewal()
+                handleExpiry(id)
+                return
+            } catch let error as AppError {
+                guard Self.transient.contains(error.message.key), ContinuousClock.now.advanced(by: .seconds(1)) < limit else {
+                    fail(error)
+                    throw error
+                }
+                try await Task.sleep(for: .seconds(1))
+            }
+        }
     }
 
     private func resultAfterLoss(_ connection: Connection) -> DrainResult {
@@ -756,7 +790,7 @@ public actor CloudSpeechSession {
 
     private func requestRenewal(for owner: UUID, deadline: ContinuousClock.Instant) {
         guard active == owner, !stopping, !cancelled, failure == nil, let current = connections[owner] else { return }
-        if recoveryPolicy == .keepRecording, isIdle(current, for: tuning.idleLimit) { park(owner, alive: true); return }
+        if isIdle(current, for: tuning.idleLimit) { park(owner, alive: true); return }
         renewalDeadline = min(renewalDeadline ?? deadline, deadline)
         guard replacement == nil else { return }
         replacing = owner
