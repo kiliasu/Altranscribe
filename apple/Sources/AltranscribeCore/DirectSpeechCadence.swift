@@ -180,7 +180,7 @@ struct DirectSpeechCadence {
         if let input { source.append(input, packet: packet, end: end, observed: observed) }
         if let output { reply.append(output, packet: packet, end: end, observed: observed) }
         if ended, canAcknowledge, !reply.isEmpty { outputEnded = true }
-        return revision(finishing: false)
+        return revision(at: .live)
     }
 
     mutating func finish(drained: Bool) -> Revision? {
@@ -188,8 +188,7 @@ struct DirectSpeechCadence {
         hasPair = pairAvailable
         // A transport loss still publishes every received word. It does
         // not mean that all outstanding replies have had time to arrive.
-        var result = revision(finishing: drained)
-        result.publishLast = true
+        let result = revision(at: drained ? .drained : .interrupted)
         settled = true
         return result
     }
@@ -266,7 +265,7 @@ struct DirectSpeechCadence {
     /// distinct input and reply packets, no overlap with the next exchange
     /// and a consistent response window. Keep both possible inputs together.
     /// Without a content clue, wait for the final inventory before acting.
-    private func localInterruption(finishing: Bool) -> Cut? {
+    private func localInterruption(drained: Bool) -> Cut? {
         let a = source.closed, b = reply.closed
         guard a.count >= 4, b.count >= 3, a.count > b.count,
               delays.count >= 2, let delay, a[1].lastPacket <= b[0].lastPacket,
@@ -277,7 +276,7 @@ struct DirectSpeechCadence {
             return abs(lag - delay) <= tolerance
         }
         let aside = a[0].isInterjection != a[1].isInterjection && !b[0].isInterjection
-        guard (aside || finishing), onTime(a[0], b[0]) || onTime(a[1], b[0]) else { return nil }
+        guard (aside || drained), onTime(a[0], b[0]) || onTime(a[1], b[0]) else { return nil }
         for j in 1...2 {
             let input = a[j + 1], output = b[j]
             guard b[j - 1].lastPacket < input.firstPacket,
@@ -362,7 +361,7 @@ struct DirectSpeechCadence {
         return rows
     }
 
-    private func nextCut(witnessed: Bool, finishing: Bool) -> Cut? {
+    private func nextCut(witnessed: Bool, drained: Bool) -> Cut? {
         let a = source.closed, b = reply.closed
         guard let first = a.first, let response = b.first,
               let next = a.dropFirst().first ?? source.draft,
@@ -416,7 +415,7 @@ struct DirectSpeechCadence {
             return ordinary
         }
 
-        return supportedBoundary() ?? localInterruption(finishing: finishing)
+        return supportedBoundary() ?? localInterruption(drained: drained)
     }
 
     // A split can become apparent only after a newer input has arrived.
@@ -445,13 +444,18 @@ struct DirectSpeechCadence {
         return group
     }
 
-    private mutating func revision(finishing: Bool) -> Revision {
+    private enum Boundary { case live, interrupted, drained }
+
+    private mutating func revision(at boundary: Boundary) -> Revision {
+        // Both kinds of stop separate text that began after the very
+        // last output. Only a full drain can resolve a disputed backlog.
+        let finishing = boundary != .live
         var result = Revision()
         // Apply a boundary together with the run that established it.
         // Re-evaluating that shrinking run could lose its last contrast and
         // strand it beside the next unrelated omission. Keep its tail open.
         var witnessed = 0
-        while let cut = nextCut(witnessed: witnessed > 0, finishing: finishing) {
+        while let cut = nextCut(witnessed: witnessed > 0, drained: boundary == .drained) {
             witnessed = max(witnessed - 1, cut.followingPairs)
             let a = source.closed.prefix(cut.inputs), b = reply.closed.prefix(cut.outputs)
             if max(cut.inputs, cut.outputs) > 4 {
@@ -482,7 +486,7 @@ struct DirectSpeechCadence {
         }
 
         let from = start ?? 0
-        if finishing, let resolved = settledBacklog(from: from) {
+        if boundary == .drained, let resolved = settledBacklog(from: from) {
             result.pending = resolved
             result.publishLast = true
             return result
