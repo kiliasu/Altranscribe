@@ -282,6 +282,8 @@ private final class ResponseGate: @unchecked Sendable {
         let speech = live.filter { !$0.text.isEmpty }
         XCTAssertEqual(speech.map { Int(($0.start * 10).rounded()) }, [0] + ends.dropLast())
         let cues = TranscriptExport.cues(open)
+        let independent = TranscriptExport.render(open, as: .subtitles, language: .english)
+        XCTAssertTrue(independent.contains("[Unpaired translation] Open the door!"))
         for (i, line) in speech.enumerated() {
             let cue = try XCTUnwrap(cues.first { $0.lines == [sources[i]] })
             XCTAssertEqual(cue.start, line.start, accuracy: 0.001)

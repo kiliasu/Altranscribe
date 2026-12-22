@@ -7,6 +7,8 @@
 "%@ needs %@ of free space, and %@ is available." = "请腾出空间后下载 %@（需要 %@，可用 %@）。";
 "%@ of %@" = "%@/%@";
 "%@ of %@ Exported" = "已导出 %@／%@ 项";
+"%@ segment" = "%@ 段";
+"%@ segments" = "%@ 段";
 "25 European Languages" = "25 种欧洲语言";
 "A renewed cloud connection ended before its final text was confirmed. Review the text around that point." = "连接曾短暂中断，请检查此处前后的文字。";
 "About %@ left" = "约剩 %@";
@@ -41,6 +43,7 @@
 "Cancel" = "取消";
 "Caption Options" = "字幕选项";
 "Captions" = "字幕";
+"Check alignment" = "核对对应关系";
 "Check the API key and model access." = "请检查 API 密钥及其是否可用此模型。";
 "Check the endpoint and model name." = "请检查服务器地址和模型名称。";
 "Check transcript from %@ to %@" = "请核对 %@ 至 %@ 的文字";
@@ -308,6 +311,7 @@
 "Translation or summary is enabled. Configure a text model in Settings first." = "请选择用于翻译和摘要的文本模型。";
 "Translation or summary needs a text model." = "请选择用于翻译和摘要的文本模型。";
 "Unavailable Microphone" = "麦克风不可用";
+"Unpaired translation" = "未配对译文";
 "Unreadable record files: %@. The files were retained." = "部分记录无法读取，仍保留在记录文件夹中：%@。";
 "Use Default Folder" = "使用默认文件夹";
 "Use GPU" = "使用 GPU";

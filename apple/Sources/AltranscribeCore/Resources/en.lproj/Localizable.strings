@@ -7,6 +7,8 @@
 "%@ needs %@ of free space, and %@ is available." = "Free up space to download %@ (it needs %@; %@ is available).";
 "%@ of %@" = "%@ of %@";
 "%@ of %@ Exported" = "%@ of %@ Exported";
+"%@ segment" = "%@ segment";
+"%@ segments" = "%@ segments";
 "25 European Languages" = "25 European Languages";
 "A renewed cloud connection ended before its final text was confirmed. Review the text around that point." = "Check the text around this point; the connection dropped briefly.";
 "About %@ left" = "About %@ left";
@@ -41,6 +43,7 @@
 "Cancel" = "Cancel";
 "Caption Options" = "Caption Options";
 "Captions" = "Captions";
+"Check alignment" = "Check alignment";
 "Check the API key and model access." = "Check the API key and that it can use this model.";
 "Check the endpoint and model name." = "Check the server address and model name.";
 "Check transcript from %@ to %@" = "Check transcript from %@ to %@";
@@ -308,6 +311,7 @@
 "Translation or summary is enabled. Configure a text model in Settings first." = "Choose a text model for translation and summaries.";
 "Translation or summary needs a text model." = "Choose a text model for translation and summaries.";
 "Unavailable Microphone" = "Unavailable Microphone";
+"Unpaired translation" = "Unpaired translation";
 "Unreadable record files: %@. The files were retained." = "Some transcripts couldn't be read and stay in the Transcripts folder: %@.";
 "Use Default Folder" = "Use Default Folder";
 "Use GPU" = "Use GPU";

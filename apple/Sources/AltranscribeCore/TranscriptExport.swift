@@ -16,15 +16,46 @@ public enum ExportFormat: String, CaseIterable, Identifiable, Sendable {
 
 public enum TranscriptExport {
     public static func render(_ record: TranscriptRecord, as format: ExportFormat, language: InterfaceLanguage = .current) -> String {
-        let record = record.committedSnapshot
+        // An independent output has an observation time, not a source
+        // interval. Label it in every format, including players that
+        // overlay simultaneous SRT cues or strip WebVTT positioning.
+        var record = record.committedSnapshot
+        let independent = Localization.text("Unpaired translation", language: language)
+        let review = Localization.text("Check alignment", language: language)
+        for i in record.segments.indices where record.segments[i].hasTranslation {
+            let segment = record.segments[i]
+            if !segment.text.contains(where: { !$0.isWhitespace }), let words = segment.translation {
+                record.segments[i].translation = "[\(independent)] \(words)"
+            } else if segment.translationNeedsReview == true || segment.translationTailForReview != nil {
+                record.segments[i].text = "[\(review)] \(segment.text)"
+            }
+        }
         let summaryHeading = Localization.text("Summary", language: language)
         let transcriptHeading = Localization.text("Transcript", language: language)
         let generatedBy = Localization.text("Exported from Altranscribe", language: language)
         switch format {
         case .text:
-            return ([record.title, record.summary ?? ""] + record.segments.map {
-                "[\($0.estimated ? "≈" : "")\(timestamp($0.start))] \($0.text)" + ($0.translation.map { "\n\($0)" } ?? "")
-            }).filter { !$0.isEmpty }.joined(separator: "\n\n")
+            let count = record.segments.count
+            let segments = Localization.text(count == 1 ? "%@ segment" : "%@ segments",
+                                             arguments: [String(count)], language: language)
+            var metadata = [Localization.date(record.createdAt, language: language), segments]
+            if record.source == .file, let path = record.sourcePath, !path.isEmpty {
+                metadata.append(URL(fileURLWithPath: path).lastPathComponent)
+            }
+            var lines = [record.title, metadata.joined(separator: " · "), ""]
+            if let summary = record.summary, !summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                lines += [summaryHeading, summary, ""]
+            }
+            lines.append(transcriptHeading)
+            for row in record.segments {
+                let prefix = "[\(row.estimated ? "≈" : "")\(timestamp(row.start))] "
+                let indent = String(repeating: " ", count: prefix.count)
+                var body = row.text.contains(where: { !$0.isWhitespace }) ? [row.text] : []
+                if let translation = row.translation, row.hasTranslation { body.append(translation) }
+                let content = body.joined(separator: "\n").split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+                lines.append(prefix + content.joined(separator: "\n" + indent))
+            }
+            return lines.joined(separator: "\n") + "\n"
         case .markdown:
             return (["# \(record.title)", record.summary.map { "## \(summaryHeading)\n\n\($0)" } ?? "", "## \(transcriptHeading)"] + record.segments.map {
                 "**\($0.estimated ? "≈" : "")\(timestamp($0.start))**  \n\($0.text)" + ($0.translation.map { "\n\n> \($0.replacingOccurrences(of: "\n", with: "\n> "))" } ?? "")

@@ -68,6 +68,13 @@ final class LocalizationTests: XCTestCase {
         XCTAssertEqual(LocalizedText("The preview translation service did not confirm the final output. Review the last sentence.")
             .rendered(language: .simplifiedChinese), "最后一句的译文可能不完整，请检查。")
 
+        record.sourcePath = "Classes/English.m4a"
+        record.segments[0].text += "\nGood morning."
+        record.segments[0].translation = "你好\n早上好"
+        let plain = TranscriptExport.render(record, as: .text, language: .simplifiedChinese)
+        XCTAssertTrue(plain.hasSuffix(" · 1 段 · English.m4a\n\n摘要\nA summary\n\n文稿\n" +
+                                    "[00:00] Hello <world>\n        Good morning.\n        你好\n        早上好\n"))
+
         let html = TranscriptExport.render(record, as: .html, language: .simplifiedChinese)
         XCTAssertTrue(html.contains("<html lang=\"zh-Hans\">"))
         XCTAssertTrue(html.contains("<h2>摘要</h2>"))
