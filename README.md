@@ -1,119 +1,55 @@
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/logo-on-dark.png"><img src="docs/images/logo-on-light.png" width="240" alt="Altranscribe logo"></picture></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/logo-on-dark.png"><img src="docs/images/logo-on-light.png" width="200" alt="Altranscribe logo"></picture></p>
 
 # Altranscribe
 
-Real-time transcription and translation for Windows, Android and macOS. Microphone input, system audio and media files become transcripts, with floating bilingual captions.
-
 [简体中文](README.zh-CN.md)
 
-![Altranscribe transcribing an English lecture into Chinese](docs/images/live-light-en.png)
+Altranscribe turns speech into text as you hear it, and translates it along the way. It listens to the microphone or to whatever your device is playing, and it also takes audio and video files.
 
-<details><summary>Dark theme</summary>
-
-![Altranscribe in the dark theme](docs/images/live-dark-en.png)
-
-</details>
-
-## Download
-
-Get the app from [Releases](https://github.com/kiliasu/Altranscribe/releases):
-
-- **Windows x64**: extract the zip and run `Altranscribe.exe`; keep the folder intact. The app is not code-signed, so Windows may say "Windows protected your PC" on first run; choose "More info → Run anyway". If Windows reports missing DLLs, install the [Visual C++ x64 runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe). Transcribing audio and video files also needs [FFmpeg](https://ffmpeg.org/download.html) on your PATH.
-- **Android 10 or later (ARM64)**: install the APK and allow installs from that source when asked. It asks for the microphone, the camera, notifications and drawing over other apps only when a feature needs them.
-- **macOS 26 or later (Apple silicon)**: open the DMG and drag Altranscribe into Applications. The app is not notarized by Apple: after macOS refuses to open it the first time, choose **Open Anyway** under System Settings → Privacy & Security.
-
-## Getting started
-
-1. Under **Settings → Speech models**, choose how speech is recognized: a local model, a Windows host on your network, or OpenAI / Gemini. Local models are downloaded in the same panel, and on Windows so are the programs that run them.
-2. For translations, titles and summaries, choose a text model under **Settings → Translation & LLM**: a local or online OpenAI-compatible service such as Ollama, or OpenAI, Gemini or Anthropic.
-3. Pick the microphone, system audio or both, set the languages and start. For recordings, switch to **Files** and add one or more audio or video files.
-4. **Stop & save** moves the transcript to the **Library**; the last sentences, translations and the summary finish in the background.
-
-A phone can use your computer's models: turn on sharing on the computer's **Devices** page and scan its QR code with the phone; see [connecting to a Windows host](docs/en/remote-processing.md). The [model guide](docs/en/models.md) lists what each model needs, and [cloud services](docs/en/cloud-providers.md) covers their setup.
+<p align="center">
+  <img src="docs/images/macos/live-en.webp" width="75%" alt="The Mac app transcribing an English lecture, with a Chinese translation under each line">
+  <img src="docs/images/ios/iphone-live-en.webp" width="22%" alt="The recording screen on iPhone, showing the same lecture with its translation">
+</p>
 
 ## Features
 
-| Processing | Windows x64 | Android 10+ ARM64 | macOS 26+ (Apple silicon) |
+- Text and translation appear while people are still talking, matched line by line. On Windows, Mac and Android, floating captions can sit on top of other windows.
+- Add several recordings or videos at once. Each becomes a transcript, with a translation, title and summary if you want them.
+- Every platform has a speech model that runs on the device. You can also use OpenAI or Gemini with your own API key.
+- Translations and summaries come from a text model you choose: OpenAI, Gemini, Anthropic, or an OpenAI-compatible service such as Ollama.
+- Search your transcripts and export them as TXT, Markdown, a web page, or SRT or WebVTT subtitles.
+
+## Platforms and download
+
+| Platform | Requires | Version | Install |
 | --- | --- | --- | --- |
-| Local Whisper | CPU / NVIDIA GPU | No | Yes |
-| Local Nemotron streaming models (CPU) | Yes | Yes | Yes |
-| Local Nemotron 3.5 Transcribe | A 32 GB GPU such as the RTX 5090 | No | No |
-| Local Parakeet, Apple SpeechTranscriber | No | No | Yes |
-| Local Ollama or another OpenAI-compatible text service | Yes | Through a Windows host | Yes |
-| Apple Intelligence text model on the device | No | No | Yes |
-| Local network sharing | Host or client | Client | No |
-| OpenAI / Gemini (speech and text), Anthropic and online OpenAI-compatible services (text) | Yes | Yes | Yes |
+| Windows | Windows 10 or 11, x64 | 2.0.0 | Download the zip, extract it and run the app; transcribing files also needs FFmpeg |
+| Mac | macOS 26 or later, Apple silicon | 2.0.0 | Download the DMG and drag the app into Applications |
+| Android | Android 10 or later, ARM64 | 2.0.0 | Download and install the APK |
+| iPhone and iPad | iOS 27 or iPadOS 27, or later | 1.0.0 | Not on the App Store and no download; build it yourself with a Mac and Xcode |
 
-- Transcribe the microphone and system audio separately or together, with live translation.
-- Floating captions show the original, the translation or both, with adjustable font, size, opacity and number of sentences.
-- Queue WAV, MP3, M4A, FLAC, OGG, Opus, AAC, WMA, MP4, MKV, WebM and MOV files for transcripts, translations, titles and summaries.
-- Search, copy, rename and delete transcripts; export them as TXT, Markdown, SRT subtitles or an HTML page, and jump to the source file. An HTML page with the file's audio or video highlights the sentence being played and follows playback.
-- Names are translated the same way throughout. Add your own translation requirements, such as tone or preferred names, under Settings → Translation & LLM.
-- File processing can correct names, terms and misheard words and join sentences that recognition split. The originals and each change stay viewable.
-- English and Simplified Chinese interface, light and dark themes, amber or baseline colors.
+Downloads are on the [Releases](https://github.com/kiliasu/Altranscribe/releases) page. The Windows app is not code-signed and the Mac app is not notarized by Apple, so both systems block the first launch. The [installation guide](docs/en/install.md) shows how to allow it. On iPhone and iPad the app hears only the microphone, not what other apps are playing.
 
-![Floating bilingual captions](docs/images/captions-en.png)
-
-![A saved transcript with its AI title and summary](docs/images/record-en.png)
-
-Recognition and translation can contain errors, timestamps marked "≈" are estimates, and whether a file opens depends on its actual encoding. Speaker labels, WebVTT export and playback inside the app are not available.
-
-## macOS
-
-The Mac app is a separate native app with the same core: live transcription with translation, a file queue, floating captions and a searchable library.
-
-![Altranscribe for macOS transcribing an English lecture into Chinese](docs/images/macos-live-light-en.png)
-
-<details><summary>Dark appearance</summary>
-
-![Altranscribe for macOS in the dark appearance](docs/images/macos-live-dark-en.png)
-
-</details>
-
-It differs from the Windows app in a few ways:
-
-- Speech recognition offers Nemotron streaming models (the default), Whisper, Parakeet (English and 25 European languages), Apple SpeechTranscriber, or OpenAI / Gemini. Models download in Settings.
-- Translation and summaries can also use Apple Intelligence on the device.
-- It captures one source at a time: the microphone or the system audio.
-- Files can be WAV, M4A, MP3, AAC, AIFF, MP4 or MOV, and whole folders can be dropped in.
-- It has no local network sharing, automatic term correction or HTML player.
-
-![Floating bilingual captions in Liquid Glass on macOS](docs/images/macos-captions-en.png)
-
-![A saved transcript on macOS with its AI title and summary](docs/images/macos-record-en.png)
-
-The [macOS guide](apple/README.md) (in Chinese) covers every engine, the data folders and permissions.
+Before the first session, download a local model or enter an API key. The [user guide](docs/en/usage.md) walks through it.
 
 ## Privacy
 
-- **Audio**: on Windows and Android, live audio is processed in memory and never saved as a recording. The Mac app keeps a recording of each live session in `~/Documents/Altranscribe/Recordings/` unless **Save Recording** is off.
-- **Transcripts**: they stay on the device that started the task, in `%LOCALAPPDATA%\Altranscribe\` on Windows, the app's private storage on Android and `~/Library/Application Support/Altranscribe/` on the Mac. Deleting a transcript keeps the imported files.
-- **Uploads**: fully local processing uploads nothing. With a cloud service, audio and the related text go to that provider, which may charge for usage; work handed to a host goes to that host.
-- **Credentials**: API keys and host credentials are encrypted by the operating system, so enter them again on a new device.
-- **Network sharing**: it uses unencrypted HTTP; use it only on networks you trust. Cloud services always use HTTPS.
-- **Logs**: they hold no transcripts or keys; **Settings → Logs** opens or shares them.
+- There is no account, and the app collects no usage data. Transcripts stay on your device.
+- If both the speech model and the text model are local, nothing leaves the device. With a cloud service, audio and related text are sent to the selected provider, which may charge for its use.
+- The Windows and Android apps never save live audio. The Mac, iPhone and iPad apps keep a recording by default, and you can turn that off.
 
-## Build from source
+The [privacy notes](docs/en/privacy.md) say where files are kept and how keys are stored.
 
-**Windows**: requires Flutter 3.47.3 and Visual Studio 2022 (or its Build Tools) with "Desktop development with C++".
+Recognition and translation make mistakes. Check anything important against the original audio.
 
-```powershell
-./dev.ps1
-./dev.ps1 -Build -Release
-```
+## Documentation
 
-The first command starts the app; the second builds the release version into `build/windows/x64/runner/Release/`. Android builds, tests and the project layout are in [Contributing](docs/CONTRIBUTING.md).
-
-**macOS**: requires a Mac with Apple silicon, macOS 26, Xcode 27 or later and CMake (`brew install cmake`). From the repository root:
-
-```sh
-bash apple/scripts/bootstrap-whisper.sh
-bash apple/scripts/install-app.sh
-open /Applications/Altranscribe.app
-```
-
-The second command builds the app and installs it in Applications as the only copy, signed with your own development identity when the Mac has one, so macOS keeps the permissions you grant across rebuilds. macOS asks for the microphone, and for **System Audio Recording Only** when you capture system audio, the first time each is used; the [macOS guide](apple/README.md) (in Chinese) has the rest.
+- [Installation](docs/en/install.md), with upgrading from 1.0.0 and building from source
+- [User guide](docs/en/usage.md), with the differences between platforms
+- [Speech models](docs/en/models.md) and [cloud services](docs/en/cloud-providers.md)
+- [Using a computer's models from a phone](docs/en/remote-processing.md) (Android and Windows)
+- Technical notes: [Mac](apple/README.md) and [iPhone and iPad](apple/iOS/README.md), both in Chinese, and [Contributing](docs/CONTRIBUTING.md)
 
 ## License
 
-Application code: [MIT](LICENSE). Third-party components keep their own licenses, listed in the [third-party notices](docs/en/third-party.md); the Android app includes FFmpeg under LGPL 2.1+.
+The application code is under the [MIT License](LICENSE). Third-party components and models keep their own licenses, listed in the [third-party notices](docs/en/third-party.md).
