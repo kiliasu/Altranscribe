@@ -9,6 +9,7 @@ import 'package:altranscribe/data/services/audio/audio_service.dart';
 import 'package:altranscribe/features/transcription/realtime_controller.dart';
 import 'package:altranscribe/data/repositories/record_store.dart';
 import 'package:altranscribe/data/services/transcription/whisper_service.dart';
+import 'package:altranscribe/features/records/record_page.dart';
 import 'package:altranscribe/features/settings/caption_settings_dialog.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -132,7 +133,13 @@ void main() {
       containsPair('original', false),
     );
     await tap(key('nav-1'));
-    await tap(key('rename-${record.id}'));
+    // On a phone, a record's actions are in its row's menu.
+    Future<void> choose(String action) async {
+      await tap(key('more-${record.id}'));
+      await tap(find.widgetWithText(MenuItemButton, action));
+    }
+
+    await choose('重命名标题');
     await tester.enterText(key('record-title-input'), '安卓重命名验证');
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
@@ -145,24 +152,28 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('安卓重命名验证'), findsNWidgets(2));
     await tap(find.text('安卓重命名验证').last);
+    expect(find.byType(RecordPage), findsOneWidget);
     expect(find.text('A display fixture.'), findsOneWidget);
     expect(find.text('界面测试文本。'), findsOneWidget);
     await tester.longPress(find.text('A display fixture.'));
     await tester.pumpAndSettle();
     final labels = MaterialLocalizations.of(
-      tester.element(find.byType(AlertDialog)),
+      tester.element(find.byType(RecordPage)),
     );
     await tap(find.text(labels.copyButtonLabel));
-    expect((await Clipboard.getData('text/plain'))!.text, isNotEmpty);
+    // Compared here, so that a failure never prints the phone's clipboard.
+    final copied = (await Clipboard.getData('text/plain'))?.text ?? '';
+    expect(copied.isNotEmpty && 'A display fixture.'.contains(copied), true);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
+    expect(find.byType(RecordPage), findsNothing);
     await tap(key('nav-1'));
-    await tap(key('delete-${record.id}'));
+    final saved = File('${live.store.directory.path}/${record.id}.json');
+    await choose('删除记录');
+    // Deleting asks first: nothing is gone until it is confirmed.
+    expect(await saved.exists(), true);
     await tap(key('confirm-delete'));
-    expect(
-      await File('${live.store.directory.path}/${record.id}.json').exists(),
-      false,
-    );
+    expect(await saved.exists(), false);
     expect(await live.store.loadRecords(), isEmpty);
     await tester.pumpWidget(const SizedBox());
     print('ANDROID_UI_ALL_PASSED');
