@@ -67,7 +67,9 @@ void main() {
   }
 
   test('a silent session is retained without inventing a summary', () async {
-    final live = fakeController()..generateSummary = true;
+    final live = fakeController()
+      ..translationModel = 'test-model'
+      ..generateSummary = true;
     addTearDown(live.dispose);
     await live.start(microphone: true, system: false, language: 'en');
     await live.stop();

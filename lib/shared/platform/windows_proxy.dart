@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:ffi/ffi.dart';
 
+import 'private_address.dart';
+
 // WINHTTP_CURRENT_USER_IE_PROXY_CONFIG. Only the manual proxy and bypass
 // list are used. Never evaluate PAC scripts on the UI isolate.
 final class _Config extends Struct {
@@ -51,17 +53,31 @@ class WindowsProxy {
     }
   }
 
+  // Do not ask the system proxy to resolve private literal addresses or
+  // Tailscale device names. No DNS lookup, script or transport downgrade.
+  static bool _directHost(String host) {
+    final name = host.toLowerCase().replaceFirst(RegExp(r'\.$'), '');
+    if (name == 'localhost' ||
+        name.endsWith('.localhost') ||
+        name.endsWith('.ts.net')) {
+      return true;
+    }
+    final address = InternetAddress.tryParse(name);
+    return address != null && privateAddress(address);
+  }
+
   static HttpClient client() {
     final result = HttpClient();
     if (!Platform.isWindows || HttpOverrides.current != null) return result;
-    // Keep explicitly configured environment routes and exclusions.
-    if ((Platform.environment['https_proxy'] ?? '').trim().isNotEmpty) {
-      return result;
-    }
+    final environment = (Platform.environment['https_proxy'] ?? '')
+        .trim()
+        .isNotEmpty;
     final bypass = Platform.environment['no_proxy'];
     late final proxy = _read();
     result.findProxy = (uri) {
-      if (uri.scheme != 'https') {
+      // Keep explicitly configured routes and exclusions for public hosts.
+      if (environment || uri.scheme != 'https') {
+        if (_directHost(uri.host)) return 'DIRECT';
         return HttpClient.findProxyFromEnvironment(uri);
       }
       final route = proxy?.route(uri) ?? 'DIRECT';
@@ -79,12 +95,7 @@ class WindowsProxy {
 
   String route(Uri uri) {
     final host = uri.host.toLowerCase();
-    if (uri.scheme != 'https' ||
-        host == 'localhost' ||
-        host.endsWith('.localhost') ||
-        InternetAddress.tryParse(host)?.isLoopback == true) {
-      return 'DIRECT';
-    }
+    if (uri.scheme != 'https' || _directHost(host)) return 'DIRECT';
     for (final raw in bypass.toLowerCase().split(RegExp(r'[;\s]+'))) {
       if (raw.isEmpty) continue;
       if (raw == '<local>' && !host.contains('.')) return 'DIRECT';

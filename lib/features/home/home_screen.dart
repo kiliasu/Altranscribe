@@ -2438,21 +2438,21 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
         key: const ValueKey('capturing'),
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (live.reconnecting || live.record?.captureGaps.isNotEmpty == true)
+          PulsingDot(
+            color: paused ? colors.onSurfaceVariant : recordingRed,
+            pulsing: !paused,
+          ),
+          if (live.sourceNotice ?? live.warning case final notice?) ...[
+            const SizedBox(width: 6),
             Tooltip(
-              message: live.reconnecting
-                  ? t('cloudRecovering')
-                  : issue(live.record!.captureGaps.last.issue),
+              message: issue(notice),
               child: Icon(
                 live.reconnecting ? AltIcons.refresh : AltIcons.warning,
+                color: colors.onSurfaceVariant,
                 size: 14,
               ),
-            )
-          else
-            PulsingDot(
-              color: paused ? colors.onSurfaceVariant : recordingRed,
-              pulsing: !paused,
             ),
+          ],
           const SizedBox(width: 10),
           // A clock that ticks every second stays still between ticks;
           // only counts that change now and then roll.
@@ -3320,14 +3320,12 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
         ], gap: 12),
       ),
       AltReveal(
-        child: live.warning == null && !live.reconnecting
+        child: live.warning == null && live.sourceNotice == null
             ? null
             : Padding(
                 padding: const EdgeInsets.only(top: 12),
                 child: AltNotice.warning(
-                  live.reconnecting
-                      ? t('cloudRecovering')
-                      : issue(live.warning!),
+                  issue(live.sourceNotice ?? live.warning!),
                 ),
               ),
       ),

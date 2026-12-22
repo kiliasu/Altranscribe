@@ -77,7 +77,7 @@ class CloudLive {
                  directTranslation ? CloudTask.translate : CloudTask.live,
                )
                .id,
-       connect = connect ?? _connect;
+       _connector = connect;
   final CredentialStore credentials;
   final SpeechProvider provider;
   final bool directTranslation;
@@ -97,7 +97,8 @@ class CloudLive {
   final void Function()? onIdleClosed;
   final Duration idleAfter;
   bool _idleClosed = false;
-  final CloudSocketConnector connect;
+  final CloudSocketConnector? _connector;
+  HttpClient? _opening;
   final SpeechDetector? speechDetector;
   final void Function(int audioMs, Object payload)? debugReceived;
   final Duration drainTimeout;
@@ -108,8 +109,13 @@ class CloudLive {
       !_closedByServer &&
       _failure == null &&
       _socket?.readyState == WebSocket.open;
-  bool get hasSentAudio => _firstMs >= 0;
-  int get endMs => _lastMs;
+  int _sentStart = -1, _sentEnd = 0;
+  bool get hasSentAudio => _sentStart >= 0;
+  int get endMs => _sentEnd;
+  int _lastTextEnd = -1;
+  // A possible loss starts after the last completed caption, not at the
+  // much later instant the transport finally reports it is broken.
+  int get uncertainFromMs => max(0, max(_sentStart, _lastTextEnd));
   WebSocket? _socket;
   final _ready = Completer<bool>();
   Completer<void> _changed = Completer<void>();
@@ -189,13 +195,10 @@ class CloudLive {
   int _inputWindow = -1, _outputWindow = -1;
   static const _translationWindowMs = 5000;
 
-  static Future<WebSocket> _connect(
-    Uri endpoint,
-    Map<String, String> headers,
-  ) async {
+  Future<WebSocket> _connect(Uri endpoint, Map<String, String> headers) async {
     // A custom API-key header must never follow an upgrade redirect to
     // another origin. Use a fresh client with the same TLS and proxy routes.
-    final client = WindowsProxy.client();
+    final client = _opening = WindowsProxy.client();
     client.connectionFactory = (uri, proxyHost, proxyPort) {
       if (uri.scheme != 'https' ||
           uri.host != endpoint.host ||
@@ -213,6 +216,7 @@ class CloudLive {
         customClient: client,
       );
     } finally {
+      _opening = null;
       client.close();
     }
   }
@@ -296,7 +300,7 @@ class CloudLive {
       final key = await credentials.read(provider.cloud);
       if (_cancelled) throw StateError('cloudCancelled');
       if (key.isEmpty) throw StateError('cloudKeyMissing');
-      final connection = connect(endpoint, {
+      final connection = (_connector ?? _connect)(endpoint, {
         if (provider == SpeechProvider.openAI)
           'Authorization': 'Bearer $key'
         else
@@ -310,7 +314,9 @@ class CloudLive {
       );
       _socket = await connection.timeout(const Duration(seconds: 15));
       if (_cancelled) throw StateError('cloudCancelled');
-      _socket!.pingInterval = const Duration(seconds: 15);
+      // dart:io waits one interval to ping and one more for the pong.
+      // This checks transport liveness even when the speaker is silent.
+      _socket!.pingInterval = const Duration(seconds: 3);
       _socket!.listen(
         (data) {
           if (kDebugMode) {
@@ -407,6 +413,9 @@ class CloudLive {
   void add(Uint8List pcm, int startMs, int endMs) {
     if (_cancelled || _finishing || _failure != null) return;
     _sinceAudio.reset();
+    // Speech detection can still be queued when the transport drops.
+    if (_sentStart < 0) _sentStart = startMs;
+    _sentEnd = endMs;
     if (kDebugMode && debugReceived != null) _sentMs = endMs;
     if (_pendingUpdate == null) {
       _observeAudio(pcm, startMs, endMs);
@@ -507,6 +516,9 @@ class CloudLive {
     bool alignmentUncertain = false,
     (int, int)? range,
   }) {
+    if (finalized && text.trim().isNotEmpty) {
+      _lastTextEnd = max(_lastTextEnd, range?.$2 ?? _lastMs);
+    }
     onText(
       CloudLiveText(
         id: '$source:$id',
@@ -899,7 +911,13 @@ class CloudLive {
     if (_pendingUpdate != null) await _settleUpdates();
     if (_cancelled) return;
     if (_failure != null) {
-      cancel();
+      // Preserve both tracks received before a cut. A new socket never
+      // supplies a receipt or a missing translation for this utterance.
+      try {
+        if (_interpreting) _transcript.finish();
+      } finally {
+        cancel();
+      }
       throw StateError(_failure!);
     }
     // Assess in parallel with the flush. If the idle peer has closed first
@@ -969,7 +987,10 @@ class CloudLive {
           }
           await Future<void>.delayed(const Duration(milliseconds: 100));
         }
-        if (_failure != null) throw StateError(_failure!);
+        if (_failure != null) {
+          _transcript.finish();
+          throw StateError(_failure!);
+        }
         return;
       }
       bool pending() => provider == SpeechProvider.openAI
@@ -1004,8 +1025,14 @@ class CloudLive {
     }
   }
 
+  /// Stop waiting on a retiring socket during a known transport outage.
+  /// Locally queued transcript events still run before finish() returns.
+  void disconnect() => _fail('cloudDisconnected');
+
   void cancel() {
     _cancelled = true;
+    _opening?.close(force: true);
+    _opening = null;
     if (_interpreting) _progress.dispose();
     if (!_ready.isCompleted) _ready.complete(false);
     _signal();

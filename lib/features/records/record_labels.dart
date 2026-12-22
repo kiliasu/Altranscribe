@@ -50,9 +50,6 @@ String recordStateLabel(String key, bool english) =>
 /// concise warning. Do not make a warning mask an actual session failure.
 String? recordingNotice(TranscriptRecord record, bool english) {
   if (record.status != 'completed') return null;
-  if (record.captureGaps.isNotEmpty) {
-    return recordStateLabel('captureGaps', english);
-  }
   final review = record.needsTranslationReview;
   if (record.hasUnansweredAudio) {
     return recordStateLabel(
@@ -60,9 +57,13 @@ String? recordingNotice(TranscriptRecord record, bool english) {
       english,
     );
   }
-  return review
-      ? recordStateLabel('recordStatus_reviewTranslation', english)
-      : null;
+  if (review) {
+    return recordStateLabel('recordStatus_reviewTranslation', english);
+  }
+  if (record.captureGaps.any((gap) => gap.issue != 'audioSwitched')) {
+    return recordStateLabel('captureGaps', english);
+  }
+  return null;
 }
 
 /// A transcript in one line under its title: when it was made and how long

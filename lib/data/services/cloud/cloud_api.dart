@@ -7,6 +7,7 @@ import 'package:altranscribe/shared/platform/windows_proxy.dart';
 import 'dart:typed_data';
 
 import 'package:altranscribe/data/services/cloud/cloud_provider.dart';
+import 'package:altranscribe/data/services/request_delivery.dart';
 import 'package:altranscribe/data/services/cloud/credential_store.dart';
 
 /// The HTTP status determines retries and the user-facing issue even if a
@@ -75,6 +76,10 @@ class CloudApi {
     HttpClientRequest? request;
     try {
       request = await client.openUrl(method, uri).timeout(timeout);
+      if (client != _client) {
+        request.abort();
+        throw StateError('cloudCancelled');
+      }
       request.followRedirects = false;
       switch (provider) {
         case CloudProvider.openAI:
@@ -103,6 +108,9 @@ class CloudApi {
       rethrow;
     } catch (_) {
       request?.abort();
+      if (request == null && client == _client && method == 'POST') {
+        throw RequestNotSent('cloudConnectionFailed');
+      }
       // Exception URLs, response bodies, and close reasons can contain secrets.
       throw StateError('cloudConnectionFailed');
     }

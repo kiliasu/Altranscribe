@@ -9,7 +9,6 @@ import 'package:altranscribe/shared/platform/mobile_platform.dart';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:altranscribe/shared/ui/notice.dart';
-import 'package:altranscribe/shared/ui/elapsed_text.dart';
 
 import 'package:altranscribe/app/l10n/strings.dart';
 import 'package:altranscribe/shared/ui/alt_icons.dart';
@@ -70,10 +69,46 @@ class _RecordPageState extends State<RecordPage> {
   String t(String key) => strings[key]![widget.english ? 1 : 0];
   String issue(String value) => localizedIssue(value, widget.english);
 
+  // Device events and known gaps share the transcript clock, but do not
+  // become speech, affect line IDs or take part in translation and export.
+  List<Object> _timeline(TranscriptRecord record) {
+    if (record.captureGaps.isEmpty) return record.lines;
+    final gaps = [...record.captureGaps]
+      ..sort((a, b) => a.atMs.compareTo(b.atMs));
+    final items = <Object>[];
+    var next = 0;
+    for (final line in record.lines) {
+      while (next < gaps.length && gaps[next].atMs <= line.startMs) {
+        items.add(gaps[next++]);
+      }
+      items.add(line);
+    }
+    return items..addAll(gaps.skip(next));
+  }
+
+  Widget _marker(CaptureGap gap, int index, TextStyle? style) {
+    String clock(int ms) =>
+        Duration(milliseconds: ms).toString().split('.').first;
+    final source = t(gap.source == 'system' ? 'systemAudio' : 'microphone');
+    final range = gap.endMs == null
+        ? clock(gap.atMs)
+        : '${clock(gap.atMs)}–${clock(gap.endMs!)}';
+    return pageInset(
+      Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Text(
+          '$range  $source  ${recordStateLabel(gap.issue, widget.english)}',
+          key: Key('capture-gap-$index'),
+          style: style,
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final record = widget.record;
-    final lines = record.lines;
+    final timeline = _timeline(record);
     final colors = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
     final secondary = text.bodyMedium?.copyWith(color: colors.onSurfaceVariant);
@@ -88,15 +123,6 @@ class _RecordPageState extends State<RecordPage> {
           key: const Key('record-meta'),
           style: failed ? secondary?.copyWith(color: colors.error) : secondary,
         ),
-        if (record.captureGaps.isNotEmpty) ...[
-          const SizedBox(height: AltGap.s),
-          AltNotice.warning(
-            [
-              for (final gap in record.captureGaps)
-                '${durationLabel(Duration(milliseconds: gap.atMs))} ${t(gap.source == 'system' ? 'systemAudio' : 'microphone')}  ${recordStateLabel(gap.issue, widget.english)}',
-            ].join('\n'),
-          ),
-        ],
         if (record.translationTermsError case final error?) ...[
           const SizedBox(height: AltGap.s),
           Text(t('fileTermsFailed'), style: secondary),
@@ -152,7 +178,7 @@ class _RecordPageState extends State<RecordPage> {
             color: colors.fieldTone,
           ),
         ],
-        if (lines.isEmpty) ...[
+        if (timeline.isEmpty) ...[
           const SizedBox(height: AltGap.m),
           Text(t('noSpeechRecorded'), style: secondary),
         ],
@@ -180,22 +206,26 @@ class _RecordPageState extends State<RecordPage> {
               SliverPadding(
                 padding: EdgeInsets.fromLTRB(
                   side,
-                  lines.isEmpty ? 0 : AltGap.l,
+                  timeline.isEmpty ? 0 : AltGap.l,
                   side,
                   widget.padding.bottom,
                 ),
                 sliver: SliverList.builder(
-                  itemCount: lines.length,
+                  itemCount: timeline.length,
                   itemBuilder: (context, index) => Padding(
                     padding: EdgeInsets.only(
-                      bottom: index == lines.length - 1 ? 0 : 4,
+                      bottom: index == timeline.length - 1 ? 0 : 4,
                     ),
-                    child: TranscriptTile(
-                      line: lines[index],
-                      english: widget.english,
-                      captionSize: widget.captionSize,
-                      animateTranslation: false,
-                    ),
+                    child: switch (timeline[index]) {
+                      final TranscriptLine line => TranscriptTile(
+                        line: line,
+                        english: widget.english,
+                        captionSize: widget.captionSize,
+                        animateTranslation: false,
+                      ),
+                      final CaptureGap gap => _marker(gap, index, secondary),
+                      _ => throw StateError('Unknown transcript item'),
+                    },
                   ),
                 ),
               ),
@@ -227,7 +257,7 @@ class RecordActions extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final editable = live.canEditRecord(record);
-    final writing = live.updatingRecordId == record.id;
+    final writing = live.writingRecord(record.id);
     final busyAction = live.fillingTranslations(record.id)
         ? 'fill-translations'
         : 'summarize-record';

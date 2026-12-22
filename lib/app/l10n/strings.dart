@@ -472,11 +472,10 @@ const strings = <String, List<String>>{
   "waitingSpeech": ["等待语音…", "Waiting for speech…"],
   'cloudRecovering': ['正在重新连接', 'Reconnecting'],
   'cloudGap': ['网络中断，可能缺字', 'Connection lost. Some text may be missing.'],
+  'cloudDropped': ['离线，音频未发送', 'Offline. Audio not sent.'],
+  'audioSwitching': ['正在切换音频设备', 'Switching audio devices'],
   'captureGaps': ['已保存，采集有间断', 'Saved with capture interruptions'],
-  'audioSwitched': [
-    '默认设备切换，声音可能有间断',
-    'Default device changed. Audio may have a gap.',
-  ],
+  'audioSwitched': ['切换默认设备', 'Default device changed'],
   'audioDeviceUnavailable': ['请检查音频设备', 'Check your audio devices.'],
   'systemAudioLost': ['系统音频设备不可用', 'System audio device unavailable.'],
   'microphoneLost': ['麦克风不可用', 'Microphone unavailable.'],
@@ -532,8 +531,8 @@ const strings = <String, List<String>>{
   "translationInterrupted": ["翻译中断", "Translation interrupted"],
   'fillTranslations': ['补译缺失内容', 'Translate missing lines'],
   'fillTranslationsHint': [
-    '使用 {model} 补译空缺，可能发送上下文并产生费用。已有译文不变。',
-    'Use {model} for missing lines? Context may be sent and charges may apply. Existing translations are kept.',
+    '将缺失行和相关上下文发给 {model} 补译？可能产生费用。',
+    'Send missing lines and context to {model}? Charges may apply.',
   ],
   'translationsFilled': ['已补译缺失内容', 'Missing lines translated'],
   "translationFailed": ["翻译失败", "Translation failed"],
@@ -902,6 +901,7 @@ const strings = <String, List<String>>{
   "modelLicense": ["许可证", "License"],
   "tagRecognizing": ["识别中", "Recognizing"],
   "tagReview": ["待核对", "Review"],
+  'exportUnaligned': ['译文未对齐', 'Unaligned translation'],
   "tagUnconfirmed": ["待确认", "Unconfirmed"],
   "tagTranslating": ["翻译中", "Translating"],
 };

@@ -36,33 +36,41 @@ Future<void> fillRecordTranslations(
 ) async {
   String t(String key) => strings[key]![english ? 1 : 0];
   final messenger = ScaffoldMessenger.of(context);
-  final provider = live.remoteLlm ? t('remoteHost') : live.llmProvider.label;
+  // A compatible loopback gateway and Ollama's cloud tags can still
+  // forward text off this computer.
   final model = live.sessionLlmModel;
-  final confirmed = await showAltDialog<bool>(
-    context: context,
-    builder: (context) => AlertDialog(
-      constraints: const BoxConstraints(maxWidth: 460),
-      title: Text(t('fillTranslations')),
-      content: Text(
-        t('fillTranslationsHint').replaceFirst(
-          '{model}',
-          model.isEmpty ? provider : '$provider · $model',
+  final localOllama =
+      live.llmLocal &&
+      live.llmProvider == LlmProvider.ollama &&
+      !RegExp(r'[:-]cloud($|[:-])', caseSensitive: false).hasMatch(model);
+  if (!localOllama) {
+    final provider = live.remoteLlm ? t('remoteHost') : live.llmProvider.label;
+    final confirmed = await showAltDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        constraints: const BoxConstraints(maxWidth: 460),
+        title: Text(t('fillTranslations')),
+        content: Text(
+          t('fillTranslationsHint').replaceFirst(
+            '{model}',
+            model.isEmpty ? provider : '$provider · $model',
+          ),
         ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(t('cancel')),
+          ),
+          FilledButton(
+            key: const Key('confirm-fill'),
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(t('fillTranslations')),
+          ),
+        ],
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context, false),
-          child: Text(t('cancel')),
-        ),
-        FilledButton(
-          key: const Key('confirm-fill'),
-          onPressed: () => Navigator.pop(context, true),
-          child: Text(t('fillTranslations')),
-        ),
-      ],
-    ),
-  );
-  if (confirmed != true || !context.mounted) return;
+    );
+    if (confirmed != true || !context.mounted) return;
+  }
   try {
     await live.fillTranslations(record.id);
     messenger.showSnackBar(SnackBar(content: Text(t('translationsFilled'))));

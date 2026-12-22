@@ -107,7 +107,8 @@ class TranscriptLine {
   );
 }
 
-typedef CaptureGap = ({String source, String issue, int atMs});
+/// End time is absent for device events and records saved before range tracking.
+typedef CaptureGap = ({String source, String issue, int atMs, int? endMs});
 
 class TranscriptRecord {
   TranscriptRecord({
@@ -320,7 +321,12 @@ class TranscriptRecord {
     if (captureGaps.isNotEmpty)
       'captureGaps': [
         for (final gap in captureGaps)
-          {'source': gap.source, 'issue': gap.issue, 'atMs': gap.atMs},
+          {
+            'source': gap.source,
+            'issue': gap.issue,
+            'atMs': gap.atMs,
+            if (gap.endMs != null) 'endMs': gap.endMs,
+          },
       ],
     if (hasUnansweredAudio) 'hasUnansweredAudio': true,
     'error': error,
@@ -380,7 +386,12 @@ class TranscriptRecord {
               'issue': String issue,
               'atMs': int atMs,
             })
-              (source: source, issue: issue, atMs: atMs),
+              (
+                source: source,
+                issue: issue,
+                atMs: atMs,
+                endMs: gap['endMs'] is int ? gap['endMs'] as int : null,
+              ),
         ],
         hasUnansweredAudio: value['hasUnansweredAudio'] == true,
         error: value['error'] as String?,

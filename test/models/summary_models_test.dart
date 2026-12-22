@@ -81,7 +81,9 @@ void main() {
   test(
     'summary is independent of translation and raw text is saved first',
     () async {
-      final controller = fakeController()..generateSummary = true;
+      final controller = fakeController()
+        ..translationModel = 'test-model'
+        ..generateSummary = true;
       addTearDown(controller.dispose);
       final translator = controller.translator as FakeTranslator;
       translator.summaryResponse = Completer<RecordSummary>();
@@ -117,7 +119,9 @@ void main() {
   );
 
   test('failed summary preserves originals and date title', () async {
-    final controller = fakeController()..generateSummary = true;
+    final controller = fakeController()
+      ..translationModel = 'test-model'
+      ..generateSummary = true;
     addTearDown(controller.dispose);
     (controller.translator as FakeTranslator).summaryFailure =
         'Backend stopped';
@@ -146,7 +150,9 @@ void main() {
   test(
     'unavailable text model keeps speech and makes missing text retryable',
     () async {
-      final controller = fakeController()..generateSummary = true;
+      final controller = fakeController()
+        ..translationModel = 'test-model'
+        ..generateSummary = true;
       addTearDown(controller.dispose);
       (controller.translator as FakeTranslator).prepareFailure =
           'llmUnavailable';

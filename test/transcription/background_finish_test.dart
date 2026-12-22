@@ -51,6 +51,7 @@ void main() {
     addTearDown(controller.dispose);
     await controller.initialize();
     controller.speechProvider = SpeechProvider.openAI;
+    controller.translationModel = 'test-model';
     await controller.start(
       microphone: true,
       system: false,

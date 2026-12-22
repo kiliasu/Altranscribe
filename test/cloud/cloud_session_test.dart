@@ -50,7 +50,7 @@ CloudLiveSession session(
     onText: onText ?? (_) {},
     onError: onError ?? (_) {},
     onRenewed: onRenewed,
-    onGap: onGap,
+    onGap: (start, end, {required unsent}) => onGap?.call(end),
     connect: connect ?? fixture.connect,
     speechDetector: detector,
     renewAfter: renewAfter,
@@ -346,7 +346,7 @@ void main() {
   });
 
   test(
-    'ASR stop during reconnect drains every queued frame after a long pause',
+    'ASR stop drains the paused backlog once the new connection opens',
     () async {
       var attempts = 0;
       final received = <WebSocket, int>{};
@@ -403,6 +403,7 @@ void main() {
       // Frames that arrive while the next one opens are all sent to it.
       live.add(voice(1600), 5000, 5100);
       live.add(voice(1600), 5100, 5200);
+      await until(() => received.length == 2 && received.values.last > 0);
       await live.finish();
       expect(errors, isEmpty);
       expect(renewals, 0);
@@ -692,8 +693,10 @@ void main() {
     await fixture.sockets.first.close(1011, 'Internal error');
     await until(() => gaps.isNotEmpty);
     live.add(Uint8List(32 * 31000), 100, 31100);
-    await expectLater(live.finish(), throwsStateError);
-    expect(errors, ['cloudSessionRenewalFailed']);
+    expect(gaps, [100, 1100]); // Oldest second discarded, 30 s remain.
+    await live.finish();
+    expect(errors, isEmpty);
+    expect(gaps, [100, 1100, 31100]); // Stop never waits to upload the rest.
     expect(fixture.sockets.length, 1);
   });
 

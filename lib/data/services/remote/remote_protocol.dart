@@ -4,20 +4,14 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:altranscribe/data/services/request_delivery.dart';
+
+import 'package:altranscribe/shared/platform/private_address.dart';
+
 import 'paired_devices.dart';
 
-// Only LAN, Tailscale's CGNAT space, and loopback for same-machine testing.
-bool privateAddress(InternetAddress address) {
-  if (address.isLoopback) return true;
-  final b = address.rawAddress;
-  if (address.type == InternetAddressType.IPv4) {
-    return b[0] == 10 ||
-        (b[0] == 172 && b[1] >= 16 && b[1] <= 31) ||
-        (b[0] == 192 && b[1] == 168) ||
-        (b[0] == 100 && b[1] >= 64 && b[1] <= 127);
-  }
-  return b[0] & 0xfe == 0xfc; // ULA, including Tailscale fd7a:115c:a1e0::/48.
-}
+export 'package:altranscribe/shared/platform/private_address.dart'
+    show privateAddress;
 
 Future<List<(String, InternetAddress)>> sharingAddresses() async => [
   for (final network in await NetworkInterface.list())
@@ -272,6 +266,7 @@ class RemoteClient {
             ),
           )
           .timeout(const Duration(seconds: 10));
+      if (client != _client) throw const FormatException('remoteUnavailable');
       request.followRedirects = false;
       if (_token.isNotEmpty) {
         request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $_token');
@@ -300,6 +295,9 @@ class RemoteClient {
     } on FormatException {
       rethrow;
     } catch (_) {
+      if (request == null && operation == 'translate' && client == _client) {
+        throw RequestNotSent('remoteUnavailable');
+      }
       throw const FormatException('remoteUnavailable');
     } finally {
       request?.abort();

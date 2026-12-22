@@ -28,6 +28,7 @@ void main() {
             catalog: FakeModelCatalog(),
           )
           ..initialized = true
+          ..translationModel = 'test-model'
           ..model = r'C:\models\ggml-large-v3-turbo.bin';
     addTearDown(live.dispose);
     await tester.pumpWidget(AltranscribeApp(realtime: live));

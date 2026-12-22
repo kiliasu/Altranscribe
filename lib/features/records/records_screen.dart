@@ -159,7 +159,7 @@ class _RecordsScreenState extends State<RecordsScreen> {
     bool first = false,
   }) {
     final editable = live.canEditRecord(record);
-    final summarizing = live.updatingRecordId == record.id;
+    final summarizing = live.writingRecord(record.id);
     final selecting = widget.selected != null;
     final picked = selecting && widget.selected!.contains(record.id);
     final exportable = live.canExportRecord(record);

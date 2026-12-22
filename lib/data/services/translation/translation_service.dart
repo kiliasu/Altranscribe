@@ -13,6 +13,7 @@ import 'package:altranscribe/data/services/files/text_cleanup.dart';
 import 'package:altranscribe/data/services/logging/app_log.dart';
 import 'package:altranscribe/data/services/cloud/cloud_api.dart';
 import 'package:altranscribe/data/services/cloud/cloud_provider.dart';
+import 'package:altranscribe/data/services/request_delivery.dart';
 import 'package:altranscribe/data/services/translation/translation_context.dart';
 import 'package:altranscribe/data/services/translation/translation_terms.dart';
 
@@ -131,6 +132,13 @@ class LocalLlmService implements TranslationService {
   LocalLlmService({this.cloudApi, this.warmUp = false});
   final CloudApi? cloudApi;
   Completer<void>? _cancelPreparation;
+  Completer<void>? _cancelRetry;
+  int _generation = 0;
+
+  Future<void> _backoff(Duration delay) {
+    _cancelRetry ??= Completer<void>();
+    return Future.any([Future<void>.delayed(delay), _cancelRetry!.future]);
+  }
 
   /// The size Ollama lists for [model], through its own API beside a
   /// compatible `/v1` address too; null for other servers.
@@ -296,7 +304,20 @@ class LocalLlmService implements TranslationService {
     String key = '',
     Duration timeout = const Duration(seconds: 60),
   }) async {
-    final request = await client.openUrl(body == null ? 'GET' : 'POST', uri);
+    final HttpClientRequest request;
+    try {
+      request = await client.openUrl(body == null ? 'GET' : 'POST', uri);
+    } on SocketException {
+      if (body == null || client != _client) rethrow;
+      throw RequestNotSent('llmUnavailable');
+    } on TimeoutException {
+      if (body == null || client != _client) rethrow;
+      throw RequestNotSent('llmUnavailable');
+    }
+    if (body != null && client != _client) {
+      request.abort();
+      throw StateError('cloudCancelled');
+    }
     request.followRedirects = false;
     if (key.isNotEmpty) request.headers.set('Authorization', 'Bearer $key');
     if (body != null) {
@@ -466,7 +487,9 @@ class LocalLlmService implements TranslationService {
     if (model.trim().isEmpty) {
       throw const FormatException('translationModelMissing');
     }
+    final generation = _generation;
     final key = await _compatibleKey(provider, base);
+    if (generation != _generation) throw StateError('cloudCancelled');
     final client = WindowsProxy.client()
       ..connectionTimeout = const Duration(seconds: 3)
       ..idleTimeout = const Duration(minutes: 2);
@@ -476,6 +499,7 @@ class LocalLlmService implements TranslationService {
           !(await _models(client, base, provider, key)).contains(model)) {
         throw const FormatException('translationModelMissing');
       }
+      if (client != _client) throw StateError('cloudCancelled');
       _base = base;
       _model = model.trim();
       _key = key;
@@ -486,7 +510,7 @@ class LocalLlmService implements TranslationService {
           ? 'OpenAI compatible · ${base.host}'
           : 'OpenAI compatible';
     } catch (_) {
-      stop();
+      if (client == _client) stop();
       rethrow;
     }
     if (warmUp) unawaited(_warmUp(client));
@@ -603,13 +627,15 @@ class LocalLlmService implements TranslationService {
       final before = quiet.copy();
       if (client == _client && quiet.relax(error, body)) {
         try {
-          return await _chat(
-            instruction,
-            text,
-            maxTokens: maxTokens,
-            incompleteError: incompleteError,
-            jsonSchema: jsonSchema,
-            acceptCutOff: acceptCutOff,
+          return await RequestNotSent.afterSubmission(
+            _chat(
+              instruction,
+              text,
+              maxTokens: maxTokens,
+              incompleteError: incompleteError,
+              jsonSchema: jsonSchema,
+              acceptCutOff: acceptCutOff,
+            ),
           );
         } on LlmHttpException catch (again) {
           // The same refusal without any switch was not about them.
@@ -628,7 +654,7 @@ class LocalLlmService implements TranslationService {
       }
       _jsonObjectOutput = true;
       body['response_format'] = {'type': 'json_object'};
-      response = await send();
+      response = await RequestNotSent.afterSubmission(send());
     }
     final choice = (response['choices'] as List?)?.firstOrNull as Map?;
     final message = ollama ? response['message'] : choice?['message'];
@@ -707,12 +733,14 @@ class LocalLlmService implements TranslationService {
   ) async {
     final api = cloudApi;
     if (api == null) throw StateError('cloudKeyMissing');
+    final generation = _generation;
     // The least reasoning this model accepts; a refusal moves one step on,
     // and the step that worked is kept for the next request.
     final key = '${_provider.name} $_model';
     final steps = _provider == LlmProvider.gemini ? 2 : 3;
     String content;
     var attempt = 0;
+    var submitted = false;
     for (var step = _cloudSteps[key] ??= _firstStep(_provider, _model); ;) {
       try {
         content = await _cloudRequest(
@@ -727,20 +755,26 @@ class LocalLlmService implements TranslationService {
         _cloudSteps[key] = step;
         break;
       } on StateError catch (error) {
+        if (generation != _generation) rethrow;
+        if (error is RequestNotSent) {
+          if (submitted) throw StateError(error.message);
+        } else {
+          submitted = true;
+        }
         // Refused even without reasoning settings: the cause lies elsewhere.
         if (error.message == 'cloudHttp400' && step < steps) {
           step++;
           continue;
         }
-        // A rate limit or a passing server error is asked again after a
-        // pause, unless the session has closed the connection meanwhile.
-        final status = error.message == 'cloudConnectionFailed'
+        // A transport error after sending the body may already have
+        // incurred a charge. Only an unopened request is safe to repeat.
+        final status = error is RequestNotSent
             ? 0
             : int.tryParse(error.message.replaceFirst('cloudHttp', '')) ?? -1;
         final delay = retryDelay(status, attempt++);
         if (delay == null || api.closed) rethrow;
-        await Future<void>.delayed(delay);
-        if (api.closed) rethrow;
+        await _backoff(delay);
+        if (api.closed || generation != _generation) rethrow;
       }
     }
     if (content.trim().isEmpty) {
@@ -768,11 +802,11 @@ class LocalLlmService implements TranslationService {
 
   /// How long to wait before repeating a request that failed with [status]
   /// for the [attempt]th time, or null when it should not be repeated. A
-  /// rate limit or a server error passes, a failed connection (status 0)
-  /// twice; a refused or malformed request does not.
+  /// rate limit or explicit overload can pass, an unopened connection
+  /// (status 0) twice. A gateway error cannot prove non-delivery.
   @visibleForTesting
   static Duration? retryDelay(int status, int attempt) {
-    final retries = const {429, 500, 502, 503, 504, 529}.contains(status)
+    final retries = const {429, 503, 529}.contains(status)
         ? retryDelays.length
         : status == 0
         ? 2
@@ -791,11 +825,14 @@ class LocalLlmService implements TranslationService {
   ) async {
     for (var attempt = 0; ; attempt++) {
       try {
-        return await send();
+        final pending = send();
+        return await (attempt == 0
+            ? pending
+            : RequestNotSent.afterSubmission(pending));
       } on LlmHttpException catch (error) {
         final delay = retryDelay(error.statusCode, attempt);
         if (delay == null || client != _client) rethrow;
-        await Future<void>.delayed(delay);
+        await _backoff(delay);
         if (client != _client) rethrow;
       }
     }
@@ -990,15 +1027,18 @@ class LocalLlmService implements TranslationService {
             }
           }
         }
+        final pending = translate(
+          String.fromCharCodes(runes.sublist(start, end)),
+          source,
+          target,
+          context: context,
+          rules: rules,
+          terms: terms,
+        );
         translated.add(
-          await translate(
-            String.fromCharCodes(runes.sublist(start, end)),
-            source,
-            target,
-            context: context,
-            rules: rules,
-            terms: terms,
-          ),
+          await (start == 0
+              ? pending
+              : RequestNotSent.afterSubmission(pending)),
         );
         start = end;
       }
@@ -1073,12 +1113,14 @@ class LocalLlmService implements TranslationService {
       // word) or a repeated sound the model still answers with nothing keeps
       // its text.
       try {
-        return await _chat(
-          '$instruction The previous attempt returned nothing or did not '
-          'finish. Return a complete translation.',
-          message,
-          maxTokens: budget * 4,
-          acceptCutOff: repetition,
+        return await RequestNotSent.afterSubmission(
+          _chat(
+            '$instruction The previous attempt returned nothing or did not '
+            'finish. Return a complete translation.',
+            message,
+            maxTokens: budget * 4,
+            acceptCutOff: repetition,
+          ),
         );
       } on FormatException catch (error) {
         if (error.message == 'translationEmpty' &&
@@ -1099,6 +1141,8 @@ class LocalLlmService implements TranslationService {
         message,
         maxTokens: budget,
       );
+    } on RequestNotSent {
+      return result;
     } on Exception {
       return result;
     }
@@ -1478,6 +1522,9 @@ class LocalLlmService implements TranslationService {
 
   @override
   void stop() {
+    _generation++;
+    _cancelRetry?.complete();
+    _cancelRetry = null;
     _cancelPreparation?.complete();
     _cancelPreparation = null;
     cloudApi?.close();

@@ -18,6 +18,7 @@ import 'package:altranscribe/shared/platform/mobile_platform.dart';
 import 'package:altranscribe/data/services/files/file_transcriber.dart';
 import 'package:altranscribe/data/services/files/text_cleanup.dart';
 import 'package:altranscribe/data/services/cloud/cloud_api.dart';
+import 'package:altranscribe/data/services/request_delivery.dart';
 import 'package:altranscribe/data/services/cloud/cloud_file_engine.dart';
 import 'package:altranscribe/data/services/cloud/cloud_live.dart';
 import 'package:altranscribe/data/services/cloud/cloud_live_session.dart';
@@ -520,21 +521,61 @@ class RealtimeController extends ChangeNotifier {
   }
 
   static String _textFailure(Object error) =>
-      error is SocketException || error is TimeoutException
+      error is SocketException ||
+          error is TimeoutException ||
+          (error is HttpException && error is! LlmHttpException)
       ? 'llmUnavailable'
       : error.toString();
+
+  // A prepare checks credentials/models only. Share one retry between
+  // new lines, never call prepare over a client translating other rows.
+  final _sincePrepareFailure = Stopwatch();
+  Future<void>? _retryingText;
+  bool _temporaryTextIssue = false;
+  bool _stoppingOffline = false;
+  final _unsent = <TranscriptLine>{};
+
+  Future<void> _retryText() {
+    if (_retryingText != null) return _retryingText!;
+    if (!_temporaryTextIssue ||
+        _cancelled ||
+        _sincePrepareFailure.elapsed < const Duration(seconds: 2)) {
+      return Future.value();
+    }
+    return _retryingText = _prepareText().whenComplete(
+      () => _retryingText = null,
+    );
+  }
 
   /// Optional text work never owns the speech session. In particular a
   /// failed prepare must not leave a previous client available for this job.
   Future<void> _prepareText() async {
     _textReady = false;
+    _temporaryTextIssue = false;
     try {
       await _prepareTranslator();
       _textReady = true;
+      if (warning == _textIssue) warning = null;
       _textIssue = null;
     } catch (e) {
       _textIssue = _textFailure(e);
-      warning ??= _textIssue;
+      final issue = switch (e) {
+        StateError(:final message) => message,
+        FormatException(:final message) => message,
+        _ => _textIssue,
+      };
+      _temporaryTextIssue =
+          issue == 'llmUnavailable' ||
+          issue == 'remoteUnavailable' ||
+          issue == 'cloudConnectionFailed' ||
+          (issue?.startsWith('cloudHttp5') ?? false) ||
+          (e is LlmHttpException && e.statusCode >= 500);
+      if (_temporaryTextIssue) {
+        _sincePrepareFailure
+          ..reset()
+          ..start();
+      }
+      if (!_stoppingOffline) warning ??= _textIssue;
       translator.stop();
     }
   }
@@ -634,14 +675,20 @@ class RealtimeController extends ChangeNotifier {
       ? LlmProvider.openAI
       : LlmProvider.ollama;
   bool generateSummary = true;
+  bool get _autoSummary =>
+      generateSummary &&
+      (sessionLlmModel.trim().isNotEmpty ||
+          (remoteLlm && remoteConnection.info == null));
   bool generatingSummary = false;
-  String? _editingId;
-  final _pendingSummaries = <String, TranscriptRecord>{};
-  Future<void> _summaryWork = Future.value();
+  final _editing = <String>{};
+  final _pendingText = <String, TranscriptRecord>{};
+  Future<void> _backgroundWork = Future.value();
   int _failedWrites = 0;
   String? get updatingRecordId =>
-      _editingId ?? _pendingSummaries.keys.firstOrNull;
-  bool get summarizingInBackground => _pendingSummaries.isNotEmpty;
+      _editing.firstOrNull ?? _pendingText.keys.firstOrNull;
+  bool writingRecord(String id) =>
+      _editing.contains(id) || _pendingText.containsKey(id);
+  bool get summarizingInBackground => _pendingText.isNotEmpty;
   Future<void> _recordClientFree = Future.value();
   int _localRecordTasks = 0;
   bool get waitingForGpu => transcribeSpeech && _localRecordTasks > 0;
@@ -680,6 +727,18 @@ class RealtimeController extends ChangeNotifier {
   final levelRevision = ValueNotifier<int>(0);
   final readySources = <String>{};
   final _recovering = <String>{};
+  final _switching = <String>{};
+  String? _lostSource;
+
+  String? get sourceNotice {
+    if (phase != SessionPhase.listening && phase != SessionPhase.paused) {
+      return null;
+    }
+    if (reconnecting) return 'cloudRecovering';
+    if (_switching.isNotEmpty) return 'audioSwitching';
+    return error == null ? _lostSource : null;
+  }
+
   final _ended = <String, Future<void>>{};
   bool get reconnecting => _recovering.isNotEmpty;
   bool sourceEnded(String source) => _ended.containsKey(source);
@@ -1389,13 +1448,12 @@ class RealtimeController extends ChangeNotifier {
   bool _hasWriter(TranscriptRecord item) =>
       (active && record?.id == item.id) ||
       _awaitingText.containsKey(item.id) ||
-      _pendingSummaries.containsKey(item.id);
+      writingRecord(item.id);
 
-  bool canEditRecord(TranscriptRecord item) =>
-      updatingRecordId == null && !_hasWriter(item);
+  bool canEditRecord(TranscriptRecord item) => !_hasWriter(item);
 
   bool canExportRecord(TranscriptRecord item) =>
-      item.canExport && !_hasWriter(item) && updatingRecordId != item.id;
+      item.canExport && !_hasWriter(item);
 
   TranscriptRecord _editableRecord(String id) {
     final item = records.where((item) => item.id == id).firstOrNull;
@@ -1416,13 +1474,16 @@ class RealtimeController extends ChangeNotifier {
 
   void _publishRecordEdit(TranscriptRecord updated) {
     _recordEditRevision++;
-    if (_pendingSummaries.containsKey(updated.id)) {
-      _pendingSummaries[updated.id] = updated;
+    if (_pendingText.containsKey(updated.id)) {
+      _pendingText[updated.id] = updated;
     }
     records = records
         .map((item) => item.id == updated.id ? updated : item)
         .toList();
-    if (!active && record?.id == updated.id) record = updated;
+    if (record?.id == updated.id &&
+        (!active || _pendingText.containsKey(updated.id))) {
+      record = updated;
+    }
     _notify();
   }
 
@@ -1439,7 +1500,7 @@ class RealtimeController extends ChangeNotifier {
             if (backgroundFinishing && item.id == record?.id)
               record!
             else
-              _pendingSummaries[item.id] ?? _awaitingText[item.id]?.$2 ?? item,
+              _pendingText[item.id] ?? _awaitingText[item.id]?.$2 ?? item,
         ];
         return;
       }
@@ -1451,12 +1512,12 @@ class RealtimeController extends ChangeNotifier {
     if (name.isEmpty) throw const FormatException('titleRequired');
     if (name.runes.length > 120) throw const FormatException('titleTooLong');
     final updated = _editableRecord(id)..title = name;
-    _editingId = id;
+    _editing.add(id);
     _notify();
     try {
       await _saveRecordEdit(updated);
     } finally {
-      _editingId = null;
+      _editing.remove(id);
       _notify();
     }
   }
@@ -1470,12 +1531,12 @@ class RealtimeController extends ChangeNotifier {
 
   Future<void> deleteRecord(String id) async {
     _editableRecord(id);
-    _editingId = id;
+    _editing.add(id);
     _notify();
     try {
       await _deleteStoredRecord(id);
     } finally {
-      _editingId = null;
+      _editing.remove(id);
       _notify();
     }
   }
@@ -1514,56 +1575,23 @@ class RealtimeController extends ChangeNotifier {
     }
   }
 
-  String? _fillingId;
-  bool fillingTranslations(String id) => _fillingId == id;
+  final _filling = <String>{};
+  bool fillingTranslations(String id) => _filling.contains(id);
 
-  /// A manual recovery may use a newly configured service. The UI confirms
-  /// that choice. Never resend a row with text or a pairing under review.
+  /// Manual repair can use a different service, but never overwrites
+  /// existing text or a provisional pairing under review.
   Future<void> fillTranslations(String id) async {
     final saved = _editableRecord(id);
     if (!saved.canFillTranslations) return;
-    final updated = saved.copy(
-      editedLines: [
-        for (final line in saved.lines)
-          if (line.needsTranslation)
-            TranscriptLine.fromJson(line.toJson())
-          else
-            line,
-      ],
-    );
     if (!recordTextAvailable) throw StateError('recordBusy');
-    _editingId = _fillingId = id;
+    _editing.add(id);
     try {
-      await _withRecordClient((client, prepare) async {
-        if (updated.targetLanguage != updated.language) await prepare();
-        try {
-          await FileTranscriber(fileDecoder).fillMissing(
-            record: updated,
-            translator: client,
-            store: store,
-            context: translationContext,
-            parallel: fileTranslationSlots,
-            onChanged: () {},
-          );
-        } catch (_) {
-          _failedWrites++;
-          // Earlier checkpoints may already contain paid translations.
-          // Do not unlock a stale copy for another retry or rename.
-          await _reloadRecords();
-          if (!active && record?.id == id) {
-            record = records.where((item) => item.id == id).firstOrNull;
-          }
-          rethrow;
-        }
-        _publishRecordEdit(updated);
-        if (updated.canFillTranslations) throw StateError('translationFailed');
-      });
-    } on SocketException {
-      throw const FormatException('llmUnavailable');
-    } on TimeoutException {
-      throw const FormatException('llmUnavailable');
+      await _writeRecordText(
+        saved,
+        missing: saved.lines.where((line) => line.needsTranslation).toSet(),
+      );
     } finally {
-      _editingId = _fillingId = null;
+      _editing.remove(id);
       _notify();
     }
   }
@@ -1575,65 +1603,131 @@ class RealtimeController extends ChangeNotifier {
       throw const FormatException('noSpeechRecorded');
     }
     if (!recordTextAvailable) throw StateError('recordBusy');
-    _editingId = id;
+    _editing.add(id);
     try {
-      await _writeSummary(updated, language);
+      await _writeRecordText(updated, language: language);
     } finally {
-      _editingId = null;
+      _editing.remove(id);
       _notify();
     }
   }
 
-  Future<void> _writeSummary(
-    TranscriptRecord updated,
-    String language, {
+  // One writer owns this record through both stages. Capture its model,
+  // policy and selected rows before waiting for any previous text work.
+  // A new recording can then use its own client without losing this one.
+  Future<void> _writeRecordText(
+    TranscriptRecord saved, {
+    String? language,
+    Set<TranscriptLine> missing = const {},
     bool background = false,
-  }) {
-    updated.summaryStatus = 'pending';
-    updated.summaryError = null;
-    updated.summaryLanguage = language;
-    updated.summaryProvider = sessionLlmProvider;
-    updated.summaryModel = sessionLlmModel;
-    return _withRecordClient((summarizer, prepare) async {
-      if (!background) await _saveRecordEdit(updated.copy());
-      try {
-        await prepare();
-        final result = await summarizer.summarize(
-          updated.lines.map((line) => line.displayText).toList(),
-          language,
-        );
-        if (updated.title?.trim().isNotEmpty != true) {
-          updated.title = result.title;
+  }) async {
+    final context = translationContext;
+    final parallel = background ? 1 : fileTranslationSlots;
+    final selected = <TranscriptLine>{};
+    TranscriptLine copy(TranscriptLine line) {
+      if (!missing.contains(line) || !line.needsTranslation) return line;
+      final clone = TranscriptLine.fromJson(line.toJson());
+      selected.add(clone);
+      return clone;
+    }
+
+    final updated = saved.copy(
+      editedLines: missing.isEmpty ? null : saved.lines.map(copy).toList(),
+    );
+    if (language != null) {
+      updated.summaryStatus = 'pending';
+      updated.summaryError = null;
+      updated.summaryLanguage = language;
+      updated.summaryProvider = sessionLlmProvider;
+      updated.summaryModel = sessionLlmModel;
+    }
+    final id = saved.id;
+    if (selected.isNotEmpty) _filling.add(id);
+    try {
+      await _withRecordClient((client, prepare) async {
+        if (!background && language != null) {
+          await _saveRecordEdit(updated.copy());
         }
-        updated.summary = result.summary;
-        updated.summaryStatus = 'done';
-      } catch (e) {
-        updated.summaryStatus = 'failed';
-        updated.summaryError = _textFailure(e);
+        var writingLines = false;
+        try {
+          if (language != null || updated.targetLanguage != updated.language) {
+            await prepare();
+          }
+          if (selected.isNotEmpty) {
+            writingLines = true;
+            await FileTranscriber(fileDecoder).fillMissing(
+              record: updated,
+              translator: client,
+              store: store,
+              context: context,
+              parallel: parallel,
+              include: selected.contains,
+              stopOnFailure: background,
+              onChanged: () {},
+            );
+            writingLines = false;
+            _filling.remove(id);
+            _clearTextWarning(updated);
+            _publishRecordEdit(updated.copy());
+            if (!background && updated.canFillTranslations) {
+              throw StateError('translationFailed');
+            }
+          }
+          if (language == null) return;
+          final result = await client.summarize(
+            updated.lines.map((line) => line.displayText).toList(),
+            language,
+          );
+          if (updated.title?.trim().isNotEmpty != true) {
+            updated.title = result.title;
+          }
+          updated.summary = result.summary;
+          updated.summaryStatus = 'done';
+        } catch (e) {
+          if (writingLines) {
+            // Earlier checkpoints may contain paid translations. Do not
+            // unlock a stale snapshot for a retry, rename or summary.
+            _failedWrites++;
+            final checkpoint = (await store.loadRecords())
+                .where((item) => item.id == id)
+                .firstOrNull;
+            if (checkpoint != null) _publishRecordEdit(checkpoint);
+          } else if (language != null) {
+            updated.summaryStatus = 'failed';
+            updated.summaryError = _textFailure(e);
+            await _saveRecordEdit(updated);
+          }
+          rethrow;
+        }
         await _saveRecordEdit(updated);
-        if (e is SocketException || e is TimeoutException) {
-          throw const FormatException('llmUnavailable');
-        }
-        rethrow;
-      }
-      await _saveRecordEdit(updated);
-    });
+      });
+    } on SocketException {
+      throw const FormatException('llmUnavailable');
+    } on TimeoutException {
+      throw const FormatException('llmUnavailable');
+    } finally {
+      _filling.remove(id);
+    }
   }
 
-  void _queueSummary(TranscriptRecord current) {
+  void _queueRecordText(TranscriptRecord current, Set<TranscriptLine> missing) {
     final id = current.id;
-    _pendingSummaries[id] = current;
-    _summaryWork =
-        _writeSummary(
-              current.copy(),
-              current.summaryLanguage!,
+    final summary = current.summaryStatus == 'pending';
+    _pendingText[id] = current;
+    _backgroundWork =
+        _writeRecordText(
+              current,
+              language: summary ? current.summaryLanguage : null,
+              missing: missing,
               background: true,
             )
             .catchError((Object e) {
-              if (record?.id == id) warning = 'summaryFailed';
+              if (record?.id == id) {
+                warning = summary ? 'summaryFailed' : 'translationFailed';
+              }
             })
             .whenComplete(() {
-              _pendingSummaries.remove(id);
+              _pendingText.remove(id);
               _notify();
             });
   }
@@ -1657,6 +1751,7 @@ class RealtimeController extends ChangeNotifier {
     _textReady = false;
     _textIssue = null;
     _cancelled = false;
+    _stoppingOffline = false;
     error = warning = null;
     record = null;
     fileResult = FileBatchResult(paths.length);
@@ -1693,7 +1788,7 @@ class RealtimeController extends ChangeNotifier {
         : engine;
     final needsLlm =
         options.enabled ||
-        generateSummary ||
+        _autoSummary ||
         (targetLanguage != null && targetLanguage != language);
     // Transcribe needs most of the GPU, so every file is transcribed first
     // and the text model only loads once the speech model has left it.
@@ -1746,10 +1841,10 @@ class RealtimeController extends ChangeNotifier {
           translationRules: translationRules,
           llmProvider: needsLlm ? sessionLlmProvider : null,
           llmModel: needsLlm ? sessionLlmModel : null,
-          summaryStatus: generateSummary ? 'pending' : 'none',
-          summaryLanguage: generateSummary ? summaryLanguage : null,
-          summaryProvider: generateSummary ? sessionLlmProvider : null,
-          summaryModel: generateSummary ? sessionLlmModel : null,
+          summaryStatus: _autoSummary ? 'pending' : 'none',
+          summaryLanguage: _autoSummary ? summaryLanguage : null,
+          summaryProvider: _autoSummary ? sessionLlmProvider : null,
+          summaryModel: _autoSummary ? sessionLlmModel : null,
           inputFile: path,
           sources: ['file'],
           lines: [],
@@ -1891,11 +1986,14 @@ class RealtimeController extends ChangeNotifier {
     _textIssue = null;
     _cancelled = false;
     _receivedAudio = false;
+    _stoppingOffline = false;
+    _temporaryTextIssue = false;
+    _unsent.clear();
     fileResult = null;
     _directForSession =
         cloudSpeech && cloudDirectTranslation && targetLanguage != null;
     final plan =
-        generateSummary ||
+        _autoSummary ||
             (!_directForSession &&
                 targetLanguage != null &&
                 targetLanguage != language)
@@ -1912,6 +2010,8 @@ class RealtimeController extends ChangeNotifier {
     readySources.clear();
     _ended.clear();
     _recovering.clear();
+    _switching.clear();
+    _lostSource = null;
     levels.clear();
     levelHistory.clear();
     lastInferenceSeconds = 0;
@@ -2005,16 +2105,15 @@ class RealtimeController extends ChangeNotifier {
             : _directForSession
             ? _liveCloudModel(true)
             : sessionLlmModel,
-        summaryStatus: generateSummary ? 'pending' : 'none',
-        summaryLanguage: generateSummary ? summaryLanguage : null,
-        summaryProvider: generateSummary ? sessionLlmProvider : null,
-        summaryModel: generateSummary ? sessionLlmModel : null,
+        summaryStatus: _autoSummary ? 'pending' : 'none',
+        summaryLanguage: _autoSummary ? summaryLanguage : null,
+        summaryProvider: _autoSummary ? sessionLlmProvider : null,
+        summaryModel: _autoSummary ? sessionLlmModel : null,
         llmProvider:
-            generateSummary || (!_directForSession && targetLanguage != null)
+            _autoSummary || (!_directForSession && targetLanguage != null)
             ? sessionLlmProvider
             : null,
-        llmModel:
-            generateSummary || (!_directForSession && targetLanguage != null)
+        llmModel: _autoSummary || (!_directForSession && targetLanguage != null)
             ? sessionLlmModel
             : null,
         sources: [if (microphone) 'microphone', if (system) 'system'],
@@ -2048,7 +2147,16 @@ class RealtimeController extends ChangeNotifier {
             onText: _cloudText,
             connect: cloudSocketConnector,
             speechDetector: _detectSpeech,
-            onGap: (atMs) => _captureIssue(source, 'cloudGap', atMs),
+            onGap: (atMs, endMs, {required unsent}) {
+              if (endMs > atMs) {
+                _captureIssue(
+                  source,
+                  unsent ? 'cloudDropped' : 'cloudGap',
+                  atMs,
+                  endMs: endMs,
+                );
+              }
+            },
             onRecovering: (waiting) {
               if (waiting) {
                 _recovering.add(source);
@@ -2136,21 +2244,33 @@ class RealtimeController extends ChangeNotifier {
     }
   }
 
-  // Record the interruption at the capture clock, never as a transcript
-  // line or an invented interval. Several polls can describe the same gap.
-  void _captureIssue(String source, String issue, int atMs) {
+  // Only actual capture ranges have an end. A device change is a point
+  // on the timeline. Coalesce consecutive discarded frames per source,
+  // keeping possible delivery distinct from audio we know never went out.
+  void _captureIssue(String source, String issue, int atMs, {int? endMs}) {
     final current = record;
     if (current == null || _discarding || _disposed) return;
     final gaps = current.captureGaps;
     final at = math.max(0, atMs);
-    if (gaps.isNotEmpty &&
-        gaps.last.source == source &&
-        gaps.last.issue == issue &&
-        (at - gaps.last.atMs).abs() < 1000) {
-      return;
+    final i = gaps.lastIndexWhere((gap) => gap.source == source);
+    if (i >= 0 && gaps[i].issue == issue) {
+      final previous = gaps[i];
+      if (endMs != null &&
+          previous.endMs != null &&
+          at <= previous.endMs! &&
+          endMs >= previous.atMs) {
+        gaps[i] = (
+          source: source,
+          issue: issue,
+          atMs: math.min(previous.atMs, at),
+          endMs: math.max(previous.endMs!, endMs),
+        );
+        _saveSoon(current);
+        return;
+      }
+      if (endMs == null && (at - previous.atMs).abs() < 1000) return;
     }
-    gaps.add((source: source, issue: issue, atMs: at));
-    warning = issue;
+    gaps.add((source: source, issue: issue, atMs: at, endMs: endMs));
     _saveSoon(current);
     _notify();
   }
@@ -2161,6 +2281,8 @@ class RealtimeController extends ChangeNotifier {
     levels.remove(source);
     levelHistory.remove(source);
     _recovering.remove(source);
+    _switching.remove(source);
+    _lostSource = reason;
     // Record membership is fixed; liveness and outstanding writes aren't.
     // Register before draining, since a synchronous close can call onError.
     _ended[source] = Future<void>.microtask(() async {
@@ -2188,6 +2310,7 @@ class RealtimeController extends ChangeNotifier {
       switch (event['type']) {
         case 'ready':
           changed = true;
+          _switching.remove(source);
           readySources.add(source);
         case 'level':
           levelsChanged = true;
@@ -2215,6 +2338,7 @@ class RealtimeController extends ChangeNotifier {
           );
           _cloudLive[source]?.gap();
           if (event['type'] == 'switching') {
+            _switching.add(source);
             levels.remove(source);
             levelHistory.remove(source);
             levelsChanged = true;
@@ -2467,10 +2591,15 @@ class RealtimeController extends ChangeNotifier {
       } else if (_deferForSession) {
         // Translated once the session stops and Transcribe leaves the GPU.
         continue;
-      } else if (_textIssue != null) {
+      } else if (_stoppingOffline) {
+        line.translationStatus = 'interrupted';
+      } else if (_textIssue != null &&
+          !_temporaryTextIssue &&
+          _retryingText == null) {
         line.translationStatus = 'failed';
         line.translationError = _textIssue;
       } else if (_translationQueue.length >= 8) {
+        _unsent.add(line);
         line.translationStatus = 'failed';
         line.translationError = warning = 'translationTooSlow';
       } else {
@@ -2532,6 +2661,17 @@ class RealtimeController extends ChangeNotifier {
     final queued = _queuedAt.remove(line);
     // A joined tail replaced this row while it waited.
     if (_discarding || current.indexOfLine(line) < 0) return;
+    if (!_textReady && !_stoppingOffline) await _retryText();
+    if (_discarding || current.indexOfLine(line) < 0) return;
+    if (!_textReady || _stoppingOffline) {
+      if (_temporaryTextIssue && !_stoppingOffline) _unsent.add(line);
+      line.translationStatus = _stoppingOffline ? 'interrupted' : 'failed';
+      line.translationError = _textIssue;
+      transcriptRevision++;
+      _saveSoon(current);
+      _notify();
+      return;
+    }
     _notify();
     if (queued != null) {
       _translationWaits.add(
@@ -2560,9 +2700,10 @@ class RealtimeController extends ChangeNotifier {
       _llmUsedAt = DateTime.now();
     } catch (e) {
       if (!_discarding && current.indexOfLine(line) >= 0) {
-        line.translationStatus = 'failed';
+        if (e is RequestNotSent) _unsent.add(line);
+        line.translationStatus = _stoppingOffline ? 'interrupted' : 'failed';
         line.translationError = _textFailure(e);
-        warning = 'translationFailed';
+        if (!_stoppingOffline) warning = 'translationFailed';
       }
     }
     if (!_discarding && current.indexOfLine(line) >= 0) _saveSoon(current);
@@ -2570,39 +2711,33 @@ class RealtimeController extends ChangeNotifier {
     _notify();
   }
 
-  // One pass after the live queue drains. Overload never issued a request.
-  // A timeout can already have incurred a charge, even through a loopback
-  // gateway. Automatically recover only work known never to have been sent.
+  // Keep eligibility in the capture, not in a failure string or in the
+  // record on disk. A reopened record can only be resubmitted manually.
   Future<void> _recoverTranslations(TranscriptRecord current) async {
-    if (_directForSession || !current.canFillTranslations) return;
-    final preparationFailed = !_textReady && _textIssue != null;
-    // A local server that was down during prepare may have come back.
-    if (!_textReady && llmLocal && _textIssue == 'llmUnavailable') {
-      await _prepareText();
-      if (_textReady && warning == 'llmUnavailable') warning = null;
-    }
+    if (!_textReady && _temporaryTextIssue) await _prepareText();
     if (!_textReady) return;
-    bool eligible(TranscriptLine line) =>
-        line.translationStatus == 'failed' &&
-        (line.translationError == 'translationTooSlow' || preparationFailed);
-    if (!current.lines.any((line) => line.needsTranslation && eligible(line))) {
-      return;
-    }
     await FileTranscriber(fileDecoder).fillMissing(
       record: current,
       translator: translator,
       store: store,
       context: translationContext,
       parallel: 1,
-      include: eligible,
+      include: _unsent.contains,
       stopOnFailure: true,
       onChanged: () {
         transcriptRevision++;
         _notify();
       },
     );
-    if (!current.hasMissingTranslations &&
-        (warning == 'translationFailed' || warning == 'translationTooSlow')) {
+    _clearTextWarning(current);
+  }
+
+  void _clearTextWarning(TranscriptRecord saved) {
+    if (record?.id == saved.id &&
+        !saved.hasMissingTranslations &&
+        (warning == 'translationFailed' ||
+            warning == 'translationTooSlow' ||
+            warning == _textIssue)) {
       warning = null;
     }
   }
@@ -2683,7 +2818,7 @@ class RealtimeController extends ChangeNotifier {
 
   Future<void> stop() {
     AppLog.instance.info('session', 'Stop requested while ${phase.name}');
-    return _finishSession().then((_) => _summaryWork);
+    return _finishSession().then((_) => _backgroundWork);
   }
 
   // The user can leave once capture stops and the received text is durable.
@@ -2737,8 +2872,21 @@ class RealtimeController extends ChangeNotifier {
     return future;
   }
 
+  void _stopOfflineText() {
+    if (_stoppingOffline ||
+        !_cloudLive.values.any((session) => session.offline)) {
+      return;
+    }
+    _stoppingOffline = true;
+    translator.stop();
+  }
+
   Future<void> _stop(bool wasLoading) async {
     try {
+      for (final session in _cloudLive.values) {
+        session.stopReconnecting();
+      }
+      _stopOfflineText();
       if (wasLoading || _discarding) {
         if (_discarding) {
           _queue.clear();
@@ -2800,6 +2948,7 @@ class RealtimeController extends ChangeNotifier {
           }
         }),
       ]);
+      _stopOfflineText();
       await _processing;
       await _translations;
       _logTranslationTimes();
@@ -2859,6 +3008,7 @@ class RealtimeController extends ChangeNotifier {
         // still fails, as do missing text and transport errors above.
         current.hasUnansweredAudio = unansweredAudio;
         if (unansweredAudio &&
+            !_stoppingOffline &&
             !current.lines.any(
               (line) =>
                   line.text.trim().isNotEmpty &&
@@ -2871,25 +3021,32 @@ class RealtimeController extends ChangeNotifier {
             : (error == null ? 'completed' : 'error');
         current.error = error;
         try {
-          if (_deferForSession && !_disposed) {
+          final background =
+              backgroundFinishing && !MobilePlatform.android && !llmSharesGpu;
+          final repair =
+              !_disposed &&
+              !_stoppingOffline &&
+              !_directForSession &&
+              _unsent.isNotEmpty &&
+              current.canFillTranslations;
+          if (_deferForSession && !_disposed && !_stoppingOffline) {
             await _translateAfterStop(current);
-          } else if (!_disposed) {
+          } else if (repair && !background) {
             await _recoverTranslations(current);
           }
           var backgroundSummary = false;
           if (current.summaryStatus == 'pending') {
             await store.save(current);
-            if (_disposed) {
+            if (_disposed || _stoppingOffline) {
               current.summaryStatus = 'interrupted';
             } else if (current.lines.isEmpty) {
               current.summaryStatus = 'empty';
+            } else if (background &&
+                (_textIssue == null || _temporaryTextIssue)) {
+              backgroundSummary = true;
             } else if (_textIssue != null) {
               current.summaryStatus = 'failed';
               current.summaryError = _textIssue;
-            } else if (backgroundFinishing &&
-                !MobilePlatform.android &&
-                !llmSharesGpu) {
-              backgroundSummary = true;
             } else {
               generatingSummary = true;
               _notify();
@@ -2915,7 +3072,9 @@ class RealtimeController extends ChangeNotifier {
           current.status = error == null ? 'completed' : 'error';
           await store.save(current);
           await _reloadRecords();
-          if (backgroundSummary) _queueSummary(current);
+          if (backgroundSummary || (background && repair)) {
+            _queueRecordText(current, repair ? {..._unsent} : const {});
+          }
         } catch (e, s) {
           AppLog.instance.error('save', e, s);
           error = e.toString();
@@ -2928,6 +3087,7 @@ class RealtimeController extends ChangeNotifier {
       _translationQueue.clear();
       _lineQueue.clear();
       _queuedAt.clear();
+      _unsent.clear();
       levels.clear();
       levelHistory.clear();
       _deferForSession = false;

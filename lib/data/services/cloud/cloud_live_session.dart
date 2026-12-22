@@ -54,7 +54,9 @@ class CloudLiveSession {
   final void Function(CloudLiveText) onText;
   final void Function(String) onError;
   final void Function()? onRenewed;
-  final void Function(int atMs)? onGap;
+
+  /// Uncertain delivery on the old socket differs from known unsent audio.
+  final void Function(int startMs, int endMs, {required bool unsent})? onGap;
   final void Function(bool waiting)? onRecovering;
   final CloudSocketConnector? connect;
   final SpeechDetector? speechDetector;
@@ -93,10 +95,21 @@ class CloudLiveSession {
 
   // The buffer is memory-only and limited independently for each source.
   // Empty packets are OpenAI commit boundaries, not captured samples.
-  static const _recoveryLimit = Duration(seconds: 30);
+  static const _bufferSeconds = 30;
   final _held = Queue<(Uint8List, int, int)>();
-  int _heldBytes = 0, _lastEnd = -1, _failures = 0, _shortDrops = 0;
-  Timer? _retry, _deadline, _pump;
+  int _heldBytes = 0, _lastEnd = -1, _failures = 0;
+  Timer? _retry, _pump;
+  bool _offline = false;
+  bool get offline => _offline;
+  bool _stopRequested = false;
+
+  // Capture may still deliver its last frames while the controller
+  // checkpoints the transcript. Never restart a known outage after Stop.
+  void stopReconnecting() {
+    _stopRequested = true;
+    if (_offline) _cancelCandidate();
+  }
+
   Completer<void>? _pending;
   bool _started = false, _waiting = false;
   Duration? _expiryAt;
@@ -238,10 +251,9 @@ class CloudLiveSession {
     _retiring[previous] = Future<void>.microtask(previous.finish)
         .catchError((Object error) {
           if (disconnected || _cancelled) return;
-          _tailFailure ??= error is StateError
-              ? error.message
-              : 'cloudIncomplete';
-          onGap?.call(previous.endMs);
+          final issue = error is StateError ? error.message : 'cloudIncomplete';
+          if (!_transient(issue)) _tailFailure ??= issue;
+          _markInterrupted(previous);
         })
         .whenComplete(() {
           _unansweredAudio |= previous.hasUnansweredAudio;
@@ -256,33 +268,42 @@ class CloudLiveSession {
       message == 'cloudHttp408' ||
       message.startsWith('cloudHttp5');
 
+  void _markInterrupted(CloudLive connection) {
+    if (!connection.hasSentAudio) return;
+    onGap?.call(connection.uncertainFromMs, connection.endMs, unsent: false);
+  }
+
   void _connectionError(CloudLive connection, String message) {
     if (_cancelled || _failure != null) return;
     if (connection == _candidate) {
-      // start() handles setup failures. A prepared socket may also be
-      // closed before the old stream reaches a hand-off point.
       if (_candidateReady) _replaceFailed(connection, message);
       return;
     }
     if (connection != _active) return;
-    if (!_started || !_transient(message) || _stopping && _held.isEmpty) {
+    if (!_started || !_transient(message)) {
       _fail(message);
       return;
     }
-    if (_age.elapsed >= const Duration(seconds: 10)) _shortDrops = 0;
-    if (++_shortDrops > 5) {
-      _fail('cloudSessionRenewalFailed');
+    _markInterrupted(connection);
+    _offline = true;
+    if (_stopRequested || _stopping) {
+      _cancelCandidate();
+      _dropBacklog();
+      for (final old in _retiring.keys) {
+        old.disconnect();
+      }
       return;
     }
-    if (connection.hasSentAudio) onGap?.call(connection.endMs);
+    if (_age.elapsed >= const Duration(seconds: 10)) _failures = 0;
     _retire(connection, disconnected: true);
     if (_candidateReady) {
       _switchIfReady();
-    } else if (_held.isNotEmpty) {
-      _recover();
+    } else {
+      _setWaiting(true);
+      // Pace repeated short-lived connections too. A paused source never
+      // opens another connection just to send padding.
+      if (_candidate == null && _retry == null) _scheduleRetry();
     }
-    // If capture is paused there is nothing to upload. Connect only on
-    // the next frame; a pause never consumes the recovery budget.
   }
 
   void _setWaiting(bool value) {
@@ -292,12 +313,13 @@ class CloudLiveSession {
   }
 
   void _recover() {
-    if (_cancelled || _failure != null) return;
+    if (_stopping ||
+        _cancelled ||
+        _failure != null ||
+        (_stopRequested && _offline)) {
+      return;
+    }
     _setWaiting(true);
-    _deadline ??= Timer(
-      _recoveryLimit,
-      () => _fail('cloudSessionRenewalFailed'),
-    );
     if (_candidate == null && _retry == null) unawaited(_prepare());
   }
 
@@ -308,14 +330,22 @@ class CloudLiveSession {
       _fail(message);
       return;
     }
-    if (_held.isEmpty && _active == null) return;
-    // With a healthy old connection, continue sending there until the
-    // switch deadline. A cold start is bounded by time and PCM size.
+    if (_active == null) _offline = true;
+    if (_stopping || _stopRequested) {
+      _dropBacklog();
+      return;
+    }
+    if (_held.isNotEmpty || _active != null) _scheduleRetry();
+  }
+
+  void _scheduleRetry() {
     final delay = Duration(milliseconds: 500 << _failures.clamp(0, 3));
-    _failures++;
+    if (_failures < 3) _failures++;
     _retry = Timer(delay, () {
       _retry = null;
-      unawaited(_prepare());
+      if (!_stopping && (_held.isNotEmpty || _active != null)) {
+        unawaited(_prepare());
+      }
     });
   }
 
@@ -359,6 +389,10 @@ class CloudLiveSession {
       // Let the provider finish what was already sent. From this point all
       // new frames wait for a fresh connection just like a resumed capture.
       _retire(_active!);
+      // A speculative preconnect may have failed while the old socket
+      // was healthy. Try the actual handoff promptly on the next frame.
+      _retry?.cancel();
+      _retry = null;
       if (_held.isNotEmpty) _recover();
     }
   }
@@ -376,11 +410,9 @@ class CloudLiveSession {
     }
     _active = _candidate;
     _candidate = null;
-    _failures = 0;
+    _offline = false;
     _candidateReady = _urgent = false;
     _age = _candidateAge!;
-    _deadline?.cancel();
-    _deadline = null;
     _setWaiting(false);
     if (!_stopping) _schedule();
     if (previous != null) onRenewed?.call();
@@ -396,12 +428,20 @@ class CloudLiveSession {
       _switchIfReady();
       return;
     }
-    if (_heldBytes + pcm.length > sampleRate * 2 * _recoveryLimit.inSeconds) {
-      onGap?.call(startMs);
-      _fail('cloudSessionRenewalFailed');
-      return;
-    }
+    if (pcm.isEmpty) return;
     _pending ??= Completer<void>();
+    final limit = sampleRate * 2 * _bufferSeconds;
+    if (pcm.length > limit) {
+      final keepFrom = endMs - (endMs - startMs) * limit ~/ pcm.length;
+      _dropBacklog();
+      onGap?.call(startMs, keepFrom, unsent: true);
+      pcm = pcm.sublist(pcm.length - limit);
+      startMs = keepFrom;
+      _pending = Completer<void>();
+    }
+    while (_heldBytes + pcm.length > limit) {
+      _dropFirst();
+    }
     _held.add((pcm, startMs, endMs));
     _heldBytes += pcm.length;
     if (active != null && !active.writable) {
@@ -455,7 +495,8 @@ class CloudLiveSession {
     if (_held.isEmpty && _active?.writable != true) return;
     if (provider == SpeechProvider.openAI && !directTranslation) {
       gap();
-    } else {
+    } else if (_heldBytes + sampleRate * 2 <= sampleRate * 2 * _bufferSeconds) {
+      // Never evict recorded speech to make space for synthetic silence.
       add(Uint8List(sampleRate * 2), endMs, endMs);
     }
   }
@@ -478,10 +519,23 @@ class CloudLiveSession {
     _candidateReady = _urgent = false;
   }
 
+  void _dropFirst() {
+    final (pcm, start, end) = _held.removeFirst();
+    _heldBytes -= pcm.length;
+    if (end > start && pcm.isNotEmpty) onGap?.call(start, end, unsent: true);
+  }
+
+  void _dropBacklog() {
+    _pump?.cancel();
+    while (_held.isNotEmpty) {
+      _dropFirst();
+    }
+    _settled();
+  }
+
   void _clearBacklog() {
     _cancelCandidate();
     _pump?.cancel();
-    _deadline?.cancel();
     _held.clear();
     _heldBytes = 0;
     _settled();
@@ -492,6 +546,7 @@ class CloudLiveSession {
     if (_cancelled || _failure != null) return;
     _failure = message;
     _cancelTimers();
+    _dropBacklog();
     _clearBacklog();
     onError(message);
   }
@@ -501,21 +556,36 @@ class CloudLiveSession {
   Future<void> _finish() async {
     if (_cancelled) return;
     _stopping = true;
+    stopReconnecting();
     _cancelTimers();
-    if (_held.isNotEmpty) {
-      // Stopping while offline must neither silently drop queued speech
-      // nor block indefinitely on a handshake.
-      try {
-        await _pending?.future.timeout(const Duration(seconds: 12));
-      } on TimeoutException {
-        onGap?.call(_lastEnd);
-        _fail('cloudSessionRenewalFailed');
-      }
+    // A fresh connection after a normal long pause may already be
+    // opening. Give only that first handshake a brief chance to finish.
+    // A known outage, including a pending retry, never waits for a socket.
+    if (_held.isNotEmpty &&
+        !_offline &&
+        _active == null &&
+        _candidate != null) {
+      await _pending?.future.timeout(
+        const Duration(seconds: 2),
+        onTimeout: () {},
+      );
     }
     _cancelCandidate();
+    if (_held.isNotEmpty && _active?.writable != true) {
+      _offline = true;
+      _dropBacklog();
+    }
+    if (_offline) {
+      for (final connection in _retiring.keys) {
+        connection.disconnect();
+      }
+    }
     try {
+      // A connected socket may still be sending the bounded catch-up queue.
+      // A drop wakes this wait immediately and records the unsent range.
+      await _pending?.future;
       await Future.wait([
-        if (_active != null) _active!.finish(),
+        if (_active != null) _finishActive(_active!),
         ..._retiring.values,
       ]);
       _unansweredAudio |= _active?.hasUnansweredAudio ?? false;
@@ -524,6 +594,16 @@ class CloudLiveSession {
     } finally {
       cancel();
       if (_flushing != null) await _flushing;
+    }
+  }
+
+  Future<void> _finishActive(CloudLive connection) async {
+    try {
+      await connection.finish();
+    } on StateError catch (error) {
+      if (!_transient(error.message)) rethrow;
+      if (!_offline) _markInterrupted(connection);
+      _offline = true;
     }
   }
 
