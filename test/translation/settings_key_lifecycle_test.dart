@@ -115,6 +115,7 @@ void main() {
     final store = _DelayedWrite()..values[_id] = 'saved';
     final service = await _open(tester, store);
     await tester.enterText(find.byKey(Key('api-key-$_id')), 'new');
+    await tester.pump(); // Enable Save before sending the tap.
     final save = find.text('Save key');
     await tester.ensureVisible(save);
     await tester.tap(save);
