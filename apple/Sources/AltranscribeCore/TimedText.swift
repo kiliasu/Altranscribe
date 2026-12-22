@@ -2,7 +2,7 @@ import Foundation
 import NaturalLanguage
 
 /// Turns a passage and the times of its words into one line for each sentence.
-enum TimedText {
+public enum TimedText {
     struct Word { let text: String, start: Double, end: Double }
 
     /// `words` may leave some of the passage out, such as punctuation, and what cannot be found in it is
@@ -40,6 +40,11 @@ enum TimedText {
                 text: passage[sentence].trimmingCharacters(in: .whitespacesAndNewlines), estimated: inside.isEmpty))
         }
         return lines
+    }
+
+    /// A passage heard without word times, one line for each sentence, each given its share of `range` by length.
+    public static func sentences(of passage: String, range: ClosedRange<Double>) -> [TranscriptSegment] {
+        lines(of: passage, words: [], range: range)
     }
 }
 

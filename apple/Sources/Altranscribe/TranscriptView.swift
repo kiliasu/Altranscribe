@@ -106,7 +106,7 @@ struct TranscriptScroll<Header: View>: View {
     private var stampWidth: CGFloat {
         let size = SegmentRow.stampSize(textSize)
         let hours = (record.segments.last?.start ?? 0) >= 3600
-        let estimated = record.segments.contains { $0.estimated }
+        let estimated = record.segments.contains { record.timeIsEstimated($0) }
         let width = size * ((hours ? 3.6 : 2.7) + (estimated ? 1 : 0)) + 12
         return (width / 4).rounded(.up) * 4
     }
@@ -149,6 +149,7 @@ struct TranscriptScroll<Header: View>: View {
                 ForEach(record.segments) { segment in
                     if let gaps = locations[segment.id] { markers(gaps) }
                     SegmentRow(segment: segment, textSize: textSize, stampWidth: stamp,
+                               estimatedTime: record.timeIsEstimated(segment),
                                streaming: live != nil && appearsActive && segment.id == record.segments.last?.id,
                                current: following ? segment.id == record.segments.last?.id : nil,
                                highlight: highlight, showReview: record.status != .inProgress,
@@ -254,6 +255,8 @@ struct SegmentRow: View, Equatable {
     let segment: TranscriptSegment
     let textSize: Double
     var stampWidth: CGFloat = 44
+    /// Whether the line's time is a guess, as a file's sentences are.
+    var estimatedTime = false
     var streaming = false
     var current: Bool?
     var highlight = ""
@@ -340,11 +343,11 @@ struct SegmentRow: View, Equatable {
         let translation = segment.displayedTranslation
         return HStack(alignment: .firstTextBaseline, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                Text((segment.estimated ? "≈ " : "") + timestamp(segment.start))
+                Text((estimatedTime ? "≈ " : "") + timestamp(segment.start))
                     .font(.system(size: Self.stampSize(textSize)).monospacedDigit())
                     .foregroundStyle(.tertiary)
                     .lineLimit(1)
-                    .help(segment.estimated ? L("This timestamp is estimated") : L("Audio timestamp"))
+                    .help(estimatedTime ? L("This timestamp is estimated") : L("Audio timestamp"))
                 control()
             }
             .frame(width: stampWidth, alignment: .leading)

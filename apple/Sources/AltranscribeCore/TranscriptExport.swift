@@ -14,6 +14,12 @@ public enum ExportFormat: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+extension TranscriptRecord {
+    /// Whether a line's time is a guess worth marking: a file's passages split into sentences by length. A live
+    /// session's lines were heard at their times, however the service grouped them.
+    public func timeIsEstimated(_ segment: TranscriptSegment) -> Bool { source == .file && segment.estimated }
+}
+
 public enum TranscriptExport {
     public static func render(_ record: TranscriptRecord, as format: ExportFormat, language: InterfaceLanguage = .current) -> String {
         // An independent output has an observation time, not a source
@@ -40,7 +46,9 @@ public enum TranscriptExport {
                                              arguments: [String(count)], language: language)
             var metadata = [Localization.date(record.createdAt, language: language), segments]
             if record.source == .file, let path = record.sourcePath, !path.isEmpty {
-                metadata.append(URL(fileURLWithPath: path).lastPathComponent)
+                let file = URL(fileURLWithPath: path)
+                // The iPhone app keeps an imported file under its transcript's ID, a name that tells a reader nothing.
+                if file.deletingPathExtension().lastPathComponent != record.id.uuidString { metadata.append(file.lastPathComponent) }
             }
             var lines = [record.title, metadata.joined(separator: " · "), ""]
             if let summary = record.summary, !summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -48,7 +56,7 @@ public enum TranscriptExport {
             }
             lines.append(transcriptHeading)
             for row in record.segments {
-                let prefix = "[\(row.estimated ? "≈" : "")\(timestamp(row.start))] "
+                let prefix = "[\(record.timeIsEstimated(row) ? "≈" : "")\(timestamp(row.start))] "
                 let indent = String(repeating: " ", count: prefix.count)
                 var body = row.text.contains(where: { !$0.isWhitespace }) ? [row.text] : []
                 if let translation = row.translation, row.hasTranslation { body.append(translation) }
@@ -58,11 +66,11 @@ public enum TranscriptExport {
             return lines.joined(separator: "\n") + "\n"
         case .markdown:
             return (["# \(record.title)", record.summary.map { "## \(summaryHeading)\n\n\($0)" } ?? "", "## \(transcriptHeading)"] + record.segments.map {
-                "**\($0.estimated ? "≈" : "")\(timestamp($0.start))**  \n\($0.text)" + ($0.translation.map { "\n\n> \($0.replacingOccurrences(of: "\n", with: "\n> "))" } ?? "")
+                "**\(record.timeIsEstimated($0) ? "≈" : "")\(timestamp($0.start))**  \n\($0.text)" + ($0.translation.map { "\n\n> \($0.replacingOccurrences(of: "\n", with: "\n> "))" } ?? "")
             }).filter { !$0.isEmpty }.joined(separator: "\n\n")
         case .html:
             let lines = record.segments.map {
-                "<article><time>\($0.estimated ? "≈" : "")\(timestamp($0.start))</time><p>\(escape($0.text))</p>" +
+                "<article><time>\(record.timeIsEstimated($0) ? "≈" : "")\(timestamp($0.start))</time><p>\(escape($0.text))</p>" +
                 ($0.translation.map { "<p class=translation\(languageAttribute(record.targetLanguage))>\(escape($0))</p>" } ?? "") + "</article>"
             }.joined(separator: "\n")
             return """

@@ -113,6 +113,13 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var customTextBaseURL: String?
     /// The model last chosen for each text service, so switching services and back restores it.
     public var textModels: [String: String]?
+    /// Whether plain HTTP may reach Tailscale addresses by their numbers, not only by their ts.net names.
+    public var allowsTailscaleHTTP: Bool?
+    /// A server of one's own that speaks OpenAI's API may want no key; OpenAI itself and the other services do.
+    public var textKeyOptional: Bool { textProvider == .compatible && textService != .openAI }
+    public var speechKeyOptional: Bool {
+        speechProvider == .compatible && URL(string: speechBaseURL)?.host?.lowercased() != "api.openai.com"
+    }
     public var sourceLanguage = "auto"
     public var targetLanguage = "zh"
     public var translate = false
@@ -422,6 +429,8 @@ public struct TranscriptRecord: Codable, Equatable, Identifiable, Sendable {
     /// Missing on historical records. Their titles may have been chosen by the user.
     public var titleOrigin: TitleOrigin?
     public var createdAt = Date()
+    /// When an imported file was recorded, from its own date; a session's recording begins at `createdAt`.
+    public var recordedAt: Date?
     public var source: AudioSource
     public var sourcePath: String?
     public var hasRecording: Bool?

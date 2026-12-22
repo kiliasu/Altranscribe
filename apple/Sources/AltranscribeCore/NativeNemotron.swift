@@ -1,3 +1,4 @@
+#if canImport(SherpaOnnxC)
 import Foundation
 import SherpaOnnxC
 
@@ -219,3 +220,4 @@ public actor NativeNemotron {
 
     public func unload() { beginStream(); handle = nil }
 }
+#endif

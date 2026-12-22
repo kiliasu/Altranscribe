@@ -1,3 +1,4 @@
+#if canImport(MLXAudioSTT)
 import Foundation
 import MLX
 import MLXAudioSTT
@@ -101,3 +102,4 @@ public actor NativeCohere {
         Memory.clearCache()
     }
 }
+#endif

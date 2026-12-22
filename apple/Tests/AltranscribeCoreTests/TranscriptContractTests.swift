@@ -23,7 +23,20 @@ final class TranscriptContractTests: XCTestCase {
             XCTAssertEqual(result, TranscriptExport.render(record, as: format), format.rawValue)
             XCTAssertTrue(result.contains("New source.") && result.contains("已翻译"))
             XCTAssertTrue(result.contains("01:05"))
-            XCTAssertEqual(result.contains("≈"), format != .subtitles && format != .webVTT)
+            // A session's lines were heard at their times, split however the service sent them.
+            XCTAssertFalse(result.contains("≈"), format.rawValue)
+        }
+        // A file's sentences share a passage's time by length: their times are marked as guesses.
+        var file = record
+        file.source = .file
+        for format in ExportFormat.allCases {
+            XCTAssertEqual(TranscriptExport.render(file, as: format).contains("≈"), format != .subtitles && format != .webVTT,
+                           format.rawValue)
+        }
+        // The iPhone app's copy of an imported file is named after the transcript's ID, which no export shows.
+        file.sourcePath = file.id.uuidString + ".m4a"
+        for format in ExportFormat.allCases {
+            XCTAssertFalse(TranscriptExport.render(file, as: format).contains(file.id.uuidString), format.rawValue)
         }
     }
 }

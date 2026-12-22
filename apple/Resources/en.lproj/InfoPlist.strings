@@ -2,3 +2,4 @@
 "NSAudioCaptureUsageDescription" = "Altranscribe captures system audio only when you start system audio transcription.";
 "Audio or Video" = "Audio or Video";
 "NSHumanReadableCopyright" = "Copyright © 2026 kiliasu. MIT License.";
+"NSLocalNetworkUsageDescription" = "Altranscribe reaches the servers you add on your local network.";

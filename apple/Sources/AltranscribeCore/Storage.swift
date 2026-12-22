@@ -96,18 +96,22 @@ public struct RecordStore: Sendable {
 
     public func load() throws -> (records: [TranscriptRecord], unreadable: Int) {
         try paths.prepare()
-        var records: [TranscriptRecord] = []
-        var unreadable = 0
-        for file in try FileManager.default.contentsOfDirectory(at: paths.records, includingPropertiesForKeys: nil)
-            where file.pathExtension == "json" {
+        let files = try FileManager.default.contentsOfDirectory(at: paths.records, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "json" }
+        // Read side by side: a library of hundreds of long transcripts is there in a fraction of the time.
+        let found = Mutex<(records: [TranscriptRecord], unreadable: Int)>(([], 0))
+        DispatchQueue.concurrentPerform(iterations: files.count) { index in
             do {
-                var record = try read(file)
+                var record = try read(files[index])
                 if record.status == .inProgress { record.status = .interrupted }
-                records.append(record)
-            } catch { unreadable += 1 }
+                found.withLock { $0.records.append(record) }
+            } catch { found.withLock { $0.unreadable += 1 } }
         }
+        let (records, unreadable) = found.withLock { ($0.records, $0.unreadable) }
         return (records.sorted { $0.createdAt > $1.createdAt }, unreadable)
     }
+    /// A transcript kept outside the library — set aside to be recovered — read as the library reads its own.
+    public func record(at file: URL) throws -> TranscriptRecord { try read(file) }
     /// A transcript as it is on disk. A file a strict reading refuses is read as far as it can be:
     /// one value this build does not know, or one damaged line, must not hide the whole transcript.
     private func read(_ file: URL) throws -> TranscriptRecord {
@@ -242,7 +246,7 @@ public struct RecordStore: Sendable {
         try protectBeforeRewrite(url, id: record.id, encoder: encoder)
         try write(data, to: url)
         let stamp = LastWrite.Stamp(url)
-        lastWrite.stamp.withLock { $0 = stamp }
+        lastWrite.stamps.withLock { $0[url] = stamp }
     }
 
     private func write(_ data: Data, to url: URL) throws {
@@ -253,7 +257,8 @@ public struct RecordStore: Sendable {
     /// Live snapshots can be written several times a second. Only check a file for unfamiliar data
     /// when it is not the snapshot we just wrote. Atomic replacement changes the file number.
     private final class LastWrite: Sendable {
-        let stamp = Mutex<Stamp?>(nil)
+        /// For each file, how it was when this store last wrote it.
+        let stamps = Mutex<[URL: Stamp]>([:])
         struct Stamp: Equatable, Sendable {
             let file: URL
             let number, size: UInt64
@@ -272,7 +277,7 @@ public struct RecordStore: Sendable {
     }
 
     private func protectBeforeRewrite(_ url: URL, id: UUID, encoder: JSONEncoder) throws {
-        if let stamp = LastWrite.Stamp(url), lastWrite.stamp.withLock({ $0 == stamp }) { return }
+        if let stamp = LastWrite.Stamp(url), lastWrite.stamps.withLock({ $0[url] == stamp }) { return }
         let original: Data
         do { original = try Data(contentsOf: url) }
         catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile { return }

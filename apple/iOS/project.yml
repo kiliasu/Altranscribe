@@ -1,0 +1,127 @@
+name: Altranscribe
+options:
+  bundleIdPrefix: app.altranscribe
+  deploymentTarget:
+    iOS: "27.0"
+  createIntermediateGroups: true
+  developmentLanguage: en
+packages:
+  Altranscribe:
+    path: ..
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: 0.12.0
+    CURRENT_PROJECT_VERSION: "17"
+targets:
+  AltranscribeApp:
+    type: application
+    platform: iOS
+    sources:
+      - path: Altranscribe
+      - path: Shared
+    dependencies:
+      - package: Altranscribe
+        product: AltranscribeCore
+      - target: AltranscribeWidgets
+    info:
+      path: Altranscribe/Info.plist
+      properties:
+        CFBundleDisplayName: Altranscribe
+        CFBundleDevelopmentRegion: en
+        CFBundleLocalizations: [en, zh-Hans]
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSRequiresIPhoneOS: true
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        UIBackgroundModes: [audio, processing]
+        BGTaskSchedulerPermittedIdentifiers: [app.altranscribe.ios.files]
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Audio
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [public.audio]
+          - CFBundleTypeName: Video
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [public.movie]
+        NSSupportsLiveActivities: true
+        CFBundleURLTypes:
+          - CFBundleURLName: app.altranscribe.ios
+            CFBundleURLSchemes: [altranscribe]
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        NSMicrophoneUsageDescription: Altranscribe transcribes what the microphone hears.
+        NSSpeechRecognitionUsageDescription: Altranscribe uses Apple Speech to transcribe on this device.
+        NSLocalNetworkUsageDescription: Altranscribe reaches the servers you add on your local network.
+        # The core's address rule is the gate — HTTPS, and plain HTTP only on a local network and to Tailscale's names,
+        # or its numbers when Settings › Advanced allows them. App Transport Security can't follow a setting made at
+        # run time, so it leaves the choice to that rule. (NSAllowsLocalNetworking beside it would turn this off.)
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+        ITSAppUsesNonExemptEncryption: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.altranscribe.ios
+        PRODUCT_NAME: Altranscribe
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        CODE_SIGN_STYLE: Automatic
+        ENABLE_PREVIEWS: YES
+        SWIFT_STRICT_CONCURRENCY: complete
+        LOCALIZATION_PREFERS_STRING_CATALOGS: NO
+  AltranscribeWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Widgets
+      - path: Shared
+      - path: Altranscribe/Design/Metrics.swift
+    info:
+      path: Widgets/Info.plist
+      properties:
+        CFBundleDisplayName: Altranscribe
+        CFBundleDevelopmentRegion: en
+        CFBundleLocalizations: [en, zh-Hans]
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.altranscribe.ios.widgets
+        PRODUCT_NAME: AltranscribeWidgets
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGN_STYLE: Automatic
+        SWIFT_STRICT_CONCURRENCY: complete
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) WIDGET_EXTENSION
+        LOCALIZATION_PREFERS_STRING_CATALOGS: NO
+        APPLICATION_EXTENSION_API_ONLY: YES
+  AltranscribeAppTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: AltranscribeTests
+    dependencies:
+      - target: AltranscribeApp
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.altranscribe.ios.tests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/Altranscribe.app/Altranscribe
+        BUNDLE_LOADER: $(TEST_HOST)
+        SWIFT_STRICT_CONCURRENCY: complete
+schemes:
+  AltranscribeApp:
+    build:
+      targets:
+        AltranscribeApp: all
+        AltranscribeAppTests: [test]
+    test:
+      targets:
+        - AltranscribeAppTests

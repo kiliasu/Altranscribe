@@ -899,9 +899,9 @@ final class CloudSessionTests: XCTestCase {
         let denied = await startFailure(.init(refusal: 403))
         XCTAssertTrue(denied?.contains("403") == true)
         let translation = await startFailure(.init(closeAtSetup: "models/gemini-4-live-translate is not found."), settings: translate4())
-        XCTAssertEqual(translation, "Choose another model; this API key can't use gemini-4-live-translate.")
+        XCTAssertEqual(translation, "Choose another model; this API key can’t use gemini-4-live-translate.")
         let key = await startFailure(.init(closeAtSetup: "API key not valid. Please pass a valid API key."))
-        XCTAssertEqual(key, "Check the API key in Settings; the service didn't accept it.")
+        XCTAssertEqual(key, "Check the API key in Settings; the service didn’t accept it.")
         let other = await startFailure(.init(closeAtSetup: "Request contains an invalid argument."))
         XCTAssertEqual(other, "Start a new session to continue; the service ended this one (Request contains an invalid argument.).")
     }
@@ -910,7 +910,7 @@ final class CloudSessionTests: XCTestCase {
         let offline = await startFailure(.init(failAtSetup: URLError(.notConnectedToInternet)))
         XCTAssertEqual(offline, "Connect to the internet and try again.")
         let refused = await startFailure(.init(failConnections: [1]))
-        XCTAssertEqual(refused, "Check your network and try again; the speech service couldn't be reached.")
+        XCTAssertEqual(refused, "Check your network and try again; the speech service couldn’t be reached.")
     }
 
     func testGoingOfflineDuringASessionKeepsTheText() async throws {
@@ -962,12 +962,26 @@ final class CloudSessionTests: XCTestCase {
         _ = openAI.receive(["type": "error", "error": ["type": "invalid_request_error", "code": "model_not_found",
                                                        "message": "The model `gpt-live-transcribe` does not exist or you do not have access to it."]])
         XCTAssertEqual(openAI.failure?.message.rendered(language: .english),
-                       "Choose another model; this API key can't use gpt-live-transcribe.")
+                       "Choose another model; this API key can’t use gpt-live-transcribe.")
         var gemini = CloudSpeechState(provider: .gemini, direct: false, model: "gemini-transcribe-live-1")
         _ = gemini.receive(["error": ["code": 400, "message": "Invalid value at 'setup.input_audio_transcription.language_codes'"]])
         XCTAssertEqual(gemini.failure?.message.rendered(language: .english),
                        "Check the model, language and API key; the service refused the request.")
         _ = gemini.receive(["error": ["code": 400, "message": "API key not valid. Please pass a valid API key."]])
-        XCTAssertEqual(gemini.failure?.message.rendered(language: .english), "Check the API key in Settings; the service didn't accept it.")
+        XCTAssertEqual(gemini.failure?.message.rendered(language: .english), "Check the API key in Settings; the service didn’t accept it.")
+    }
+
+    func testOpenAIsOwnFailuresPassAndOnlyAnInvalidRequestRefuses() {
+        let lost = "The cloud speech connection was lost. The received text was retained."
+        var server = CloudSpeechState(provider: .compatible, direct: false, model: "gpt-live-transcribe")
+        _ = server.receive(["type": "error", "error": ["type": "server_error", "message": "The server had an error while processing your request."]])
+        XCTAssertEqual(server.failure?.message.key, lost)
+        var line = CloudSpeechState(provider: .compatible, direct: false, model: "gpt-live-transcribe")
+        _ = line.receive(["type": "conversation.item.input_audio_transcription.failed", "item_id": "item_1", "content_index": 0,
+                          "error": ["type": "transcription_error", "message": "Audio could not be transcribed."]])
+        XCTAssertEqual(line.failure?.message.key, lost)
+        var invalid = CloudSpeechState(provider: .compatible, direct: false, model: "gpt-live-transcribe")
+        _ = invalid.receive(["type": "error", "error": ["type": "invalid_request_error", "message": "Invalid value for 'language'."]])
+        XCTAssertEqual(invalid.failure?.message.key, "The cloud speech service rejected the request. Check the model, language and credentials.")
     }
 }

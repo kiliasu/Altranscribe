@@ -233,6 +233,7 @@ private struct SpeechSettings: View {
         case .compatible, .gemini:
             let endpoint = model.settings.speechEndpoint(for: engine)
             return (try? APIEndpoint(endpoint).isLoopback) == true || keys[endpoint] == true
+                || (engine == .compatible && model.settings.speechKeyOptional)
         }
     }
 
@@ -433,16 +434,22 @@ private struct TextSettings: View {
                     if service.takesKey, (try? APIEndpoint(model.settings.textEndpoint)) != nil {
                         APIKeyRow(endpoint: model.settings.textEndpoint).id(model.settings.textEndpoint)
                     }
-                    DisclosureGroup(L("Advanced")) {
+                }
+                // Shown for every text service: the switch also reaches a speech server of one's own.
+                DisclosureGroup(L("Advanced")) {
+                    if service != .appleIntelligence {
                         SettingsTextField(L("Custom Model"), text: Binding(
                             get: { model.settings.textModelOverride ?? "" },
                             set: { model.settings.textModelOverride = $0.isEmpty ? nil : $0 }), prompt: L("None"))
-                        if service == .anthropic {
-                            SettingsTextField(L("Workspace ID"), text: Binding(
-                                get: { model.settings.anthropicWorkspaceID ?? "" },
-                                set: { model.settings.anthropicWorkspaceID = $0.isEmpty ? nil : $0 }), prompt: "wrkspc_…")
-                        }
                     }
+                    if service == .anthropic {
+                        SettingsTextField(L("Workspace ID"), text: Binding(
+                            get: { model.settings.anthropicWorkspaceID ?? "" },
+                            set: { model.settings.anthropicWorkspaceID = $0.isEmpty ? nil : $0 }), prompt: "wrkspc_…")
+                    }
+                    Toggle(L("Allow HTTP to Tailscale IPs"), isOn: Binding(
+                        get: { model.settings.allowsTailscaleHTTP == true },
+                        set: { model.settings.allowsTailscaleHTTP = $0 ? true : nil }))
                 }
             }
         }
@@ -454,7 +461,7 @@ private struct TextSettings: View {
         .animation(Motion.quick, value: failure)
         // The list is asked for whenever the service or its address changes, and again when a key is saved. An
         // address being typed is asked about once the typing pauses.
-        .task(id: model.settings.textEndpoint + service.rawValue) {
+        .task(id: model.settings.textEndpoint + service.rawValue + String(model.settings.allowsTailscaleHTTP == true)) {
             // Another service or address: what was listed, or is still on its way, belongs to the one before.
             invalidateModels()
             if service == .custom {
@@ -513,7 +520,9 @@ private struct TextSettings: View {
             defer { if current == request { loading = false } }
             do {
                 let key = try await model.serviceKeys.read(endpoint)
-                guard !key.isEmpty || address.isLoopback else { if current == request { failure = nil }; return }
+                // A server of one's own may want no key; the other services are asked once one is saved.
+                let keyless = provider == .compatible && address.base.host?.lowercased() != "api.openai.com"
+                guard !key.isEmpty || address.isLoopback || keyless else { if current == request { failure = nil }; return }
                 guard current == request else { return }
                 let models = try await model.api.models(endpoint: endpoint, provider: provider, key: key, workspace: workspace)
                 guard current == request else { return }

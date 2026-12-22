@@ -1,0 +1,135 @@
+/* Strings of the iPhone and iPad app. The shared core supplies the rest; a key here replaces the core's wording. */
+"Settings" = "设置";
+"Share" = "共享";
+"Version %@" = "版本 %@";
+"File Transcription" = "文件转写";
+"Finishing…" = "正在完成…";
+"Rename" = "重新命名";
+"Failed" = "失败";
+"Discard this recording?" = "丢弃这次录音？";
+"Discard" = "丢弃";
+"Allow microphone access in Settings." = "请在“设置”中允许使用麦克风。";
+"Open Settings" = "打开设置";
+"Apple SpeechTranscriber is unavailable on this Mac." = "此设备无法使用 Apple 语音，请换用其他语音模型。";
+"This Mac is not connected to the internet. Check the network and try again." = "请连接互联网后重试。";
+"This Mac went offline. The received text was retained." = "此设备已断网，请恢复网络后重新开始。";
+"Transcription could not keep up. Capture stopped and text was retained. Try a smaller model." = "此设备处理不过来，转写已停止，请换用其他语音模型。";
+"No API key is saved for %@. Add one in Settings." = "请添加 %@ 的 API 密钥。";
+"New Recording" = "新录音";
+"Turn off Reduce Background Noise and try again." = "请关闭“降低背景噪音”后重试。";
+"Free up space or turn off Save Recording, then try again." = "请腾出空间或关闭“保存录音”后重试。";
+"No microphone is available." = "请连接麦克风后重试。";
+"Remove the API key?" = "移除 API 密钥？";
+"Collapse" = "收起";
+"Timestamps" = "时间戳";
+"Offline" = "离线";
+"Auto" = "自动";
+"Display" = "显示";
+"Original" = "原文";
+"Original and Translation" = "原文和译文";
+
+/* App Shortcut and Live Activity */
+"Start Transcription" = "开始转写";
+"Stop" = "停止";
+
+/* Translation after the session, and Apple Intelligence on iPhone and iPad */
+"Complete Translation" = "补全译文";
+"This Mac does not support Apple Intelligence." = "此设备不支持 Apple 智能，请在设置中选择其他 LLM。";
+"Enable Apple Intelligence in System Settings to use the on-device text model." = "请在“设置”中打开 Apple 智能。";
+"Apple's on-device model is not ready. Check Apple Intelligence in System Settings and use the same language for Mac and Siri." = "Apple 智能尚未就绪，请在“设置”中查看。";
+
+/* Files */
+"Transcribe Again" = "重新转写";
+"Choose another file; this one couldn't be opened." = "无法打开此文件，请换一个。";
+"Connect to the internet and try again." = "请连接互联网后重试。";
+"Free up space, then try again." = "请腾出空间后重试。";
+
+/* Choosing several, and Info */
+"Select" = "选择";
+"%@ Selected" = "已选择 %@ 项";
+"Delete %@ transcripts?" = "删除这 %@ 份记录？";
+"Words" = "字数";
+"The transcript and its recording stay in Recently Deleted for 30 days." = "这份记录及其录音将在“最近删除”中保留 30 天。";
+"The transcript stays in Recently Deleted for 30 days." = "这份记录将在“最近删除”中保留 30 天。";
+"The transcripts and their recordings stay in Recently Deleted for 30 days." = "这些记录及其录音将在“最近删除”中保留 30 天。";
+"The transcripts stay in Recently Deleted for 30 days." = "这些记录将在“最近删除”中保留 30 天。";
+"Recently Deleted" = "最近删除";
+"Recover" = "恢复";
+"Recover All" = "全部恢复";
+"Delete All" = "全部删除";
+"This can't be undone." = "此操作无法撤销。";
+
+/* Translation that failed */
+"Not translated" = "未翻译";
+
+/* Import */
+"Files" = "文件";
+"Pause" = "暂停";
+"Resume" = "继续";
+"Start or Stop Transcription" = "开始或停止转写";
+"Transcribe" = "转写";
+"Video" = "视频";
+
+/* Captions */
+"Captions" = "字幕";
+"Caption Options" = "字幕选项";
+"Size" = "字号";
+"Bigger" = "放大";
+"Smaller" = "缩小";
+"Sentences" = "句数";
+"Translation Only" = "只显示译文";
+
+/* 0.6 */
+"Some lines weren't translated" = "部分句子未翻译";
+"Some lines weren't translated: %@" = "部分句子未翻译：%@";
+"Recorded" = "录制时间";
+"Apple Intelligence doesn't support %@; choose another language or text model." = "Apple 智能不支持%@，请换一种语言或 LLM。";
+"Experimental" = "实验性";
+"Server Address" = "服务器地址";
+"Close" = "关闭";
+"Translation stopped" = "已停止翻译";
+"Choose the file again; it wasn't fully imported." = "请重新选择这个文件，它没有完整导入。";
+"Stop Transcription" = "停止转写";
+"Allow HTTP to Tailscale IPs" = "允许以 HTTP 连接 Tailscale IP";
+"Allow Local Network access in Settings." = "请在“设置”中允许访问本地网络。";
+
+/* 0.9.1 */
+"Translation" = "译文";
+"Discard Recording…" = "丢弃录音…";
+"Recording Now" = "正在录音";
+"Remove API Key" = "移除 API 密钥";
+"End the call or close other apps using the microphone, then try again." = "请结束通话或关闭其他正在使用麦克风的 App，然后重试。";
+"Multiple audio tracks. Export the track you want as a separate file." = "此文件包含多条音轨，请将需要转写的音轨单独导出后重试。";
+
+/* The speech model and the LLM */
+"LLM" = "LLM";
+"Live Transcription" = "实时转写";
+"Live Translation" = "实时翻译";
+"Languages" = "语言";
+"Remove the %@ API key?" = "移除 %@ 的 API 密钥？";
+"Apple's on-device model could not condense this transcript. Choose another text service for its summary." = "请换用其他 LLM 来生成这份记录的摘要。";
+"Apple's on-device model could not finish this request. Try again or choose another text service." = "请重试，或换用其他 LLM。";
+"Apple's on-device model declined this content. Choose another text service to process it." = "Apple 智能拒绝处理此内容，请换用其他 LLM。";
+"Apple's on-device model does not support a language in this request." = "Apple 智能不支持此语言，请换用其他 LLM。";
+"Apple's on-device model does not support the language: %@." = "Apple 智能不支持%@，请换用其他 LLM。";
+"Apple's on-device text model is unavailable." = "Apple 智能暂不可用，请换用其他 LLM。";
+"The request exceeds Apple's on-device context limit. Shorten vocabulary hints or choose another text service." = "请缩短词汇表，或换用其他 LLM。";
+"Configure a text model in Settings." = "请选择用于翻译和摘要的 LLM。";
+"Translation or summary is enabled. Configure a text model in Settings first." = "请选择用于翻译和摘要的 LLM。";
+"Translation or summary needs a text model." = "请选择用于翻译和摘要的 LLM。";
+"Save an API key for the text service." = "请在设置中添加 LLM 的 API 密钥。";
+"Save an API key for the speech service." = "请在设置中添加语音模型的 API 密钥。";
+"Could not connect to the cloud speech service. Check the network and try again." = "无法连接语音模型，请检查网络后重试。";
+"The cloud speech connection did not become ready." = "无法连接语音模型，请检查网络后重试。";
+"Split cloud audio into chunks of ten minutes or less." = "音频超出该服务的长度限制，请换用其他语音模型。";
+
+/* 0.11 */
+"Videos from Photos" = "相册中的视频";
+"Speech Model and Language" = "语音模型和语言";
+"Needs Setup" = "需要设置";
+"Translating line %@ of %@" = "正在翻译，第 %@ 段，共 %@ 段";
+"Waiting for network %@/%@" = "等待网络 %@/%@";
+"Waiting for network at line %@ of %@" = "等待网络，第 %@ 段，共 %@ 段";
+"Add %@ API Key…" = "添加 %@ API 密钥…";
+"Allow Microphone…" = "允许使用麦克风…";
+"Download %@" = "下载%@";
