@@ -154,6 +154,8 @@ private struct QueueRow: View {
                     Text(message).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
                 } else if item.status == .cancelled {
                     Text(L("Stopped")).font(.caption).foregroundStyle(.secondary).transition(.opacity)
+                } else if item.status == .waiting, model.restartsFile(item) {
+                    Text(L("Starts from the beginning")).font(.caption).foregroundStyle(.secondary)
                 } else if item.status == .waiting, let duration = item.duration {
                     Text(durationText(duration)).font(.caption).foregroundStyle(.secondary).monospacedDigit().transition(.opacity)
                 }

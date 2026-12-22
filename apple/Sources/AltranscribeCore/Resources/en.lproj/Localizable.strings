@@ -228,6 +228,7 @@
 "Start" = "Start";
 "Start Transcription" = "Start Transcription";
 "Starting audio capture…" = "Starting…";
+"Starts from the beginning" = "Starts from the beginning";
 "Status" = "Status";
 "Stop" = "Stop";
 "Stop and Quit" = "Stop and Quit";
@@ -271,6 +272,7 @@
 "The service did not accept the API key. Check it in Settings." = "Check the API key in Settings; the service didn't accept it.";
 "The service does not offer %@ to this API key. Choose another model in Settings." = "Choose another model; this API key can't use %@.";
 "The service timed out. The request was not retried; try again later or choose another model." = "Try again or choose another model; the service took too long.";
+"The source file changed. Import it again." = "The source file changed. Import it again.";
 "The text model did not return a translation of this line. The original text was saved; translate it again from Library." = "Couldn’t translate this line.";
 "The text so far is kept." = "The text so far is kept.";
 "The transcript and its saved audio move to the Trash." = "The transcript and its recording move to the Trash.";

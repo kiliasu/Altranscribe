@@ -50,6 +50,8 @@ struct FileRun: Equatable {
     var processed = 0.0 { didSet { updated = .now } }
     var stage = Stage.transcribing
     var textFailure: AppError?
+    // Consecutive replies can straddle the end of a decoded audio block.
+    var previousServerFailure = false
     let started = Date()
     /// When `processed` last moved, so speed and time left stay steady between chunks.
     private(set) var updated = Date()
@@ -88,10 +90,8 @@ private struct FileCheckpoint {
         let model, endpoint, language, vocabulary: String
         let target: String?
         let boost: Bool
-        let size: UInt64?
-        let modified: Date?
 
-        init?(_ settings: AppSettings, url: URL) {
+        init?(_ settings: AppSettings) {
             provider = settings.speechProvider
             switch provider {
             // These engines carry audio and uncommitted hypotheses between
@@ -108,6 +108,16 @@ private struct FileCheckpoint {
             vocabulary = settings.supportsVocabulary ? settings.vocabulary : ""
             target = settings.translate ? settings.targetLanguage : nil
             boost = provider.isLocal && settings.boostQuietFiles == true
+        }
+    }
+
+    // A different recognition plan can start a new record. A different
+    // file needs an explicit import, even if the settings also changed.
+    struct Media: Equatable {
+        let size: UInt64?
+        let modified: Date?
+
+        init(_ url: URL) {
             let info = try? FileManager.default.attributesOfItem(atPath: url.resolvingSymlinksInPath().path)
             size = info?[.size] as? UInt64
             modified = info?[.modificationDate] as? Date
@@ -126,6 +136,7 @@ private struct FileCheckpoint {
     }
 
     let plan: Plan
+    let media: Media
     var blocks: [Block] = []
 }
 
@@ -1331,14 +1342,26 @@ private actor RecordWriter {
                 group.addTask { try await translate(index) }; next += 1
             }
             var blocked: AppError?
+            var previousServerFailure = fileRun?.recordID == record.id && fileRun?.previousServerFailure == true
             while let answer = await group.nextResult() {
                 // Stop issuing work after a service-wide refusal, but let
                 // successes already returned by the other lanes reach disk.
                 if case .failure(is CancellationError) = answer, blocked != nil || Task.isCancelled { continue }
                 let (index, result) = try answer.get()
-                if case .failure(let error as AppError) = result, error.affectsService, blocked == nil {
-                    blocked = error
-                    group.cancelAll()
+                if blocked == nil {
+                    // One 5xx leaves that line for explicit retry. A second
+                    // consecutive 5xx closes dispatch across the batch.
+                    // Never repeat a request that may already be billable.
+                    var serverFailure = false
+                    if case .failure(let error as AppError) = result, error.affectsService {
+                        serverFailure = error.httpStatus.map { (500...599).contains($0) } == true
+                        if !serverFailure || previousServerFailure {
+                            blocked = error
+                            if !serverFailure { group.cancelAll() }
+                        }
+                    }
+                    previousServerFailure = serverFailure
+                    if fileRun?.recordID == record.id { fileRun?.previousServerFailure = serverFailure }
                 }
                 try await receive(index, result)
                 if blocked == nil, !Task.isCancelled, next < indices.count {
@@ -1555,6 +1578,11 @@ private actor RecordWriter {
         }
         return files.sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
     }
+    func restartsFile(_ item: QueuedFile) -> Bool {
+        guard let saved = item.checkpoint, !saved.blocks.isEmpty else { return false }
+        return item.recordID == nil || saved.plan != FileCheckpoint.Plan(settings)
+    }
+
     // The running queue addresses items by index, so it is only edited while idle.
     func retryQueued(_ id: UUID) {
         guard !queueRunning, let index = queue.firstIndex(where: { $0.id == id }) else { return }
@@ -1591,14 +1619,15 @@ private actor RecordWriter {
     private func openFileRecord(_ index: Int, decoder: MediaDecoder, duration: Double,
                                 configuration: AppSettings) async throws -> UUID {
         let item = queue[index]
-        let plan = FileCheckpoint.Plan(configuration, url: item.url)
-        if let saved = item.checkpoint, let id = item.recordID,
-           !saved.blocks.isEmpty || saved.plan == plan {
-            let mismatch = AppError("The file or speech settings changed. Restore them or import the file again.")
-            guard saved.plan == plan, let position = records.firstIndex(where: { $0.id == id }),
-                  records[position].status != .completed,
-                  records[position].targetLanguage == saved.plan.target,
-                  records[position].replacementLanguage == nil else { throw mismatch }
+        let plan = FileCheckpoint.Plan(configuration)
+        let media = FileCheckpoint.Media(item.url)
+        let mismatch = AppError("The source file changed. Import it again.")
+        if let saved = item.checkpoint, saved.media != media { throw mismatch }
+        if let saved = item.checkpoint, saved.plan == plan, let id = item.recordID,
+           let position = records.firstIndex(where: { $0.id == id }),
+           records[position].status != .completed,
+           records[position].targetLanguage == saved.plan.target,
+           records[position].replacementLanguage == nil {
             for block in saved.blocks {
                 guard let decoded = try await decoder.next(),
                       await FileCheckpoint.Block.identify(decoded) == block else { throw mismatch }
@@ -1614,7 +1643,8 @@ private actor RecordWriter {
             return id
         }
         let id = try createRecord(source: .file, file: item.url, duration: duration > 0 ? duration : nil, configuration: configuration)
-        queue[index].checkpoint = plan.map { FileCheckpoint(plan: $0) }
+        queue[index].progress = 0
+        queue[index].checkpoint = plan.map { FileCheckpoint(plan: $0, media: media) }
         queue[index].recordID = id
         return id
     }

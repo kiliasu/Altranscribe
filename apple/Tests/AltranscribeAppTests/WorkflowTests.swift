@@ -141,12 +141,15 @@ private final class ResponseGate: @unchecked Sendable {
         WorkflowProtocol.handler = { request in
             if request.request.url?.path.hasSuffix("audio/transcriptions") == true {
                 speechCalls += 1
-                request.replyJSON(["text": "A sentence. Another one.", "segments": [
-                    ["start": 0, "end": 1, "text": "A sentence."], ["start": 1, "end": 2, "text": "Another one."]
+                request.replyJSON(["text": "A sentence. Another one. Done.", "segments": [
+                    ["start": 0, "end": 0.6, "text": "A sentence."],
+                    ["start": 0.6, "end": 1.4, "text": "Another one."],
+                    ["start": 1.4, "end": 2, "text": "Done."]
                 ]])
             } else {
                 textCalls += 1
-                if textCalls == 1 { request.reply("第一句。") }
+                if textCalls == 1 { request.reply("temporary", status: 502) }
+                else if textCalls == 2 { request.reply("第二句。") }
                 else { request.reply("rate limit", status: 429) }
             }
         }
@@ -156,9 +159,10 @@ private final class ResponseGate: @unchecked Sendable {
         XCTAssertEqual(record.status, .completed)
         XCTAssertEqual(record.textGaps, [.translation, .summary])
         XCTAssertEqual(app.queue.first?.gaps, record.textGaps)
-        XCTAssertEqual(textCalls, 2, "A rate limit should also stop this file's automatic summary request")
-        XCTAssertEqual(record.segments[0].translation, "第一句。")
-        XCTAssertEqual(record.segments[1].translationError?.arguments, ["429"])
+        XCTAssertEqual(textCalls, 3, "A rate limit should also stop this file's automatic summary request")
+        XCTAssertEqual(record.segments[0].translationError?.arguments, ["502"])
+        XCTAssertEqual(record.segments[1].translation, "第二句。")
+        XCTAssertEqual(record.segments[2].translationError?.arguments, ["429"])
         XCTAssertTrue(ExportNotes(record).contains([.translation, .summary]))
         app.clearCompletedQueue()
         XCTAssertEqual(app.queue.count, 1)
@@ -170,17 +174,18 @@ private final class ResponseGate: @unchecked Sendable {
             textCalls += 1
             if body.contains("Summarize") { request.reply(#"{"title":"Summary title","summary":"Notes"}"#) }
             else {
-                XCTAssertTrue(body.contains("Another one."))
-                request.reply("第二句。")
+                let last = body.components(separatedBy: "<source>").last ?? ""
+                XCTAssertFalse(last.contains("Another one."))
+                request.reply(last.contains("Done.") ? "第三句。" : "第一句。")
             }
         }
         app.retryTextTasks(record.id)
         try await waitUntil { !app.busy }
         XCTAssertEqual(speechCalls, 1)
-        XCTAssertEqual(textCalls, 4)
+        XCTAssertEqual(textCalls, 6)
         XCTAssertEqual(app.records.count, 1)
         XCTAssertEqual(app.records[0].targetLanguage, "zh")
-        XCTAssertEqual(app.records[0].segments.map(\.translation), ["第一句。", "第二句。"])
+        XCTAssertEqual(app.records[0].segments.map(\.translation), ["第一句。", "第二句。", "第三句。"])
         XCTAssertEqual(app.records[0].summary, "Notes")
         XCTAssertNil(app.records[0].error)
         XCTAssertTrue(try XCTUnwrap(app.store.load().records.first).textGaps.isEmpty)
