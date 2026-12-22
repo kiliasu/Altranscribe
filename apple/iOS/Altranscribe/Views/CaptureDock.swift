@@ -286,6 +286,8 @@ struct BarDock: View {
     let unsettled: Bool
     /// Where the row put this item, from the window's leading edge, once measured: for each width the window has had.
     @Binding var placed: [CGFloat: CGFloat]
+    /// Takes another place for the same width, once the row has been still for a moment.
+    @State private var settling: Task<Void, Never>?
     private var s = Scaled()
 
     init(model: AppModel, start: @escaping () -> Void, vocabulary: @escaping () -> Void, namespace: Namespace.ID, low: Bool,
@@ -328,14 +330,22 @@ struct BarDock: View {
         .opacity(window > .zero ? 1 : .zero)
         // Where the row put it — nothing it decides itself, as the item hugs the row's start — with the window's width
         // as it is at that moment, so a turn's new place isn't filed under the old width. Only a place the row could
-        // have put it at rest, inside the window; read again once the row is at rest, after a sheet or search.
+        // have put it at rest, inside the window: a width's first is taken at once, so Record turns with the phone; any
+        // other waits until the row is still. As search closes the row moves the item by the item's own width, which
+        // is made from this place: taken as they come, the two would lay each other out without end and freeze the app.
         .onGeometryChange(for: Placement.self) { Placement(x: $0.frame(in: .global).minX, unsettled: unsettled) } action: { placement in
+            settling?.cancel()
             let width = Self.windowWidth
             let x = placement.x
-            guard !placement.unsettled, width > .zero, x > .zero, x < width / 4,
-                  abs(x - (placed[width] ?? -.infinity)) >= 0.5 else { return }
-            placed[width] = x
+            guard !placement.unsettled, width > .zero, x > .zero, x < width / 4 else { return }
+            guard let known = placed[width] else { placed[width] = x; return }
+            guard abs(x - known) >= 0.5 else { return }
+            settling = Task {
+                try? await Task.sleep(for: .milliseconds(300))
+                if !Task.isCancelled, width == Self.windowWidth { placed[width] = x }
+            }
         }
+        .onDisappear { settling?.cancel() }
     }
 
     private struct Placement: Equatable {

@@ -223,10 +223,7 @@ struct RootView: View {
                            dialogUp: $pageDialog, deleteRequests: deleteRequests)
                 .id(selection)
         } else {
-            Image(systemName: "waveform")
-                .font(.system(size: Size.emptyGlyph))
-                .foregroundStyle(.quaternary)
-                .accessibilityHidden(true)
+            AppMark(size: Size.emptyMark)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .safeAreaBar(edge: .bottom) {
                     if pageBottom == .record { SmallRecord(model: model, start: start) }

@@ -2,7 +2,7 @@ import SwiftUI
 import AltranscribeCore
 
 /// The app's settings: the speech model and the LLM, the two parts everything rests on, each a page where one service
-/// is chosen and only that service's key and models follow; then Advanced and the version. Edits apply as they are
+/// is chosen and only that service's key and models follow; then Advanced, and the app with its version. Edits apply as they are
 /// made; what one session uses — its languages, summary, recording — is chosen from the language menu.
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
@@ -22,9 +22,7 @@ struct SettingsView: View {
                 Section {
                     NavigationLink(L("Advanced")) { AdvancedSettings() }
                 }
-                Section {
-                    LabeledContent(T("Version"), value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
-                }
+                Section { AppRow() }
             }
             .navigationTitle(T("Settings"))
             .navigationBarTitleDisplayMode(.inline)
@@ -35,6 +33,25 @@ struct SettingsView: View {
         // One size for every page, the way a form sheet keeps it, so a page pushed in never makes it jump.
         .presentationSizing(.form)
         .modifier(AlertPresenter(model: model))
+    }
+}
+
+/// The app and its version, read as one: the icon beside the two lines, above them when the text is too large for that.
+private struct AppRow: View {
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: Space.x12) { AppMark(size: Size.rowMark); words }
+            VStack(alignment: .leading, spacing: Space.x12) { AppMark(size: Size.rowMark); words }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var words: some View {
+        VStack(alignment: .leading, spacing: Space.x4) {
+            // One word: at the largest sizes a narrow row takes it smaller rather than cut in two.
+            Text(AppIdentity.name).font(.headline).lineLimit(1).minimumScaleFactor(0.5)
+            Text(T("Version %@", AppIdentity.version)).font(.subheadline).foregroundStyle(.secondary)
+        }
     }
 }
 

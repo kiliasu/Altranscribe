@@ -1,7 +1,7 @@
 /* Strings of the iPhone and iPad app. The shared core supplies the rest; a key here replaces the core's wording. */
 "Settings" = "设置";
 "Share" = "共享";
-"Version" = "版本";
+"Version %@" = "版本 %@";
 "File Transcription" = "文件转写";
 "Finishing…" = "正在完成…";
 "Rename" = "重新命名";

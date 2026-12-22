@@ -40,6 +40,7 @@
 		B3582C9985C7D03DB52ABECA /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 574C2EAD117925D730EF9495 /* Assets.xcassets */; };
 		B71B8F368BEDF0A78E5326A3 /* CaptionsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57793774A979F37538A6DADA /* CaptionsView.swift */; };
 		B85559643A59FCDD8DEB204F /* SearchIndex.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E63F481E55465F3F94BDCFC /* SearchIndex.swift */; };
+		BD2912FA430D5702F9DA7ACD /* AppIdentity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73381B07C08341CA0FA3F5D6 /* AppIdentity.swift */; };
 		C1CC96D15B322B4D9B6A43C8 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = 90B488E88324A02061E1CEB6 /* InfoPlist.strings */; };
 		CB5DA182A7DAD984FAA63CB7 /* Services.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18270CF0E6E9CD527046E0DC /* Services.swift */; };
 		CCE197E90220D8A4E4DC96F6 /* ParagraphsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C921CA842B34514DA149A450 /* ParagraphsTests.swift */; };
@@ -120,6 +121,7 @@
 		6C91A1C1C41C1F582975A2F5 /* RecordingIndicator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingIndicator.swift; sourceTree = "<group>"; };
 		6F8C694634D9DE1BCE1505D1 /* CaptureDock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureDock.swift; sourceTree = "<group>"; };
 		716037F47DD495077FD575D5 /* AltranscribeApp.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = AltranscribeApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		73381B07C08341CA0FA3F5D6 /* AppIdentity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppIdentity.swift; sourceTree = "<group>"; };
 		8239688C27C82E83BEE59453 /* BottomFade.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BottomFade.swift; sourceTree = "<group>"; };
 		829AF314132DEC5765D4648E /* SessionActivityWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionActivityWidget.swift; sourceTree = "<group>"; };
 		82F7E988C194E860401C923F /* BackgroundHold.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundHold.swift; sourceTree = "<group>"; };
@@ -263,6 +265,7 @@
 		DFFAE87C570395E3A8504E1B /* Design */ = {
 			isa = PBXGroup;
 			children = (
+				73381B07C08341CA0FA3F5D6 /* AppIdentity.swift */,
 				8239688C27C82E83BEE59453 /* BottomFade.swift */,
 				4BAFD1EAF7C14402052891FF /* LayoutProbe.swift */,
 				0C72147D954015E2CF8344E9 /* Metrics.swift */,
@@ -429,6 +432,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				0DDA4EDFFD53AE1B92CE36A8 /* AltranscribeApp.swift in Sources */,
+				BD2912FA430D5702F9DA7ACD /* AppIdentity.swift in Sources */,
 				654EA593A706F055F1400DA8 /* AppModel.swift in Sources */,
 				1A696001B0CC121B05491DF5 /* BackgroundHold.swift in Sources */,
 				0925A23AE6E7C858D1886644 /* BottomFade.swift in Sources */,

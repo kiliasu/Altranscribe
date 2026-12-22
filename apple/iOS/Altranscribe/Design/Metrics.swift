@@ -36,8 +36,13 @@ enum Size {
     static let levelBar: CGFloat = 16
     static let levelBarWidth: CGFloat = 3
     static let levelBarRest: CGFloat = 4
-    /// The empty-detail glyph on a wide screen.
-    static let emptyGlyph: CGFloat = 56
+    /// The app's icon beside its name and version in Settings, as tall as those two lines, and where a page has nothing
+    /// else to show; and how large its picture is, which it never grows past.
+    static let rowMark: CGFloat = 48
+    static let emptyMark: CGFloat = 72
+    static let appMarkMost: CGFloat = 96
+    /// The line around the app's icon.
+    static let hairline: CGFloat = 0.5
     /// Captions' text before it is pinched: the large title, half as large again.
     static let captionText: CGFloat = 48
     /// The ring of a file being transcribed, beside a line of small text, and its stroke.
@@ -57,6 +62,8 @@ enum Radius {
     static let card: CGFloat = 20
     /// The large Stop square; the small one is half of it.
     static let stopSquare: CGFloat = 8
+    /// An app icon's corners as a part of its side, continuous: measured on iOS 27's Home Screen.
+    static let appMark: CGFloat = 0.26
 }
 
 /// Optical corrections, measured on screen. Zero until a measurement says otherwise.

@@ -36,6 +36,10 @@ struct RecentlyDeletedView: View {
                         }
                 }
             }
+            // The page's grey is drawn here, not by the list, which is white while it has no rows: before they are read,
+            // and once the last one goes.
+            .scrollContentBackground(.hidden)
+            .background { Color(.systemGroupedBackground).ignoresSafeArea() }
             .overlay {
                 if items?.isEmpty == true {
                     ContentUnavailableView(L("No Transcripts"), systemImage: "trash")

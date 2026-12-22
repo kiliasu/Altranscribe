@@ -186,6 +186,8 @@ struct LibraryView: View {
     @State private var renameText = ""
     @State private var deleting: UUID?
     @State private var barHeight: CGFloat = .zero
+    /// How tall Recently Deleted's words are.
+    @State private var deletedRow: CGFloat = .zero
     /// Where a phone's bottom row put the language and Record, once measured, for each width the window has had: Record
     /// goes on the middle line from it, and a running session's bar starts there.
     @State private var dockPlaced: [CGFloat: CGFloat] = [:]
@@ -196,28 +198,20 @@ struct LibraryView: View {
 
     var body: some View {
         list
-            .overlay {
-                if shown.isEmpty {
-                    Group {
-                        if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            ContentUnavailableView(L("No Transcripts"), systemImage: "waveform")
-                        } else {
-                            ContentUnavailableView(L("No Results"), systemImage: "magnifyingglass")
-                        }
-                    }
-                    // On the grey a list with rows stands on, so the page doesn't flash white as rows come and go.
-                    .background { if !regular { Color(.systemGroupedBackground).ignoresSafeArea() } }
-                }
-            }
-            .navigationTitle(L("Transcripts"))
+            // Over the list, which keeps its large title and Recently Deleted, and can still be touched.
+            .overlay { if shown.isEmpty { emptyState.allowsHitTesting(false) } }
+            // The app's name rather than what the rows plainly are: the first page says which app this is.
+            .navigationTitle(AppIdentity.name)
             // A sidebar's bar holds its buttons, and its title is the first row of the list, large, under the window's
             // own controls as in Notes: never cut short beside them, and the same in every window size. Its bar has no
             // large title of its own, also once a narrow window that had one widens.
             .navigationBarTitleDisplayMode(regular ? .inline : .large)
             .toolbar(removing: regular ? .title : nil)
             .modifier(LibrarySearch(regular: regular, query: $query, shown: $searchShown, focused: $searchFocused,
-                                    opened: searchOpened))
+                                    opened: searchOpened, away: searchAway))
             .onChange(of: findRequests) {
+                // Shown while it is away, it would take the top bar with it, and Done.
+                guard !searchAway else { return }
                 // A wide iPad window's field is a button until tapped, and only a tap opens it: from the keyboard it
                 // becomes a field first, then takes the keyboard — one that has the keyboard already stays as it is.
                 // (Shown can outlast the field: a narrow window's search, widened, is a button again.) A narrow
@@ -312,12 +306,37 @@ struct LibraryView: View {
         }
     }
 
+    /// The app's icon over the words. A sidebar has the words alone, the icon being in the page beside it, and so does a
+    /// page too low for both.
+    @ViewBuilder private var emptyState: some View {
+        if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            ContentUnavailableView(L("No Results"), systemImage: "magnifyingglass")
+        } else {
+            ViewThatFits(in: .vertical) {
+                if !regular {
+                    ContentUnavailableView {
+                        Label { Text(L("No Transcripts")) } icon: { AppMark(size: Size.emptyMark) }
+                    }
+                }
+                ContentUnavailableView { Label { Text(L("No Transcripts")) } icon: { EmptyView() } }
+            }
+            .padding(.top, deletedRoom)
+        }
+    }
+
+    /// What Recently Deleted, the one row an empty library can have, takes at the top, with the room a list keeps
+    /// around a row.
+    private var deletedRoom: CGFloat { model.deletedCount > 0 ? deletedRow + Space.x44 + Space.x32 : .zero }
+
+    /// A phone's foot holds the choice's actions while choosing, and search nowhere.
+    private var searchAway: Bool { selecting && !ownsDock }
+
     /// One list in both modes, so choosing several keeps the place: its selection is the one transcript shown, or the
     /// ones picked.
     private var list: some View {
         List(selection: listSelection) {
             // While choosing, how many are picked, as Mail's title says it: the foot has no room for it beside its actions.
-            if regular { SidebarTitle(text: selecting && !picked.isEmpty ? pickedTitle : L("Transcripts")) }
+            if regular { SidebarTitle(text: selecting && !picked.isEmpty ? pickedTitle : AppIdentity.name) }
             rows
             // At the foot, as in Voice Memos, while it holds something: not while searching or choosing.
             if model.deletedCount > 0 && !selecting && query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -328,6 +347,7 @@ struct LibraryView: View {
                             Spacer(minLength: .zero)
                             Text(model.deletedCount.formatted()).foregroundStyle(.secondary).monospacedDigit()
                         }
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { deletedRow = $0 }
                     }
                     .foregroundStyle(.primary)
                     .selectionDisabled()
@@ -348,7 +368,9 @@ struct LibraryView: View {
         .fadesUnderBottomBar(ownsFoot ? barHeight : .zero)
         // The rows fade under the bars rather than meeting a line.
         .scrollEdgeEffectStyle(.soft, for: .vertical)
-        // Where the rows fade, the page shows the colour the grouped list itself stands on.
+        // The page's grey is drawn here, not by the list, which turns white when it has no rows: it is there where the
+        // rows fade, and it stays as the first row comes and the last one goes.
+        .scrollContentBackground(regular ? .automatic : .hidden)
         .background { if !regular { Color(.systemGroupedBackground).ignoresSafeArea() } }
         // The dock steps back while a sheet is up, so its red doesn't show through the sheet's glass.
         .safeAreaBar(edge: .bottom) {
@@ -821,7 +843,7 @@ extension EnvironmentValues {
     @Entry var widestDateLine: DateLine? = nil
 }
 
-/// The library's title as the first row of a sidebar, large, where the window's own controls leave the bar no room for it.
+/// The app's name as the first row of a sidebar, large, where the window's own controls leave the bar no room for it.
 private struct SidebarTitle: View {
     let text: String
     var body: some View {
@@ -857,7 +879,10 @@ private struct LibrarySearch: ViewModifier {
     @Binding var shown: Bool
     var focused: FocusState<Bool>.Binding
     /// Asked for from the keyboard in a wide window: the field shown whole, which the keyboard can go into.
-    var opened = false
+    let opened: Bool
+    /// While a phone's foot holds the choice's actions, and search nowhere. One that is a button goes to the top bar
+    /// then, unseen, and stays there beside the foot's own once choosing ends.
+    let away: Bool
 
     func body(content: Content) -> some View {
         if regular {
@@ -868,7 +893,7 @@ private struct LibrarySearch: ViewModifier {
             // A button in the foot's one row, opening into a field above the keyboard.
             content.searchable(text: $query, isPresented: $shown, prompt: L("Search"))
                 .searchFocused(focused)
-                .searchToolbarBehavior(.minimize)
+                .searchToolbarBehavior(away ? .automatic : .minimize)
         }
     }
 }
