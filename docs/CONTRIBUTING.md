@@ -30,6 +30,10 @@ Android also needs Java 17, Git for Windows (for Bash), Android SDK 36, NDK 28.2
 
 Skip the first script if you already have the SDK; note that it accepts the Android SDK licenses on your behalf. The scripts look for the SDK in Flutter's configuration, `ANDROID_HOME`, `ANDROID_SDK_ROOT`, `.tools/android-sdk/` and Android Studio's default folder, in that order; FFmpeg and Flutter must use the same SDK. APKs go to `build/app/outputs/flutter-apk/`. The debug APK is debuggable and embeds the Dart sources with their local paths, so only the release APK is for distribution. `-Device <serial>` runs it on a phone and `-Test -Device <serial> -Target integration_test/<test>.dart` runs a device test. Build Windows and Android one after the other, not at the same time.
 
+## Mac, iPhone and iPad
+
+These are native Swift apps under `apple/`, built on a Mac with Xcode 27. The [installation guide](en/install.md#building-from-source) has the build commands. Tests, engine notes and design decisions are in the [Mac notes](../apple/README.md) and the [iPhone and iPad notes](../apple/iOS/README.md), both in Chinese.
+
 ## Code and tests
 
 | Folder | Contents |
@@ -40,10 +44,13 @@ Skip the first script if you already have the SDK; note that it accepts the Andr
 | `windows/`, `android/` | Native hosts: audio capture, the caption window, permissions and builds |
 | `test/`, `integration_test/` | Unit and interface tests, device tests and live-service checks |
 | `apple/` | The native macOS app: a Swift package with its own sources, tests, scripts and [guide](../apple/README.md) |
+| `apple/iOS/` | The iPhone and iPad app, which shares `apple/Sources/AltranscribeCore` with the Mac app ([guide](../apple/iOS/README.md)) |
 
 The platform folders contain custom audio, caption and lifecycle code, so don't regenerate them. The Flutter app has no macOS target: don't create one with `flutter create`, and keep the native app out of a `macos/` folder, which Flutter would take for its own runner and fill with generated files on every `pub get`. `captionMain` in `lib/main.dart` is the entry point of the floating caption window on both platforms. After changing `native/`, build both platforms.
 
-Regular checks never download models or call paid APIs. The Nemotron engine test (`test/transcription/nemotron_engine_test.dart`) runs the real sherpa-onnx library and model only when `.tools/sherpa-onnx/models/sherpa-onnx-nemotron-speech-streaming-en-0.6b-560ms-int8-2026-04-25` and `build/spike/clip.wav` exist on the machine, and is skipped otherwise; sherpa-onnx itself comes in as an FFI plugin (`sherpa_onnx`), whose DLLs and `.so` files the normal builds bundle. The live checks need real services: `dev.ps1 -Smoke -WhisperDirectory <whisper.cpp folder>` and `-RemoteSmoke` (add `-TranslationModel <Ollama model>` for translation), `-CaptionsSmoke`, and `-CloudSmoke`, which is billed and uses the API keys saved in the app. `flutter test test/models/model_download_test.dart --dart-define=MODEL_DOWNLOAD_SMOKE=true` runs the real model download. The Android device tests in `integration_test/` need fixtures and a Windows host pushed by hand, so treat them as maintainer-only. Tests use synthetic audio only. Never commit recordings, transcripts, API keys, host tokens or signing keys.
+Regular checks never download models or call paid APIs. The Nemotron tests (`test/transcription/nemotron_engine_test.dart` and `nemotron_live_test.dart`) run the real sherpa-onnx library and model only when `.tools/sherpa-onnx/models/sherpa-onnx-nemotron-speech-streaming-en-0.6b-560ms-int8-2026-04-25` and `build/spike/clip.wav` exist on the machine, and are skipped otherwise; sherpa-onnx itself comes in as an FFI plugin (`sherpa_onnx`), whose DLLs and `.so` files the normal builds bundle. The live checks need real services: `dev.ps1 -Smoke -WhisperDirectory <whisper.cpp folder>` and `-RemoteSmoke` (add `-TranslationModel <Ollama model>` for translation), `-CaptionsSmoke`, and `-CloudSmoke`, which is billed and uses the API keys saved in the app. `flutter test test/models/model_download_test.dart --dart-define=MODEL_DOWNLOAD_SMOKE=true` runs the real model download. The Android device tests in `integration_test/` need fixtures and a Windows host pushed by hand, so treat them as maintainer-only. Tests use synthetic audio only. Never commit recordings, transcripts, API keys, host tokens or signing keys.
+
+For an offline, single-conversation check of Gemini direct translation, see [Windows capture and replay](../tool/README.md).
 
 `dev.ps1 -Verify` also runs the exported HTML player's script tests (`test/files/transcript_player_test.cjs`) when Node.js is installed. To check fillers and repeated sounds, names reused from context, file name preparation and long passages against a real local model, run `flutter test test/translation/llm_translation_smoke_test.dart --dart-define=LLM_SMOKE_MODEL=<Ollama model>`; it uses synthetic text and never downloads a model.
 

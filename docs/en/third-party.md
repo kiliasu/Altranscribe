@@ -1,6 +1,6 @@
 # Third-party notices
 
-English | [简体中文](../zh-CN/third-party.md) · [Home](../../README.md)
+English | [简体中文](../zh-CN/third-party.md) | [Home](../../README.md)
 
 Original project code uses the [MIT License](../../LICENSE). Bundled components retain their own licenses, and their license texts ship inside the app package. Keep the original license and copyright files when redistributing them.
 
@@ -39,3 +39,15 @@ Local Whisper runs in [whisper.cpp](https://github.com/ggml-org/whisper.cpp) (MI
 ## NeMo-Speech.cpp and Nemotron 3.5 Transcribe
 
 Nemotron 3.5 Transcribe runs in NVIDIA's [NeMo-Speech.cpp](https://github.com/NVIDIA/NeMo-Speech.cpp) (Apache 2.0), started by the app as a local server. It is not part of the app: its Windows build is downloaded on request from the project's GitHub release, with NVIDIA's CUDA runtime libraries and their license, or installed separately. The model is downloaded on request under [OpenMDW 1.1](https://openmdw.ai/license/1-1/): AtomicChat's GGUF conversion of NVIDIA's checkpoint, as listed in the [model guide](models.md#nemotron-35-transcribe).
+
+## CrispASR and Cohere Transcribe 2.0
+
+Cohere Transcribe 2.0 runs in [CrispASR](https://github.com/CrispStrobe/CrispASR) (MIT), which the app starts as a local service. It is not distributed with the app: the Windows program is downloaded on request from the project's GitHub releases, or you can supply your own. The build for NVIDIA GPUs includes NVIDIA's CUDA runtime libraries, which keep NVIDIA's license. The models are downloaded on request under [Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0); they are the CrispASR author's GGUF conversions of Cohere's weights, see [Speech models](models.md#cohere-transcribe-20).
+
+## The Mac app
+
+The Mac app bundles whisper.cpp (MIT), sherpa-onnx (Apache 2.0), ONNX Runtime (MIT), FluidAudio, mlx-audio-swift and mlx-swift with their Swift dependencies. Their license texts are inside the app, in `Contents/Resources/Licenses` and next to it. The Parakeet, Cohere Transcribe and Nemotron models are downloaded on request; the app's settings show each model's license.
+
+## The iPhone and iPad app
+
+It contains none of these engines. Speech recognition uses the system's Apple Speech, or OpenAI or Gemini.

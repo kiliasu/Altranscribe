@@ -1,6 +1,6 @@
 # 第三方组件与许可
 
-[English](../en/third-party.md) | 简体中文 · [首页](../../README.zh-CN.md)
+[English](../en/third-party.md) | 简体中文 | [首页](../../README.zh-CN.md)
 
 项目原创代码采用 [MIT 许可证](../../LICENSE)，随包组件继续遵循各自的许可证，许可证文本已包含在安装包中。重新分发时保留原始许可证和版权文件。
 
@@ -39,3 +39,15 @@ Nemotron 流式识别通过 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)
 ## NeMo-Speech.cpp 与 Nemotron 3.5 Transcribe
 
 Nemotron 3.5 Transcribe 在 NVIDIA 的 [NeMo-Speech.cpp](https://github.com/NVIDIA/NeMo-Speech.cpp)（Apache 2.0）中运行，由应用作为本机服务启动。它不随应用分发：Windows 版程序按需从该项目的 GitHub 发布页下载，附带 NVIDIA 的 CUDA 运行库及其许可，也可以另行安装。模型按需下载，采用 [OpenMDW 1.1](https://openmdw.ai/license/1-1/)，是 AtomicChat 对 NVIDIA 权重的 GGUF 转换，见[模型说明](models.md#nemotron-35-transcribe)。
+
+## CrispASR 与 Cohere Transcribe 2.0
+
+Cohere Transcribe 2.0 在 [CrispASR](https://github.com/CrispStrobe/CrispASR)（MIT）中运行，由应用作为本机服务启动。它不随应用分发：Windows 版程序按需从该项目的 GitHub 发布页下载，也可以由用户自备。NVIDIA GPU 版附带 NVIDIA 的 CUDA 运行库，这些库沿用 NVIDIA 的许可。模型按需下载，采用 [Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0)，是 CrispASR 作者对 Cohere 权重的 GGUF 转换，见[模型说明](models.md#cohere-transcribe-20)。
+
+## Mac 版
+
+Mac 应用随包带有 whisper.cpp（MIT）、sherpa-onnx（Apache 2.0）、ONNX Runtime（MIT）、FluidAudio、mlx-audio-swift 和 mlx-swift，以及它们的 Swift 依赖。许可证文本在应用的 `Contents/Resources/Licenses` 等位置。Parakeet、Cohere Transcribe 和 Nemotron 的模型按需下载，许可见应用设置里对应模型的说明。
+
+## iPhone 和 iPad 版
+
+不带上面这些识别引擎。语音识别使用系统自带的 Apple 语音，或 OpenAI、Gemini。
