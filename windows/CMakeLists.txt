@@ -86,6 +86,17 @@ install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../native/third_party/rnnoise/COPYING
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../native/third_party/speex/COPYING"
   DESTINATION "${INSTALL_BUNDLE_DATA_DIR}/licenses" RENAME "SpeexDSP.txt" COMPONENT Runtime)
 
+# Decodes audio and video files; built by scripts/build-windows-ffmpeg.sh.
+set(FFMPEG_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../.tools/ffmpeg-windows")
+if(EXISTS "${FFMPEG_DIR}/ffmpeg.exe")
+  install(PROGRAMS "${FFMPEG_DIR}/ffmpeg.exe" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
+    COMPONENT Runtime)
+  install(FILES "${FFMPEG_DIR}/COPYING.LGPLv2.1"
+    DESTINATION "${INSTALL_BUNDLE_DATA_DIR}/licenses" RENAME "FFmpeg.txt" COMPONENT Runtime)
+else()
+  message(WARNING "This build has no ffmpeg.exe and will look for one on the PATH.")
+endif()
+
 install(FILES "${FLUTTER_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
   COMPONENT Runtime)
 
