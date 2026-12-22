@@ -110,29 +110,19 @@ class TraceFixture {
     }
     if (ready == null) throw const FormatException('Missing setupComplete');
   }
-  // A recording may finish before the end of synthesized playback. Inspect
-  // every unsent packet independently. Even a receipt or a usage message
-  // alongside the audio must fail this check.
-  bool onlyAudioRemains(int next) => frames.skip(next).every((frame) {
+  // A recording finishes once the service says that it has no words left.
+  // Playback and more reports without words can follow. Inspect every unsent
+  // packet independently: none may have a word.
+  bool noWordsRemain(int next) => frames.skip(next).every((frame) {
     final raw = frame.data;
     final event =
         jsonDecode(raw is String ? raw : utf8.decode(raw as List<int>)) as Map;
-    final sc = event['serverContent'];
-    if (event.length != 1 || sc is! Map || sc.length != 1) return false;
-    final turn = sc['modelTurn'];
-    if (turn is! Map || !turn.keys.every((k) => k == 'parts' || k == 'role')) {
-      return false;
-    }
-    final parts = turn['parts'];
-    return parts is List &&
-        parts.isNotEmpty &&
-        parts.every((p) {
-          if (p is! Map || p.length != 1 || p['inlineData'] is! Map) {
-            return false;
-          }
-          final type = p['inlineData']['mimeType'];
-          return type is String && type.startsWith('audio/');
-        });
+    final content = event['serverContent'] as Map?;
+    return [
+      'interimInputTranscription',
+      'inputTranscription',
+      'outputTranscription',
+    ].every((track) => (content?[track]?['text'] ?? '').trim().isEmpty);
   });
 
   final source = StringBuffer(), target = StringBuffer();

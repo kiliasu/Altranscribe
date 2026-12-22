@@ -19,6 +19,26 @@ class GeminiTranslationProgress {
   bool _draining = false, _endedDuringDrain = false;
   DateTime? lastActivity;
 
+  // The service works through what it hears a second at a time, a little
+  // behind, and each time reports on the input and then on the output,
+  // without words when there are none. A report that comes this long after
+  // the last sound, plus the time a message takes to and fro and the service
+  // is still at work on what it was given, is about the silence that follows.
+  static const _reportLag = Duration(milliseconds: 1400);
+  final _silence = Stopwatch();
+  Duration _delay = Duration.zero;
+  bool get pastSpeech => _silence.elapsed > _reportLag + _delay;
+
+  // The last words come with the first or the second report after the last
+  // sound. One that a slow network has held up can't be told by its time, but
+  // by its number.
+  static const _firstLateReport = 3;
+
+  /// Set once a report without words shows that this service sends them.
+  bool reports = false;
+  bool _inputDone = false;
+  int _inputReports = 0, _emptyOutputs = 0;
+
   // Mono PCM16 at 16 kHz. No amount of audio constitutes a missing translation.
   bool get hasAudio => _audibleBytes >= 32 * GeminiAudioTail.minimumMs;
 
@@ -74,10 +94,44 @@ class GeminiTranslationProgress {
     return quiet;
   }
 
-  Future<void> beginDrain() async {
+  /// [delay] is what a message takes to and fro, and the time the service will
+  /// be at work on the sound it was given.
+  Future<void> beginDrain(Duration delay) async {
     _draining = true;
+    _delay = delay;
+    _silence.start();
     if (_tail != null) await backgroundOnly();
   }
+
+  /// What a message says of each track: its words, an empty text when there
+  /// were none, or null when it is not about that track.
+  void report({
+    required String? input,
+    required String? output,
+    required bool pastSpeech,
+  }) {
+    final heard = input?.trim().isNotEmpty == true;
+    final said = output?.trim().isNotEmpty == true;
+    reports |= (input != null && !heard) || (output != null && !said);
+    if (_draining && input != null) _inputReports++;
+    if (heard) {
+      _inputDone = false;
+    } else if (input != null &&
+        pastSpeech &&
+        _inputReports >= _firstLateReport) {
+      _inputDone = true;
+    }
+    if (heard || said) {
+      _emptyOutputs = 0;
+    } else if (output != null && _inputDone) {
+      _emptyOutputs++;
+    }
+  }
+
+  /// The input has no words left, and after that the output has reported none
+  /// either, so many times.
+  bool heardOut({required int emptyOutputs}) =>
+      _inputDone && _emptyOutputs >= emptyOutputs;
 
   GeminiDrain drain(
     Duration quiet, {

@@ -144,9 +144,9 @@ void main() {
       await subtitle.writeAsString(exporter.vtt(record), flush: true);
       final vtt = await subtitle.readAsString();
       expect(
-        fixture.onlyAudioRemains(socket.next),
+        fixture.noWordsRemain(socket.next),
         isTrue,
-        reason: 'Unconsumed non-audio message after Stop',
+        reason: 'Unconsumed words after Stop',
       );
       final lines = record.lines;
       expect(
@@ -212,7 +212,7 @@ void main() {
       }
       // ignore: avoid_print
       print(
-        'Replayed ${socket.next}/${fixture.frames.length} packets (${fixture.frames.length - socket.next} playback-only after close), ${lines.length} cues, ${lines.where((l) => l.translationStatus == 'unaligned').length} for review. Exact reference supplied: ${expected != null}.',
+        'Replayed ${socket.next}/${fixture.frames.length} packets (${fixture.frames.length - socket.next} without words after close), ${lines.length} cues, ${lines.where((l) => l.translationStatus == 'unaligned').length} for review. Exact reference supplied: ${expected != null}.',
       );
     },
     skip: path == null || path.isEmpty,

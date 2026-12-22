@@ -1,5 +1,6 @@
 import 'package:altranscribe/data/services/files/text_cleanup.dart';
 import 'package:altranscribe/data/services/files/media_paths.dart';
+import 'package:altranscribe/data/services/transcription/chinese_script.dart';
 import 'package:altranscribe/data/services/translation/translation_terms.dart';
 
 class TranscriptLine {
@@ -40,6 +41,41 @@ class TranscriptLine {
   List<CleanupEdit> translationEdits;
   String get displayText => revisedText ?? text;
   String? get displayTranslation => revisedTranslation ?? translation;
+
+  static final _han = RegExp(r'[\u3400-\u9fff]');
+  static final _kana = RegExp(r'[\u3040-\u30ff]');
+  static final _unspoken = RegExp(r'[^\p{L}\p{M}\p{N}]+', unicode: true);
+
+  /// The one text to read where the translation only says the words again, as
+  /// it does with speech in the target language already: the translation, or
+  /// the words while the rest of it is on its way. Punctuation, case and the
+  /// script Chinese is written in make no difference.
+  String? get once {
+    final translated = displayTranslation;
+    if (translated == null || translated.trim().isEmpty) return null;
+    if (translated == displayText) return translated;
+    List<String> words(String text) => [
+      for (final word in text.toLowerCase().split(_unspoken))
+        if (word.isNotEmpty) word,
+    ];
+    final said = words(displayText), again = words(translated);
+    var a = said.join(), b = again.join();
+    if (a.isEmpty || b.isEmpty) return null;
+    if (a.startsWith(_han) && b.startsWith(_han)) {
+      a = normalizeChineseScript(a, 'zh');
+      b = normalizeChineseScript(b, 'zh');
+    }
+    if (a == b) return translated;
+    // What both languages share, such as a name or the characters a Japanese
+    // word is written with, is no repetition.
+    if (!a.startsWith(b)) return null;
+    final repeats = b.contains(_han)
+        ? a.contains(_kana) == b.contains(_kana)
+        : again.length > 1 &&
+              Iterable<int>.generate(again.length)
+                  .every((i) => said[i] == again[i]);
+    return repeats ? displayText : null;
+  }
 
   /// Missing text can be filled. A provisional pairing or an existing
   /// translation (including a corrected one) must never be replaced.
@@ -186,7 +222,9 @@ class TranscriptRecord {
   bool get needsTranslationReview =>
       status == 'reviewTranslation' ||
       (directTranslation &&
-          lines.any((l) => l.translationStatus == 'unaligned'));
+          lines.any(
+            (l) => l.translationStatus == 'unaligned' && l.once == null,
+          ));
   bool get needsSummary => summary?.trim().isNotEmpty != true;
 
   /// Export uses display text, including for records from older versions.

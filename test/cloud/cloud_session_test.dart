@@ -415,6 +415,36 @@ void main() {
     },
   );
 
+  test('noise before a pause is no text that went missing', () async {
+    final texts = <CloudLiveText>[];
+    final answered = <WebSocket>{};
+    final fixture = await SocketFixture.start((socket, event) {
+      if (event.containsKey('setup')) send(socket, {'setupComplete': {}});
+      // Each connection answers its first words. Noise gets no answer.
+      if (event['realtimeInput']?['audio'] != null && answered.add(socket)) {
+        finalText(socket, 'part-${answered.length}');
+      }
+    });
+    final live = session(
+      fixture,
+      restAfter: const Duration(milliseconds: 100),
+      detector: (_) async => Float32List(32),
+      onText: texts.add,
+      onError: fail,
+    );
+    await live.start();
+    live.add(voice(1600), 0, 100);
+    await until(() => texts.isNotEmpty);
+    live.add(voice(16000, level: 200), 100, 1100);
+    live.pause(1100);
+    await until(() => fixture.sockets.single.readyState == WebSocket.closed);
+    live.add(voice(1600), 90000, 90100);
+    await until(() => texts.length == 2);
+    await live.finish();
+    expect(texts.map((text) => text.text), ['part-1', 'part-2']);
+    expect(live.hasUnansweredAudio, isFalse);
+  });
+
   test('Gemini keeps bilingual text across a noisy pause and an unanswered reconnect', () async {
     final rows = <String, CloudLiveText>{};
     final connections = <WebSocket>[];

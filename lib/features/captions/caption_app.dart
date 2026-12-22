@@ -358,7 +358,8 @@ class _CaptionPanelState extends State<CaptionPanel> {
                                         .labelSmall,
                                   ),
                                 if (prefs.original &&
-                                    (row['original'] as String).isNotEmpty)
+                                    (row['original'] as String).isNotEmpty &&
+                                    !(prefs.translation && row['once'] == true))
                                   // Beside its translation the spoken text
                                   // steps back, as in the session's page.
                                   StreamingText(
@@ -375,7 +376,8 @@ class _CaptionPanelState extends State<CaptionPanel> {
                                   ),
                                 if (prefs.translation &&
                                     widget.data['hasTranslation'] == true) ...[
-                                  if (prefs.original) const SizedBox(height: 4),
+                                  if (prefs.original && row['once'] != true)
+                                    const SizedBox(height: 4),
                                   AnimatedSwitcher(
                                     duration: AltMotion.quick,
                                     layoutBuilder: (current, previous) => Stack(

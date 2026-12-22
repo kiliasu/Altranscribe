@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:altranscribe/data/models/transcript_record.dart';
 import 'package:altranscribe/data/services/cloud/cloud_live.dart';
 import 'package:altranscribe/data/services/cloud/cloud_provider.dart';
 import 'package:altranscribe/data/services/audio/speech_detector.dart';
@@ -564,6 +565,64 @@ void main() {
       expect(missing.lines, isEmpty);
     },
   );
+
+  test('Gemini transcription misses unanswered speech, not noise', () async {
+    final detector = sileroDetector(
+      File('assets/models/ggml-silero-v5.1.2.bin').readAsBytesSync(),
+    );
+    final random = math.Random(7);
+    // The noise of a room, well above the volume that counts as voice.
+    final room = pcm16(
+      Float32List.fromList([
+        for (var i = 0; i < 40000; i++) (random.nextDouble() - .5) * .014,
+      ]),
+    );
+    final speech = pcm16(syntheticVoice(2500));
+    // A second stretch of sound follows a sentence that was answered. The
+    // service never says anything more.
+    Future<TranscriptRecord> record(List<Uint8List> sound) async {
+      final fixture = await SocketFixture.start((socket, event) {
+        if (event.containsKey('setup')) send(socket, {'setupComplete': {}});
+      });
+      final audio = FakeAudio();
+      final live = controller(
+        audio,
+        fixture,
+        SpeechProvider.gemini,
+        detector: detector,
+      )..cloudDirectTranslation = false;
+      await live.start(microphone: true, system: false, language: 'en');
+      for (final (i, pcm) in sound.indexed) {
+        audio.events.add(frame(i * 2500, i * 2500 + 2500, pcm));
+        await until(() => audio.events.isEmpty);
+        if (i > 0 || sound.length == 1) continue;
+        send(fixture.sockets.single, {
+          'serverContent': {
+            'inputTranscription': {'text': 'Good morning, everyone.'},
+            'generationComplete': true,
+          },
+        });
+        await until(() => live.record!.lines.isNotEmpty);
+      }
+      final clock = Stopwatch()..start();
+      await live.stop();
+      expect(clock.elapsed, lessThan(const Duration(seconds: 7)));
+      return (await live.store.loadRecords()).single;
+    }
+
+    final [noise, more, alone] = await Future.wait([
+      record([speech, room]),
+      record([speech, speech]),
+      record([speech]),
+    ]);
+    expect((noise.status, noise.error), ('completed', null));
+    expect(noise.lines.single.text, 'Good morning, everyone.');
+    expect(noise.hasUnansweredAudio, isFalse);
+    expect((more.status, more.error), ('completed', null));
+    expect(more.hasUnansweredAudio, isTrue);
+    expect((alone.status, alone.error), ('error', 'cloudIncomplete'));
+    expect(alone.lines, isEmpty);
+  });
 
   test(
     'Gemini keeps a slow output-first reply after a duplicate end',

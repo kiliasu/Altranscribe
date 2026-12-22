@@ -197,6 +197,15 @@ void main() {
         tester.widget<Text>(find.byKey(const Key('mini-translation'))).data,
         '测试译文',
       );
+      // A line that its translation only repeats is there once, in a panel
+      // of the same height.
+      final corner = tester.getSize(find.byKey(const Key('restore-session')));
+      final line = controller.record!.lines.last;
+      line.translation = line.text;
+      controller.notifyListeners();
+      await tester.pumpAndSettle();
+      expect(find.text(line.text), findsOneWidget);
+      expect(tester.getSize(find.byKey(const Key('restore-session'))), corner);
       // While a session runs, its corner panel stands for it, not Start.
       expect(find.byKey(const Key('start')), findsNothing);
       await tap(const ValueKey('nav-1'));

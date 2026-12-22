@@ -2715,6 +2715,9 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
     scheduleFollow();
   }
 
+  /// The latest line's one text, where its translation only repeats it.
+  String? get latestOnce => live.record?.lines.lastOrNull?.once;
+
   Widget miniSession() => SizedBox(
     width: math.min(480, MediaQuery.sizeOf(context).width - 48),
     child: DecoratedBox(
@@ -2779,13 +2782,16 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                 const SizedBox(height: 12),
                 twoLines(
                   Text(
-                    live.record?.lines.lastOrNull?.displayText ??
+                    latestOnce ??
+                        live.record?.lines.lastOrNull?.displayText ??
                         t('waitingSpeech'),
                     key: const Key('mini-transcript'),
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: text.bodyMedium?.copyWith(
-                      color: live.record?.targetLanguage != null
+                      color:
+                          live.record?.targetLanguage != null &&
+                              latestOnce == null
                           ? colors.onSurfaceVariant
                           : colors.onSurface,
                     ),
@@ -2795,16 +2801,18 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                   const SizedBox(height: 6),
                   twoLines(
                     Text(
-                      live.record?.lines.lastOrNull?.displayTranslation ??
-                          t(switch (live
-                              .record
-                              ?.lines
-                              .lastOrNull
-                              ?.translationStatus) {
-                            'failed' => 'translationFailed',
-                            'interrupted' => 'translationInterrupted',
-                            _ => 'translationPending',
-                          }),
+                      latestOnce != null
+                          ? ''
+                          : live.record?.lines.lastOrNull?.displayTranslation ??
+                                t(switch (live
+                                    .record
+                                    ?.lines
+                                    .lastOrNull
+                                    ?.translationStatus) {
+                                  'failed' => 'translationFailed',
+                                  'interrupted' => 'translationInterrupted',
+                                  _ => 'translationPending',
+                                }),
                       key: const Key('mini-translation'),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,

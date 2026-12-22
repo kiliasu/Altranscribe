@@ -129,6 +129,43 @@ void main() {
     },
   );
 
+  testWidgets('speech in the target language already is there once', (
+    tester,
+  ) async {
+    Future<void> show(String translation) async {
+      await tester.pumpWidget(
+        host(
+          TranscriptLine(
+            source: 'microphone',
+            startMs: 0,
+            endMs: 2000,
+            text: '明天下午3点开会。',
+            translation: translation,
+            transcriptionStatus: 'streamed',
+            translationStatus: 'unaligned',
+            continuous: true,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    // While the translation still comes in, and once it is all there.
+    for (final translation in ['明天下午3', '明天下午3点开会。']) {
+      await show(translation);
+      expect(find.text('明天下午3点开会。'), findsOneWidget);
+      expect(find.text('明天下午3'), findsNothing);
+      expect(find.byKey(const ValueKey('translation')), findsNothing);
+      expect(find.byKey(const Key('translation-placeholder')), findsNothing);
+      expect(find.textContaining('待核对'), findsNothing);
+      expect(find.textContaining('待确认'), findsNothing);
+    }
+    await show('The meeting is at three tomorrow.');
+    expect(find.text('明天下午3点开会。'), findsOneWidget);
+    expect(find.text('The meeting is at three tomorrow.'), findsOneWidget);
+    expect(find.textContaining('待核对'), findsOneWidget);
+  });
+
   testWidgets('lines that are not translated keep the plain layout', (
     tester,
   ) async {

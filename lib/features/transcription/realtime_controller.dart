@@ -3012,7 +3012,8 @@ class RealtimeController extends ChangeNotifier {
             !current.lines.any(
               (line) =>
                   line.text.trim().isNotEmpty &&
-                  line.translation?.trim().isNotEmpty == true,
+                  (!_directForSession ||
+                      line.translation?.trim().isNotEmpty == true),
             )) {
           error ??= 'cloudIncomplete';
         }

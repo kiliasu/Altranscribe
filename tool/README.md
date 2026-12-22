@@ -13,7 +13,7 @@ try {
 }
 ```
 
-The test substitutes the audio input and WebSocket transport. It uses the regular decoder, controller, record store and WebVTT exporter. It sends nothing to a provider and uses no saved credentials. The conversation advances in 100 ms audio blocks. Stop, trailing silence and late replies run at normal speed. Use a single connection with a setup response and a continuous input clock. A reconnect or a manual pause needs its own session driver. The socket may close before generated playback ends. Replay checks every remaining frame and fails on anything except audio-only model output.
+The test substitutes the audio input and WebSocket transport. It uses the regular decoder, controller, record store and WebVTT exporter. It sends nothing to a provider and uses no saved credentials. The conversation advances in 100 ms audio blocks. Stop, trailing silence and late replies run at normal speed. Use a single connection with a setup response and a continuous input clock. A reconnect or a manual pause needs its own session driver. The app closes the socket once the service reports that it has no words left, so playback and empty reports can remain. Replay checks every remaining frame and fails if one has words.
 
 Replay checks the original order and content of both text streams, ignoring whitespace, and verifies the saved cues against the exported subtitles. To check **which** source goes with each translation, supply a separately checked `talk.expected.json` file. Each row gives start and end in milliseconds, source text, target text and the stored translation status.
 

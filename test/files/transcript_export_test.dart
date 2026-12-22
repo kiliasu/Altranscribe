@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:altranscribe/data/models/transcript_record.dart';
@@ -96,6 +97,79 @@ void main() {
       TranscriptExporter.fileName(imported, ExportFormat.vtt),
       'lecture -1-.vtt',
     );
+  });
+
+  test('speech in the target language already is exported once', () {
+    TranscriptLine line(String text, String? translation, {int at = 0}) =>
+        TranscriptLine(
+          source: 'microphone',
+          startMs: at,
+          endMs: at + 1000,
+          text: text,
+          translation: translation,
+          translationStatus: 'unaligned',
+        );
+    for (final (text, translation, once) in [
+      ('明天下午3点开会。', '明天下午3点开会。', '明天下午3点开会。'),
+      // The translation is written as the target language is.
+      ('你好,今天开会', '你好，今天开会。', '你好，今天开会。'),
+      ('thank you', 'Thank you.', 'Thank you.'),
+      // It is still coming in, or a part of it stands in the next line.
+      ('明天下午3点开会。', '明天下午3', '明天下午3点开会。'),
+      ('Good morning.', '早上好。', null),
+      ('开会。', '会议。', null),
+      ('今日は会議です。', '今天有会议。', null),
+      ('Good morning.', ' ', null),
+      ('Good morning.', null, null),
+      ('…', '早上好。', null),
+      ('No.', 'No.', 'No.'),
+      ('今天我们讲一讲水。', '今天', '今天我们讲一讲水。'),
+      ('Good morning, everyone.', 'Good morning,', 'Good morning, everyone.'),
+      // Words that look alike in two languages, and a name at the beginning.
+      ('Perfect.', 'Perfecto.', null),
+      ('Perfecto.', 'Perfect.', null),
+      ('No.', 'Non.', null),
+      ('Non.', 'No.', null),
+      ('Was?', 'Was that?', null),
+      ('Maria kommt morgen.', 'Maria', null),
+      ('東京に行きます。', '東京', null),
+      ('日本', '日本人很多', null),
+      ('3', '3个', null),
+      if (Platform.isWindows) ('我們來討論一下', '我们来讨论一下', '我们来讨论一下'),
+    ]) {
+      expect(line(text, translation).once, once, reason: '$text $translation');
+    }
+
+    // What was said twice is there twice.
+    final talk = TranscriptRecord(
+      id: 'r5',
+      createdAt: DateTime(2026, 1, 1),
+      language: 'auto',
+      targetLanguage: 'zh',
+      directTranslation: true,
+      sources: ['microphone'],
+      lines: [
+        line('谢谢。', '谢谢。'),
+        line('谢谢。', '谢谢。', at: 2000),
+        line('Good morning.', '早上好。', at: 4000),
+      ],
+    );
+    const marking = TranscriptExporter(ExportLabels(unaligned: 'Unaligned'));
+    for (final export in [
+      marking.text(talk),
+      marking.markdown(talk),
+      marking.html(talk),
+      marking.srt(talk),
+      marking.vtt(talk),
+    ]) {
+      expect('谢谢。'.allMatches(export), hasLength(2));
+      expect(export, contains('Good morning.'));
+      expect('[Unaligned]'.allMatches(export), hasLength(1));
+      expect(export, contains('[Unaligned] 早上好。'));
+    }
+    expect(talk.needsTranslationReview, isTrue);
+    talk.lines.removeLast();
+    expect(talk.needsTranslationReview, isFalse);
   });
 
   test('markdown keeps hard line breaks between original and translation', () {

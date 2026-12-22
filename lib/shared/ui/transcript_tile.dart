@@ -65,17 +65,19 @@ class TranscriptTile extends StatelessWidget {
     // Passing states are shown in the header, where they take no extra room.
     final settling = status == 'partial' || status == 'streamed';
     final translated = line.displayTranslation?.trim().isNotEmpty == true;
+    // Said in the target language already, the words are there once.
+    final once = line.once;
     final translating =
         !translated &&
         (line.translationStatus == 'pending' ||
             (awaitingTranslation && line.translationStatus == 'none'));
-    final review = line.translationStatus == 'unaligned';
+    final review = line.translationStatus == 'unaligned' && once == null;
     // 'streamed' retains the absence of a provider receipt on disk.
     // It is not an outstanding job once both texts have been saved.
     final received = line.continuous && translated && !line.timingEstimated;
     // Also keep the guidance on older continuous streams and the
     // untimed fallback. There is no need for a paragraph on every row.
-    final detail = !received || review
+    final detail = !received || review || once != null
         ? null
         : switch (status) {
             'streamed' => t('cloudStreamSaved'),
@@ -110,7 +112,8 @@ class TranscriptTile extends StatelessWidget {
     );
     // With a translation beside it, the line's own text steps back and the
     // translation is what reads first; alone, it is the text itself.
-    final paired = translated || translating || awaitingTranslation;
+    final paired =
+        once == null && (translated || translating || awaitingTranslation);
     final source = paired
         ? body.copyWith(color: fade(colors.onSurfaceVariant))
         : body;
@@ -202,7 +205,7 @@ class TranscriptTile extends StatelessWidget {
           if (status != 'done' && !settling)
             pageHint(context, t('cloudPartialSaved')),
           StreamingText(
-            readableTranscript(line.displayText),
+            readableTranscript(once ?? line.displayText),
             style: source,
             active: streaming,
           ),

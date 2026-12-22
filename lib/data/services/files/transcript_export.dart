@@ -105,11 +105,13 @@ class TranscriptExporter {
   String _time(TranscriptLine line, {bool padMinutes = false}) =>
       '${line.timingEstimated ? '≈' : ''}${timestamp(line.startMs, padMinutes: padMinutes)}';
 
+  String _words(TranscriptLine line) => line.once ?? line.displayText;
+
   // Use the same warning in every format. It is a presentation label,
   // never a change to the captured track or an invented translation.
   String? _translation(TranscriptLine line) {
     final value = line.displayTranslation;
-    if (value == null || value.trim().isEmpty) return null;
+    if (value == null || value.trim().isEmpty || line.once != null) return null;
     final caution = labels.unaligned;
     return line.translationStatus == 'unaligned' && caution != null
         ? '[$caution] $value'
@@ -147,7 +149,7 @@ class TranscriptExporter {
           ' ' * prefix.runes.fold<int>(0, (n, r) => n + (r >= 0x2e80 ? 2 : 1));
       String align(String value) =>
           value.replaceAll(RegExp(r'\r\n?|\n'), '\n$indent');
-      out.writeln('$prefix${align(line.displayText)}');
+      out.writeln('$prefix${align(_words(line))}');
       if (_translation(line) case final translation?) {
         out.writeln('$indent${align(translation)}');
       }
@@ -165,7 +167,7 @@ class TranscriptExporter {
         value.trim().replaceAll(RegExp(r'\s*\n\s*'), ' ');
     for (final line in record.lines) {
       final text = [
-        flat(line.displayText),
+        flat(_words(line)),
         flat(_translation(line) ?? ''),
       ].where((part) => part.isNotEmpty).toList();
       if (text.isEmpty) continue;
@@ -231,7 +233,7 @@ class TranscriptExporter {
       ..writeln();
     for (final line in record.lines) {
       final source = _showSource(record) ? ' ${_source(line)} ·' : '';
-      out.writeln('**${_time(line)}**$source ${line.displayText}  ');
+      out.writeln('**${_time(line)}**$source ${_words(line)}  ');
       if (_translation(line) case final translation?) {
         out.writeln('$translation  ');
       }
@@ -291,7 +293,7 @@ class TranscriptExporter {
       if (_showSource(record)) {
         out.write('<span class="source">${e(_source(line))}</span>');
       }
-      out.write('<p class="text">${e(line.displayText)}</p>');
+      out.write('<p class="text">${e(_words(line))}</p>');
       if (_translation(line) case final translation?) {
         out.write('<p class="translation">${e(translation)}</p>');
       }

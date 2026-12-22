@@ -70,6 +70,7 @@ class CloudLive {
     this.speechDetector,
     this.debugReceived,
     this.drainTimeout = const Duration(seconds: 20),
+    this.paceOfService = 2,
   }) : model =
            model ??
            provider
@@ -130,8 +131,42 @@ class CloudLive {
   bool get _interpreting =>
       provider == SpeechProvider.gemini && directTranslation;
   late final _progress = GeminiTranslationProgress(speechDetector);
-  bool get hasUnansweredAudio => _interpreting && _unansweredAudio;
+  // The interpreter can pause between sentences: while the two texts do not
+  // match yet, it has to report nothing twice, and longer when words have no
+  // translation at all.
+  bool get _heardOut => _progress.heardOut(
+    emptyOutputs: !_transcript.hasText || _transcript.bilingualBoundary
+        ? 1
+        : _transcript.missingText
+        ? 4
+        : 2,
+  );
+  bool get hasUnansweredAudio => _unansweredAudio;
   bool _unansweredAudio = false;
+
+  /// How long the server took to accept the setup, which is about what a
+  /// message takes to and fro.
+  Duration _trip = Duration.zero;
+
+  /// How many seconds of sound Gemini works through in one. What was kept
+  /// through an outage comes to it faster than it is spoken, and the end that
+  /// follows is answered only when it has come to it.
+  final double paceOfService;
+  final _clock = Stopwatch()..start();
+  Duration _caughtUp = Duration.zero;
+
+  /// How long the service will be at work on the sound it was given.
+  Duration get _behind {
+    final left = _caughtUp - _clock.elapsed;
+    return left.isNegative ? Duration.zero : left;
+  }
+
+  void _gave(Uint8List pcm) => _caughtUp =
+      _clock.elapsed +
+      _behind +
+      Duration(
+        microseconds: (pcm.length * 1000000 / 32000 / paceOfService).round(),
+      );
   // Observer-only replay time. Count the flush frames as well, then use
   // elapsed time after end-of-stream. Neither affects transcript timestamps.
   int _sentMs = 0;
@@ -175,6 +210,7 @@ class CloudLive {
   /// where the last voice ended, and whether the open turn has text.
   int _unansweredRuns = 0, _lastVoiceMs = -1;
   bool _turnText = false;
+  String _lastFinal = '';
   DateTime _lastEventAt = DateTime.now();
   final _sinceAudio = Stopwatch();
 
@@ -183,8 +219,9 @@ class CloudLive {
   Duration get idle => _sinceAudio.elapsed;
 
   /// How long the server must stay quiet after the stream end before a stop
-  /// gives up on text it may still owe.
-  static const _settleTime = Duration(seconds: 3);
+  /// gives up on text it may still owe. It answers within about half a second
+  /// of the time a message takes to and fro.
+  static const _settleTime = Duration(seconds: 2);
   final _texts = <String, String>{};
   final _ranges = <String, (int, int)>{};
   final _commits = Queue<(int, int, bool)>();
@@ -370,10 +407,12 @@ class CloudLive {
           }
         },
       );
+      final asked = Stopwatch()..start();
       _send(setup());
       if (!await _ready.future.timeout(const Duration(seconds: 15))) {
         throw StateError(_failure ?? 'cloudCancelled');
       }
+      _trip = asked.elapsed;
       _sinceAudio.start();
     } catch (e) {
       cancel();
@@ -417,6 +456,7 @@ class CloudLive {
     if (_sentStart < 0) _sentStart = startMs;
     _sentEnd = endMs;
     if (kDebugMode && debugReceived != null) _sentMs = endMs;
+    if (provider == SpeechProvider.gemini) _gave(pcm);
     if (_pendingUpdate == null) {
       _observeAudio(pcm, startMs, endMs);
     } else {
@@ -469,17 +509,19 @@ class CloudLive {
     final rms = pcm.isEmpty ? 0.0 : sqrt(energy / (pcm.length / 2));
     final voice = rms >= 0.002;
     if (voice) {
-      // Voice after a pause is a run the server may answer on its own.
-      if (_lastVoiceMs < 0 || _quietBytes >= sampleRate * 2 * 3 ~/ 10) {
+      // Voice after a pause, or after all before it was answered, is a run
+      // the server may answer on its own. To the server it can be noise.
+      if (_unansweredRuns == 0 || _quietBytes >= sampleRate * 2 * 3 ~/ 10) {
         _unansweredRuns++;
       }
       _lastVoiceMs = endMs;
       _windowHasVoice = true;
-      _awaitingOutput = true;
     }
     _quietBytes = voice ? 0 : _quietBytes + pcm.length;
-    if (_interpreting) {
+    if (provider == SpeechProvider.gemini) {
       _progress.audio(pcm, audible: voice, inGap: _quietBytes > sampleRate * 2);
+    }
+    if (_interpreting) {
       _transcript.audio(startMs, endMs, rms: rms, quietMs: _quietBytes ~/ 32);
     }
     _windowBytes += pcm.length;
@@ -791,29 +833,45 @@ class CloudLive {
         final generation = content['generationComplete'] == true;
         final turn = content['turnComplete'] == true;
         if (directTranslation) {
-          _inOrder(
-            () => _interpret(
+          final pastSpeech = _progress.pastSpeech;
+          _inOrder(() {
+            // Before it has heard any language its reports are blank.
+            final blank = content.isEmpty && !_transcript.hasText;
+            String? track(String name, String? text) =>
+                blank || content.containsKey(name) ? text ?? '' : null;
+            _progress.report(
+              input: track('inputTranscription', input),
+              output: track('outputTranscription', output),
+              pastSpeech: pastSpeech,
+            );
+            return _interpret(
               input: input,
               output: output,
               interim: interim?.trim().isNotEmpty == true,
               generation: generation,
               turn: turn,
               interrupted: content['interrupted'] == true,
-            ),
-          );
+            );
+          });
         } else {
           if (interim != null || input != null) _turnText = true;
           if (interim != null) {
-            // The server heard speech it has not finished, however quiet it
-            // was here: a stop waits for its final text.
-            if (interim.trim().isNotEmpty) _awaitingOutput = true;
+            final words = withoutRepeat(_lastFinal, interim);
+            if (words.trim().isNotEmpty) {
+              // The server heard speech it has not finished, however quiet it
+              // was here: a stop waits for its final text.
+              _awaitingOutput = true;
+              _progress.text(output: true, keepAudio: false);
+            }
             _emit(
               '$_sequence',
-              interim,
+              words,
               range: (_windowStart, _lastMs),
             ); // Replacement, never append.
           }
           if (input != null) {
+            if (_word.hasMatch(input)) _lastFinal = input;
+            _progress.text(output: true, keepAudio: false);
             _emit(
               '${_sequence++}',
               input,
@@ -865,8 +923,38 @@ class CloudLive {
     return setup ? 'cloudConnectionFailed' : null;
   }
 
+  // A word, or a character where words are not written apart.
+  static final _word = RegExp(
+    r'[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]|'
+    r'(?:(?![\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff])[\p{L}\p{M}\p{N}])+',
+    unicode: true,
+  );
+
+  /// Gemini hears a little of the turn before along with a new one, and its
+  /// interim texts begin with those words until the final text corrects them.
+  /// Left there, a short sentence stands in the transcript twice. What is
+  /// really said again comes back with its final text.
+  static String withoutRepeat(String previous, String interim) {
+    final said = [
+      for (final m in _word.allMatches(previous)) m[0]!.toLowerCase(),
+    ];
+    final now = _word.allMatches(interim).toList();
+    for (var n = min(said.length, now.length); n > 0; n--) {
+      final from = said.length - n;
+      if (!Iterable<int>.generate(n)
+          .every((i) => said[from + i] == now[i][0]!.toLowerCase())) {
+        continue;
+      }
+      // One character of a longer text can agree by chance.
+      if (n == 1 && now.length > 1 && now.first[0]!.length == 1) break;
+      return n == now.length ? '' : interim.substring(now[n].start);
+    }
+    return interim;
+  }
+
   /// Voice from the last few seconds that no completion has answered. Older
-  /// voice would have been answered by now; only a merged turn leaves it.
+  /// voice would have been answered by now; only a merged turn leaves it, or
+  /// noise, which gets no completion at all.
   bool get _mayOweText =>
       provider == SpeechProvider.gemini &&
       !directTranslation &&
@@ -887,6 +975,28 @@ class CloudLive {
     onError(error);
   }
 
+  /// The server says nothing about noise. Sound that got no text lacks one
+  /// only if it may have been speech.
+  Future<bool> _missedSpeech() async =>
+      _progress.hasAudio && !await _progress.backgroundOnly();
+
+  /// How soon each tenth of a second of silence follows the one before. The
+  /// interpreter keeps up with sound that comes faster than it is spoken, so
+  /// it is done sooner.
+  static const _silencePace = Duration(milliseconds: 25);
+
+  void _sendSilence() {
+    if (kDebugMode && debugReceived != null) _sentMs += 100;
+    _send({
+      'realtimeInput': {
+        'audio': {
+          'data': base64Encode(Uint8List(sampleRate ~/ 5)),
+          'mimeType': 'audio/pcm;rate=16000',
+        },
+      },
+    });
+  }
+
   /// Flush the final spoken audio. A missing half of an interpretation is
   /// distinct from sound for which the service returned neither text.
   Future<void> finish() async {
@@ -902,6 +1012,7 @@ class CloudLive {
                 _input.isNotEmpty ||
                 _output.isNotEmpty
           : _pendingCommits > 0 || _windowHasVoice;
+      _unansweredAudio = await _missedSpeech();
       cancel();
       if (pending) throw StateError('cloudIncomplete');
       return;
@@ -922,25 +1033,21 @@ class CloudLive {
     }
     // Assess in parallel with the flush. If the idle peer has closed first
     // we skip the flush but still use the same bounded check.
-    final assessment = _interpreting ? _progress.beginDrain() : null;
+    final behind = _behind, caughtUp = DateTime.now().add(behind);
+    final assessment = _progress.beginDrain(_trip + behind);
     if (_interpreting && !_closedByServer && _firstMs >= 0) {
-      // This interpreter advances on audio frames. Give it trailing silence at
-      // real-time pace before ending the stream, so final words can be emitted.
-      for (
-        var i = 0;
-        i < 30 && !_cancelled && !_closedByServer && _failure == null;
-        i++
-      ) {
-        if (kDebugMode && debugReceived != null) _sentMs += 100;
-        _send({
-          'realtimeInput': {
-            'audio': {
-              'data': base64Encode(Uint8List(sampleRate ~/ 5)),
-              'mimeType': 'audio/pcm;rate=16000',
-            },
-          },
-        });
-        await Future<void>.delayed(const Duration(milliseconds: 100));
+      // This interpreter advances on audio frames. Give it trailing silence,
+      // so final words can be emitted, until it reports that there are none
+      // left. If it sends no such reports, three seconds have to do before the
+      // stream is ended.
+      final flushed = Stopwatch()..start();
+      while (flushed.elapsed < const Duration(seconds: 3) &&
+          !_heardOut &&
+          !_cancelled &&
+          !_closedByServer &&
+          _failure == null) {
+        _sendSilence();
+        await Future<void>.delayed(_silencePace);
       }
     }
     if (provider == SpeechProvider.openAI) {
@@ -949,7 +1056,7 @@ class CloudLive {
       } else {
         _commit();
       }
-    } else if (!_closedByServer) {
+    } else if (!_closedByServer && !_progress.reports) {
       _streamEnded = true;
       if (kDebugMode && debugReceived != null) _debugEnd = Stopwatch()..start();
       _send({
@@ -965,13 +1072,15 @@ class CloudLive {
           if (_pendingUpdate != null) await _settleUpdates();
           if (_cancelled || _failure != null) break;
           final now = DateTime.now();
-          final last = _progress.lastActivity;
-          final quietFrom = last != null && last.isAfter(drainStarted)
-              ? last
-              : drainStarted;
+          // Quiet says nothing while the service is still at work on what it
+          // was given.
+          var quietFrom = drainStarted;
+          for (final time in [_progress.lastActivity, caughtUp]) {
+            if (time != null && time.isAfter(quietFrom)) quietFrom = time;
+          }
           final state = _progress.drain(
             now.difference(quietFrom),
-            expired: _closedByServer || !now.isBefore(deadline),
+            expired: _closedByServer || _heardOut || !now.isBefore(deadline),
             missingText: _transcript.missingText,
             needsReview: _transcript.needsReview,
             confirmed: _transcript.confirmed && _transcript.bilingualBoundary,
@@ -985,7 +1094,9 @@ class CloudLive {
             _unansweredAudio = state == GeminiDrain.noText;
             break;
           }
-          await Future<void>.delayed(const Duration(milliseconds: 100));
+          // It still reports, but not yet that there are no words left.
+          if (!_streamEnded) _sendSilence();
+          await Future<void>.delayed(_silencePace);
         }
         if (_failure != null) {
           _transcript.finish();
@@ -1009,7 +1120,8 @@ class CloudLive {
         // keep listening until the connection has been quiet for a while.
         if (!_mayOweText) break;
         final heard = _lastEventAt.isAfter(ended) ? _lastEventAt : ended;
-        final quiet = _settleTime - DateTime.now().difference(heard);
+        final quiet =
+            _settleTime + _trip + behind - DateTime.now().difference(heard);
         if (quiet <= Duration.zero || remaining <= Duration.zero) break;
         try {
           await _changed.future.timeout(quiet < remaining ? quiet : remaining);
@@ -1018,6 +1130,7 @@ class CloudLive {
         }
       }
       if (_failure != null) throw StateError(_failure!);
+      _unansweredAudio = await _missedSpeech();
     } on TimeoutException {
       throw StateError('cloudIncomplete');
     } finally {
@@ -1033,7 +1146,7 @@ class CloudLive {
     _cancelled = true;
     _opening?.close(force: true);
     _opening = null;
-    if (_interpreting) _progress.dispose();
+    _progress.dispose();
     if (!_ready.isCompleted) _ready.complete(false);
     _signal();
     unawaited(_socket?.close());

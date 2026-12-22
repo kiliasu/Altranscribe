@@ -69,8 +69,9 @@ List<Map<String, Object?>> captionRows(TranscriptRecord? record, int count) {
   var remaining = count;
   for (final line in (record?.lines ?? <TranscriptLine>[]).reversed) {
     if (remaining <= 0) break;
-    final original = captionSentences(line.displayText);
-    final translation = captionSentences(line.displayTranslation ?? '');
+    final once = line.once;
+    final original = captionSentences(once ?? line.displayText);
+    final translation = captionSentences(once ?? line.displayTranslation ?? '');
     if (original.isEmpty && translation.isEmpty) continue;
     final used =
         (original.length > translation.length
@@ -84,6 +85,7 @@ List<Map<String, Object?>> captionRows(TranscriptRecord? record, int count) {
       'id': '${line.source} ${line.startMs}',
       'original': tail(original),
       'translation': tail(translation),
+      'once': once != null,
       'status': line.translationStatus,
       'source': line.source,
     });

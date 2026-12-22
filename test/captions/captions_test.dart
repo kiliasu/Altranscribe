@@ -127,6 +127,50 @@ void main() {
     },
   );
 
+  testWidgets('speech in the target language already is one caption', (
+    tester,
+  ) async {
+    final record = TranscriptRecord(
+      id: 'session-2',
+      createdAt: DateTime(2026),
+      language: 'auto',
+      targetLanguage: 'zh',
+      sources: ['system'],
+      lines: [
+        TranscriptLine(
+          source: 'system',
+          startMs: 0,
+          endMs: 1000,
+          text: '明天下午3点开会。',
+          translation: '明天下午3点开会。',
+        ),
+      ],
+    );
+    for (final (original, translation) in [
+      (true, true),
+      (true, false),
+      (false, true),
+    ]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: CaptionPanel(
+            data: {
+              ...sample,
+              'preferences': CaptionPreferences(
+                original: original,
+                translation: translation,
+              ).toJson(),
+              'rows': captionRows(record, 2),
+            },
+            action: (_) async => true,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('明天下午3点开会。'), findsOneWidget);
+    }
+  });
+
   testWidgets(
     'a failed caption window can reopen and share capture until stop',
     (tester) async {
