@@ -11,7 +11,6 @@
 1. 下载 `Altranscribe-2.0.0-windows-x64.zip`，解压到一个固定的位置，运行里面的 `Altranscribe.exe`。文件夹里的文件要放在一起，不要单独移走 exe。
 2. 程序没有代码签名，首次运行时 Windows 可能提示「已保护你的电脑」。点「更多信息」，再点「仍要运行」。
 3. 提示缺少 DLL 时，安装 [Visual C++ x64 运行库](https://aka.ms/vs/17/release/vc_redist.x64.exe)。
-4. 要转录音视频文件，还需要安装 [FFmpeg](https://ffmpeg.org/download.html) 并加入 PATH，然后重启应用。只做实时转录不需要它。
 
 ## Mac
 

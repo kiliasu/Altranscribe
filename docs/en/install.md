@@ -11,7 +11,6 @@ Requires Windows 10 or 11 on x64.
 1. Download `Altranscribe-2.0.0-windows-x64.zip`, extract it somewhere it can stay, and run `Altranscribe.exe`. Keep the folder intact; the exe does not run on its own.
 2. The app is not code-signed, so Windows may say "Windows protected your PC" on first run. Choose **More info**, then **Run anyway**.
 3. If Windows reports missing DLLs, install the [Visual C++ x64 runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe).
-4. To transcribe audio and video files, install [FFmpeg](https://ffmpeg.org/download.html), put it on your PATH and restart the app. Live transcription does not need it.
 
 ## Mac
 

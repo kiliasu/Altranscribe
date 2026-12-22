@@ -22,7 +22,7 @@ Android 使用 OpenCC 字典进行简体中文转换，采用 [Apache 2.0 许可
 
 ## FFmpeg
 
-Android 随包提供 FFmpeg 8.1.2 共享库（LGPL 2.1+），由[官方源码包](https://ffmpeg.org/releases/ffmpeg-8.1.2.tar.xz)通过 `scripts/build-android-ffmpeg.sh` 构建，不含 GPL、非自由和网络组件。GitHub 上的每个 Android 发布都会附上该源码包和构建脚本；另见[开发说明（英文）](../CONTRIBUTING.md#distribution)。
+Windows 和 Android 版随包提供 FFmpeg 8.1.2（LGPL 2.1+），分别是 `ffmpeg.exe` 和共享库，由[官方源码包](https://ffmpeg.org/releases/ffmpeg-8.1.2.tar.xz)通过 `scripts/build-windows-ffmpeg.sh` 和 `scripts/build-android-ffmpeg.sh` 构建，不含 GPL、非自由和网络组件。GitHub 上的每个发布都会附上该源码包和构建脚本；另见[开发说明（英文）](../CONTRIBUTING.md#distribution)。
 
 ## 二维码配对
 

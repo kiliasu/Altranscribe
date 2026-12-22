@@ -67,7 +67,7 @@
 
 | 平台 | 系统要求 | 版本 | 安装 |
 | --- | --- | --- | --- |
-| Windows | Windows 10 或 11，x64 | 2.0.0 | 下载 zip，解压后运行；转录文件还要装 FFmpeg |
+| Windows | Windows 10 或 11，x64 | 2.0.0 | 下载 zip，解压后运行 |
 | Mac | macOS 26 及以上，Apple 芯片 | 2.0.0 | 下载 DMG，双击打开，在弹出的窗口里把应用拖进「应用程序」 |
 | Android | Android 10 及以上，ARM64 | 2.0.0 | 下载并安装 APK |
 | iPhone、iPad | iOS 27、iPadOS 27 及以上 | 1.0.0 | 需[自行构建](docs/zh-CN/install.md#iphone-和-ipad) |

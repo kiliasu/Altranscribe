@@ -22,7 +22,7 @@ Android uses OpenCC dictionaries for Simplified Chinese conversion under [Apache
 
 ## FFmpeg
 
-Android bundles FFmpeg 8.1.2 shared libraries under LGPL 2.1+, built from the [official source archive](https://ffmpeg.org/releases/ffmpeg-8.1.2.tar.xz) with `scripts/build-android-ffmpeg.sh`, without GPL, non-free or network components. Each Android release on GitHub attaches that source archive and the build script; see also [Distribution](../CONTRIBUTING.md#distribution).
+The Windows and Android apps bundle FFmpeg 8.1.2 under LGPL 2.1+, as `ffmpeg.exe` and as shared libraries. Both are built from the [official source archive](https://ffmpeg.org/releases/ffmpeg-8.1.2.tar.xz) with `scripts/build-windows-ffmpeg.sh` and `scripts/build-android-ffmpeg.sh`, without GPL, non-free or network components. Each release on GitHub attaches that source archive and the build scripts; see also [Distribution](../CONTRIBUTING.md#distribution).
 
 ## QR pairing
 

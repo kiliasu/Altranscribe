@@ -14,7 +14,7 @@ A Windows computer can share local Whisper and text models with another Windows 
 
 A pairing code lasts ten minutes and works once; closing the host's sharing panel ends it. **New code** replaces it, and **Refresh** makes one after it ran out. Each paired device receives its own credential, which stays valid across restarts of sharing until the device is removed from the host's *Paired devices* list. Hosts running 0.6.1 or older have no pairing codes; they still accept the token they display.
 
-The client does not need Whisper or model weights. Windows file transcription still requires local FFmpeg; Android includes decoding components.
+The client does not need Whisper or model weights, and the components that decode files come with the app.
 
 ## Status and discovery
 

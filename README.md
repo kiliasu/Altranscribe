@@ -67,7 +67,7 @@ The [model guide](docs/en/models.md) has languages, sizes and hardware requireme
 
 | Platform | Requires | Version | Install |
 | --- | --- | --- | --- |
-| Windows | Windows 10 or 11, x64 | 2.0.0 | Download the zip, extract it and run the app; transcribing files also needs FFmpeg |
+| Windows | Windows 10 or 11, x64 | 2.0.0 | Download the zip, extract it and run the app |
 | Mac | macOS 26 or later, Apple silicon | 2.0.0 | Download and open the DMG, then drag the app into Applications in the window that appears |
 | Android | Android 10 or later, ARM64 | 2.0.0 | Download and install the APK |
 | iPhone and iPad | iOS 27 or iPadOS 27, or later | 1.0.0 | [Build it yourself](docs/en/install.md#iphone-and-ipad) |
