@@ -334,22 +334,10 @@ struct DirectSpeechCadence {
             rows.append(span(a[i...i], b[j...k], from: from, review: split == i))
             from = input.end
         }
-        // A split and an omission can exactly cancel in both the counts
-        // and queue depth. On the measured clock each partner must fit
-        // better than either neighbouring alternative.
-        func distinct(_ offsets: [Double], from start: Int, center: Double) -> Bool {
-            for i in 1..<offsets.count {
-                let spacing = a[start + i].observed - a[start + i - 1].observed
-                let earlier = offsets[i - 1] - center, later = offsets[i] - center
-                let alternative = min(abs(earlier - spacing), abs(later + spacing))
-                if max(abs(earlier), abs(later)) + Self.clockJitter >= alternative { return false }
-            }
-            return true
-        }
         let center = lags.sorted()[lags.count / 2]
         let supported = a.count >= 3 || delays.contains { abs($0 - center) <= Self.clockJitter }
         if supported, lags.allSatisfy({ abs($0 - center) <= Self.clockJitter * 2 }),
-           distinct(lags, from: 0, center: center) { return rows }
+           distinct(lags, from: 0) { return rows }
 
         // A second pattern is a reply following each subsequent input
         // by a similar interval, even as sentence lengths vary. Only use
@@ -357,8 +345,22 @@ struct DirectSpeechCadence {
         guard let depth, depth > 0, steady, split == nil, a.count - depth >= 3,
               b[b.count - 2].lastPacket >= a.last!.lastPacket else { return nil }
         let offsets = (depth..<a.count).map { b[$0 - depth].observed - a[$0].observed }
-        guard distinct(offsets, from: depth, center: offsets.sorted()[offsets.count / 2]) else { return nil }
+        guard distinct(offsets, from: depth) else { return nil }
         return rows
+    }
+
+    /// A split and an omission can exactly cancel in both the counts
+    /// and queue depth. On the measured clock each partner must fit
+    /// better than either neighbouring alternative.
+    private func distinct(_ offsets: [Double], from start: Int) -> Bool {
+        let a = source.closed, center = offsets.sorted()[offsets.count / 2]
+        for i in 1..<offsets.count {
+            let spacing = a[start + i].observed - a[start + i - 1].observed
+            let earlier = offsets[i - 1] - center, later = offsets[i] - center
+            let alternative = min(abs(earlier - spacing), abs(later + spacing))
+            if max(abs(earlier), abs(later)) + Self.clockJitter >= alternative { return false }
+        }
+        return true
     }
 
     private func nextCut(witnessed: Bool, drained: Bool) -> Cut? {
@@ -413,6 +415,21 @@ struct DirectSpeechCadence {
         if first.agrees(with: response), first.lastPacket <= response.lastPacket, response.lastPacket < next.lastPacket,
            next.lastPacket <= following.lastPacket, response.observed < following.observed {
             return ordinary
+        }
+
+        // A backlog can drain during a pause or after stop. Use two distinct
+        // outputs beyond the last source observation, plus in-order progress
+        // on each side, before accepting FIFO. Equal counts alone could hide
+        // a split and an omission, so the measured clock has to agree.
+        if a.count == b.count, source.draft == nil, reply.draft == nil,
+           b[b.count - 2].observed >= a.last!.observed, b.last!.observed > b[b.count - 2].observed,
+           a.indices.allSatisfy({ i in
+               a[i].lastPacket <= b[i].lastPacket && a[i].agrees(with: b[i]) &&
+                   (i == 0 || (a[i - 1].end < a[i].end && b[i - 1].observed < b[i].observed))
+           }), distinct(a.indices.map { b[$0].observed - a[$0].observed }, from: 0) {
+            var backlog = ordinary
+            backlog.followingPairs = a.count - 2
+            return backlog
         }
 
         return supportedBoundary() ?? localInterruption(drained: drained)

@@ -587,6 +587,32 @@ final class CloudSessionTests: XCTestCase {
         XCTAssertTrue(disputed.allSatisfy { $0.translationNeedsReview == true })
     }
 
+    func testTranslationsThatCatchUpInAPauseAreMatchedInOrder() {
+        let sources = ["The river rises here.", " It flows south.", " It passes four towns.", " The largest is the capital.",
+                       " Farmers take the rest."]
+        let replies = ["这条河发源于此。", "它向南流。", "它经过四个城镇。", "最大的是首都。", "其余的归农民。"]
+        // Unbroken speech, each translation more than a sentence behind and not by the same time.
+        var state = CloudSpeechState(provider: .gemini, direct: true)
+        for (frame, input, output) in [(30, sources[0], nil), (60, sources[1], nil), (66, nil, replies[0]), (90, sources[2], nil),
+                                       (101, nil, replies[1]), (120, sources[3], nil), (136, nil, replies[2]),
+                                       (150, sources[4], nil), (156, nil, replies[3])] as [(Int, String?, String?)] {
+            hear(&state, frame, input, output)
+        }
+        XCTAssertTrue(rows(state).allSatisfy { $0.translationNeedsReview == true })
+        // The last one comes in the pause: each is nearest to its own sentence.
+        hear(&state, 191, nil, replies[4])
+        let matched = rows(state)
+        XCTAssertEqual(matched.map(\.text), sources)
+        XCTAssertEqual(matched.map(\.translation), replies)
+        XCTAssertEqual(matched.map { Int(($0.end * 10).rounded()) }, [30, 60, 90, 120, 150])
+        XCTAssertTrue(matched.allSatisfy { $0.translationNeedsReview == nil })
+        // What follows the pause starts afresh and leaves them as they are.
+        hear(&state, 240, " Talks begin in spring.")
+        hear(&state, 280, nil, "谈判春天开始。")
+        XCTAssertEqual(Array(rows(state).prefix(5)), matched)
+        XCTAssertEqual(rows(state).last?.translation, "谈判春天开始。")
+    }
+
     func testAnUnfinishedPhraseSpansAPauseButAnAnsweredSentenceKeepsItsOwnTime() {
         var state = CloudSpeechState(provider: .gemini, direct: true)
         hear(&state, 10, "Hello", "你好")
