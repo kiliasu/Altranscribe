@@ -118,12 +118,16 @@ class GeminiTranscript {
   GeminiCue? _closed;
   int _row = 0, _sequence = 0, _packet = 0;
   int _now = 0, _first = -1, _voiceEnd = -1, _resumed = -1, _quiet = 0;
-  int _inputAt = -1, _interimAt = -1, _textAt = -1;
+  int _inputAt = -1, _interimAt = -1, _textAt = -1, _outputAt = -1;
   // A brief utterance may be transcribed only after the next one starts.
   // Keep the intervening acoustic edge until its text catches up.
   ({int end, int start, bool supported})? _nextRest;
   bool _interim = false;
   bool _afterBackground = false;
+  // Set when a restart anchor was inferred from packet order alone. A
+  // whole turn of lag pairs later rows just as regularly, so emitted rows
+  // stay under review until the interpreter has visibly caught up.
+  bool _shifted = false, _closedShifted = false;
   final _floor = _CaptionFloor();
 
   bool get hasText =>
@@ -332,6 +336,15 @@ class GeminiTranscript {
     }
     _quiet = rest;
     if (_quiet >= 1000) _closeInPause();
+    // A backlog keeps the interpreter talking. Every rendering committed,
+    // no finished source unanswered and an idle output track mean that
+    // the next pair starts in step.
+    if (_shifted &&
+        _renderings.isEmpty &&
+        !_speech.any((s) => endsLiveSentence(s.text)) &&
+        _now - _outputAt >= 1500) {
+      _shifted = false;
+    }
   }
 
   // A whole suffix, including its period, can arrive in one packet. Keep
@@ -715,7 +728,7 @@ class GeminiTranscript {
     if (end <= start || to <= from) return;
     final isolated =
         end == start + 1 && to == from + 1 && _isolated(start, from);
-    emit(
+    _publish(
       _cue(
         end,
         to,
@@ -767,7 +780,8 @@ class GeminiTranscript {
         review: !isolated,
         provisional: isolated && !_renderings[from].rested,
       );
-      emit(_closed!);
+      _closedShifted = _shifted;
+      _publish(_closed!);
       _row++;
       start = end;
       from = to;
@@ -893,6 +907,7 @@ class GeminiTranscript {
           !_interleaved(source, target)) {
         continue;
       }
+      _shifted = true;
       _commit(i, j, review: true);
       return true;
     }
@@ -966,7 +981,7 @@ class GeminiTranscript {
         review: c.review || interrupted,
       );
       if (hasOutput) _first = -1;
-      if (_closed != c) emit(_closed!);
+      if (_closed != c) _publish(_closed!, shifted: _closedShifted);
       return;
     }
 
@@ -1004,6 +1019,7 @@ class GeminiTranscript {
       _renderings.last.text += output;
     }
     if (hasInput || hasOutput || interim) _textAt = _now;
+    if (hasOutput) _outputAt = _now;
     if (_renderings.isNotEmpty && (receipt || interrupted)) {
       _renderings.last.interrupted |= interrupted;
       _renderings.last.ended = true;
@@ -1086,7 +1102,7 @@ class GeminiTranscript {
     );
   }
 
-  void _preview() => emit(
+  void _preview() => _publish(
     _cue(
       _speech.length,
       _renderings.length,
@@ -1108,7 +1124,8 @@ class GeminiTranscript {
         finalizing: true,
         review: review || sources > 1,
       );
-      emit(_closed!);
+      _closedShifted = _shifted;
+      _publish(_closed!);
       _row++;
     }
     _speech.removeRange(0, sources);
@@ -1117,6 +1134,22 @@ class GeminiTranscript {
       _first = _resumed;
       _resumed = -1;
     }
+  }
+
+  // Only the reported status changes. Pairing and drain decisions still
+  // use the cue as built.
+  void _publish(GeminiCue c, {bool? shifted}) {
+    if (!(shifted ?? _shifted) || c.review) return emit(c);
+    emit((
+      id: c.id,
+      start: c.start,
+      end: c.end,
+      input: c.input,
+      output: c.output,
+      finalized: c.finalized,
+      confirmed: false,
+      review: true,
+    ));
   }
 
   void _commitAll() => _commit(_speech.length, _renderings.length);
