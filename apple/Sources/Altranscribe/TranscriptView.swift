@@ -276,32 +276,76 @@ struct SegmentRow: View, Equatable {
 
     static func stampSize(_ textSize: Double) -> Double { max(10, textSize - 4) }
 
-    var body: some View {
+    @ViewBuilder var body: some View {
+        if showReview, let actions, segment.needsAlignmentReview || (segment.canTranslateUnpaired && !actions.replacing) {
+            InteractiveLine(row: self, actions: actions)
+        } else {
+            line { EmptyView() }
+        }
+    }
+
+    private struct InteractiveLine: View {
+        let row: SegmentRow
+        let actions: Actions
+        @State private var inside = false
+        @State private var hovering = false
+        @FocusState private var focused: Bool
+        @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+
+        private var review: Bool { row.segment.needsAlignmentReview }
+        private var translate: Bool { row.segment.canTranslateUnpaired && !actions.replacing }
+
+        private var title: String {
+            if review && translate { return L("Check translation alignment.") }
+            return review ? L("Mark Reviewed") : L("Translate This Line")
+        }
+
+        private var icon: some View {
+            Image(systemName: review ? "text.bubble" : "translate")
+                .font(.caption).frame(width: 24, height: 20)
+                .background(hovering || focused ? Color.primary.opacity(0.09) : .clear, in: .rect(cornerRadius: 5))
+                .contentShape(.rect)
+        }
+
+        @ViewBuilder private var control: some View {
+            if review && translate {
+                Menu {
+                    Button(L("Mark Reviewed")) { mark() }
+                    Button(L("Translate This Line")) { request() }
+                } label: { icon }
+                .menuStyle(.button).menuIndicator(.hidden)
+            } else {
+                Button { if review { mark() } else { request() } } label: { icon }
+            }
+        }
+
+        var body: some View {
+            row.line {
+                control.buttonStyle(.plain).foregroundStyle(.secondary)
+                    .disabled(actions.model.busy)
+                    .onHover { hovering = $0 }
+                    .focused($focused)
+                    .accessibilityLabel(title).help(title)
+                    .opacity(review || inside || focused || voiceOver ? 1 : 0)
+            }
+            .contentShape(.rect)
+            .onHover { inside = $0 }
+        }
+
+        private func mark() { actions.model.markTranslationReviewed(actions.recordID, lineID: row.segment.id) }
+        private func request() { actions.model.translateUnpaired(actions.recordID, lineID: row.segment.id) }
+    }
+
+    private func line<Control: View>(@ViewBuilder control: () -> Control) -> some View {
         let translation = segment.displayedTranslation
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
+        return HStack(alignment: .firstTextBaseline, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 Text((segment.estimated ? "≈ " : "") + timestamp(segment.start))
                     .font(.system(size: Self.stampSize(textSize)).monospacedDigit())
                     .foregroundStyle(.tertiary)
                     .lineLimit(1)
                     .help(segment.estimated ? L("This timestamp is estimated") : L("Audio timestamp"))
-                if showReview, let actions, segment.needsAlignmentReview || (segment.canTranslateUnpaired && !actions.replacing) {
-                    Menu {
-                        if segment.needsAlignmentReview {
-                            Button(L("Mark Reviewed")) { actions.model.markTranslationReviewed(actions.recordID, lineID: segment.id) }
-                        }
-                        if segment.canTranslateUnpaired, !actions.replacing {
-                            Button(L("Translate This Line")) { actions.model.translateUnpaired(actions.recordID, lineID: segment.id) }
-                        }
-                    } label: {
-                        Image(systemName: segment.needsAlignmentReview ? "text.bubble" : "translate")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain).menuStyle(.button).menuIndicator(.hidden)
-                    .disabled(actions.model.busy)
-                    .accessibilityLabel(segment.needsAlignmentReview ? L("Check translation alignment.") : L("Translate This Line"))
-                    .help(segment.needsAlignmentReview ? L("Some input and translation boundaries could not be matched.") : L("Translate This Line"))
-                }
+                control()
             }
             .frame(width: stampWidth, alignment: .leading)
             VStack(alignment: .leading, spacing: textSize * 0.4) {

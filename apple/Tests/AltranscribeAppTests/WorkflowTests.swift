@@ -334,7 +334,10 @@ private final class ResponseGate: @unchecked Sendable {
         merged.translationTailForReview = "关灯。" // Older records can have this suggestion.
         var separate = TranscriptSegment(start: 3, end: 4, text: "等我。")
         separate.translationNeedsReview = true
-        record.segments = [merged, separate, TranscriptSegment(start: 4, end: 5, text: "上车。")]
+        var independent = TranscriptSegment(start: 3, end: 4.5, text: "", estimated: true)
+        independent.translation = "Wait for me!"
+        independent.translationNeedsReview = true
+        record.segments = [merged, separate, independent, TranscriptSegment(start: 4, end: 5, text: "上车。")]
         try app(at: root).store.save(record)
         let model = app(at: root)
         model.settings.textModel = "test-model"
@@ -367,7 +370,8 @@ private final class ResponseGate: @unchecked Sendable {
         retry.markTranslationReviewed(record.id)
         let checked = try XCTUnwrap(app(at: root).records.first)
         XCTAssertFalse(checked.needsAlignmentReview)
-        XCTAssertEqual(checked.segments.compactMap(\.translation), [merged.translation!, "Board!"])
+        XCTAssertEqual(checked.segments.compactMap(\.translation), [merged.translation!, "Wait for me!", "Board!"])
+        XCTAssertNil(checked.segments[1].translation)
         XCTAssertTrue(checked.retryableTextGaps.isEmpty, "Acknowledgement alone cannot request an unpaired sentence")
         XCTAssertEqual(inputs.count, 2)
         retry.translateUnpaired(record.id, lineID: separate.id)

@@ -424,6 +424,14 @@ struct RecordActions: View {
             model.postProcess(record, summary: true)
         }
         .disabled(model.busy || record.segments.isEmpty)
+        if record.status != .inProgress, record.targetLanguage != nil, record.replacementLanguage == nil,
+           record.segments.lazy.filter(\.canTranslateUnpaired).prefix(2).count > 1 {
+            Button(L("Translate Unpaired Lines"), systemImage: "text.bubble") {
+                model.destination = .transcript(record.id)
+                model.translateUnpaired(record.id)
+            }
+            .disabled(model.busy)
+        }
         Menu(L("Translate To"), systemImage: "translate") {
             ForEach(AppSettings.languages.filter { $0.0 != "auto" }, id: \.0) { language in
                 Button(language.1) {

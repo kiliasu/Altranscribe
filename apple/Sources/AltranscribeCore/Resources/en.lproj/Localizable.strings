@@ -303,6 +303,7 @@
 "Transcription" = "Transcription";
 "Transcription could not keep up. Capture stopped and text was retained. Try a smaller model." = "Choose a smaller model; this Mac couldn't keep up and the session stopped.";
 "Transcripts" = "Transcripts";
+"Translate Unpaired Lines" = "Translate Unpaired Lines";
 "Translate" = "Translate";
 "Translate With" = "Translate With";
 "Translating" = "Translating";

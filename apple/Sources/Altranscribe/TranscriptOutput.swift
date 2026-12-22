@@ -27,8 +27,8 @@ extension TranscriptSegment {
     var needsAlignmentReview: Bool {
         translationNeedsReview == true || (translationTailForReview != nil && hasTranslation)
     }
-    /// A separate output may already contain this sentence. Only a
-    /// deliberate selection of this particular source can request it.
+    /// An independent output may already cover these words.
+    /// Only an explicit request for unpaired lines can translate them.
     var canTranslateUnpaired: Bool {
         translationNeedsReview != nil && !hasTranslation && !hasUnconfirmedTranslation &&
             text.contains { !$0.isWhitespace }
@@ -80,6 +80,34 @@ extension TranscriptRecord {
     var needsAlignmentReview: Bool {
         (status == .completed || interruptedDirect) && targetLanguage != nil &&
             segments.contains(where: \.needsAlignmentReview)
+    }
+
+    /// An explicit translation can identify an already received reply.
+    /// Restrict matching to this unresolved stretch of the original snapshot:
+    /// a concurrent fill may remove a row, but cannot change another match.
+    func existingReply(for line: Int, translatedAs text: String) -> UUID? {
+        guard segments[line].canTranslateUnpaired, source != .file else { return nil }
+        func independent(_ row: TranscriptSegment) -> Bool {
+            !row.text.contains { !$0.isWhitespace } && row.hasTranslation &&
+                !row.hasUnconfirmedTranslation && row.replacementTranslation == nil
+        }
+        func unresolved(_ row: TranscriptSegment) -> Bool { row.canTranslateUnpaired || independent(row) }
+        func normalized(_ value: String) -> String { value.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+        var lower = line, upper = line + 1
+        while lower > 0, unresolved(segments[lower - 1]) { lower -= 1 }
+        while upper < segments.count, unresolved(segments[upper]) { upper += 1 }
+
+        let input = normalized(segments[line].text), output = normalized(text)
+        var match: UUID?
+        for i in lower..<upper where i != line {
+            let row = segments[i]
+            // Repeated questions or repeated answers are not unique evidence.
+            if normalized(row.text) == input { return nil }
+            guard independent(row), let reply = row.translation, normalized(reply) == output else { continue }
+            guard match == nil else { return nil }
+            match = row.id
+        }
+        return match
     }
 
     mutating func publishReplacement() {

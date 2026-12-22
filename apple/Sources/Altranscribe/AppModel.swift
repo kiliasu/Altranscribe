@@ -1274,6 +1274,14 @@ private actor RecordWriter {
             edited.translationSource = nil
             var updated = self.records[index]
             updated.segments[current] = edited
+            if case .success(let text) = result,
+               let match = record.existingReply(for: line, translatedAs: text),
+               let found = updated.segments.firstIndex(where: { $0.id == match }) {
+                // Preserve the provider's exact spelling. Save the new
+                // association and removal together, or neither on failure.
+                updated.segments[current].translation = updated.segments[found].translation
+                updated.segments.remove(at: found)
+            }
             if reporting {
                 updated.targetLanguage = configuration.targetLanguage
                 updated.clearResolvedTranslationWarning()
@@ -2007,14 +2015,14 @@ private actor RecordWriter {
         } catch { self.error = LocalizedText(error: error) }
     }
 
-    func translateUnpaired(_ id: UUID, lineID: UUID) {
+    func translateUnpaired(_ id: UUID, lineID: UUID? = nil) {
         guard let record = records.first(where: { $0.id == id }), record.status != .inProgress,
               let language = record.targetLanguage, record.replacementLanguage == nil,
-              record.segments.contains(where: { $0.id == lineID && $0.canTranslateUnpaired }) else { return }
+              record.segments.contains(where: { (lineID == nil || $0.id == lineID) && $0.canTranslateUnpaired }) else { return }
         startTextTasks(record, tasks: .translation, language: language, mode: .unpaired(lineID))
     }
 
-    private enum TextTaskMode { case replace, fillGaps, unpaired(UUID) }
+    private enum TextTaskMode { case replace, fillGaps, unpaired(UUID?) }
 
     private func startTextTasks(_ record: TranscriptRecord, tasks: TextGaps, language: String?, mode: TextTaskMode) {
         guard !busy, !record.segments.isEmpty, !tasks.isEmpty else { return }
@@ -2043,8 +2051,10 @@ private actor RecordWriter {
                 if tasks.contains(.translation) {
                     switch mode {
                     case .unpaired(let id):
-                        guard let line = record.segments.firstIndex(where: { $0.id == id && $0.canTranslateUnpaired }) else { return }
-                        missed = try await fillTranslations(record, indices: [line], configuration: configuration, key: key, reporting: true)
+                        let lines = record.segments.indices.filter {
+                            (id == nil || record.segments[$0].id == id) && record.segments[$0].canTranslateUnpaired
+                        }
+                        missed = try await fillTranslations(record, indices: lines, configuration: configuration, key: key, reporting: true)
                     case .fillGaps:
                         let indices = record.segments.indices.filter { record.canRetryTranslation(of: record.segments[$0]) }
                         missed = try await fillTranslations(record, indices: indices, configuration: configuration, key: key, reporting: true)

@@ -303,6 +303,7 @@
 "Transcription" = "转写";
 "Transcription could not keep up. Capture stopped and text was retained. Try a smaller model." = "这台 Mac 处理不过来，转写已停止，请换用更小的模型。";
 "Transcripts" = "转写记录";
+"Translate Unpaired Lines" = "补译所有未配对原文";
 "Translate" = "翻译";
 "Translate With" = "翻译方式";
 "Translating" = "正在翻译";
@@ -364,10 +365,10 @@
 "The transcript was saved. Later changes could not be saved. " = "原文已保存，后续更改未能写入。";
 "Check translation alignment." = "请核对译文对应关系。";
 "Some input and translation boundaries could not be matched." = "部分原文和译文无法确认逐句对应关系。";
-"Mark Reviewed" = "已核对";
+"Mark Reviewed" = "标为已核对";
 "Connection interrupted near %@. Check the transcript." = "连接曾中断，请核对 %@ 附近的文字。";
 "Reconnecting…" = "正在重连…";
 "Translated %@ of %@ into %@." = "已翻译 %@/%@ 句（%@）。";
 "The file or speech settings changed. Restore them or import the file again." = "文件或识别设置已更改。请还原后重试，或重新导入。";
-"Mark All Reviewed" = "全部已核对";
+"Mark All Reviewed" = "全部标为已核对";
 "Translate This Line" = "补译此句";
