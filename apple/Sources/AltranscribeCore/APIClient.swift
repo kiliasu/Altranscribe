@@ -97,7 +97,9 @@ public final class APIClient: Sendable {
             case 503: hint = "HTTP %@. The service is temporarily unavailable. Try again later or choose another model."
             default: hint = "HTTP %@. The request did not complete. It was not retried."
             }
-            throw AppError(hint, String(code), affectsService: [401, 403, 404, 408, 429].contains(code) || (500...599).contains(code))
+            throw AppError(hint, String(code),
+                           affectsService: [401, 403, 404, 408, 429].contains(code) || (500...599).contains(code),
+                           httpStatus: code)
         }
         return (data, http)
     }

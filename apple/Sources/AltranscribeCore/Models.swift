@@ -4,11 +4,14 @@ public struct AppError: LocalizedError, Equatable, Sendable {
     public let message: LocalizedText
     /// A connection, access or quota failure affects other pending requests to the same service.
     public let affectsService: Bool
-    public init(_ key: String, _ arguments: String..., affectsService: Bool = false) {
+    /// Preserve the status for batch policy without inspecting localized copy.
+    public let httpStatus: Int?
+    public init(_ key: String, _ arguments: String..., affectsService: Bool = false, httpStatus: Int? = nil) {
         message = LocalizedText(key: key, arguments: arguments)
         self.affectsService = affectsService
+        self.httpStatus = httpStatus
     }
-    public init(_ message: LocalizedText) { self.message = message; affectsService = false }
+    public init(_ message: LocalizedText) { self.message = message; affectsService = false; httpStatus = nil }
     public var errorDescription: String? { message.text }
 }
 
