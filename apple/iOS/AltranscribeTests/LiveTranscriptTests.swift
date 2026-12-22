@@ -57,4 +57,33 @@ struct LiveTranscriptTests {
         transcript.breakOff(in: &record)
         #expect(record.committedSnapshot.segments.map(\.translation) == ["大家早上好。", "今天我们来看"])
     }
+    /// Unbroken speech whose translations trail behind it, cut off: a sentence whose translation never came can still
+    /// get one, and those whose translation stands beside them aren't sent again.
+    @Test func aLostConnectionLeavesTheUnansweredLinesToBeTranslated() {
+        func line(_ start: Double, _ text: String, _ translation: String? = nil) -> TranscriptSegment {
+            var line = TranscriptSegment(start: start, end: start + 3, text: text, estimated: true)
+            line.translation = translation
+            line.translationNeedsReview = true
+            return line
+        }
+        var transcript = LiveTranscript(direct: true)
+        var record = emptyRecord()
+        record.targetLanguage = "zh"
+        var earlier = line(0, "Hello.", "你好。")
+        earlier.translationNeedsReview = nil
+        record.segments = [earlier, line(3, "One."), line(4, "", "一。"), line(6, "Two."), line(8, "", "二。"), line(9, "Three."), line(12, "Four.")]
+        transcript.breakOff(in: &record)
+        #expect(record.segments.filter(\.lacksTranslation).map(\.text) == ["Three.", "Four."])
+        #expect(record.segments.count == 7)
+        // A sentence begun after the last translation lacks one already, and hides none before it.
+        var begun = line(12, "Four.")
+        begun.translationNeedsReview = nil
+        record.segments = [earlier, line(3, "One."), line(4, "", "一。"), line(6, "Two."), line(9, "Three."), begun]
+        transcript.breakOff(in: &record)
+        #expect(record.segments.filter(\.lacksTranslation).map(\.text) == ["Two.", "Three.", "Four."])
+        // Every sentence has one: nothing is left to translate.
+        record.segments = [earlier, line(3, "One."), line(6, "Two."), line(4, "", "一。"), line(8, "", "二。")]
+        transcript.breakOff(in: &record)
+        #expect(record.segments.filter(\.lacksTranslation).isEmpty)
+    }
 }

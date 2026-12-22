@@ -37,6 +37,18 @@ struct ParagraphsTests {
         #expect(paragraphs.last?.awaitingTranslation == true)
     }
 
+    @Test func aTranslationWithoutItsWordsGoesOnWithTheParagraph() {
+        // Unbroken speech whose translation comes a sentence behind, in lines of its own.
+        let lines = [segment(0, 3, "One."), segment(3, 6, "Two."), segment(3, 7, "", "一。"), segment(6, 9, "Three."),
+                     segment(7, 10, "", "二。"), segment(10, 13, "", "三。"), segment(15, 17, "Four."), segment(17, 21, "", "四。")]
+        let paragraphs = Paragraphs.make(lines, translated: true)
+        #expect(paragraphs.map(\.original) == ["One. Two. Three.", "Four."])
+        #expect(paragraphs.map(\.translation) == ["一。二。三。", "四。"])
+        #expect(paragraphs.map(\.start) == [0, 15])
+        // With nothing before it, it is a paragraph.
+        #expect(Paragraphs.make([segment(0, 2, "", "零。")], translated: true).map(\.translation) == ["零。"])
+    }
+
     @Test func gapsSitWhereTheyWereHeard() {
         let paragraphs = Paragraphs.make([segment(0, 1, "Before."), segment(30, 31, "After.")], translated: false)
         let blocks = Paragraphs.blocks(paragraphs, gaps: [AppModel.GapState(start: 10, end: 20)])
@@ -61,6 +73,13 @@ struct ParagraphCacheTests {
             }
             time = segments[segments.count - 1].end
             if index % 5 == 0 { segments[max(0, segments.count - 2)].translation = "译文 \(index)" }
+            if index % 9 == 4 {
+                // A translation without its words, which may be matched to them later.
+                var reply = TranscriptSegment(start: time, end: time, text: index % 18 == 4 ? "" : " ")
+                reply.translation = "回答 \(index)"
+                segments.append(reply)
+            }
+            if index % 27 == 20, let reply = segments.lastIndex(where: { $0.text.isEmpty }) { segments.remove(at: reply) }
             if index == 60 { segments.remove(at: 10) }
             #expect(cache.paragraphs(segments, translated: true) == Paragraphs.make(segments, translated: true))
         }

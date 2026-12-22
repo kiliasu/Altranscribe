@@ -137,13 +137,56 @@ struct LiveTranscript {
         Self.settle(&record)
         let open = Set([partialID, windowDraft].compactMap { $0 } + directDrafts.values)
         record.segments.removeAll { open.contains($0.id) && !($0.hasTranslation && $0.translationIsProvisional != true) }
+        Self.releaseUnanswered(in: &record)
         sentences = LiveSentenceAssembler()
         partialID = nil; windowDraft = nil; directDrafts = [:]
+    }
+
+    /// The translations still on their way went with the connection. Of the last lines whose translations came in lines
+    /// of their own, those left over once each has one never got theirs: they lack a translation like any other.
+    private static func releaseUnanswered(in record: inout TranscriptRecord) {
+        var waiting: [Int] = [], answers = 0
+        for (index, line) in zip(record.segments.indices, record.segments).reversed() {
+            if !line.text.contains(where: { !$0.isWhitespace }) {
+                if line.hasTranslation { answers += 1 }
+            } else if line.hasTranslation {
+                break
+            } else if line.translationNeedsReview == true {
+                waiting.append(index)
+            }
+        }
+        for index in waiting.dropLast(answers) { record.segments[index].translationNeedsReview = nil }
     }
 
     /// Where the words that can no longer change end: what was sent after them may still be lost with the connection.
     func settledEnd(of record: TranscriptRecord) -> Double {
         let open = Set([partialID, windowDraft].compactMap { $0 } + directDrafts.values)
         return record.segments.last { !open.contains($0.id) && $0.translationIsProvisional != true }?.end ?? 0
+    }
+}
+
+extension TranscriptSegment {
+    /// Whether the line has words and no translation came for them. A live translation that couldn't be matched to its
+    /// line stands in a line of its own beside it: it is there to read, so the words aren't sent for a second one.
+    var lacksTranslation: Bool {
+        !hasTranslation && translationNeedsReview == nil && text.contains { !$0.isWhitespace }
+    }
+}
+
+extension TranscriptRecord {
+    /// Lines with nothing but a translation, whose words stand in the lines beside them.
+    var detachedTranslations: Set<UUID> {
+        var found: Set<UUID> = [], stretch: Set<UUID> = [], heard = false
+        for line in segments {
+            if !line.text.contains(where: { !$0.isWhitespace }) {
+                if line.hasTranslation { stretch.insert(line.id) }
+            } else if !line.hasTranslation, line.translationNeedsReview != nil {
+                heard = true
+            } else {
+                if heard { found.formUnion(stretch) }
+                stretch = []; heard = false
+            }
+        }
+        return heard ? found.union(stretch) : found
     }
 }

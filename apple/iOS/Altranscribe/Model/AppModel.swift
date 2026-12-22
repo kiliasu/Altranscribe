@@ -1654,7 +1654,8 @@ enum AppAlert: Equatable {
     /// Translates a finished transcript into another language: every line with words again through the LLM, and only
     /// once all of them are back do they take the place of the translation it had — which stays as it was when the
     /// LLM turns it down. A connection that goes is waited for, and the lines go on from where they were. A line that
-    /// came back as a translation alone, with no words heard to translate again, keeps the one it has.
+    /// came back as a translation alone goes when its words stand beside it, translated there now; with no words heard
+    /// to translate again, it keeps the one it has.
     private func runTranslation(_ id: UUID, into target: String) async {
         guard canTranslate(id), let index = index(of: id), records[index].targetLanguage != target,
               records[index].segments.contains(where: { $0.text.contains { !$0.isWhitespace } }) else { return }
@@ -1769,6 +1770,8 @@ enum AppAlert: Equatable {
         }
         guard let index = self.index(of: id) else { return }
         records[index].targetLanguage = target
+        let detached = records[index].detachedTranslations
+        records[index].segments.removeAll { detached.contains($0.id) }
         // Translated as it was heard, its lines kept the passages they came in; now each line is translated alone.
         records[index].preservesTranslationRanges = nil
         for line in records[index].segments.indices where records[index].segments[line].text.contains(where: { !$0.isWhitespace }) {
@@ -1792,8 +1795,7 @@ enum AppAlert: Equatable {
     func completeTranslation(_ id: UUID) async {
         guard let index = index(of: id), let target = records[index].targetLanguage, id != activeRecordID,
               !translating.contains(id) else { return }
-        let missing = records[index].segments.filter { $0.translation?.isEmpty != false && $0.text.contains { !$0.isWhitespace } }
-        await translate(missing.map(\.id), in: id, target: target)
+        await translate(records[index].segments.filter(\.lacksTranslation).map(\.id), in: id, target: target)
     }
 
     /// Asks the text service once whether it will answer: Apple Intelligence must be turned on and ready; a Gemini key
@@ -1873,7 +1875,7 @@ enum AppAlert: Equatable {
     /// Lines of a transcript that should have a translation and have none.
     private func untranslatedLines(_ id: UUID) -> [UUID] {
         guard let index = index(of: id), records[index].targetLanguage != nil else { return [] }
-        return records[index].segments.filter { $0.translation?.isEmpty != false && $0.text.contains { !$0.isWhitespace } }.map(\.id)
+        return records[index].segments.filter(\.lacksTranslation).map(\.id)
     }
 
     /// Tries a transcript's untranslated lines again in the background, sooner then less often, for as long as the
@@ -1947,7 +1949,7 @@ enum AppAlert: Equatable {
     func retryFailedTranslations() {
         guard !needsTextKey else { return }
         for record in records where record.id != activeRecordID && fileJobs[record.id] == nil && record.targetLanguage != nil {
-            let missing = record.segments.filter { $0.translation?.isEmpty != false && $0.text.contains { !$0.isWhitespace } }
+            let missing = record.segments.filter(\.lacksTranslation)
             let failures = missing.compactMap(\.translationError)
             // Lines never sent — they waited for the app, or the session ended first — go out for a whole transcript
             // translated line by line; one cut short, or translated as it was heard, sends again only what failed for a
@@ -1973,7 +1975,7 @@ enum AppAlert: Equatable {
     /// Whether a translated transcript has lines without a translation: what the library's triangle and the page's
     /// "Some lines weren't translated" both say.
     nonisolated static func missesTranslations(_ record: TranscriptRecord) -> Bool {
-        record.targetLanguage != nil && record.segments.contains { $0.translation?.isEmpty != false && $0.text.contains { !$0.isWhitespace } }
+        record.targetLanguage != nil && record.segments.contains(where: \.lacksTranslation)
     }
 
     /// A cloud model's passages, one line for each sentence: a part comes back as one passage of minutes, which would

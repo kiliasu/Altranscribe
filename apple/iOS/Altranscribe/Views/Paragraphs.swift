@@ -77,6 +77,12 @@ enum Paragraphs {
                 let text = segment.text.trimmingCharacters(in: .whitespacesAndNewlines)
                 let translation = segment.translation?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
                 guard !text.isEmpty || translation != nil else { continue }
+                // A translation that came without the words it belongs to goes on with what is being read: it is no
+                // sentence of its own, and the time it came at is no pause in the speech.
+                if text.isEmpty, let translation, !startsOne, !result.isEmpty {
+                    result[result.count - 1].translation = join(result[result.count - 1].translation ?? "", translation)
+                    continue
+                }
                 let paused = lastEnd.map { segment.start - $0 >= pause } ?? true
                 if startsOne || result.isEmpty || paused || count >= limit {
                     startsOne = false

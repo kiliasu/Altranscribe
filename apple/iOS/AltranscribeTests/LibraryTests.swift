@@ -189,6 +189,28 @@ struct FormattingTests {
         record.segments.append(TranscriptSegment(start: 2, end: 3, text: "Welcome."))
         #expect(AppModel.missesTranslations(record))
     }
+
+    @Test func aTranslationBesideItsWordsIsNotMissing() {
+        var record = TranscriptRecord(title: "Lecture", source: .microphone, language: "en", speechModel: "")
+        record.targetLanguage = "zh"
+        func line(_ start: Double, _ text: String, _ translation: String? = nil, unmatched: Bool = false) -> TranscriptSegment {
+            var line = TranscriptSegment(start: start, end: start + 1, text: text, estimated: true)
+            line.translation = translation
+            line.translationNeedsReview = unmatched ? true : nil
+            return line
+        }
+        // Words and their translations that couldn't be matched to one another, between two lines that were.
+        record.segments = [line(0, "Hello.", "你好。"), line(1, "One.", unmatched: true), line(2, "Two.", unmatched: true),
+                           line(2.5, "", "一。", unmatched: true), line(3, "", "二。", unmatched: true), line(5, "Bye.", "再见。"),
+                           // Its words were never heard.
+                           line(7, "", "谢谢。", unmatched: true)]
+        #expect(!AppModel.missesTranslations(record))
+        #expect(record.detachedTranslations == Set(record.segments[3...4].map(\.id)))
+        // Said after the last translation came: that line is still without one.
+        record.segments.append(line(9, "Three."))
+        #expect(AppModel.missesTranslations(record))
+        #expect(record.segments.filter(\.lacksTranslation).map(\.text) == ["Three."])
+    }
 }
 
 @MainActor struct FileImportTests {
