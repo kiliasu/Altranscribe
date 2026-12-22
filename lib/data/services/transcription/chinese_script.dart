@@ -43,8 +43,9 @@ typedef _MapDart = int Function(
 final _map = DynamicLibrary.open('kernel32.dll')
     .lookupFunction<_MapNative, _MapDart>('LCMapStringEx');
 
-/// Our Chinese language option is Simplified Chinese. Do not change Japanese
-/// kanji or text in other languages, and do not depend on the UI locale.
+/// Our Chinese language option is Simplified Chinese, with full-width
+/// punctuation. Do not change Japanese kanji or text in other languages,
+/// and do not depend on the UI locale.
 String normalizeChineseScript(String text, String language) {
   if (text.isEmpty ||
       !const {
@@ -55,6 +56,24 @@ String normalizeChineseScript(String text, String language) {
       }.contains(language.toLowerCase())) {
     return text;
   }
+  return chinesePunctuation(_simplified(text));
+}
+
+const _fullWidth = {',': '，', ':': '：', ';': '；', '?': '？', '!': '！', '.': '。'};
+
+/// Punctuation that follows a Chinese character in its full-width form, as
+/// some models write a comma or question mark the ASCII way. A full stop
+/// only where a sentence ends, so file names and ellipses stay; what stands
+/// between digits or Latin letters, such as 1,000 or a web address, stays.
+String chinesePunctuation(String text) => text.replaceAllMapped(
+  RegExp(
+    r'(?<=\p{Script=Han})(?:([,:;?!])|\.(?=\s|$|\p{Script=Han}))[ \t]*',
+    unicode: true,
+  ),
+  (match) => _fullWidth[match[1] ?? '.']!,
+);
+
+String _simplified(String text) {
   if (Platform.isAndroid) {
     if (_androidChinese == null) {
       throw StateError('Chinese script converter is not initialized');

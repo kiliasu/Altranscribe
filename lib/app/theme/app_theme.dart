@@ -1,6 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'package:altranscribe/shared/ui/expressive.dart';
+import 'package:altranscribe/shared/ui/press.dart';
+import 'package:altranscribe/shared/ui/tones.dart';
+import 'package:altranscribe/shared/ui/radius.dart';
 
 enum AppPalette { amber, baseline }
 
@@ -93,6 +96,12 @@ ThemeData altranscribeTheme(
       onTertiaryFixedVariant: const Color(0xFF633B48),
     );
   }
+  // The second colour family is a shade of the surface: nothing outside
+  // the main action stands out by colour.
+  colors = colors.copyWith(
+    secondaryContainer: colors.surfaceContainerHighest,
+    onSecondaryContainer: colors.onSurface,
+  );
   TextStyle style(
     double size,
     double height,
@@ -116,13 +125,13 @@ ThemeData altranscribeTheme(
     displayMedium: style(45, 52, 500, 0, emphasized: true),
     displaySmall: style(36, 44, 500, 0, emphasized: true),
     headlineLarge: style(32, 40, 500, 0, emphasized: true),
-    headlineMedium: style(28, 36, 500, 0, emphasized: true),
+    headlineMedium: style(24, 32, 600, 0),
     headlineSmall: style(24, 32, 500, 0),
     titleLarge: style(22, 28, 700, 0, emphasized: true),
-    titleMedium: style(16, 24, 700, .15),
-    titleSmall: style(14, 20, 700, .1),
-    bodyLarge: style(16, 24, 400, .5),
-    bodyMedium: style(14, 20, 400, .25),
+    titleMedium: style(16, 24, 600, .15),
+    titleSmall: style(14, 20, 600, .1),
+    bodyLarge: style(16, 24, 400, .15),
+    bodyMedium: style(14, 20, 400, .1),
     bodySmall: style(12, 16, 400, .4),
     labelLarge: style(14, 20, 500, .1),
     labelMedium: style(12, 16, 500, .5),
@@ -137,59 +146,117 @@ ThemeData altranscribeTheme(
     scaffoldBackgroundColor: colors.surface,
     visualDensity: VisualDensity.standard,
     materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-    navigationBarTheme: NavigationBarThemeData(
-      backgroundColor: colors.surfaceContainer,
-      indicatorColor: colors.secondaryContainer,
-      height: 80,
-      labelTextStyle: WidgetStatePropertyAll(type.labelMedium),
+    // Nothing ripples: a press is a shade that comes and goes
+    // (lib/shared/ui/press.dart), drawn by the controls themselves.
+    splashFactory: NoSplash.splashFactory,
+    splashColor: Colors.transparent,
+    highlightColor: Colors.transparent,
+    hoverColor: Colors.transparent,
+    focusColor: Colors.transparent,
+    // Menus are paper with a hairline; their items shade as rows do.
+    menuTheme: MenuThemeData(
+      style: MenuStyle(
+        backgroundColor: WidgetStatePropertyAll(colors.floatTone),
+        surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
+        elevation: const WidgetStatePropertyAll(8),
+        shadowColor: WidgetStatePropertyAll(
+          Colors.black.withValues(alpha: .35),
+        ),
+        padding: const WidgetStatePropertyAll(EdgeInsets.all(4)),
+        shape: WidgetStatePropertyAll(
+          RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(AltRadius.large),
+            side: BorderSide(color: colors.hairlineTone),
+          ),
+        ),
+      ),
     ),
-    cardTheme: CardThemeData(
-      elevation: 0,
-      color: colors.surfaceContainerLow,
-      margin: EdgeInsets.zero,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+    menuButtonTheme: MenuButtonThemeData(
+      style:
+          MenuItemButton.styleFrom(
+            minimumSize: const Size(0, 36),
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            textStyle: type.bodyMedium,
+            foregroundColor: colors.onSurface,
+            iconColor: colors.onSurfaceVariant,
+            overlayColor: Colors.transparent,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(AltRadius.small),
+            ),
+          ).copyWith(
+            backgroundBuilder: altStateLayer(
+              hover: colors.hoverTone,
+              pressed: colors.pressedTone,
+              borderRadius: BorderRadius.circular(AltRadius.small),
+              focusShade: true,
+            ),
+          ),
     ),
     dialogTheme: DialogThemeData(
-      elevation: 6,
+      elevation: 12,
+      shadowColor: Colors.black.withValues(alpha: .45),
       barrierColor: const Color(0x52000000),
-      backgroundColor: colors.surfaceContainerHigh,
+      backgroundColor: colors.floatTone,
       surfaceTintColor: Colors.transparent,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
-      titleTextStyle: style(24, 32, 400, 0),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AltRadius.inner),
+        side: BorderSide(color: colors.hairlineTone),
+      ),
+      titleTextStyle: style(18, 26, 600, 0),
       contentTextStyle: type.bodyMedium?.copyWith(
         color: colors.onSurfaceVariant,
       ),
     ),
-    chipTheme: ChipThemeData(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-      labelStyle: type.labelLarge!.copyWith(
-        color: WidgetStateColor.resolveWith(
-          (states) => states.contains(WidgetState.selected)
-              ? colors.onSecondaryContainer
-              : colors.onSurfaceVariant,
-        ),
-      ),
-      iconTheme: IconThemeData(color: colors.onSurfaceVariant, size: 18),
-      padding: const EdgeInsets.symmetric(horizontal: 8),
-      showCheckmark: true,
-      selectedColor: colors.secondaryContainer,
-      side: BorderSide(color: colors.outlineVariant),
-    ),
     inputDecorationTheme: InputDecorationThemeData(
       filled: true,
-      fillColor: colors.surfaceContainerHighest,
-      border: const UnderlineInputBorder(),
-      enabledBorder: UnderlineInputBorder(
-        borderSide: BorderSide(color: colors.onSurfaceVariant),
+      fillColor: colors.fieldTone,
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(AltRadius.control),
+        borderSide: BorderSide.none,
       ),
-      contentPadding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(AltRadius.control),
+        borderSide: BorderSide.none,
+      ),
+      disabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(AltRadius.control),
+        borderSide: BorderSide.none,
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(AltRadius.control),
+        borderSide: BorderSide(color: colors.onSurface, width: 1.5),
+      ),
+      errorBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(AltRadius.control),
+        borderSide: BorderSide(color: colors.error, width: 1.5),
+      ),
+      // Labels stand above fields (AltField); none floats inside one.
+      floatingLabelBehavior: FloatingLabelBehavior.never,
+      isDense: true,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
     ),
+    // Buttons are rounded rectangles, not pills, and shade rather than
+    // ripple. The main action is in ink, black on light and white on
+    // dark, not in a seed colour; red is kept for recording and harm.
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
-        minimumSize: const Size(40, 40),
+        minimumSize: const Size(40, 36),
         padding: const EdgeInsets.symmetric(horizontal: 16),
         textStyle: type.labelLarge,
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        backgroundColor: colors.onSurface,
+        foregroundColor: colors.surface,
+        disabledBackgroundColor: colors.onSurface.withValues(alpha: .12),
+        disabledForegroundColor: colors.onSurface.withValues(alpha: .38),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AltRadius.control),
+        ),
+        overlayColor: Colors.transparent,
+        backgroundBuilder: altStateLayer(
+          hover: colors.surface.withValues(alpha: .12),
+          pressed: colors.surface.withValues(alpha: .22),
+          borderRadius: BorderRadius.circular(AltRadius.control),
+        ),
       ),
     ),
     textButtonTheme: TextButtonThemeData(
@@ -197,32 +264,179 @@ ThemeData altranscribeTheme(
         minimumSize: const Size(32, 32),
         padding: const EdgeInsets.symmetric(horizontal: 12),
         textStyle: type.labelLarge,
+        foregroundColor: colors.onSurface,
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AltRadius.small),
+        ),
+        overlayColor: Colors.transparent,
+        backgroundBuilder: altStateLayer(
+          hover: colors.hoverTone,
+          pressed: colors.pressedTone,
+          borderRadius: BorderRadius.circular(AltRadius.small),
+        ),
       ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
-        minimumSize: const Size(40, 40),
+        minimumSize: const Size(40, 36),
         padding: const EdgeInsets.symmetric(horizontal: 16),
         textStyle: type.labelLarge,
-        side: BorderSide(color: colors.outline),
+        foregroundColor: colors.onSurface,
+        side: BorderSide(color: colors.hairlineTone),
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AltRadius.control),
+        ),
+        overlayColor: Colors.transparent,
+        backgroundBuilder: altStateLayer(
+          hover: colors.hoverTone,
+          pressed: colors.pressedTone,
+          borderRadius: BorderRadius.circular(AltRadius.control),
+        ),
       ),
     ),
+    iconButtonTheme: IconButtonThemeData(
+      style:
+          IconButton.styleFrom(
+            minimumSize: const Size(36, 36),
+            iconSize: 20,
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            foregroundColor: colors.onSurfaceVariant,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(AltRadius.small),
+            ),
+            overlayColor: Colors.transparent,
+          ).copyWith(
+            backgroundBuilder: altStateLayer(
+              hover: colors.hoverTone,
+              pressed: colors.pressedTone,
+              borderRadius: BorderRadius.circular(AltRadius.small),
+            ),
+          ),
+    ),
+    checkboxTheme: CheckboxThemeData(
+      fillColor: WidgetStateProperty.resolveWith(
+        (states) => !states.contains(WidgetState.selected)
+            ? null
+            : states.contains(WidgetState.disabled)
+            ? colors.onSurface.withValues(alpha: .38)
+            : colors.onSurface,
+      ),
+      checkColor: WidgetStatePropertyAll(colors.surface),
+      // The row around a box shades on hover; the box keeps no halo.
+      overlayColor: const WidgetStatePropertyAll(Colors.transparent),
+      splashRadius: 0,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5)),
+      side: WidgetStateBorderSide.resolveWith(
+        (states) => BorderSide(
+          width: 1.5,
+          color: states.contains(WidgetState.selected)
+              ? Colors.transparent
+              : colors.onSurface.withValues(
+                  alpha: states.contains(WidgetState.disabled) ? .2 : .45,
+                ),
+        ),
+      ),
+    ),
+    radioTheme: RadioThemeData(
+      fillColor: WidgetStateProperty.resolveWith(
+        (states) =>
+            states.contains(WidgetState.selected) &&
+                !states.contains(WidgetState.disabled)
+            ? colors.onSurface
+            : states.contains(WidgetState.disabled)
+            ? colors.onSurface.withValues(alpha: .2)
+            : colors.onSurface.withValues(alpha: .45),
+      ),
+      overlayColor: const WidgetStatePropertyAll(Colors.transparent),
+      splashRadius: 0,
+    ),
+    // Progress is a thin line of ink over a shade of ink.
+    progressIndicatorTheme: ProgressIndicatorThemeData(
+      color: colors.onSurface,
+      linearTrackColor: colors.trackTone,
+      circularTrackColor: Colors.transparent,
+      linearMinHeight: 3,
+      borderRadius: BorderRadius.circular(2),
+      trackGap: 0,
+      stopIndicatorRadius: 0,
+      strokeWidth: 2,
+      strokeCap: StrokeCap.round,
+    ),
+    // A thin track and a round handle; the value is written beside it.
     sliderTheme: SliderThemeData(
       // ignore: deprecated_member_use
-      year2023: false,
-      trackHeight: 40,
+      year2023: true,
+      trackHeight: 4,
       trackShape: const AltSliderTrack(),
-      trackGap: 6,
-      padding: const EdgeInsets.symmetric(vertical: 14),
-      thumbSize: WidgetStateProperty.resolveWith(
-        (states) => Size(states.contains(WidgetState.pressed) ? 2 : 4, 68),
+      thumbShape: AltSliderThumb(dark: dark, edge: colors.hairlineTone),
+      overlayShape: SliderComponentShape.noOverlay,
+      padding: const EdgeInsets.symmetric(
+        horizontal: AltSliderThumb.radius,
+        vertical: 12,
       ),
       tickMarkShape: SliderTickMarkShape.noTickMark,
-      activeTrackColor: colors.primary,
-      inactiveTrackColor: colors.secondaryContainer,
-      inactiveTickMarkColor: colors.onSecondaryContainer,
+      showValueIndicator: ShowValueIndicator.never,
+      activeTrackColor: colors.onSurface,
+      inactiveTrackColor: colors.onSurface.withValues(alpha: .16),
+      disabledActiveTrackColor: colors.onSurface.withValues(alpha: .38),
+      disabledInactiveTrackColor: colors.onSurface.withValues(alpha: .12),
+      thumbColor: dark ? colors.onSurface : colors.surfaceContainerLowest,
+      disabledThumbColor: dark
+          ? colors.onSurface.withValues(alpha: .38)
+          : colors.surfaceContainerLowest,
+    ),
+    tooltipTheme: TooltipThemeData(
+      decoration: BoxDecoration(
+        color: colors.inverseSurface,
+        borderRadius: BorderRadius.circular(6),
+      ),
+      textStyle: type.bodySmall?.copyWith(
+        color: colors.onInverseSurface,
+        letterSpacing: 0,
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+      waitDuration: const Duration(milliseconds: 500),
+    ),
+    // A message floats as paper, as the session's bar does.
+    snackBarTheme: SnackBarThemeData(
+      behavior: SnackBarBehavior.floating,
+      backgroundColor: colors.floatTone,
+      contentTextStyle: type.bodyMedium?.copyWith(color: colors.onSurface),
+      actionTextColor: colors.onSurface,
+      elevation: 4,
+      width: 360,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AltRadius.large),
+        side: BorderSide(color: colors.hairlineTone),
+      ),
+    ),
+    scrollbarTheme: ScrollbarThemeData(
+      thickness: WidgetStateProperty.resolveWith(
+        (states) =>
+            states.contains(WidgetState.hovered) ||
+                states.contains(WidgetState.dragged)
+            ? 8
+            : 6,
+      ),
+      radius: const Radius.circular(3),
+      crossAxisMargin: 2,
+      thumbColor: WidgetStateProperty.resolveWith(
+        (states) => colors.onSurface.withValues(
+          alpha: states.contains(WidgetState.dragged)
+              ? .45
+              : states.contains(WidgetState.hovered)
+              ? .32
+              : .2,
+        ),
+      ),
+      trackVisibility: const WidgetStatePropertyAll(false),
+    ),
+    textSelectionTheme: TextSelectionThemeData(
+      cursorColor: colors.onSurface,
+      selectionColor: colors.onSurface.withValues(alpha: .16),
+      selectionHandleColor: colors.onSurface,
     ),
   );
 }

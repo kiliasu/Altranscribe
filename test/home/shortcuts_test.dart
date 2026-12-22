@@ -55,10 +55,7 @@ void main() {
   testWidgets(
     'the keyboard moves between pages, sizes text and runs a session',
     (tester) async {
-      tester.view.physicalSize = const Size(1200, 820);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
+      useWindow(tester, const Size(1200, 820));
       final live = fakeController();
       addTearDown(live.dispose);
       // One transcript, so the library has something to search.
@@ -107,7 +104,7 @@ void main() {
       expect(live.interface['textSize'], 22);
 
       // A dialog over the page keeps the keys to itself.
-      await tester.tap(find.text('音频选择'));
+      await tester.tap(find.byKey(const Key('home-audio-devices')));
       await tester.pumpAndSettle();
       await press(tester, LogicalKeyboardKey.digit2);
       expect(find.byKey(const Key('record-search')), findsNothing);

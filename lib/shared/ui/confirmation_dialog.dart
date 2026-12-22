@@ -19,6 +19,7 @@ Future<bool> confirmRemoval(
           content: Text(message),
           actions: [
             TextButton(
+              clipBehavior: Clip.none,
               onPressed: () => Navigator.pop(context, false),
               child: Text(t('cancel')),
             ),

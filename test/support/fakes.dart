@@ -14,6 +14,10 @@ import 'package:altranscribe/data/services/translation/translation_terms.dart';
 import 'package:altranscribe/data/services/models/model_catalog.dart';
 import 'package:altranscribe/data/services/files/text_cleanup.dart';
 
+import 'harness.dart';
+
+export 'harness.dart';
+
 // Test doubles for audio capture, inference and translation.
 class FakeAudio extends AudioService {
   final events = <Map<String, Object?>>[];
@@ -117,19 +121,21 @@ class MemoryStore extends RecordStore {
   }
 
   @override
-  Future<List<TranscriptRecord>> loadRecords() async =>
-      values.values.map(TranscriptRecord.fromJson).toList();
+  Future<RecordLibrary> loadLibrary() async => (
+    records: values.values.map(TranscriptRecord.fromJson).toList(),
+    unreadable: 0,
+  );
 }
 
 RealtimeController fakeController({ModelCatalog? catalog}) =>
-    RealtimeController(
-      audio: FakeAudio(),
-      engine: FakeEngine(),
-      store: MemoryStore(),
-      translator: FakeTranslator(),
-      recordSummarizer: FakeTranslator(),
-      catalog: catalog ?? FakeModelCatalog(),
-    )..initialized = true;
+    testController(
+        recordSummarizer: FakeTranslator(),
+        catalog: catalog ?? FakeModelCatalog(),
+      )
+      ..initialized = true
+      // A speech model is chosen, as after a first run; tests of the first
+      // run clear it.
+      ..model = r'C:\models\ggml-large-v3-turbo.bin';
 
 class FakeModelCatalog extends ModelCatalog {
   FakeModelCatalog() : super(Directory('build/test-models'));

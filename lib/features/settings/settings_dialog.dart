@@ -1,6 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:altranscribe/shared/ui/notice.dart';
+import 'package:altranscribe/shared/ui/motion.dart';
+import 'package:altranscribe/shared/ui/page_layout.dart';
 
+import 'package:altranscribe/app/l10n/localized_issue.dart';
 import 'package:altranscribe/app/l10n/strings.dart';
 import 'package:altranscribe/features/transcription/realtime_controller.dart';
 
@@ -58,28 +61,16 @@ abstract class SettingsDialogState<T extends SettingsDialog> extends State<T>
       await operation();
       if (close && mounted) Navigator.pop(context);
     } catch (e) {
-      final key = e.toString().replaceFirst(
-        RegExp(r'^(FormatException|Bad state):\s*'),
-        '',
-      );
-      if (mounted) {
-        setState(
-          () => error = strings.containsKey(key) ? t(key) : e.toString(),
-        );
-      }
+      if (mounted) setState(() => error = e.toString());
     } finally {
       if (mounted) setState(() => busy = false);
     }
   }
 
-  Widget gap() => const SizedBox(height: 12);
+  Widget gap() => const SizedBox(height: AltGap.m);
 
-  Widget choices(List<Widget> children) => Material(
-    color: Theme.of(context).colorScheme.surfaceContainerLowest,
-    borderRadius: BorderRadius.circular(16),
-    clipBehavior: Clip.antiAlias,
-    child: Column(children: children),
-  );
+  /// A list to choose from: rows on the dialog itself, hairlines between.
+  Widget choices(List<Widget> children) => AltRows(children: children);
 
   @override
   Widget build(BuildContext context) => AlertDialog(
@@ -92,36 +83,70 @@ abstract class SettingsDialogState<T extends SettingsDialog> extends State<T>
       maxHeight: MediaQuery.sizeOf(context).height * .85,
     ),
     titlePadding: const EdgeInsets.fromLTRB(24, 24, 24, 16),
-    contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+    // Rows reach 12 px past the text, as on the pages; the rest is inset.
+    contentPadding: const EdgeInsets.symmetric(horizontal: 12),
     actionsPadding: const EdgeInsets.fromLTRB(24, 24, 24, 24),
     title: Text(t(title)),
     content: SizedBox(
-      width: 512,
-      child: SingleChildScrollView(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (controller.active && !allowDuringSession) ...[
-              AltNotice(t('settingsLocked')),
-              gap(),
-            ],
-            ...contents(),
-            if (busy) ...[gap(), const LinearProgressIndicator()],
-            if (error != null) ...[
-              gap(),
-              AltNotice.error(error!, selectable: true),
-            ],
+      width: 512 + 2 * altRowBleed,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Flexible(
+            child: EdgeFade(
+              top: 12,
+              bottom: 16,
+              color: DialogTheme.of(context).backgroundColor,
+              scrollAware: true,
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (final child in [
+                      if (controller.active && !allowDuringSession) ...[
+                        AltNotice(t('settingsLocked')),
+                        gap(),
+                      ],
+                      ...contents(),
+                      if (busy) ...[gap(), const LinearProgressIndicator()],
+                    ])
+                      altBleeds(child) ? child : pageInset(child),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          // Show failures beside the actions even when the form is long.
+          // A verbose service reply scrolls independently of the controls.
+          if (error != null) ...[
+            gap(),
+            pageInset(
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.sizeOf(context).height * .2,
+                ),
+                child: SingleChildScrollView(
+                  primary: false,
+                  child: AltNotice.error(
+                    localizedIssue(error!, widget.english),
+                    selectable: true,
+                  ),
+                ),
+              ),
+            ),
           ],
-        ),
+        ],
       ),
     ),
     actions: [
       TextButton(
+        clipBehavior: Clip.none,
         onPressed: () => Navigator.pop(context),
         child: Text(t('cancel')),
       ),
-      TextButton(
+      FilledButton(
         onPressed: canSave ? () => run(save, close: true) : null,
         child: Text(t('save')),
       ),

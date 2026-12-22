@@ -13,10 +13,49 @@ import 'package:altranscribe/data/services/files/pause_cutter.dart';
 import 'package:altranscribe/data/services/files/text_cleanup.dart';
 import 'package:altranscribe/data/services/files/sentence_merger.dart';
 
+/// Outcome of this run, independent of the last visible record. A speech
+/// pass alone does not settle a file that still has text work waiting.
+class FileBatchResult {
+  FileBatchResult(this.total);
+  final int total;
+  int completed = 0;
+  // This file's speech is already on disk even if a later text step fails
+  // or the user cancels while waiting for the next file.
+  final transcribedPaths = <String>{};
+  int failedFiles = 0;
+  int failedTranslations = 0;
+  bool termsFailed = false;
+  bool refinementFailed = false;
+  bool summaryFailed = false;
+  bool cancelled = false;
+  String? cloudCleanupWarning;
+
+  bool get successful =>
+      completed == total &&
+      !cancelled &&
+      failedTranslations == 0 &&
+      !termsFailed &&
+      !refinementFailed &&
+      !summaryFailed &&
+      cloudCleanupWarning == null;
+
+  void _settled(TranscriptRecord record) {
+    if (record.status == 'error') failedFiles++;
+    if (record.status == 'completed') completed++;
+    failedTranslations += record.lines
+        .where((line) => line.translationStatus == 'failed')
+        .length;
+    termsFailed |= record.translationTermsError != null;
+    refinementFailed |= record.cleanupStatus == 'failed';
+    summaryFailed |= record.summaryStatus == 'failed';
+  }
+}
+
 /// One offline file at a time, using the session's already prepared services.
 class FileTranscriber {
-  FileTranscriber(this.decoder);
+  FileTranscriber(this.decoder, {this.batch});
   final AudioFileDecoder decoder;
+  final FileBatchResult? batch;
   bool cancelled = false;
 
   /// What the file is going through, and when that began and last moved
@@ -37,6 +76,12 @@ class FileTranscriber {
   /// runs ahead while a long piece collects before its request.
   int processedMs = 0;
   int decodedMs = 0;
+
+  // The progress bar and ETA use attempts. Only successful answers count
+  // as translated. Cancelled and unstarted lines belong to neither count.
+  int translatedLines = 0;
+  int failedTranslations = 0;
+  int get processedTranslations => translatedLines + failedTranslations;
 
   /// The file's length, when the decoder can tell it without decoding.
   int? durationMs;
@@ -64,6 +109,7 @@ class FileTranscriber {
     required TranslationService translator,
     required RecordStore store,
     required CleanupOptions options,
+    String? textIssue,
     required void Function() onChanged,
     int chunkSeconds = 20,
     PauseCutter? cutter,
@@ -84,6 +130,7 @@ class FileTranscriber {
         translator: translator,
         store: store,
         options: options,
+        textIssue: textIssue,
         onChanged: onChanged,
         parallel: parallel,
         translationContext: translationContext,
@@ -157,6 +204,7 @@ class FileTranscriber {
       }
       if (!cancelled) {
         await _saveNow();
+        batch?.transcribedPaths.add(record.inputFile!);
         return true;
       }
     } catch (e) {
@@ -179,6 +227,7 @@ class FileTranscriber {
     required TranslationService translator,
     required RecordStore store,
     required CleanupOptions options,
+    String? textIssue,
     required void Function() onChanged,
     int parallel = 1,
     TranslationContextPolicy translationContext =
@@ -188,6 +237,32 @@ class FileTranscriber {
     try {
       if (cancelled) return;
 
+      if (textIssue != null) {
+        if (options.enabled) {
+          record.cleanupStatus = 'failed';
+          record.cleanupError = textIssue;
+        }
+        if (record.targetLanguage != null) {
+          for (final line in record.lines.where(
+            (line) => line.needsTranslation,
+          )) {
+            if (record.targetLanguage == record.language) {
+              line.translation = line.displayText;
+              line.translationStatus = 'done';
+              translatedLines++;
+            } else {
+              line.translationStatus = 'failed';
+              line.translationError = textIssue;
+              failedTranslations++;
+            }
+          }
+        }
+        if (record.summaryStatus == 'pending') {
+          record.summaryStatus = record.lines.isEmpty ? 'empty' : 'failed';
+          record.summaryError = textIssue;
+        }
+        return;
+      }
       Future<void> clean(bool translation) async {
         if (!options.spellingEnabled || cancelled) return;
         stage = translation ? 'fileCleaningTranslation' : 'fileCleaning';
@@ -260,8 +335,12 @@ class FileTranscriber {
             }
           } catch (e) {
             if (cancelled) return;
-            record.cleanupStatus = 'failed';
-            record.cleanupError = e.toString();
+            if (joining) {
+              record.cleanupStatus = 'failed';
+              record.cleanupError = e.toString();
+            } else {
+              record.translationTermsError = e.toString();
+            }
           }
           await _saveNow();
         }
@@ -308,6 +387,30 @@ class FileTranscriber {
     }
   }
 
+  /// Resume only missing text. Keep the speech status, edits, timing and
+  /// existing translations intact and checkpoint progress like a file run.
+  Future<void> fillMissing({
+    required TranscriptRecord record,
+    required TranslationService translator,
+    required RecordStore store,
+    required TranslationContextPolicy context,
+    required int parallel,
+    required void Function() onChanged,
+    bool Function(TranscriptLine)? include,
+    bool stopOnFailure = false,
+  }) async {
+    if (!record.canFillTranslations) return;
+    _begin(record, store, onChanged);
+    await _translateLines(
+      record,
+      translator,
+      context,
+      parallel,
+      include: include,
+      stopOnFailure: stopOnFailure,
+    );
+  }
+
   /// Translates the lines in order, [parallel] at a time: an online service
   /// answers several requests as fast as one, and a local server queues or
   /// batches them. Each line keeps its own state, so a slow or failed line
@@ -316,12 +419,18 @@ class FileTranscriber {
     TranscriptRecord record,
     TranslationService translator,
     TranslationContextPolicy translationContext,
-    int parallel,
-  ) async {
-    final lines = record.lines.toList();
+    int parallel, {
+    bool Function(TranscriptLine)? include,
+    bool stopOnFailure = false,
+  }) async {
+    final lines = record.lines
+        .where((line) => line.needsTranslation && (include?.call(line) ?? true))
+        .toList();
     var next = 0;
     Future<void> worker() async {
-      while (!cancelled && next < lines.length) {
+      while (!cancelled &&
+          next < lines.length &&
+          (!stopOnFailure || failedTranslations == 0)) {
         final line = lines[next++];
         line.translationStatus = 'pending';
         _changedSoon();
@@ -340,11 +449,19 @@ class FileTranscriber {
             line.translationStatus = 'interrupted';
             return;
           }
+          if (translation.trim().isEmpty) {
+            throw const FormatException('incompleteTranslation');
+          }
           line.translation = translation;
+          line.revisedTranslation = null;
+          line.translationError = null;
           line.translationStatus = 'done';
+          translatedLines++;
         } catch (e) {
           line.translationStatus = cancelled ? 'interrupted' : 'failed';
-          if (!cancelled) line.translationError = e.toString();
+          if (cancelled) return;
+          failedTranslations++;
+          line.translationError = e.toString();
         }
         progressAt = DateTime.now();
         _saveSoon();
@@ -383,14 +500,15 @@ class FileTranscriber {
     });
   }
 
-  /// A write that fails is reported by the next save that waits, so a file
-  /// that goes on for a while still learns of a full disk.
+  /// Snapshots are full replacements and RecordStore serializes them.
+  /// A later durable snapshot supersedes a transient checkpoint failure.
   Future<void> _write() async {
     final record = _record;
     final store = _store;
     if (record == null || store == null) return;
     try {
       await store.save(record);
+      _saveFailure = null;
     } catch (e) {
       _saveFailure = e;
     }
@@ -428,5 +546,6 @@ class FileTranscriber {
       record.summaryStatus = 'interrupted';
     }
     await _saveNow();
+    batch?._settled(record);
   }
 }

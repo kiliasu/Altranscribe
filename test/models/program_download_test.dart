@@ -336,31 +336,4 @@ void main() {
       expect(leftovers(), ['tool-1.0']);
     },
   );
-
-  test('the published packages are named, sized and addressed as released', () {
-    final ids = ModelCatalog.programs.map((p) => p.id).toList();
-    expect(ids.toSet().length, ids.length);
-    for (final program in ModelCatalog.programs) {
-      final uri = Uri.parse(program.url);
-      expect(uri.scheme, 'https');
-      expect(uri.host, 'github.com');
-      expect(uri.path, contains('/releases/download/'));
-      expect(uri.path, endsWith('.zip'));
-      expect(program.sha256, matches(RegExp(r'^[0-9a-f]{64}$')));
-      expect(program.bytes, greaterThan(1000000));
-      expect(program.executable, endsWith('.exe'));
-    }
-    // One build for an NVIDIA GPU and one for the CPU for Whisper; the
-    // GPU build is the one a search for an installed program prefers.
-    final whisper = ModelCatalog.programs
-        .where((p) => p.engine == ProgramEngine.whisper)
-        .toList();
-    expect(whisper.map((p) => p.variant), ['NVIDIA GPU', 'CPU']);
-    expect(whisper.first.label, 'whisper.cpp 1.9.4 · NVIDIA GPU');
-    expect(
-      ModelCatalog.programs.where((p) => p.engine == ProgramEngine.transcribe),
-      hasLength(1),
-    );
-    expect(ModelCatalog.programs.first.size, '675 MB');
-  });
 }

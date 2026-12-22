@@ -1,5 +1,7 @@
-import 'package:altranscribe/features/records/record_detail_dialog.dart';
+import 'package:altranscribe/features/records/record_page.dart';
 import 'package:altranscribe/shared/ui/page_layout.dart';
+import 'package:altranscribe/shared/ui/tones.dart';
+import 'package:altranscribe/shared/ui/window_bar.dart';
 import 'package:altranscribe/app/l10n/localized_issue.dart';
 import 'package:altranscribe/shared/ui/confirmation_dialog.dart';
 import 'package:altranscribe/shared/ui/elapsed_text.dart';
@@ -7,6 +9,7 @@ import 'package:altranscribe/shared/ui/motion.dart';
 import 'package:altranscribe/shared/ui/notice.dart';
 import 'package:altranscribe/shared/ui/transcript_tile.dart';
 import 'package:altranscribe/shared/ui/transcript_scroll_controller.dart';
+import 'package:altranscribe/features/records/batch_export.dart';
 import 'package:altranscribe/features/records/records_screen.dart';
 import 'package:altranscribe/features/records/record_labels.dart';
 import 'package:altranscribe/features/remote/devices_screen.dart';
@@ -14,9 +17,11 @@ import 'package:altranscribe/features/settings/settings_screen.dart';
 import 'package:altranscribe/data/models/transcript_record.dart';
 
 import 'dart:async';
+import 'dart:ui' show AppExitResponse;
 import 'dart:math' as math;
 
-import 'package:flutter/rendering.dart' show ScrollDirection;
+import 'package:flutter/gestures.dart' show kBackMouseButton;
+import 'package:flutter/rendering.dart' show RenderProxyBox, ScrollDirection;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 
@@ -31,13 +36,14 @@ import 'package:altranscribe/features/transcription/realtime_controller.dart';
 import 'package:altranscribe/features/settings/audio_settings_dialog.dart';
 import 'package:altranscribe/features/settings/model_settings_dialog.dart';
 import 'package:altranscribe/features/settings/translation_settings_dialog.dart';
-import 'package:altranscribe/features/settings/context_settings_dialog.dart';
 import 'package:altranscribe/features/settings/caption_settings_dialog.dart';
 import 'package:altranscribe/features/files/file_import_panel.dart';
 import 'package:altranscribe/data/services/files/text_cleanup.dart';
 import 'package:altranscribe/data/services/files/audio_file_decoder.dart';
 import 'package:altranscribe/shared/platform/mobile_platform.dart';
 import 'package:altranscribe/data/services/cloud/cloud_provider.dart';
+import 'package:altranscribe/shared/ui/press.dart';
+import 'package:altranscribe/shared/ui/controls.dart';
 
 class AltranscribeHome extends StatefulWidget {
   const AltranscribeHome({
@@ -74,19 +80,61 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
   int sessionShape = math.Random().nextInt(AltLoading.shapeCount);
   bool get confirmingDiscard => live.discardConfirmationPending;
   String recordQuery = '';
+
+  /// The records picked in the library to be exported together, by id; null
+  /// while none are being picked.
+  Set<String>? picked;
+
+  /// The transcript open as the library's page of it, by id; null while
+  /// the library shows its list.
+  String? recordId;
+
+  /// How many transcripts have been opened: each opening starts at its
+  /// top.
+  int recordOpenings = 0;
+
+  /// The transcript whose page was just closed, see
+  /// [RecordsScreen.returnTo].
+  String? closedRecord;
+
+  /// The transcript the library shows as a page, while it still exists.
+  TranscriptRecord? get libraryRecord => page != 1 || recordId == null
+      ? null
+      : live.records.where((record) => record.id == recordId).firstOrNull;
   bool get showSession =>
       session && !live.backgroundFinishing && !minimized && page == 0;
   bool get narrow => MediaQuery.sizeOf(context).width < 840;
+
+  /// How far above the window's foot the bars float: above the tab bar on
+  /// a phone.
+  double get floatBottom => narrow ? 72 : 20;
+
+  /// The height of what floats over a page's end, the picking bar and the
+  /// corner a running session is kept in, as last laid out.
+  double floating = 0;
   bool fileMode = false;
   bool microphone = true;
   bool systemAudio = false;
   bool translate = true;
   bool get directTranslation =>
       live.cloudSpeech && live.cloudDirectTranslation && translate && !fileMode;
+
+  /// Whether the running session translates by speech directly: as its
+  /// record says, or until the record exists, as it was started.
+  bool get sessionDirect => live.record?.directTranslation ?? directTranslation;
   bool get automaticLanguage =>
       live.cloudSpeech && (live.cloudAutoLanguage || directTranslation);
   RealtimeController get live => widget.realtime;
   bool get session => live.active;
+
+  /// Start and what stands in its way stay at the start page's foot unless
+  /// a live session runs, whose corner panel then stands for it.
+  bool get startFoot => !session || live.backgroundFinishing;
+
+  /// The session's bar drops its level meter, backlog and text-size buttons
+  /// where the room beside the sidebar is short, as it does on a phone.
+  bool get tightBar =>
+      narrow || MediaQuery.sizeOf(context).width - railWidth - 32 < 660;
   bool get paused => live.phase == SessionPhase.paused;
   bool get sharing => live.sharedHost.running;
   String sourceLanguage = 'English';
@@ -103,6 +151,10 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
   List<String> filePaths = [];
   final openFiles = FilePickRequest();
   final searchFocus = FocusNode();
+
+  /// The way back from a transcript's page; whether it had the keyboard
+  /// when pressed says how the page was left.
+  final closeRecordFocus = FocusNode(debugLabel: 'close record');
   String preferredSpellings = '';
   final scrollBucket = PageStorageBucket();
   late final sessionScroll = TranscriptScrollController(
@@ -137,9 +189,90 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
   int transcriptRevision = -1;
   String? anchorRecord;
 
+  AppLifecycleListener? _lifecycle;
+  bool _exitPrompt = false;
+
+  Future<AppExitResponse> _requestExit() async {
+    if (_exitPrompt) return AppExitResponse.cancel;
+    if (!live.hasUnfinishedWork) return AppExitResponse.exit;
+    _exitPrompt = true;
+    var waiting = false;
+    var failed = false;
+    try {
+      final exit = await showAltDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (context) => StatefulBuilder(
+          builder: (context, update) {
+            final recording =
+                live.active &&
+                !live.processingFiles &&
+                live.phase != SessionPhase.stopping;
+            Future<void> finish() async {
+              update(() => waiting = true);
+              var saved = false;
+              try {
+                saved = await live.finishForExit();
+              } catch (_) {
+                // Stay open on failure so the user can inspect the result.
+              }
+              if (!context.mounted ||
+                  ModalRoute.of(context)?.isCurrent != true) {
+                return;
+              }
+              if (saved) {
+                Navigator.pop(context, true);
+              } else {
+                update(() {
+                  waiting = false;
+                  failed = true;
+                });
+              }
+            }
+
+            return AlertDialog(
+              constraints: const BoxConstraints(maxWidth: 480),
+              title: Text(t(waiting ? 'exitSaving' : 'exitActive')),
+              content: Text(t(failed ? 'exitFailed' : 'exitRisk')),
+              actions: [
+                TextButton(
+                  key: const Key('exit-now'),
+                  onPressed: () => Navigator.pop(context, true),
+                  child: Text(
+                    t('exitNow'),
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
+                ),
+                TextButton(
+                  key: const Key('exit-cancel'),
+                  onPressed: () => Navigator.pop(context, false),
+                  child: Text(t('cancel')),
+                ),
+                if (!failed)
+                  FilledButton(
+                    key: const Key('exit-finish'),
+                    onPressed: waiting ? null : finish,
+                    child: Text(t(recording ? 'exitStop' : 'exitFinish')),
+                  ),
+              ],
+            );
+          },
+        ),
+      );
+      return exit == true ? AppExitResponse.exit : AppExitResponse.cancel;
+    } finally {
+      _exitPrompt = false;
+    }
+  }
+
   @override
   void initState() {
     super.initState();
+    if (altWindowFrame) {
+      _lifecycle = AppLifecycleListener(onExitRequested: _requestExit);
+    }
     restoreChoices();
     live.addListener(refresh);
     live.sharedHost.addListener(refresh);
@@ -202,6 +335,8 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
       anchorRecord = live.record?.id;
     }
     if (session && !wasSession) {
+      acknowledgeTimer?.cancel();
+      acknowledged = null;
       sessionShape = math.Random().nextInt(AltLoading.shapeCount);
       followLatest = true;
       minimized = false;
@@ -216,7 +351,15 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
     }
     setState(() {});
     if (contentChanged) scheduleFollow();
-    if (ended) acknowledgeSession();
+    if (ended) {
+      final completed = live.fileResult?.transcribedPaths;
+      if (completed != null) {
+        filePaths = filePaths
+            .where((path) => !completed.contains(path))
+            .toList();
+      }
+      acknowledgeSession();
+    }
     // Following moves the view during layout, which reports no scroll.
     WidgetsBinding.instance.addPostFrameCallback((_) => checkPanel());
   }
@@ -241,7 +384,10 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
     final saved = live.records
         .where((item) => item.id == record?.id)
         .firstOrNull;
-    if (saved == null || saved.status != 'completed' || live.error != null) {
+    if (saved == null ||
+        saved.status != 'completed' ||
+        live.error != null ||
+        live.fileResult?.successful == false) {
       return;
     }
     acknowledgeTimer?.cancel();
@@ -252,6 +398,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
   }
 
   Widget acknowledgement(TranscriptRecord saved) {
+    final notice = recordingNotice(saved, widget.english);
     final label = saved.inputFile == null
         ? t('sessionSaved')
         : live.fileCount > 1
@@ -260,12 +407,17 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
     return DecoratedBox(
       key: ValueKey(saved.id),
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(999),
+        borderRadius: BorderRadius.circular(AltRadius.inner),
         boxShadow: altFloatingShadow,
       ),
       child: Material(
-        color: colors.primaryContainer,
-        borderRadius: BorderRadius.circular(999),
+        color: colors.floatTone,
+        // A message, rounded as one: its button's corner and the 8 px
+        // around it.
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AltRadius.inner),
+          side: BorderSide(color: colors.hairlineTone),
+        ),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
           child: Row(
@@ -274,23 +426,25 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
               DrawnCheckmark(
                 key: const Key('session-saved'),
                 size: 24,
-                color: colors.primary,
-                checkColor: colors.onPrimary,
+                color: colors.onSurface,
+                checkColor: colors.surface,
               ),
               const SizedBox(width: 12),
               Flexible(
                 child: Text(
-                  '$label · ${saved.displayTitle}',
+                  notice ??
+                      t('savedTitle')
+                          .replaceFirst('{label}', label)
+                          .replaceFirst('{title}', saved.displayTitle),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: text.labelLarge?.copyWith(
-                    color: colors.onPrimaryContainer,
-                  ),
+                  style: text.labelLarge,
                 ),
               ),
               const SizedBox(width: 8),
               TextButton(
                 key: const Key('open-saved'),
+                clipBehavior: Clip.none,
                 onPressed: () {
                   acknowledgeTimer?.cancel();
                   setState(() => acknowledged = null);
@@ -378,13 +532,27 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
     return false;
   }
 
-  void selectPage(int value) {
-    setState(() => page = value);
+  /// A transcript's page belongs to the library: leaving the library, or
+  /// choosing it again, goes back to the list. Left by the keyboard
+  /// ([byKeyboard]), the transcript's row takes the keyboard's place again;
+  /// a pointer leaves no ring behind.
+  void selectPage(int value, {bool byKeyboard = false}) {
+    final open = libraryRecord?.id;
+    setState(() {
+      if (value != page) picked = null;
+      recordId = null;
+      closedRecord = value == 1 && byKeyboard ? open : null;
+      page = value;
+    });
+    if (open != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => closedRecord = null);
+    }
     scheduleFollow();
   }
 
   @override
   void dispose() {
+    _lifecycle?.dispose();
     live.removeListener(refresh);
     live.sharedHost.removeListener(refresh);
     MobilePlatform.importedFiles.removeListener(importMobileFiles);
@@ -393,6 +561,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
     panelHidden.dispose();
     openFiles.dispose();
     searchFocus.dispose();
+    closeRecordFocus.dispose();
     acknowledgeTimer?.cancel();
     super.dispose();
   }
@@ -404,14 +573,15 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
     '한국어': 'ko',
   };
 
-  Future<void> showRecord(TranscriptRecord record) => showAltDialog<void>(
-    context: context,
-    builder: (_) => RecordDetailDialog(
-      live: live,
-      initial: record,
-      english: widget.english,
-    ),
-  );
+  /// Opens a transcript as the library's page of it, from wherever it was
+  /// chosen: its row, the sidebar, the start page or the saved mark.
+  void showRecord(TranscriptRecord record) => setState(() {
+    page = 1;
+    picked = null;
+    recordId = record.id;
+    closedRecord = null;
+    recordOpenings++;
+  });
 
   Future<void> audioSettings() => showAltDialog<void>(
     context: context,
@@ -437,33 +607,30 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
         CaptionSettingsDialog(controller: live, english: widget.english),
   );
 
-  Future<void> contextSettings() => showAltDialog<void>(
-    context: context,
-    builder: (_) =>
-        ContextSettingsDialog(controller: live, english: widget.english),
-  );
-
   Duration get navigationDuration =>
       widget.reduceMotion || MediaQuery.disableAnimationsOf(context)
       ? Duration.zero
       : AltMotion.quick;
 
-  Widget captionToggle(String key, {bool compact = false}) => compact
+  Widget captionToggle(
+    String key, {
+    bool compact = false,
+    ButtonStyle? style,
+  }) => compact
       ? IconButton(
           key: Key(key),
+          style: style,
           tooltip: keyed(t('floatingCaptions'), 'Ctrl+Shift+C'),
           isSelected: live.captionsVisible,
           selectedIcon: const Icon(AltIcons.subtitles, fill: 1),
           onPressed: () => live.setCaptionsVisible(!live.captionsVisible),
           icon: const Icon(AltIcons.subtitles),
         )
-      : FilterChip(
+      : AltChoice(
           key: Key(key),
           selected: live.captionsVisible,
-          avatar: live.captionsVisible
-              ? null
-              : const Icon(AltIcons.subtitles, size: 18),
-          label: Text(t('floatingCaptions')),
+          icon: live.captionsVisible ? AltIcons.check : AltIcons.subtitles,
+          label: t('floatingCaptions'),
           onSelected: live.setCaptionsVisible,
         );
 
@@ -511,7 +678,11 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
           page = 0;
           fileMode = false;
         }),
+        onOpen: showRecord,
+        returnTo: closedRecord,
         searchFocus: searchFocus,
+        selected: picked,
+        onSelect: (value) => setState(() => picked = value),
       ),
       2 => DevicesScreen(live: live, english: widget.english),
       _ => SettingsScreen(
@@ -531,9 +702,11 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
         audioSummary: audioSummary,
       ),
     };
-    final bottom = narrow ? 96.0 : 20.0;
+    final bottom = floatBottom;
+    final side = narrow ? 16.0 : railWidth + 16;
     final scaffold = Scaffold(
       body: SafeArea(
+        top: false,
         child: Stack(
           children: [
             Column(
@@ -546,6 +719,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                       Expanded(
                         child: Column(
                           children: [
+                            SizedBox(height: MediaQuery.paddingOf(context).top),
                             pageHeader(),
                             Expanded(child: pageBody(pageContent)),
                           ],
@@ -555,37 +729,60 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                   ),
                 ),
                 if (narrow)
-                  NavigationBar(
-                    selectedIndex: page,
-                    onDestinationSelected: selectPage,
-                    destinations: [
+                  AltTabBar(
+                    selected: page,
+                    onSelected: selectPage,
+                    items: [
                       for (var i = 0; i < pageKeys.length; i++)
-                        NavigationDestination(
-                          key: ValueKey('nav-$i'),
-                          icon: Icon(pageIcons[i], fill: 0),
-                          selectedIcon: Icon(pageIcons[i], fill: 1),
-                          label: t(pageKeys[i]),
-                        ),
+                        (pageIcons[i], t(pageKeys[i])),
                     ],
                   ),
               ],
             ),
             Positioned(
-              left: 16,
+              left: side,
               right: 16,
               bottom: bottom,
               child: Center(child: sessionDock()),
             ),
             Positioned(
-              left: 16,
+              left: side,
               right: 16,
               bottom: bottom + 76,
               child: Center(child: jumpToLatestButton()),
             ),
+            // The picking bar stands above the corner a running session is
+            // kept in, however tall that is.
             Positioned(
-              right: narrow ? 16 : 24,
+              left: side,
+              right: 16,
               bottom: bottom,
-              child: miniDock(),
+              child: _HeightReport(
+                onHeight: (height) {
+                  if (mounted && height != floating) {
+                    setState(() => floating = height);
+                  }
+                },
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Center(
+                      child: AltPresence(
+                        child: page == 1 && picked != null
+                            ? selectionBar()
+                            : null,
+                      ),
+                    ),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: Padding(
+                        padding: EdgeInsets.only(right: narrow ? 0 : 8),
+                        child: miniDock(),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ),
           ],
         ),
@@ -595,7 +792,11 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
       canPop: !MobilePlatform.android || (!showSession && page == 0),
       onPopInvokedWithResult: (didPop, _) {
         if (didPop || !MobilePlatform.android) return;
-        if (showSession) {
+        if (libraryRecord != null) {
+          selectPage(1);
+        } else if (page == 1 && picked != null) {
+          setState(() => picked = null);
+        } else if (showSession) {
           setState(() => minimized = true);
         } else {
           selectPage(0);
@@ -609,7 +810,18 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
           autofocus: true,
           skipTraversal: true,
           includeSemantics: false,
-          child: scaffold,
+          // A mouse's back button does what the arrow before the title does.
+          child: Listener(
+            onPointerDown: (event) {
+              if (event.buttons & kBackMouseButton == 0) return;
+              if (libraryRecord != null) {
+                selectPage(1);
+              } else if (showSession) {
+                setState(() => minimized = true);
+              }
+            },
+            child: scaffold,
+          ),
         ),
       ),
     );
@@ -627,13 +839,20 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
         !live.processingFiles &&
         (paused || live.phase == SessionPhase.listening);
     return {
+      if (libraryRecord != null)
+        const SingleActivator(LogicalKeyboardKey.escape): () =>
+            selectPage(1, byKeyboard: true)
+      else if (page == 1 && picked != null)
+        const SingleActivator(LogicalKeyboardKey.escape): () =>
+            setState(() => picked = null),
       for (final (i, key) in const [
         LogicalKeyboardKey.digit1,
         LogicalKeyboardKey.digit2,
         LogicalKeyboardKey.digit3,
         LogicalKeyboardKey.digit4,
       ].indexed)
-        SingleActivator(key, control: true): () => selectPage(i),
+        SingleActivator(key, control: true): () =>
+            selectPage(i, byKeyboard: true),
       const SingleActivator(LogicalKeyboardKey.keyF, control: true): () {
         selectPage(1);
         WidgetsBinding.instance.addPostFrameCallback(
@@ -699,127 +918,231 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
     };
   }
 
+  static const railWidth = 240.0;
+
   Widget navigationRail() => SizedBox(
-    width: 220,
+    width: railWidth,
     child: ColoredBox(
       color: colors.surfaceContainerLow,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          SizedBox(
-            height: 56,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 28),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Text(
-                  'Altranscribe',
-                  style: text.titleMedium?.copyWith(color: colors.primary),
+          SizedBox(height: MediaQuery.paddingOf(context).top),
+          // The window's own bar names the app; elsewhere the sidebar does.
+          if (altWindowFrame)
+            const SizedBox(height: AltGap.xs)
+          else
+            SizedBox(
+              height: 56,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text('Altranscribe', style: text.titleMedium),
                 ),
               ),
             ),
-          ),
-          for (var i = 0; i < pageKeys.length; i++)
+          for (var i = 0; i < pageKeys.length - 1; i++) railItem(i),
+          if (live.records.isNotEmpty) ...[
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Semantics(
-                selected: i == page,
-                child: AnimatedContainer(
-                  duration: navigationDuration,
-                  curve: AltMotion.quickCurve,
-                  decoration: BoxDecoration(
-                    color: i == page
-                        ? colors.secondaryContainer
-                        : Colors.transparent,
-                    borderRadius: BorderRadius.circular(28),
-                  ),
-                  child: TextButton(
-                    key: ValueKey('nav-$i'),
-                    onPressed: () => selectPage(i),
-                    style: TextButton.styleFrom(
-                      minimumSize: const Size(0, 56),
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      backgroundColor: Colors.transparent,
-                      foregroundColor: i == page
-                          ? colors.onSurface
-                          : colors.onSurfaceVariant,
-                    ),
-                    child: Row(
-                      children: [
-                        Icon(
-                          pageIcons[i],
-                          size: 24,
-                          fill: i == page ? 1 : 0,
-                          color: i == page
-                              ? colors.onSecondaryContainer
-                              : colors.onSurfaceVariant,
-                        ),
-                        const SizedBox(width: 12),
-                        Text(t(pageKeys[i]), style: text.labelLarge),
-                      ],
-                    ),
-                  ),
-                ),
+              padding: const EdgeInsets.fromLTRB(20, 20, 20, AltGap.xs),
+              child: Text(t('recent'), style: pageSectionStyle(context)),
+            ),
+            Expanded(
+              child: ListView.builder(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                itemCount: math.min(live.records.length, 50),
+                itemBuilder: (context, i) => railRecord(live.records[i]),
               ),
             ),
+          ] else
+            const Spacer(),
+          railItem(pageKeys.length - 1),
+          const SizedBox(height: AltGap.s),
         ],
       ),
     ),
   );
 
-  /// The page's title. A session puts the way back before it and the
-  /// captions switch after it; both come and go with the session, and the
-  /// title of one page fades into the next. The header keeps one height,
-  /// so nothing below it moves.
+  /// A transcript in the sidebar: its title, opening it.
+  Widget railRecord(TranscriptRecord record) => AltTap(
+    key: ValueKey('rail-${record.id}'),
+    onTap: () => showRecord(record),
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      child: Text(
+        record.displayTitle,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: text.bodyMedium?.copyWith(color: colors.onSurfaceVariant),
+      ),
+    ),
+  );
+
+  Widget railItem(int i) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
+    child: Semantics(
+      selected: i == page,
+      // The page in view is a shade of grey, as in current desktop
+      // apps; the accent is kept for what the page asks one to do.
+      child: AltTap(
+        key: ValueKey('nav-$i'),
+        selected: i == page,
+        onTap: () => selectPage(i),
+        child: SizedBox(
+          height: 40,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Row(
+              children: [
+                Icon(
+                  pageIcons[i],
+                  size: 20,
+                  fill: i == page ? 1 : 0,
+                  color: i == page ? colors.onSurface : colors.onSurfaceVariant,
+                ),
+                const SizedBox(width: 12),
+                Text(
+                  t(pageKeys[i]),
+                  style: text.labelLarge?.copyWith(
+                    color: i == page
+                        ? colors.onSurface
+                        : colors.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  /// The page's title. A session, and a transcript opened in the library,
+  /// put the way back before it and what can be done after it; both come
+  /// and go with them, and the title of one page fades into the next. The
+  /// header keeps one height, so nothing below it moves.
   Widget pageHeader() {
     final quick = AltMotion.reduced(context) ? AltMotion.fade : AltMotion.quick;
+    final record = libraryRecord;
     return Padding(
-      padding: EdgeInsets.fromLTRB(narrow ? 16 : 24, 18, narrow ? 16 : 24, 6),
-      child: SizedBox(
-        height: 40,
-        child: Row(
-          children: [
-            AltReveal(
-              axis: Axis.horizontal,
-              child: showSession
-                  ? Padding(
-                      padding: const EdgeInsets.only(right: 12),
-                      child: IconButton(
-                        key: const Key('minimize-session'),
-                        tooltip: t('minimize'),
-                        onPressed: () => setState(() => minimized = true),
-                        icon: const Icon(AltIcons.arrowBack),
-                      ),
-                    )
-                  : null,
-            ),
-            Expanded(
-              child: AnimatedSwitcher(
-                duration: quick,
-                layoutBuilder: (current, previous) => Stack(
-                  alignment: Alignment.centerLeft,
-                  children: [...previous, ?current],
+      padding: EdgeInsets.fromLTRB(
+        narrow ? 16 : 24,
+        altWindowFrame ? 4 : 18,
+        narrow ? 16 : 24,
+        6,
+      ),
+      child: pageColumn(
+        pageInset(
+          SizedBox(
+            height: 40,
+            child: Row(
+              children: [
+                // The arrow's stroke, not its button, lines up with the
+                // page's text below it.
+                Transform.translate(
+                  offset: const Offset(-11, 0),
+                  child: AltReveal(
+                    axis: Axis.horizontal,
+                    child: showSession || record != null
+                        ? Padding(
+                            padding: const EdgeInsets.only(right: 2),
+                            child: record != null
+                                ? IconButton(
+                                    key: const Key('close-record'),
+                                    focusNode: closeRecordFocus,
+                                    tooltip: t('back'),
+                                    onPressed: () => selectPage(
+                                      1,
+                                      byKeyboard:
+                                          closeRecordFocus.hasPrimaryFocus,
+                                    ),
+                                    icon: const Icon(AltIcons.arrowBack),
+                                  )
+                                : IconButton(
+                                    key: const Key('minimize-session'),
+                                    tooltip: t('minimize'),
+                                    onPressed: () =>
+                                        setState(() => minimized = true),
+                                    icon: const Icon(AltIcons.arrowBack),
+                                  ),
+                          )
+                        : null,
+                  ),
                 ),
-                child: Text(
-                  t(pageKeys[page]),
-                  key: ValueKey(page),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: text.headlineMedium,
+                Expanded(
+                  child: AnimatedSwitcher(
+                    duration: quick,
+                    layoutBuilder: (current, previous) => Stack(
+                      alignment: Alignment.centerLeft,
+                      children: [...previous, ?current],
+                    ),
+                    child: Text(
+                      record?.displayTitle ?? t(pageKeys[page]),
+                      key: ValueKey(record?.id ?? 'page-$page'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: text.headlineMedium,
+                    ),
+                  ),
                 ),
-              ),
+                AltPresence(
+                  distance: 0,
+                  child: record != null
+                      ? RecordActions(
+                          live: live,
+                          record: record,
+                          english: widget.english,
+                          compact: narrow,
+                        )
+                      : showSession && !live.processingFiles
+                      ? narrow
+                            ? Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  captionToggle(
+                                    'session-captions',
+                                    compact: true,
+                                  ),
+                                  discardButton(),
+                                ],
+                              )
+                            : captionToggle('session-captions')
+                      : page == 0 && !showSession
+                      ? AltButtonGroup(
+                          key: const Key('mode'),
+                          items: [
+                            AltGroupItem(t('live'), icon: AltIcons.mic),
+                            AltGroupItem(t('file'), icon: AltIcons.folderOpen),
+                          ],
+                          selected: {fileMode ? 1 : 0},
+                          onPressed: session
+                              ? null
+                              : (i) => setState(() => fileMode = i == 1),
+                        )
+                      : null,
+                ),
+              ],
             ),
-            AltPresence(
-              distance: 0,
-              child: showSession && !live.processingFiles
-                  ? captionToggle('session-captions')
-                  : null,
-            ),
-          ],
+          ),
         ),
       ),
     );
   }
+
+  /// The room around a page. Its end keeps 20 px clear of what floats over
+  /// it, however tall that is.
+  EdgeInsets get pagePadding => EdgeInsets.fromLTRB(
+    narrow ? 16 : 24,
+    8,
+    narrow ? 16 : 24,
+    math.max(
+      32,
+      floating == 0
+          ? 0
+          : floatBottom - (narrow ? AltTabBar.height : 0) + floating + 20,
+    ),
+  );
 
   /// The page itself. One page fades out as the next fades in.
   Widget pageBody(Widget content) => PageStorage(
@@ -827,81 +1150,292 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
     child: NotificationListener<ScrollNotification>(
       onNotification: onScroll,
       child: AltPageSwitcher(
-        page: 'page-transition-$page${showSession ? '-session' : ''}',
+        page:
+            'page-transition-$page${showSession ? '-session' : ''}'
+            '${libraryRecord == null ? '' : '-record-$recordOpenings'}',
         // The session's page holds the transcript's keys and its scroll
         // controller, which the page after it may need at once.
         lingers: !showSession,
         child: showSession
             ? sessionBody(narrow)
+            // The library builds only the rows in view.
+            : page == 0
+            ? Column(
+                key: const ValueKey('start-page'),
+                children: [
+                  Expanded(
+                    // What scrolls on under Start fades out rather than
+                    // being cut off at its edge.
+                    child: ShaderMask(
+                      blendMode: BlendMode.dstIn,
+                      shaderCallback: (bounds) => LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: const [Colors.white, Color(0x00FFFFFF)],
+                        stops: [
+                          startFoot ? 1 - 24 / math.max(bounds.height, 24) : 1,
+                          1,
+                        ],
+                      ).createShader(bounds),
+                      child: SingleChildScrollView(
+                        key: const PageStorageKey('page-0'),
+                        padding: pagePadding,
+                        child: pageColumn(content),
+                      ),
+                    ),
+                  ),
+                  if (startFoot) startArea(),
+                ],
+              )
+            : libraryRecord != null
+            ? RecordPage(
+                key: PageStorageKey('record-$recordOpenings'),
+                live: live,
+                record: libraryRecord!,
+                english: widget.english,
+                captionSize: captionSize,
+                padding: pagePadding,
+              )
+            : page == 1
+            ? CustomScrollView(
+                key: const PageStorageKey('page-1'),
+                slivers: [
+                  SliverPadding(
+                    padding: pagePadding,
+                    sliver: SliverLayoutBuilder(
+                      builder: (context, constraints) => SliverPadding(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: math.max(
+                            0,
+                            (constraints.crossAxisExtent -
+                                    altContentWidth -
+                                    2 * altRowBleed) /
+                                2,
+                          ),
+                        ),
+                        sliver: content,
+                      ),
+                    ),
+                  ),
+                ],
+              )
             : SingleChildScrollView(
                 key: PageStorageKey('page-$page'),
-                padding: EdgeInsets.fromLTRB(
-                  narrow ? 16 : 24,
-                  8,
-                  narrow ? 16 : 24,
-                  session ? 120 : 32,
-                ),
-                child: Align(
-                  alignment: Alignment.topCenter,
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 960),
-                    child: content,
-                  ),
-                ),
+                padding: pagePadding,
+                child: pageColumn(content),
               ),
       ),
     ),
   );
 
-  /// What floats at the bottom of the session's page: its bar while the
-  /// session runs and, for a moment after it ends, the saved mark. Each
-  /// rises in and lifts away, so the one hands over to the other.
-  Widget sessionDock() => Stack(
-    alignment: Alignment.bottomCenter,
-    children: [
-      AltPresence(child: showSession ? sessionToolbar() : null),
-      // The mark belongs to the page the session ran on; the library
-      // lists the saved transcript itself.
-      AltPresence(
-        child:
-            acknowledged != null &&
-                page == 0 &&
-                !showSession &&
-                (!session || live.backgroundFinishing)
-            ? acknowledgement(acknowledged!)
-            : null,
+  /// A floating bar: paper edged with a hairline and lifted by a shadow,
+  /// its corner its buttons' corner and the 12 px around them.
+  Widget floatingBar({
+    Key? key,
+    Clip clipBehavior = Clip.none,
+    required Widget child,
+  }) => DecoratedBox(
+    key: key,
+    decoration: BoxDecoration(
+      borderRadius: BorderRadius.circular(AltRadius.bar),
+      boxShadow: altFloatingShadow,
+    ),
+    child: Material(
+      color: colors.floatTone,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AltRadius.bar),
+        side: BorderSide(color: colors.hairlineTone),
       ),
-    ],
+      clipBehavior: clipBehavior,
+      child: child,
+    ),
   );
+
+  /// What sits on a floating bar or the corner panel: 40 px high, rounded
+  /// as Start is.
+  static final barButtonShape = RoundedRectangleBorder(
+    borderRadius: BorderRadius.circular(AltRadius.large),
+  );
+  static final barIconStyle = IconButton.styleFrom(
+    fixedSize: const Size(40, 40),
+    shape: barButtonShape,
+  );
+
+  /// What floats at the bottom of the session's page: its bar while the
+  /// session runs. It rises in and lifts away as Start takes its place.
+  Widget sessionDock() => AltPresence(
+    // The mouse can stay over a button as the session ends. Its tooltip
+    // must leave the semantics tree with the bar, including during the fade.
+    child: showSession ? withLocalOverlay(sessionToolbar()) : null,
+  );
+
+  /// What the records picked in the library are for, within reach however
+  /// far down the list the picking has got.
+  Widget selectionBar() {
+    final records = [
+      for (final record in live.records)
+        if (picked?.contains(record.id) == true && live.canExportRecord(record))
+          record,
+    ];
+    return floatingBar(
+      key: const Key('selection-bar'),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 12, 12, 12),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(
+              child: Text(
+                t('recordsSelected')
+                    .replaceFirst('{count}', '${records.length}'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: text.labelLarge,
+              ),
+            ),
+            const SizedBox(width: 16),
+            FilledButton.icon(
+              key: const Key('export-selected'),
+              style: FilledButton.styleFrom(
+                minimumSize: const Size(0, 40),
+                shape: barButtonShape,
+              ),
+              onPressed: records.isEmpty
+                  ? null
+                  : () async {
+                      final done = await showBatchExportDialog(
+                        context,
+                        records,
+                        widget.english,
+                      );
+                      if (done && mounted) setState(() => picked = null);
+                    },
+              icon: const Icon(AltIcons.download, size: 20),
+              label: Text(t('exportRecord')),
+            ),
+            const SizedBox(width: 4),
+            IconButton(
+              key: const Key('end-selection'),
+              style: barIconStyle,
+              tooltip: t('endSelection'),
+              onPressed: () => setState(() => picked = null),
+              icon: const Icon(AltIcons.close),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 
   /// A session that runs while another page is open, in the corner.
   Widget miniDock() => AltPresence(
     child: session && !live.backgroundFinishing && !showSession
-        ? miniSession()
+        ? Padding(padding: const EdgeInsets.only(top: 12), child: miniSession())
         : null,
   );
 
+  /// The speech model chosen, by its name; a remote host's by the host's.
   String get modelSummary {
     if (live.remoteProcessing) {
-      if (live.remoteConnection.name.isEmpty) {
-        return 'Whisper · Remote · ${t('noRemote')}';
-      }
-      return 'Whisper · Remote · ${live.remoteConnection.name.isEmpty ? t('noRemote') : live.remoteConnection.name} · ${live.sessionModel}';
+      final host = live.remoteConnection.name;
+      return host.isEmpty
+          ? t('noRemote')
+          : t('onHost')
+                .replaceFirst('{host}', host)
+                .replaceFirst('{name}', remoteModelName);
     }
+    return speechModelName;
+  }
+
+  /// The model a host serves, as the catalog calls its file.
+  String get remoteModelName {
+    final file = live.sessionModel.split(RegExp(r'[/\\]')).last;
+    final model = ModelCatalog.models
+        .where((item) => item.filename == file)
+        .firstOrNull;
+    return model == null ? file : 'Whisper ${model.label}';
+  }
+
+  /// A model that runs on this computer or at a provider, as it is called.
+  String get speechModelName {
     if (live.speechProvider == SpeechProvider.nemotron) {
-      return 'Nemotron · ${ModelCatalog.nemotron(live.nemotronModel)?.shortLabel ?? live.nemotronModel} · CPU';
+      return 'Nemotron ${ModelCatalog.nemotron(live.nemotronModel)?.shortLabel ?? live.nemotronModel}';
     }
-    if (live.transcribeSpeech) {
-      return 'Transcribe · NVFP4 · GPU';
+    if (live.transcribeSpeech) return 'Nemotron 3.5 Transcribe';
+    if (live.cohereSpeech) {
+      return 'Cohere Transcribe 2.0 ${ModelCatalog.cohere(live.cohereModel)?.shortLabel ?? live.cohereModel}';
     }
     if (live.cloudSpeech) {
-      return '${live.speechProvider.label} · ${fileMode ? live.speechProvider.fileModel : live.speechProvider.liveModel(directTranslation)}';
+      return '${live.speechProvider.label} ${cloudModelName(cloudTask)}';
     }
     final filename = live.model.split(RegExp(r'[/\\]')).last;
     final model = ModelCatalog.models
         .where((item) => item.filename == filename)
         .firstOrNull;
-    return 'Whisper · ${model?.label ?? (filename.isEmpty ? t('noModelConfigured') : filename)} · ${live.computeMode.name == 'automatic' ? t('automatic') : live.computeMode.name.toUpperCase()}';
+    if (model != null) return 'Whisper ${model.label}';
+    return filename.isEmpty ? t('noModelConfigured') : filename;
+  }
+
+  /// What a hosted model is used for on the start page, or in the session.
+  CloudTask get cloudTask => (session ? live.processingFiles : fileMode)
+      ? CloudTask.file
+      : (session ? sessionDirect : directTranslation)
+      ? CloudTask.translate
+      : CloudTask.live;
+
+  /// A hosted model by the name its picker gives it. A session's is the
+  /// one its record names, found whatever it is used for.
+  String cloudModelName(CloudTask task) {
+    final id = session
+        ? live.record?.speechModel ?? live.cloudModel(task)
+        : live.cloudModel(task);
+    for (final each in CloudTask.values) {
+      for (final model in live.speechProvider.models(each)) {
+        if (model.id == id) return model.label;
+      }
+    }
+    return live.speechProvider.modelFor(task, id).label;
+  }
+
+  /// What a session transcribes with, by name, and lighter, where it runs:
+  /// this computer's GPU or CPU, a host, or a provider.
+  (String, String?) get speechChip {
+    if (live.cloudSpeech) {
+      return (cloudModelName(cloudTask), live.speechProvider.label);
+    }
+    if (live.remoteProcessing) {
+      final host = live.remoteConnection.name;
+      return (remoteModelName, host.isEmpty ? null : host);
+    }
+    final backend = live.speechBackend;
+    return (
+      speechModelName,
+      backend.startsWith('GPU')
+          ? 'GPU'
+          : backend.startsWith('CPU')
+          ? 'CPU'
+          : null,
+    );
+  }
+
+  /// The text model, by name, and lighter, where it runs.
+  (String, String?) get llmChip {
+    if (live.remoteLlm) {
+      final host = live.remoteConnection.name;
+      final model = live.sessionLlmModel;
+      return (
+        model.isEmpty ? t('remoteHostLlm') : model,
+        host.isEmpty ? null : host,
+      );
+    }
+    final provider = live.llmProvider.label;
+    final cpu = live.translator.backend.startsWith('CPU');
+    final model = live.translationModel;
+    if (model.isEmpty) return (provider, cpu ? 'CPU' : null);
+    return (
+      model,
+      cpu ? afterComma(provider, 'CPU', widget.english) : provider,
+    );
   }
 
   /// The chosen on-device model is not on disk, for example after removal.
@@ -915,6 +1449,9 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
     }
     if (live.transcribeSpeech) {
       return available[live.transcribeModel] != ModelAvailability.available;
+    }
+    if (live.cohereSpeech) {
+      return available[live.cohereModel] != ModelAvailability.available;
     }
     final model = ModelCatalog.models
         .where((item) => live.model == live.catalog.path(item))
@@ -933,13 +1470,13 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
             catalog.receivedBytes == 0);
     // A program is unpacked once it has arrived.
     final unpacking = catalog.downloadStage == DownloadStage.installing;
-    final name = model is NemotronModel
-        ? 'Nemotron · ${model.shortLabel}'
-        : model is TranscribeModel
-        ? 'Transcribe · NVFP4'
-        : model is ProgramPackage
+    final name =
+        model is NemotronModel ||
+            model is TranscribeModel ||
+            model is CohereModel ||
+            model is ProgramPackage
         ? model.label
-        : 'Whisper · ${model.label}';
+        : 'Whisper ${model.label}';
     return Column(
       key: const Key('home-model-download'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -953,73 +1490,101 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
               : catalog.receivedBytes / model.bytes,
         ),
         const SizedBox(height: 4),
-        Text(
-          '${t('modelDownloading')} · $name · ${catalog.downloadStage == DownloadStage.retrying
-              ? t('modelRetrying')
-              : waiting
-              ? t('modelConnecting')
-              : unpacking
-              ? t('programUnpacking')
-              : '${catalog.receivedBytes * 100 ~/ model.bytes}%'}',
+        DefaultTextStyle.merge(
           style: text.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  t('downloadingName').replaceFirst('{name}', name),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Text(
+                catalog.downloadStage == DownloadStage.retrying
+                    ? t('modelRetrying')
+                    : waiting
+                    ? t('modelConnecting')
+                    : unpacking
+                    ? t('programUnpacking')
+                    : '${catalog.receivedBytes * 100 ~/ model.bytes}%',
+                style: const TextStyle(
+                  fontFeatures: [FontFeature.tabularFigures()],
+                ),
+              ),
+            ],
+          ),
         ),
       ],
     );
   }
 
-  String get llmSummary => live.remoteLlm
-      ? 'Remote · ${live.sessionLlmModel.isEmpty ? t('remoteHostLlm') : live.sessionLlmModel}'
-      : '${live.llmProvider.label} · ${live.translationModel.isEmpty ? t('translationModelMissing') : live.translationModel}';
+  /// The text model chosen, by its name; a host's by the host's.
+  String get llmSummary {
+    if (live.remoteLlm) {
+      final host = live.remoteConnection.name;
+      final model = live.sessionLlmModel;
+      return model.isEmpty || host.isEmpty
+          ? t('remoteHostLlm')
+          : t('onHost')
+                .replaceFirst('{host}', host)
+                .replaceFirst('{name}', model);
+    }
+    final provider = live.llmProvider.label;
+    final model = live.translationModel;
+    return model.isEmpty
+        ? afterComma(provider, t('noModelConfigured'), widget.english)
+        : '$provider $model';
+  }
 
   String get audioSummary =>
       live.microphoneDevice.isEmpty && live.systemDevice.isEmpty
       ? t('systemDefault')
       : t('selectedDevices');
 
+  /// A recent transcript: its title over its day, length and lines.
   Widget infoRow(
     IconData icon,
     String title,
     String subtitle,
-    VoidCallback onTap, {
-    bool smallTitle = false,
-    Widget? footer,
-  }) => InkWell(
+    VoidCallback onTap,
+  ) => AltTap(
     onTap: onTap,
     child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      padding: const EdgeInsetsDirectional.fromSTEB(
+        altPanelInset,
+        AltGap.s,
+        AltGap.m,
+        AltGap.s,
+      ),
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: 40),
         child: Row(
           children: [
-            Icon(icon, size: 24, color: colors.onSurfaceVariant),
-            const SizedBox(width: 16),
+            Icon(icon, size: AltIconSize.lead, color: colors.onSurfaceVariant),
+            const SizedBox(width: AltGap.l),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
                     title,
-                    maxLines: smallTitle ? null : 1,
-                    overflow: smallTitle ? null : TextOverflow.ellipsis,
-                    style: smallTitle
-                        ? text.labelMedium?.copyWith(
-                            color: colors.onSurfaceVariant,
-                          )
-                        : text.bodyLarge,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: text.bodyLarge,
                   ),
                   Text(
                     subtitle,
-                    style: smallTitle
-                        ? text.bodyLarge
-                        : text.bodySmall?.copyWith(
-                            color: colors.onSurfaceVariant,
-                          ),
+                    style: text.bodySmall?.copyWith(
+                      color: colors.onSurfaceVariant,
+                    ),
                   ),
-                  ?footer,
                 ],
               ),
             ),
-            const SizedBox(width: 8),
+            const SizedBox(width: AltGap.s),
             Icon(AltIcons.chevronRight, color: colors.onSurfaceVariant),
           ],
         ),
@@ -1027,460 +1592,396 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
     ),
   );
 
-  Widget section(String title, Widget child, {Widget? trailing}) => Padding(
-    padding: const EdgeInsets.only(top: 24),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Row(
-          children: [
-            Expanded(child: Text(title, style: text.titleMedium)),
-            ?trailing,
-          ],
-        ),
-        const SizedBox(height: 12),
-        child,
-      ],
-    ),
-  );
-
-  Widget transcribePage() => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      Align(
-        alignment: Alignment.centerLeft,
-        child: AltButtonGroup(
-          items: [
-            AltGroupItem(t('live'), icon: AltIcons.mic),
-            AltGroupItem(t('file'), icon: AltIcons.folderOpen),
-          ],
-          selected: {fileMode ? 1 : 0},
-          onPressed: session ? null : (i) => setState(() => fileMode = i == 1),
-        ),
+  /// The page that starts a run: where the audio comes from, the
+  /// languages, what is done with the text, and the models. Start stands
+  /// at the foot of the page, where a session's bar later takes its place.
+  Widget transcribePage() => pageStack(gap: AltGap.xxl, [
+    // While a live session runs, the foot gives way to its corner panel
+    // and what went wrong shows at the top instead.
+    if (!startFoot && (live.error != null || warningMessage != null))
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: notices(),
       ),
-      const SizedBox(height: 16),
-      pagePanel(
-        context,
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            // A live session's sources and a file run's queue take each
-            // other's place.
-            AltSwap(
-              child: fileMode
-                  ? IgnorePointer(
-                      key: const ValueKey('files'),
-                      ignoring: session,
-                      child: FileImportPanel(
-                        paths: filePaths,
-                        english: widget.english,
-                        openRequest: openFiles,
-                        onChanged: (paths) => setState(() => filePaths = paths),
-                      ),
-                    )
-                  : Column(
-                      key: const ValueKey('sources'),
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(20, 20, 12, 4),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  t('sources'),
-                                  style: text.titleMedium,
-                                ),
-                              ),
-                              TextButton.icon(
-                                onPressed: audioSettings,
-                                icon: const Icon(AltIcons.tune, size: 20),
-                                label: Text(t('audioSettings')),
-                              ),
-                            ],
-                          ),
-                        ),
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
-                          child: AltButtonGroup(
-                            height: 56,
-                            stretch: true,
-                            items: [
-                              AltGroupItem(
-                                t('microphone'),
-                                icon: microphone
-                                    ? AltIcons.check
-                                    : AltIcons.mic,
-                                key: const Key('microphone'),
-                              ),
-                              AltGroupItem(
-                                t('systemAudio'),
-                                icon: systemAudio
-                                    ? AltIcons.check
-                                    : AltIcons.volumeUp,
-                                key: const Key('system-audio'),
-                              ),
-                            ],
-                            selected: {if (microphone) 0, if (systemAudio) 1},
-                            onPressed: session
-                                ? null
-                                : (i) => setState(() {
-                                    if (i == 0) {
-                                      microphone = !microphone;
-                                    } else {
-                                      systemAudio = !systemAudio;
-                                    }
-                                  }),
-                          ),
-                        ),
-                      ],
-                    ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
-              child: Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  Tooltip(
-                    message: t(fileMode ? 'fileSummaryHint' : 'summaryHint'),
-                    child: FilterChip(
-                      visualDensity: altChipDensity,
-                      avatarBoxConstraints: altChipIconBounds,
-                      key: const Key('generate-summary'),
-                      showCheckmark: false,
-                      avatar: Icon(
-                        live.generateSummary
-                            ? AltIcons.check
-                            : AltIcons.autoAwesome,
-                        size: 18,
-                      ),
-                      label: Text(t('summaryShort')),
-                      selected: live.generateSummary,
-                      onSelected: live.initialized && !session
-                          ? live.setGenerateSummary
-                          : null,
-                    ),
-                  ),
-                  // Like the summary: on or off, with what it does once on.
-                  FilterChip(
-                    visualDensity: altChipDensity,
-                    avatarBoxConstraints: altChipIconBounds,
-                    key: const Key('translate-chip'),
-                    showCheckmark: false,
-                    avatar: Icon(
-                      translate ? AltIcons.check : AltIcons.translate,
-                      size: 18,
-                    ),
-                    label: Text(
-                      translate
-                          ? '${automaticLanguage ? t('cloudAutoLanguage') : sourceLanguage} → $targetLanguage'
-                          : t('translationToggle'),
-                    ),
-                    selected: translate,
-                    onSelected: session
-                        ? null
-                        : (value) => setState(() => translate = value),
-                  ),
-                  // Files only. It is the last chip, so the others keep
-                  // their places as it comes and goes.
-                  AltPresence(
-                    distance: 0,
-                    child: !fileMode
-                        ? null
-                        : FilterChip(
-                            visualDensity: altChipDensity,
-                            avatarBoxConstraints: altChipIconBounds,
-                            key: const Key('refine'),
-                            showCheckmark: false,
-                            avatar: Icon(
-                              fileOptions.any((v) => v)
-                                  ? AltIcons.check
-                                  : AltIcons.spellcheck,
-                              size: 18,
-                            ),
-                            label: Text(t('refine')),
-                            selected: fileOptions.any((v) => v),
-                            onSelected: session
-                                ? null
-                                : (value) => setState(() {
-                                    for (
-                                      var i = 0;
-                                      i < fileOptions.length;
-                                      i++
-                                    ) {
-                                      // Joining sentences requires its own explicit opt-in.
-                                      fileOptions[i] = value && i < 3;
-                                    }
-                                  }),
-                          ),
-                  ),
-                ],
-              ),
-            ),
-            AltReveal(
-              child: fileMode && fileOptions.any((v) => v)
-                  ? Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
-                      child: TextFormField(
-                        key: const Key('preferred-spellings'),
-                        enabled: !session,
-                        initialValue: preferredSpellings,
-                        minLines: 2,
-                        maxLines: 4,
-                        maxLength: 1000,
-                        decoration: InputDecoration(
-                          labelText: t('preferredSpellings'),
-                          helperText: t('spellingsHint'),
-                          helperMaxLines: 3,
-                        ),
-                        onChanged: (value) => preferredSpellings = value,
-                      ),
-                    )
-                  : null,
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  startButton(),
-                  const SizedBox(height: 12),
-                  speechStatus(),
-                  AltReveal(
-                    child: llmNeeded && !live.backgroundFinishing
-                        ? Padding(
-                            padding: const EdgeInsets.only(top: 4),
-                            child: llmStatus(),
-                          )
-                        : null,
-                  ),
-                  // A problem shows where the eye is after pressing Start.
-                  AltReveal(
-                    child: live.error == null
-                        ? null
-                        : Padding(
-                            padding: const EdgeInsets.only(top: 12),
-                            child: AltNotice.error(
-                              issue(live.error!),
-                              key: const Key('home-error'),
-                            ),
-                          ),
-                  ),
-                  AltReveal(
-                    child: live.warning == null
-                        ? null
-                        : Padding(
-                            padding: const EdgeInsets.only(top: 8),
-                            child: AltNotice.warning(
-                              issue(live.warning!),
-                              key: const Key('home-warning'),
-                            ),
-                          ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-        radius: altHeroRadius,
-      ),
-      const SizedBox(height: 16),
-      pageColumns(
-        context,
-        languageSection(),
-        pagePanel(
-          context,
-          pageStack([
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
-              child: Text(t('engine'), style: text.titleMedium),
-            ),
-            ListenableBuilder(
-              listenable: live.catalog,
-              builder: (context, _) => infoRow(
-                AltIcons.graphicEq,
-                t('model'),
-                localModelMissing
-                    ? '$modelSummary · ${t('model_missing')}'
-                    : modelSummary,
-                modelSettings,
-                smallTitle: true,
-                footer: AltReveal(child: downloadProgress()),
-              ),
-            ),
-            infoRow(
-              AltIcons.translate,
-              'LLM',
-              llmSummary,
-              translationSettings,
-              smallTitle: true,
-            ),
-            infoRow(
-              AltIcons.headsetMic,
-              t('audio'),
-              audioSummary,
-              audioSettings,
-              smallTitle: true,
-            ),
-          ], gap: 0),
-        ),
-      ),
-      // The recent transcripts, once there are any.
-      AltReveal(
-        child: live.records.isEmpty
-            ? null
-            : Padding(
-                padding: const EdgeInsets.only(top: 16),
-                child: pagePanel(
-                  context,
-                  pageStack([
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 16, 8, 4),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Text(t('recent'), style: text.titleMedium),
-                          ),
-                          TextButton(
-                            onPressed: () => selectPage(1),
-                            child: Text(t('all')),
-                          ),
-                        ],
-                      ),
-                    ),
-                    // A transcript just saved takes its place at the top.
-                    AltFlow(
-                      children: [
-                        for (final record in live.records.take(2))
-                          KeyedSubtree(
-                            key: ValueKey(record.id),
-                            child: infoRow(
-                              record.summary == null
-                                  ? AltIcons.description
-                                  : AltIcons.autoAwesome,
-                              record.displayTitle,
-                              recordLine(record, widget.english),
-                              () => showRecord(record),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ], gap: 0),
+    // A live session's sources and a file run's queue take each other's
+    // place.
+    AltSwap(
+      child: fileMode
+          ? FileImportPanel(
+              key: const ValueKey('files'),
+              paths: filePaths,
+              english: widget.english,
+              openRequest: session ? null : openFiles,
+              onChanged: session
+                  ? null
+                  : (paths) => setState(() => filePaths = paths),
+            )
+          : AltSection(
+              key: const ValueKey('sources'),
+              title: t('sources'),
+              action: IconButton(
+                key: const Key('home-audio-devices'),
+                tooltip: t('audioSettings'),
+                onPressed: audioSettings,
+                icon: const Icon(
+                  AltIcons.headsetMic,
+                  size: AltIconSize.control,
                 ),
               ),
-      ),
-      AltReveal(
-        child: fileMode
-            ? Padding(
-                padding: const EdgeInsets.only(top: 16),
-                child: pagePanel(
-                  context,
-                  ExpansionTile(
-                    key: const PageStorageKey('file-processing-options'),
-                    title: Text(t('fileOptions')),
-                    shape: const Border(),
+              children: [
+                // Two sources that are each on or off, not one choice.
+                pageBlock(
+                  Wrap(
+                    spacing: AltGap.s,
+                    runSpacing: AltGap.s,
                     children: [
-                      for (var i = 0; i < fileOptions.length; i++)
-                        CheckboxListTile(
-                          key: ValueKey('file-option-$i'),
-                          title: Text(
-                            t(
-                              [
-                                'unifyNames',
-                                'unifyTerms',
-                                'correctWords',
-                                'mergeSentences',
-                              ][i],
-                            ),
-                          ),
-                          value: fileOptions[i],
-                          onChanged: session
+                      for (final (key, label, icon, on) in [
+                        (
+                          'microphone',
+                          t('microphone'),
+                          AltIcons.mic,
+                          microphone,
+                        ),
+                        (
+                          'system-audio',
+                          t('systemAudio'),
+                          AltIcons.volumeUp,
+                          systemAudio,
+                        ),
+                      ])
+                        AltChoice(
+                          key: Key(key),
+                          icon: icon,
+                          label: label,
+                          selected: on,
+                          onSelected: session
                               ? null
-                              : (value) =>
-                                    setState(() => fileOptions[i] = value!),
+                              : (value) => setState(() {
+                                  if (key == 'microphone') {
+                                    microphone = value;
+                                  } else {
+                                    systemAudio = value;
+                                  }
+                                }),
                         ),
                     ],
                   ),
                 ),
-              )
-            : null,
-      ),
-    ],
-  );
-
-  Widget languageSection() => pagePanel(
-    context,
-    pageStack([
-      Row(
-        children: [
-          Text(t('languages'), style: text.titleMedium),
-          const SizedBox(width: 20),
-          Text(t('translationToggle'), style: text.bodyMedium),
-          const SizedBox(width: 8),
-          Switch(
-            key: const Key('translate'),
+              ],
+            ),
+    ),
+    AltSection(
+      title: t('languages'),
+      children: [
+        pageBlock(languageChoices()),
+        AltRow(
+          name: t('translationToggle'),
+          control: AltSwitch(
+            key: const Key('translate-chip'),
             value: translate,
             onChanged: session
                 ? null
                 : (value) => setState(() => translate = value),
           ),
+        ),
+        AltRow(
+          name: t('summaryShort'),
+          control: AltSwitch(
+            key: const Key('generate-summary'),
+            value: live.generateSummary,
+            onChanged: live.initialized && !session
+                ? live.setGenerateSummary
+                : null,
+          ),
+        ),
+        if (fileMode)
+          AltRow(
+            name: t('refine'),
+            control: AltSwitch(
+              key: const Key('refine'),
+              value: fileOptions.any((v) => v),
+              onChanged: session
+                  ? null
+                  : (value) => setState(() {
+                      for (var i = 0; i < fileOptions.length; i++) {
+                        // Joining sentences requires its own explicit opt-in.
+                        fileOptions[i] = value && i < 3;
+                      }
+                    }),
+            ),
+          ),
+        AltReveal(
+          child: fileMode && fileOptions.any((v) => v)
+              ? pageInset(
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      // Each keeps its width as it turns on or off, so the
+                      // others stay where they are.
+                      Wrap(
+                        spacing: AltGap.s,
+                        runSpacing: AltGap.s,
+                        children: [
+                          for (var i = 0; i < fileOptions.length; i++)
+                            AltChoice(
+                              key: ValueKey('file-option-$i'),
+                              icon: fileOptions[i]
+                                  ? AltIcons.check
+                                  : AltIcons.add,
+                              label: t(
+                                const [
+                                  'unifyNames',
+                                  'unifyTerms',
+                                  'correctWords',
+                                  'mergeSentences',
+                                ][i],
+                              ),
+                              selected: fileOptions[i],
+                              onSelected: session
+                                  ? null
+                                  : (value) =>
+                                        setState(() => fileOptions[i] = value),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: AltGap.m),
+                      AltField(
+                        label: t('preferredSpellings'),
+                        child: TextFormField(
+                          key: const Key('preferred-spellings'),
+                          enabled: !session,
+                          initialValue: preferredSpellings,
+                          minLines: 2,
+                          maxLines: 4,
+                          maxLength: 1000,
+                          decoration: InputDecoration(
+                            helperText: t('spellingsHint'),
+                            helperMaxLines: 3,
+                            counterText: '',
+                          ),
+                          onChanged: (value) {
+                            preferredSpellings = value;
+                            live.remember('spellings', value);
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                )
+              : null,
+        ),
+      ],
+    ),
+    ListenableBuilder(
+      listenable: live.catalog,
+      builder: (context, _) => AltSection(
+        title: t('engine'),
+        children: [
+          AltRow(
+            key: const Key('home-speech-model'),
+            name: t('modelsEntry'),
+            value: localModelMissing
+                ? afterComma(modelSummary, t('model_missing'), widget.english)
+                : modelSummary,
+            onTap: modelSettings,
+            footer: AltReveal(child: downloadProgress()),
+          ),
+          AltRow(
+            key: const Key('home-text-model'),
+            name: t('translationSettings'),
+            value: llmSummary,
+            onTap: translationSettings,
+            // Whether the text model is ready, where the text model is named.
+            footer: AltReveal(
+              child: llmNeeded && !live.backgroundFinishing
+                  ? Padding(
+                      padding: const EdgeInsets.only(top: AltGap.xs),
+                      child: llmStatus(),
+                    )
+                  : null,
+            ),
+          ),
         ],
       ),
-      Wrap(
-        spacing: 8,
-        runSpacing: 8,
-        crossAxisAlignment: WrapCrossAlignment.center,
+    ),
+    // A wide window keeps the recent transcripts in its sidebar.
+    if (narrow)
+      AltReveal(
+        child: live.records.isEmpty
+            ? null
+            : AltSection(
+                title: t('recent'),
+                action: TextButton(
+                  clipBehavior: Clip.none,
+                  onPressed: () => selectPage(1),
+                  child: Text(t('all')),
+                ),
+                children: [
+                  for (final record in live.records.take(3))
+                    AltRow(
+                      key: ValueKey(record.id),
+                      name: record.displayTitle,
+                      value: recordLine(record, widget.english),
+                      onTap: () => showRecord(record),
+                    ),
+                ],
+              ),
+      ),
+  ]);
+
+  /// Start, with what stands in the way of it and what went wrong just
+  /// above it, where the eye is after pressing it.
+  Widget startArea() => Padding(
+    padding: EdgeInsets.fromLTRB(
+      narrow ? 16 : 24,
+      AltGap.s,
+      narrow ? 16 : 24,
+      narrow ? 16 : 24,
+    ),
+    child: pageColumn(
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
         children: [
-          if (automaticLanguage)
-            OutlinedButton(onPressed: null, child: Text(t('cloudAutoLanguage')))
-          else
-            languagePicker(
-              t('sourceLanguage'),
-              sourceLanguage,
-              (v) => setState(() => sourceLanguage = v!),
-              const Key('source-language'),
-            ),
-          if (translate) ...[
-            IconButton(
-              key: const Key('swap-languages'),
-              tooltip: t('swap'),
-              onPressed: session || automaticLanguage
-                  ? null
-                  : () {
-                      if (swapAnimation.isAnimating) return;
-                      setState(() {
-                        previousSource = sourceLanguage;
-                        previousTarget = targetLanguage;
-                        final old = sourceLanguage;
-                        sourceLanguage = targetLanguage;
-                        targetLanguage = old;
-                        swapCount++;
-                      });
-                      if (!MediaQuery.disableAnimationsOf(context)) {
-                        swapAnimation.forward(from: 0);
-                      }
-                    },
-              icon: AnimatedRotation(
-                turns: swapCount * .5,
-                duration: MediaQuery.disableAnimationsOf(context)
-                    ? Duration.zero
-                    : AltMotion.spring,
-                curve: altSpatial,
-                child: const Icon(AltIcons.swapHoriz),
+          // A diagnostic cannot take the whole panel away from the user.
+          if (live.error != null || warningMessage != null)
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(context).height * .22,
+              ),
+              child: SingleChildScrollView(
+                key: ValueKey((live.error, warningMessage)),
+                primary: false,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: notices(),
+                ),
               ),
             ),
-            languagePicker(
-              t('targetLanguage'),
-              targetLanguage,
-              (v) => setState(() => targetLanguage = v!),
-              const Key('target-language'),
-            ),
-          ],
+          // The saved mark belongs to the page the session ran on; the
+          // library lists the saved transcript itself.
+          AltReveal(
+            child: acknowledged == null
+                ? null
+                : Padding(
+                    padding: const EdgeInsets.only(bottom: AltGap.m),
+                    child: Center(child: acknowledgement(acknowledged!)),
+                  ),
+          ),
+          speechStatus(),
+          const SizedBox(height: AltGap.s),
+          Center(child: startButton()),
         ],
       ),
-    ], gap: 12),
-    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+    ),
+  );
+
+  String? get warningMessage {
+    final batch = live.fileResult;
+    final messages = [
+      if (batch?.cloudCleanupWarning case final warning?) issue(warning),
+      if (batch != null) ...[
+        if (batch.failedFiles > 0)
+          t(batch.failedFiles == 1 ? 'fileOneFailed' : 'fileSomeFailed')
+              .replaceFirst('{count}', '${batch.failedFiles}'),
+        if (batch.failedTranslations > 0)
+          t(
+            batch.failedTranslations == 1
+                ? 'fileOneTranslationFailed'
+                : 'fileTranslationFailures',
+          ).replaceFirst('{count}', '${batch.failedTranslations}'),
+        if (batch.summaryFailed) t('summaryFailed'),
+        if (batch.refinementFailed) t('cleanup_failed'),
+        if (batch.termsFailed) t('fileTermsFailed'),
+      ],
+      if (live.warning case final warning?) issue(warning),
+    ];
+    return messages.isEmpty ? null : messages.join('\n');
+  }
+
+  /// What went wrong and what to look out for, where the start page shows
+  /// them: above Start, or at the top while a live session runs.
+  List<Widget> notices() => [
+    AltReveal(
+      child: live.error == null
+          ? null
+          : Padding(
+              padding: const EdgeInsets.only(bottom: AltGap.s),
+              child: AltNotice.error(
+                issue(live.error!),
+                key: const Key('home-error'),
+              ),
+            ),
+    ),
+    AltReveal(
+      child: warningMessage == null
+          ? null
+          : Padding(
+              padding: const EdgeInsets.only(bottom: AltGap.s),
+              child: AltNotice.warning(
+                warningMessage!,
+                key: const Key('home-warning'),
+              ),
+            ),
+    ),
+  ];
+
+  Widget languageChoices() => Wrap(
+    spacing: AltGap.s,
+    runSpacing: AltGap.s,
+    crossAxisAlignment: WrapCrossAlignment.center,
+    children: [
+      if (automaticLanguage)
+        OutlinedButton(
+          clipBehavior: Clip.none,
+          onPressed: null,
+          child: Text(t('cloudAutoLanguage')),
+        )
+      else
+        languagePicker(
+          t('sourceLanguage'),
+          sourceLanguage,
+          (v) => setState(() => sourceLanguage = v!),
+          const Key('source-language'),
+        ),
+      if (translate) ...[
+        IconButton(
+          key: const Key('swap-languages'),
+          tooltip: t('swap'),
+          onPressed: session || automaticLanguage
+              ? null
+              : () {
+                  if (swapAnimation.isAnimating) return;
+                  setState(() {
+                    previousSource = sourceLanguage;
+                    previousTarget = targetLanguage;
+                    final old = sourceLanguage;
+                    sourceLanguage = targetLanguage;
+                    targetLanguage = old;
+                    swapCount++;
+                  });
+                  if (!MediaQuery.disableAnimationsOf(context)) {
+                    swapAnimation.forward(from: 0);
+                  }
+                },
+          icon: AnimatedRotation(
+            turns: swapCount * .5,
+            duration: MediaQuery.disableAnimationsOf(context)
+                ? Duration.zero
+                : AltMotion.spring,
+            curve: altSpatial,
+            child: const Icon(AltIcons.swapHoriz),
+          ),
+        ),
+        languagePicker(
+          t('targetLanguage'),
+          targetLanguage,
+          (v) => setState(() => targetLanguage = v!),
+          const Key('target-language'),
+        ),
+      ],
+    ],
   );
 
   Widget languagePicker(
@@ -1488,16 +1989,17 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
     String value,
     ValueChanged<String?> onChanged,
     Key key,
-  ) => PopupMenuButton<String>(
+  ) => AltSelect<String>(
     key: key,
     tooltip: label,
-    enabled: !session,
-    onSelected: onChanged,
-    itemBuilder: (_) => [
+    value: value,
+    items: [
       for (final language in languageCodes.keys)
-        PopupMenuItem(value: language, child: Text(language)),
+        AltSelectItem(language, language),
     ],
-    child: AnimatedBuilder(
+    onChanged: session ? null : onChanged,
+    // While the two swap, each name fades out and the other fades in.
+    display: (context, _) => AnimatedBuilder(
       animation: swapAnimation,
       builder: (context, _) {
         final progress = swapAnimation.value;
@@ -1513,18 +2015,10 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
           opacity: opacity,
           child: Transform.scale(
             scale: .85 + .15 * opacity,
-            child: IgnorePointer(
-              child: OutlinedButton(
-                onPressed: () {},
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(progress < .48 ? previous ?? value : value),
-                    const SizedBox(width: 8),
-                    const Icon(AltIcons.arrowDropDown, size: 20),
-                  ],
-                ),
-              ),
+            alignment: AlignmentDirectional.centerStart,
+            child: Text(
+              progress < .48 ? previous ?? value : value,
+              style: text.bodyLarge,
             ),
           ),
         );
@@ -1537,6 +2031,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
       !live.remoteProcessing &&
       !live.cloudSpeech &&
       !live.transcribeSpeech &&
+      !live.cohereSpeech &&
       live.speechProvider != SpeechProvider.nemotron &&
       live.model.isEmpty;
 
@@ -1554,7 +2049,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
         IconData icon,
         Color tint,
         String message,
-      ) = live.backgroundFinishing
+      ) = live.backgroundFinishing || live.waitingForGpu
           ? (
               AltIcons.schedule,
               colors.onSurfaceVariant,
@@ -1562,13 +2057,19 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
             )
           : noSource
           ? (AltIcons.error, colors.error, t('noSource'))
+          : live.remoteHostMissing
+          ? (AltIcons.error, colors.error, t('noRemote'))
           : unset
           ? (
               AltIcons.error,
               colors.error,
               modelUnconfigured
                   ? t('noSpeechModel')
-                  : '$modelSummary · ${t('model_missing')}',
+                  : afterComma(
+                      modelSummary,
+                      t('model_missing'),
+                      widget.english,
+                    ),
             )
           : noProgram
           ? (
@@ -1577,6 +2078,8 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
               t(
                 live.transcribeSpeech
                     ? 'noTranscribeProgram'
+                    : live.cohereSpeech
+                    ? 'noCohereProgram'
                     : 'noWhisperProgram',
               ),
             )
@@ -1584,43 +2087,57 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
           ? (AltIcons.info, colors.onSurfaceVariant, t('addFilesFirst'))
           : (
               AltIcons.checkCircle,
-              colors.primary,
+              colors.onSurfaceVariant,
               fileMode
-                  ? '${filePaths.length} ${t('filesInQueue')} · ${t('fileQueueOrder')}'
+                  ? '${filePaths.length} ${t('filesInQueue')}'
                   : modelSummary,
             );
-      final problem = tint == colors.error;
-      return AnimatedSwitcher(
-        key: const Key('speech-status'),
-        duration: AltMotion.reduced(context) ? AltMotion.fade : AltMotion.quick,
-        child: Row(
-          key: ValueKey('$message ${icon.codePoint}'),
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(icon, size: 18, color: tint),
-            const SizedBox(width: 8),
-            Flexible(
-              child: Text(
-                message,
-                textAlign: TextAlign.center,
-                style: text.bodyMedium?.copyWith(
-                  color: problem ? colors.error : colors.onSurfaceVariant,
+      // Ready says nothing here: the models' rows name what will run.
+      final ready = icon == AltIcons.checkCircle;
+      return AltReveal(
+        child: ready
+            ? null
+            : AnimatedSwitcher(
+                key: const Key('speech-status'),
+                duration: AltMotion.reduced(context)
+                    ? AltMotion.fade
+                    : AltMotion.quick,
+                child: AltStatusLine(
+                  key: ValueKey('$message ${icon.codePoint}'),
+                  icon: icon,
+                  tint: tint,
+                  problem: tint == colors.error,
+                  message: message,
+                  action:
+                      live.remoteHostMissing &&
+                          !noSource &&
+                          !live.backgroundFinishing
+                      ? TextButton(
+                          clipBehavior: Clip.none,
+                          key: const Key('choose-host'),
+                          style: TextButton.styleFrom(
+                            visualDensity: altChipDensity,
+                          ),
+                          onPressed: session ? null : () => selectPage(2),
+                          child: Text(t('connectHost')),
+                        )
+                      : (unset || noProgram) &&
+                            !noSource &&
+                            !live.backgroundFinishing
+                      ? TextButton(
+                          clipBehavior: Clip.none,
+                          key: Key(unset ? 'choose-model' : 'choose-program'),
+                          style: TextButton.styleFrom(
+                            visualDensity: altChipDensity,
+                          ),
+                          onPressed: session ? null : modelSettings,
+                          child: Text(
+                            t(unset ? 'chooseModel' : 'chooseProgram'),
+                          ),
+                        )
+                      : null,
                 ),
               ),
-            ),
-            if ((unset || noProgram) &&
-                !noSource &&
-                !live.backgroundFinishing) ...[
-              const SizedBox(width: 4),
-              TextButton(
-                key: Key(unset ? 'choose-model' : 'choose-program'),
-                style: TextButton.styleFrom(visualDensity: altChipDensity),
-                onPressed: session ? null : modelSettings,
-                child: Text(t(unset ? 'chooseModel' : 'chooseProgram')),
-              ),
-            ],
-          ],
-        ),
       );
     },
   );
@@ -1637,24 +2154,13 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
     String message, {
     Color? tint,
     Widget? action,
-  }) => ConstrainedBox(
+  }) => AltStatusLine(
     key: ValueKey('note $message'),
-    constraints: const BoxConstraints(minHeight: 28),
-    child: Row(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        Icon(icon, size: 18, color: tint ?? colors.onSurfaceVariant),
-        const SizedBox(width: 8),
-        Flexible(
-          child: Text(
-            message,
-            textAlign: TextAlign.center,
-            style: text.bodyMedium?.copyWith(color: colors.onSurfaceVariant),
-          ),
-        ),
-        if (action != null) ...[const SizedBox(width: 4), action],
-      ],
-    ),
+    centred: false,
+    icon: icon,
+    tint: tint,
+    message: message,
+    action: action,
   );
 
   /// Whether the text model is loaded, with a way to load it before starting.
@@ -1665,6 +2171,11 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
   Widget llmStatus() => AnimatedSwitcher(
     key: const Key('llm-status'),
     duration: AltMotion.reduced(context) ? AltMotion.fade : AltMotion.quick,
+    // It starts where the row's text does.
+    layoutBuilder: (current, previous) => Stack(
+      alignment: AlignmentDirectional.centerStart,
+      children: [...previous, ?current],
+    ),
     child: llmStatusRow(),
   );
 
@@ -1690,6 +2201,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
           AltIcons.schedule,
           t('llmTranslateAfterStop'),
           action: TextButton(
+            clipBehavior: Clip.none,
             key: const Key('set-live-cloud'),
             style: TextButton.styleFrom(visualDensity: altChipDensity),
             onPressed: session ? null : translationSettings,
@@ -1709,87 +2221,54 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
       LlmCheckState.checking => t('llmChecking'),
       LlmCheckState.ready => t('llmReady'),
       LlmCheckState.failed =>
-        '${t('llmCheckFailed')} · ${issue(check!.error!)}',
+        '${t('llmCheckFailed')}${t('colon')}${issue(check!.error!)}',
     };
-    return ConstrainedBox(
+    return AltStatusLine(
       key: ValueKey('check ${state?.name}'),
-      // As tall as its button (32 less the chip density), so the panel keeps
-      // still while the button is hidden.
-      constraints: const BoxConstraints(minHeight: 28),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          if (state == LlmCheckState.checking)
-            AltLoading(size: 18, shape: sessionShape)
-          else
-            Icon(
-              failed
-                  ? AltIcons.error
-                  : ready
-                  ? AltIcons.checkCircle
-                  : AltIcons.memory,
-              size: 18,
-              color: failed
-                  ? colors.error
-                  : ready
-                  ? colors.primary
-                  : colors.onSurfaceVariant,
-            ),
-          const SizedBox(width: 8),
-          Flexible(
-            child: Text(
-              message,
-              textAlign: TextAlign.center,
-              style: text.bodyMedium?.copyWith(
-                color: failed ? colors.error : colors.onSurfaceVariant,
-              ),
-            ),
-          ),
-          if (state != LlmCheckState.checking) ...[
-            const SizedBox(width: 4),
-            Tooltip(
-              message: t('llmPrepareHint'),
-              child: TextButton(
-                key: const Key('llm-prepare'),
-                style: TextButton.styleFrom(visualDensity: altChipDensity),
-                onPressed: session || !live.initialized ? null : live.checkLlm,
-                child: Text(
-                  t(
-                    state == null
-                        ? 'llmPrepare'
-                        : failed
-                        ? 'llmRetry'
-                        : 'llmCheckAgain',
-                  ),
+      centred: false,
+      leading: state == LlmCheckState.checking
+          ? AltLoading(size: AltIconSize.inline, shape: sessionShape)
+          : null,
+      icon: failed
+          ? AltIcons.error
+          : ready
+          ? AltIcons.checkCircle
+          : AltIcons.memory,
+      problem: failed,
+      message: message,
+      action: state == LlmCheckState.checking
+          ? null
+          : TextButton(
+              clipBehavior: Clip.none,
+              key: const Key('llm-prepare'),
+              style: TextButton.styleFrom(visualDensity: altChipDensity),
+              onPressed: session || !live.initialized ? null : live.checkLlm,
+              child: Text(
+                t(
+                  state == null
+                      ? 'llmPrepare'
+                      : failed
+                      ? 'llmRetry'
+                      : 'llmCheckAgain',
                 ),
               ),
             ),
-          ],
-        ],
-      ),
     );
   }
 
+  /// The page's one accented action, as wide as a phone allows and of a
+  /// set width on a desktop, at the place the session's bar takes after it.
   Widget startButton() => FilledButton.icon(
     key: const Key('start'),
-    style:
-        FilledButton.styleFrom(
-          minimumSize: const Size(double.infinity, 96),
-          padding: const EdgeInsets.symmetric(horizontal: 24),
-          iconSize: 32,
-          textStyle: text.headlineSmall?.copyWith(
-            fontWeight: FontWeight.w400,
-            fontVariations: const [],
-          ),
-        ).copyWith(
-          shape: WidgetStateProperty.resolveWith(
-            (states) => RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(
-                states.contains(WidgetState.pressed) ? 16 : 999,
-              ),
-            ),
-          ),
-        ),
+    style: FilledButton.styleFrom(
+      minimumSize: Size(narrow ? double.infinity : 320, 48),
+      padding: const EdgeInsets.symmetric(horizontal: AltGap.xl),
+      iconSize: AltIconSize.control,
+      textStyle: text.titleSmall,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AltRadius.large),
+      ),
+    ),
     onPressed: canStart ? startSession : null,
     icon: Icon(fileMode ? AltIcons.folderOpen : AltIcons.playArrow),
     label: Text(t(fileMode ? 'startFiles' : 'start')),
@@ -1799,6 +2278,11 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
       !session &&
       live.initialized &&
       !live.removingModel &&
+      !live.waitingForGpu &&
+      !live.remoteHostMissing &&
+      !modelUnconfigured &&
+      !localModelMissing &&
+      !live.programMissing &&
       (fileMode ? filePaths.isNotEmpty : microphone || systemAudio);
 
   /// Starts what the page is set up for: a live session or the file queue.
@@ -1881,32 +2365,47 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
     }
   }
 
+  /// On a phone the bar has the width to itself, and discarding sits at
+  /// the top of the page instead.
   Widget sessionToolbar() => Row(
     mainAxisSize: MainAxisSize.min,
     children: [
       // While the bar narrows with the window, it fits the room it has.
       Flexible(child: sessionControls()),
-      if (!live.processingFiles) ...[
+      if (!live.processingFiles && !narrow) ...[
         const SizedBox(width: 12),
-        IconButton.filledTonal(
-          key: const Key('discard-session'),
-          tooltip: t('discardSession'),
-          style: IconButton.styleFrom(
-            backgroundColor: colors.surfaceContainerHigh,
-            foregroundColor: colors.error,
-            fixedSize: const Size(40, 40),
-          ),
-          onPressed:
-              (paused || live.phase == SessionPhase.listening) &&
-                  !live.pausePending &&
-                  !confirmingDiscard
-              ? discardSession
-              : null,
-          icon: const Icon(AltIcons.delete),
-        ),
+        discardButton(),
       ],
     ],
   );
+
+  Widget discardButton() {
+    final button = IconButton(
+      key: const Key('discard-session'),
+      tooltip: t('discardSession'),
+      style: (narrow ? const ButtonStyle() : barIconStyle).copyWith(
+        foregroundColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.disabled)
+              ? colors.onSurface.withValues(alpha: .38)
+              : colors.error,
+        ),
+      ),
+      onPressed:
+          (paused || live.phase == SessionPhase.listening) &&
+              !live.pausePending &&
+              !confirmingDiscard
+          ? discardSession
+          : null,
+      icon: const Icon(AltIcons.delete),
+    );
+    // Beside the session's bar it is a bar of its own; in a phone's header,
+    // one of the header's buttons.
+    return narrow
+        ? button
+        : floatingBar(
+            child: Padding(padding: const EdgeInsets.all(12), child: button),
+          );
+  }
 
   /// The input levels of all sources at once, loudest first.
   List<double> get levelSamples {
@@ -1931,11 +2430,8 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
   /// spinner and the stage.
   Widget sessionStatus() {
     final phase = live.phase;
-    final foreground = colors.onPrimaryContainer;
+    final foreground = colors.onSurface;
     final label = text.labelLarge?.copyWith(color: foreground);
-    if (live.processingFiles) {
-      return const SizedBox.shrink(key: ValueKey('files'));
-    }
     if (phase == SessionPhase.listening || phase == SessionPhase.paused) {
       final pending = live.pendingTranslations;
       return Row(
@@ -1943,9 +2439,20 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
         mainAxisSize: MainAxisSize.min,
         children: [
           PulsingDot(
-            color: paused ? colors.tertiary : recordingRed,
+            color: paused ? colors.onSurfaceVariant : recordingRed,
             pulsing: !paused,
           ),
+          if (live.sourceNotice ?? live.warning case final notice?) ...[
+            const SizedBox(width: 6),
+            Tooltip(
+              message: issue(notice),
+              child: Icon(
+                live.reconnecting ? AltIcons.refresh : AltIcons.warning,
+                color: colors.onSurfaceVariant,
+                size: 14,
+              ),
+            ),
+          ],
           const SizedBox(width: 10),
           // A clock that ticks every second stays still between ticks;
           // only counts that change now and then roll.
@@ -1957,13 +2464,13 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
               fontFeatures: const [FontFeature.tabularFigures()],
             ),
           ),
-          if (!narrow) ...[
+          if (!tightBar) ...[
             const SizedBox(width: 14),
             ListenableBuilder(
               listenable: live.levelRevision,
               builder: (context, _) => LevelMeter(
                 samples: paused ? const [] : levelSamples,
-                color: foreground.withValues(alpha: .7),
+                color: colors.onSurfaceVariant,
               ),
             ),
           ],
@@ -1971,7 +2478,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
           // one in flight comes and goes with every sentence. The count
           // keeps its place, so the bar and its buttons never shift. A
           // phone's bar has no room for it; the lines say it themselves.
-          if (!narrow && translate && live.record?.directTranslation != true)
+          if (!tightBar && translate && !sessionDirect)
             Padding(
               padding: const EdgeInsets.only(left: 14),
               child: SizedBox(
@@ -2009,7 +2516,14 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
           child: CircularProgressIndicator(strokeWidth: 2, color: foreground),
         ),
         const SizedBox(width: 10),
-        Text(sessionTitle, style: label),
+        Flexible(
+          child: Text(
+            sessionTitle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: label,
+          ),
+        ),
       ],
     );
   }
@@ -2020,114 +2534,146 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
     final capturing =
         live.phase == SessionPhase.listening ||
         live.phase == SessionPhase.paused;
-    final button = IconButton.styleFrom(fixedSize: Size(narrow ? 40 : 48, 40));
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(999),
-        boxShadow: altFloatingShadow,
+    final buttonWidth = tightBar ? 40.0 : 48.0;
+    final button = IconButton.styleFrom(
+      fixedSize: Size(buttonWidth, 40),
+      shape: barButtonShape,
+    );
+    Widget sizeControls() => Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        IconButton(
+          style: button,
+          key: const Key('caption-smaller'),
+          tooltip: keyed(t('smallerCaptions'), 'Ctrl+-'),
+          onPressed: captionSize > 16
+              ? () => setState(() => captionSize -= 2)
+              : null,
+          icon: const Icon(AltIcons.textDecrease),
+        ),
+        const SizedBox(width: 4),
+        IconButton(
+          style: button,
+          key: const Key('caption-larger'),
+          tooltip: keyed(t('largerCaptions'), 'Ctrl++'),
+          onPressed: captionSize < 36
+              ? () => setState(() => captionSize += 2)
+              : null,
+          icon: const Icon(AltIcons.textIncrease),
+        ),
+        const SizedBox(width: 8),
+      ],
+    );
+    final stop = FilledButton.icon(
+      key: const Key('stop'),
+      style: FilledButton.styleFrom(
+        minimumSize: const Size(0, 40),
+        shape: barButtonShape,
       ),
-      child: Material(
-        color: colors.primaryContainer,
-        borderRadius: BorderRadius.circular(999),
-        // A size animation that took no time would change its own layout
-        // while laying out; with reduced motion it is only short.
-        child: AnimatedSize(
-          duration: AltMotion.reduced(context)
-              ? AltMotion.fade
-              : AltMotion.content,
-          curve: AltMotion.contentCurve,
-          child: SizedBox(
-            height: 64,
-            child: Padding(
-              padding: EdgeInsets.only(
-                left: live.processingFiles ? 8 : (narrow ? 16 : 20),
-                right: 8,
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  AnimatedSwitcher(
-                    duration: AltMotion.content,
-                    transitionBuilder: AltMotion.rise,
-                    layoutBuilder: (current, previous) => Stack(
-                      alignment: Alignment.centerLeft,
-                      children: [...previous, ?current],
-                    ),
-                    child: sessionStatus(),
-                  ),
-                  if (!live.processingFiles) SizedBox(width: narrow ? 12 : 16),
-                  if (capturing) ...[
-                    IconButton(
-                      style: button,
-                      key: const Key('pause'),
-                      tooltip: keyed(
-                        t(paused ? 'resume' : 'pause'),
-                        'Ctrl+Shift+P',
-                      ),
-                      onPressed: !live.pausePending && !confirmingDiscard
-                          ? live.togglePause
-                          : null,
-                      icon: AnimatedSwitcher(
-                        duration: AltMotion.quick,
-                        child: Icon(
-                          paused ? AltIcons.playArrow : AltIcons.pause,
-                          key: ValueKey(paused),
-                          color: colors.onPrimaryContainer,
+      onPressed: live.phase == SessionPhase.stopping || confirmingDiscard
+          ? null
+          : stopSession,
+      icon: const Icon(AltIcons.stop, size: 20),
+      label: Text(
+        t(
+          live.processingFiles
+              ? 'cancelFile'
+              : live.phase == SessionPhase.loading
+              ? 'cancel'
+              : 'stop',
+        ),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+    );
+    // Let the actual scaled Cancel button take its width first. Only show
+    // the pair of size buttons when both still fit beside it.
+    Widget fileControls(BuildContext context, BoxConstraints room) => Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Flexible(
+          child: LayoutBuilder(
+            builder: (_, left) => left.maxWidth >= 2 * buttonWidth + 4 + 8
+                ? sizeControls()
+                : const SizedBox.shrink(),
+          ),
+        ),
+        ConstrainedBox(
+          constraints: room.loosen(),
+          child: Tooltip(
+            message: t('cancelFile'),
+            excludeFromSemantics: true,
+            child: stop,
+          ),
+        ),
+      ],
+    );
+    return floatingBar(
+      // While its width changes, what it holds stays inside its ends.
+      clipBehavior: Clip.antiAlias,
+      // A size animation that took no time would change its own layout
+      // while laying out; with reduced motion it is only short.
+      child: AnimatedSize(
+        duration: AltMotion.reduced(context)
+            ? AltMotion.fade
+            : AltMotion.content,
+        curve: AltMotion.contentCurve,
+        child: SizedBox(
+          height: 64,
+          child: Padding(
+            // 12 px around what it holds, as its corner has.
+            padding: EdgeInsets.only(
+              left: live.processingFiles ? 12 : (tightBar ? 16 : 20),
+              right: 12,
+            ),
+            child: live.processingFiles
+                ? LayoutBuilder(builder: fileControls)
+                : Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      // Short of room, the status shortens before a button
+                      // is cut.
+                      Flexible(
+                        child: AnimatedSwitcher(
+                          duration: AltMotion.content,
+                          transitionBuilder: AltMotion.rise,
+                          layoutBuilder: (current, previous) => Stack(
+                            alignment: Alignment.centerLeft,
+                            children: [...previous, ?current],
+                          ),
+                          child: sessionStatus(),
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 4),
-                  ],
-                  // Where the bar is short of room, the text size buttons
-                  // give way to the status before the stop button does.
-                  if (!narrow || !capturing) ...[
-                    IconButton(
-                      style: button,
-                      key: const Key('caption-smaller'),
-                      tooltip: keyed(t('smallerCaptions'), 'Ctrl+-'),
-                      onPressed: captionSize > 16
-                          ? () => setState(() => captionSize -= 2)
-                          : null,
-                      icon: Icon(
-                        AltIcons.textDecrease,
-                        color: colors.onPrimaryContainer,
-                      ),
-                    ),
-                    const SizedBox(width: 4),
-                    IconButton(
-                      style: button,
-                      key: const Key('caption-larger'),
-                      tooltip: keyed(t('largerCaptions'), 'Ctrl++'),
-                      onPressed: captionSize < 36
-                          ? () => setState(() => captionSize += 2)
-                          : null,
-                      icon: Icon(
-                        AltIcons.textIncrease,
-                        color: colors.onPrimaryContainer,
-                      ),
-                    ),
-                  ],
-                  const SizedBox(width: 8),
-                  FilledButton.icon(
-                    key: const Key('stop'),
-                    onPressed:
-                        live.phase == SessionPhase.stopping || confirmingDiscard
-                        ? null
-                        : stopSession,
-                    icon: const Icon(AltIcons.stop, size: 20),
-                    label: Text(
-                      t(
-                        live.processingFiles
-                            ? 'cancelFile'
-                            : live.phase == SessionPhase.loading
-                            ? 'cancel'
-                            : 'stop',
-                      ),
-                    ),
+                      SizedBox(width: tightBar ? 12 : 16),
+                      if (capturing) ...[
+                        IconButton(
+                          style: button,
+                          key: const Key('pause'),
+                          tooltip: keyed(
+                            t(paused ? 'resume' : 'pause'),
+                            'Ctrl+Shift+P',
+                          ),
+                          onPressed: !live.pausePending && !confirmingDiscard
+                              ? live.togglePause
+                              : null,
+                          icon: AnimatedSwitcher(
+                            duration: AltMotion.quick,
+                            child: Icon(
+                              paused ? AltIcons.playArrow : AltIcons.pause,
+                              key: ValueKey(paused),
+                              color: colors.onSurface,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                      ],
+                      if (!tightBar)
+                        sizeControls()
+                      else
+                        const SizedBox(width: 8),
+                      stop,
+                    ],
                   ),
-                ],
-              ),
-            ),
           ),
         ),
       ),
@@ -2142,8 +2688,18 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
         : FilledButton.tonalIcon(
             key: const Key('jump-to-latest'),
             style: FilledButton.styleFrom(
+              backgroundColor: colors.floatTone,
+              foregroundColor: colors.onSurface,
+              side: BorderSide(color: colors.hairlineTone),
               elevation: 3,
               shadowColor: colors.shadow,
+              minimumSize: const Size(0, 40),
+              shape: barButtonShape,
+              backgroundBuilder: altStateLayer(
+                hover: colors.hoverTone,
+                pressed: colors.pressedTone,
+                borderRadius: BorderRadius.circular(AltRadius.large),
+              ),
             ),
             onPressed: jumpToLatest,
             icon: const Icon(AltIcons.arrowDownward, size: 18),
@@ -2163,15 +2719,19 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
     width: math.min(480, MediaQuery.sizeOf(context).width - 48),
     child: DecoratedBox(
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(altHeroRadius),
+        borderRadius: BorderRadius.circular(AltRadius.hero),
         boxShadow: altFloatingShadow,
       ),
       child: Material(
-        color: colors.primaryContainer,
-        borderRadius: BorderRadius.circular(altHeroRadius),
+        color: colors.floatTone,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AltRadius.hero),
+          side: BorderSide(color: colors.hairlineTone),
+        ),
         clipBehavior: Clip.antiAlias,
-        child: InkWell(
+        child: AltTap(
           key: const Key('restore-session'),
+          borderRadius: BorderRadius.circular(AltRadius.hero),
           onTap: restoreSession,
           child: Padding(
             padding: const EdgeInsets.all(16),
@@ -2181,25 +2741,20 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
               children: [
                 Row(
                   children: [
-                    if (paused)
-                      const Icon(AltIcons.pauseCircle, size: 28)
-                    else
-                      AltLoading(size: 28, shape: sessionShape),
+                    sessionMark(),
                     const SizedBox(width: 12),
-                    Expanded(
-                      child: Text(
-                        sessionTitle,
-                        style: text.labelLarge?.copyWith(
-                          fontWeight: FontWeight.w700,
-                          color: colors.onPrimaryContainer,
-                        ),
-                      ),
-                    ),
+                    Expanded(child: Text(sessionTitle, style: text.titleSmall)),
                     const SizedBox(width: 8),
                     if (!live.processingFiles)
-                      captionToggle('mini-captions', compact: true),
+                      captionToggle(
+                        'mini-captions',
+                        compact: true,
+                        style: barIconStyle,
+                      ),
                     if (!live.processingFiles)
                       IconButton(
+                        key: const Key('mini-pause'),
+                        style: barIconStyle,
                         tooltip: t(paused ? 'resume' : 'pause'),
                         onPressed:
                             (paused || live.phase == SessionPhase.listening) &&
@@ -2212,7 +2767,9 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                         ),
                       ),
                     if (!live.processingFiles) const SizedBox(width: 8),
-                    IconButton.filled(
+                    IconButton(
+                      key: const Key('mini-open'),
+                      style: barIconStyle,
                       tooltip: t('liveSession'),
                       onPressed: restoreSession,
                       icon: const Icon(AltIcons.openInFull),
@@ -2220,35 +2777,40 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                   ],
                 ),
                 const SizedBox(height: 12),
-                Text(
-                  live.record?.lines.lastOrNull?.displayText ??
-                      t('waitingSpeech'),
-                  key: const Key('mini-transcript'),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: text.bodyMedium?.copyWith(
-                    color: colors.onPrimaryContainer,
+                twoLines(
+                  Text(
+                    live.record?.lines.lastOrNull?.displayText ??
+                        t('waitingSpeech'),
+                    key: const Key('mini-transcript'),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: text.bodyMedium?.copyWith(
+                      color: live.record?.targetLanguage != null
+                          ? colors.onSurfaceVariant
+                          : colors.onSurface,
+                    ),
                   ),
                 ),
                 if (live.record?.targetLanguage != null) ...[
                   const SizedBox(height: 6),
-                  Text(
-                    live.record?.lines.lastOrNull?.displayTranslation ??
-                        t(switch (live
-                            .record
-                            ?.lines
-                            .lastOrNull
-                            ?.translationStatus) {
-                          'failed' => 'translationFailed',
-                          'interrupted' => 'translationInterrupted',
-                          _ => 'translationPending',
-                        }),
-                    key: const Key('mini-translation'),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: text.bodyMedium?.copyWith(
-                      color: colors.onPrimaryContainer,
-                      fontWeight: FontWeight.w600,
+                  twoLines(
+                    Text(
+                      live.record?.lines.lastOrNull?.displayTranslation ??
+                          t(switch (live
+                              .record
+                              ?.lines
+                              .lastOrNull
+                              ?.translationStatus) {
+                            'failed' => 'translationFailed',
+                            'interrupted' => 'translationInterrupted',
+                            _ => 'translationPending',
+                          }),
+                      key: const Key('mini-translation'),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: text.bodyMedium?.copyWith(
+                        fontWeight: FontWeight.w500,
+                      ),
                     ),
                   ),
                 ],
@@ -2257,6 +2819,39 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
           ),
         ),
       ),
+    ),
+  );
+
+  /// [line] with the room of two lines, so that the corner panel keeps its
+  /// height, and what stands above it its place, as lines of one or two
+  /// come and go.
+  Widget twoLines(Text line) => Stack(
+    children: [
+      Visibility(
+        visible: false,
+        maintainSize: true,
+        maintainAnimation: true,
+        maintainState: true,
+        child: Text('\n', maxLines: 2, style: line.style),
+      ),
+      line,
+    ],
+  );
+
+  /// What the session is doing, as a mark beside its name: a red dot that
+  /// beats while it listens, a still grey one while paused, a turning ring
+  /// while it prepares or finishes.
+  Widget sessionMark() => SizedBox.square(
+    dimension: 16,
+    child: Center(
+      child: switch (live.phase) {
+        SessionPhase.listening => const PulsingDot(color: recordingRed),
+        SessionPhase.paused => PulsingDot(
+          color: colors.onSurfaceVariant,
+          pulsing: false,
+        ),
+        _ => const AltLoading(size: 16),
+      },
     ),
   );
 
@@ -2274,6 +2869,8 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
     final record = live.record;
     final stage = task?.stage ?? 'fileTranscribing';
     final fraction = fileProgress;
+    final failures =
+        stage == 'fileTranslating' && (task?.failedTranslations ?? 0) > 0;
     final muted = text.bodySmall?.copyWith(color: colors.onSurfaceVariant);
     final icon = switch (stage) {
       'fileTranslating' || 'fileCleaningTranslation' => AltIcons.translate,
@@ -2284,23 +2881,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
     final translating =
         record?.targetLanguage != null &&
         record?.targetLanguage != record?.language;
-    Widget detail(IconData icon, String value) => Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(icon, size: 16, color: colors.onSurfaceVariant),
-        const SizedBox(width: 6),
-        Flexible(
-          child: Text(
-            value,
-            style: muted,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-        ),
-      ],
-    );
-    return pagePanel(
-      context,
+    return pageInset(
       pageStack([
         Row(
           crossAxisAlignment: CrossAxisAlignment.baseline,
@@ -2332,7 +2913,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                   icon,
                   key: ValueKey(icon),
                   size: 20,
-                  color: colors.primary,
+                  color: colors.onSurfaceVariant,
                 ),
               ),
               const SizedBox(width: 8),
@@ -2351,7 +2932,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                   ),
                 ),
               ),
-              if (fraction != null)
+              if (fraction != null && !failures)
                 RollingText(
                   '${(fraction * 100).floor()}%',
                   style: text.labelLarge?.copyWith(
@@ -2369,34 +2950,49 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
             builder: (context, value, _) => LinearProgressIndicator(
               key: const Key('file-progress'),
               value: fraction == null ? null : value,
-              minHeight: 8,
-              borderRadius: BorderRadius.circular(4),
+              semanticsLabel: failures ? fileProgressParts.$1 : null,
             ),
           ),
           if (task != null)
-            ElapsedText(
-              key: const Key('file-progress-label'),
-              since: task.stageStarted,
-              label: (_) => fileProgressLabel,
-              style: muted?.copyWith(
-                fontFeatures: const [FontFeature.tabularFigures()],
-              ),
+            Row(
+              children: [
+                Expanded(
+                  child: ElapsedText(
+                    key: const Key('file-progress-label'),
+                    since: task.stageStarted,
+                    label: (_) => fileProgressParts.$1,
+                    style: muted?.copyWith(
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+                ElapsedText(
+                  key: const Key('file-time-left'),
+                  since: task.stageStarted,
+                  label: (_) => fileProgressParts.$2 ?? '',
+                  style: muted?.copyWith(
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
             ),
         ], gap: 8),
         Wrap(
           spacing: 16,
           runSpacing: 6,
           children: [
-            detail(AltIcons.memory, live.speechBackend),
+            metaItem(AltIcons.memory, speechChip.$1, quiet: speechChip.$2),
             if (translating)
-              detail(
+              metaItem(
                 AltIcons.translate,
-                '${t('translateTo').replaceFirst('{language}', targetLanguage)} · ${live.llmBackend}',
+                t('translateTo').replaceFirst('{language}', targetLanguage),
+                quiet: llmChip.$1,
               ),
             if (live.generateSummary)
-              detail(
+              metaItem(
                 AltIcons.autoAwesome,
-                '${t('summaryShort')} · ${live.llmBackend}',
+                t('summaryShort'),
+                quiet: translating ? null : llmChip.$1,
               ),
           ],
         ),
@@ -2404,8 +3000,6 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
           AltNotice.error(issue(live.record!.cleanupError!)),
         if (live.error != null) AltNotice.error(issue(live.error!)),
       ], gap: 14),
-      radius: altHeroRadius,
-      padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
     );
   }
 
@@ -2418,7 +3012,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
     builder: (context, constraints) {
       final side = math.max(
         narrow ? 16.0 : 24.0,
-        (constraints.maxWidth - 960) / 2,
+        (constraints.maxWidth - altContentWidth) / 2 - altRowBleed,
       );
       final record = live.record;
       final lines = record?.lines ?? const <TranscriptLine>[];
@@ -2487,12 +3081,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                 ),
               ),
             SliverPadding(
-              padding: EdgeInsets.fromLTRB(
-                side + 8,
-                files ? 16 : 24,
-                side + 8,
-                120,
-              ),
+              padding: EdgeInsets.fromLTRB(side, files ? 8 : 16, side, 120),
               sliver: SliverList(
                 delegate: SliverChildBuilderDelegate(
                   row,
@@ -2509,7 +3098,15 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
               children: [
                 Padding(
                   padding: EdgeInsets.fromLTRB(side, 8, side, 0),
-                  child: fileProgressPanel(),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxHeight: constraints.maxHeight * .65,
+                    ),
+                    child: SingleChildScrollView(
+                      primary: false,
+                      child: fileProgressPanel(),
+                    ),
+                  ),
                 ),
                 Expanded(child: list),
               ],
@@ -2519,7 +3116,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
   );
 
   /// How far the file has come in its current stage: the audio transcribed,
-  /// then the lines translated. Null while a stage has no measure.
+  /// then the translation attempts. Null while a stage has no measure.
   double? get fileProgress {
     final task = live.fileTask;
     final record = live.record;
@@ -2533,44 +3130,35 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
         return (task.processedMs / total).clamp(0, 1).toDouble();
       case 'fileTranslating':
         if (record.lines.isEmpty) return null;
-        return translatedLines(record) / record.lines.length;
+        return task.processedTranslations / record.lines.length;
       default:
         return null;
     }
   }
 
-  static int translatedLines(TranscriptRecord record) => record.lines
-      .where(
-        (line) => const {
-          'done',
-          'failed',
-          'interrupted',
-        }.contains(line.translationStatus),
-      )
-      .length;
-
-  /// The stage's measure, the time it has taken, and once there is enough
-  /// to go on, its speed and the time left.
-  String get fileProgressLabel {
+  /// How far the file has come in its stage, and once there is enough to go
+  /// on, about how long is left.
+  (String, String?) get fileProgressParts {
     final task = live.fileTask;
     final record = live.record;
-    if (task == null) return '';
+    if (task == null) return ('', null);
     final now = DateTime.now();
-    final elapsed = now.difference(task.stageStarted);
     final measured = task.progressAt?.difference(task.stageStarted);
     final parts = <String>[];
     Duration? left;
     if (task.stage == 'fileTranslating' && record != null) {
-      final done = translatedLines(record);
+      final processed = task.processedTranslations;
       final total = record.lines.length;
       parts.add(
-        t('translatedOf')
-            .replaceFirst('{done}', '$done')
+        t(task.failedTranslations == 0 ? 'translatedOf' : 'translationAttempts')
+            .replaceFirst('{processed}', '$processed')
+            .replaceFirst('{done}', '${task.translatedLines}')
+            .replaceFirst('{failed}', '${task.failedTranslations}')
             .replaceFirst('{total}', '$total'),
       );
-      if (done >= 3 && measured != null && measured.inMilliseconds > 0) {
+      if (processed >= 3 && measured != null && measured.inMilliseconds > 0) {
         left =
-            measured * ((total - done) / done) -
+            measured * ((total - processed) / processed) -
             now.difference(task.progressAt!);
       }
     } else if (task.stage == 'fileTranscribing') {
@@ -2585,18 +3173,10 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                   .replaceFirst('{done}', durationLabel(processed))
                   .replaceFirst('{total}', durationLabel(total)),
       );
-      if (task.decodedMs > task.processedMs) {
-        parts.add(
-          '${t('audioRead')} ${durationLabel(Duration(milliseconds: task.decodedMs))}',
-        );
-      }
       if (processed.inSeconds >= 5 &&
           measured != null &&
           measured.inMilliseconds >= 1000) {
         final speed = processed.inMilliseconds / measured.inMilliseconds;
-        parts.add(
-          t('realTimeSpeed').replaceFirst('{speed}', speed.toStringAsFixed(1)),
-        );
         if (total != null) {
           left =
               (total - processed) * (1 / speed) -
@@ -2604,43 +3184,62 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
         }
       }
     }
-    parts.add(t('elapsedTime').replaceFirst('{time}', durationLabel(elapsed)));
-    if (left != null && left.inSeconds >= 1) {
-      parts.add(t('timeLeft').replaceFirst('{time}', durationLabel(left)));
-    }
-    return parts.join(' · ');
+    return (
+      parts.firstOrNull ?? '',
+      left != null && left.inSeconds >= 1
+          ? t('timeLeft').replaceFirst('{time}', durationLabel(left))
+          : null,
+    );
   }
 
+  /// A quiet line of what something runs on: its icon and its name, then
+  /// lighter, where it runs or what it uses.
+  Widget metaItem(IconData icon, String value, {String? quiet}) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Icon(icon, size: 16, color: colors.onSurfaceVariant),
+      const SizedBox(width: 6),
+      Flexible(
+        child: Text.rich(
+          TextSpan(
+            text: value,
+            children: [
+              if (quiet != null) ...[
+                const WidgetSpan(child: SizedBox(width: 6)),
+                TextSpan(
+                  text: quiet,
+                  style: TextStyle(color: colors.onSurfaceVariant),
+                ),
+              ],
+            ],
+          ),
+          style: text.bodySmall?.copyWith(color: colors.onSurface),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+      ),
+    ],
+  );
+
+  /// The head of a live session's page, on the page itself: its state and
+  /// languages, what it runs on, and each source's level, over a line that
+  /// moves while it listens.
   Widget sessionPanel() => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      pagePanel(
-        context,
+      pageInset(
         pageStack([
           Wrap(
             alignment: WrapAlignment.spaceBetween,
             spacing: 16,
-            runSpacing: 12,
+            runSpacing: 8,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  AnimatedSwitcher(
-                    duration: AltMotion.quick,
-                    child: paused
-                        ? Icon(
-                            AltIcons.pauseCircle,
-                            key: const ValueKey('paused'),
-                            size: 40,
-                            color: colors.primary,
-                          )
-                        : AltLoading(
-                            key: const ValueKey('working'),
-                            shape: sessionShape,
-                          ),
-                  ),
-                  const SizedBox(width: 16),
+                  sessionMark(),
+                  const SizedBox(width: 12),
                   Flexible(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -2655,7 +3254,7 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                           child: Text(
                             sessionTitle,
                             key: ValueKey(sessionTitle),
-                            style: text.titleLarge,
+                            style: text.titleMedium,
                           ),
                         ),
                         // The bar below keeps the time; the languages stay here.
@@ -2670,46 +3269,25 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                   ),
                 ],
               ),
+              // The sources name themselves beside their levels below.
               Wrap(
-                spacing: 8,
-                runSpacing: 8,
+                spacing: 16,
+                runSpacing: 4,
                 children: [
-                  if (live.record?.sources.contains('microphone') == true)
-                    Chip(
-                      visualDensity: altChipDensity,
-                      avatarBoxConstraints: altChipIconBounds,
-                      avatar: const Icon(AltIcons.mic, size: 18),
-                      label: Text(t('microphone')),
-                    ),
-                  if (live.record?.sources.contains('system') == true)
-                    Chip(
-                      visualDensity: altChipDensity,
-                      avatarBoxConstraints: altChipIconBounds,
-                      avatar: const Icon(AltIcons.volumeUp, size: 18),
-                      label: Text(t('systemAudio')),
-                    ),
-                  Chip(
-                    visualDensity: altChipDensity,
-                    avatarBoxConstraints: altChipIconBounds,
-                    avatar: const Icon(AltIcons.memory, size: 18),
-                    label: Text(live.speechBackend),
+                  metaItem(
+                    AltIcons.memory,
+                    speechChip.$1,
+                    quiet: speechChip.$2,
                   ),
-                  if ((translate && live.record?.directTranslation != true) ||
-                      live.generateSummary)
-                    Chip(
-                      visualDensity: altChipDensity,
-                      avatarBoxConstraints: altChipIconBounds,
-                      avatar: const Icon(AltIcons.translate, size: 18),
-                      label: Text('LLM · ${live.llmBackend}'),
-                    ),
+                  if ((translate && !sessionDirect) || live.generateSummary)
+                    metaItem(AltIcons.translate, llmChip.$1, quiet: llmChip.$2),
                 ],
               ),
             ],
           ),
           for (final source in [
-            if (live.record?.sources.contains('microphone') == true)
-              'microphone',
-            if (live.record?.sources.contains('system') == true) 'system',
+            for (final source in live.record?.sources ?? const <String>[])
+              if (!live.sourceEnded(source)) source,
           ])
             Row(
               children: [
@@ -2732,31 +3310,23 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
                       running: live.phase == SessionPhase.listening,
                       label:
                           '${t(source == 'system' ? 'systemAudio' : 'microphone')} · ${t('volumeHistory')}',
-                      color: source == 'microphone'
-                          ? colors.primary
-                          : colors.tertiary,
+                      color: colors.onSurfaceVariant.withValues(alpha: .7),
                     ),
                   ),
                 ),
               ],
             ),
-          LayoutBuilder(
-            builder: (context, constraints) => RecordingWave(
-              running: live.phase == SessionPhase.listening,
-              // The histories reserve 96 px for the label and a 16 px gap.
-              historyWidth: constraints.maxWidth - 112,
-            ),
-          ),
-        ]),
-        radius: altHeroRadius,
-        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
+          Divider(height: 1, thickness: 1, color: colors.hairlineTone),
+        ], gap: 12),
       ),
       AltReveal(
-        child: live.warning == null
+        child: live.warning == null && live.sourceNotice == null
             ? null
             : Padding(
                 padding: const EdgeInsets.only(top: 12),
-                child: AltNotice.warning(issue(live.warning!)),
+                child: AltNotice.warning(
+                  issue(live.sourceNotice ?? live.warning!),
+                ),
               ),
       ),
       AltReveal(
@@ -2784,4 +3354,36 @@ class _AltranscribeHomeState extends State<AltranscribeHome>
       ),
     ],
   );
+}
+
+/// Tells [onHeight] the height its child takes, after a frame that changed
+/// it, so that what keeps clear of the child can make room.
+class _HeightReport extends SingleChildRenderObjectWidget {
+  const _HeightReport({required this.onHeight, required super.child});
+  final ValueChanged<double> onHeight;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderHeightReport(onHeight);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderHeightReport renderObject,
+  ) => renderObject.onHeight = onHeight;
+}
+
+class _RenderHeightReport extends RenderProxyBox {
+  _RenderHeightReport(this.onHeight);
+  ValueChanged<double> onHeight;
+  double? reported;
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    final height = size.height;
+    if (height == reported) return;
+    reported = height;
+    WidgetsBinding.instance.addPostFrameCallback((_) => onHeight(height));
+  }
 }

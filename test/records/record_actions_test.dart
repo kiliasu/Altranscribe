@@ -40,8 +40,8 @@ class DelayedReadStore extends MemoryStore {
   Completer<void>? nextRead;
   final reading = Completer<void>();
   @override
-  Future<List<TranscriptRecord>> loadRecords() async {
-    final snapshot = await super.loadRecords();
+  Future<RecordLibrary> loadLibrary() async {
+    final snapshot = await super.loadLibrary();
     final delay = nextRead;
     nextRead = null;
     if (delay != null) {
@@ -61,12 +61,7 @@ void main() {
       final directory = await root.createTemp('delete-record-');
       addTearDown(() => directory.delete(recursive: true));
       final store = RecordStore(directory);
-      final controller = RealtimeController(
-        audio: FakeAudio(),
-        engine: FakeEngine(),
-        store: store,
-        translator: FakeTranslator(),
-      )..initialized = true;
+      final controller = testController(store: store)..initialized = true;
       addTearDown(controller.dispose);
       final first = await saveSession(controller);
       final second = await saveSession(controller);
@@ -77,11 +72,6 @@ void main() {
       expect((await store.loadRecords()).single.id, second.id);
       expect(await File('${directory.path}/${first.id}.json').exists(), false);
       expect(await File('${directory.path}/settings.json').exists(), true);
-      // Deletion is serialized after snapshots already being written.
-      final saving = store.save(first);
-      final deleting = store.delete(first.id);
-      await Future.wait([saving, deleting]);
-      expect((await store.loadRecords()).single.id, second.id);
       expect(() => store.delete('../settings'), throwsArgumentError);
     },
   );
@@ -90,12 +80,7 @@ void main() {
     'failed deletion retains the record and active records cannot be deleted',
     () async {
       final store = FailingStore();
-      final controller = RealtimeController(
-        audio: FakeAudio(),
-        engine: FakeEngine(),
-        store: store,
-        translator: FakeTranslator(),
-      )..initialized = true;
+      final controller = testController(store: store)..initialized = true;
       addTearDown(controller.dispose);
       final saved = await saveSession(controller);
       store.fail = true;
@@ -170,16 +155,10 @@ void main() {
       final socket = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
       final port = socket.port;
       await socket.close();
-      final controller =
-          RealtimeController(
-              audio: FakeAudio(),
-              engine: FakeEngine(),
-              store: MemoryStore(),
-              translator: FakeTranslator(),
-            )
-            ..initialized = true
-            ..translationAddress = 'http://127.0.0.1:$port'
-            ..translationModel = 'installed-model';
+      final controller = testController()
+        ..initialized = true
+        ..translationAddress = 'http://127.0.0.1:$port'
+        ..translationModel = 'installed-model';
       addTearDown(controller.dispose);
       final original = await saveSession(controller);
       await expectLater(
@@ -197,11 +176,8 @@ void main() {
 
   test('stopping a session cannot replace a concurrently renamed record with stale data', () async {
     final store = DelayedReadStore();
-    final controller = RealtimeController(
-      audio: FakeAudio(),
-      engine: FakeEngine(),
+    final controller = testController(
       store: store,
-      translator: FakeTranslator(),
       recordSummarizer: FakeTranslator(),
     )..initialized = true;
     addTearDown(controller.dispose);
@@ -221,7 +197,7 @@ void main() {
   });
 
   test(
-    'rename persists without LLM and rejects blank or oversized titles',
+    'a manual title survives validation, reopening and later backfill',
     () async {
       final root = Directory('build/test-data');
       await root.create(recursive: true);
@@ -229,11 +205,8 @@ void main() {
       addTearDown(() => directory.delete(recursive: true));
       final store = RecordStore(directory);
       await store.initialize();
-      final controller = RealtimeController(
-        audio: FakeAudio(),
-        engine: FakeEngine(),
+      final controller = testController(
         store: store,
-        translator: FakeTranslator(),
         recordSummarizer: FakeTranslator(),
       )..initialized = true;
       addTearDown(controller.dispose);
@@ -255,61 +228,45 @@ void main() {
         throwsFormatException,
       );
       expect((await store.loadRecords()).single.title, '我的会议');
+      await controller.generateRecordSummary(original.id, 'zh');
+      final updated = (await store.loadRecords()).single;
+      expect(updated.title, '我的会议');
+      expect(updated.summary, '测试摘要');
     },
   );
 
-  test('backfill saves title and summary, preserves a manual title and avoids duplicate generation', () async {
-    final controller = fakeController();
-    addTearDown(controller.dispose);
-    final original = await saveSession(controller);
-    await controller.generateRecordSummary(original.id, 'zh');
-    var restored = (await controller.store.loadRecords()).single;
-    expect(restored.title, '测试标题');
-    expect(restored.summary, '测试摘要');
-    expect(restored.summaryLanguage, 'zh');
-    expect(restored.summaryProvider, 'ollama');
-    expect(restored.createdAt, original.createdAt);
-    expect(restored.lines.single.toJson(), original.lines.single.toJson());
-    await controller.generateRecordSummary(original.id, 'zh');
-    expect(
-      (controller.recordSummarizer as FakeTranslator).summaryCalls.length,
-      1,
-    );
-    final next = await saveSession(controller);
-    final nextId = next.id;
-    await controller.renameRecord(nextId, '手动标题');
-    await controller.generateRecordSummary(nextId, 'zh');
-    restored = (await controller.store.loadRecords()).firstWhere(
-      (item) => item.id == nextId,
-    );
-    expect(restored.title, '手动标题');
-    expect(restored.summary, '测试摘要');
-  });
-
-  test('backfill failure retains transcript and can retry', () async {
-    final controller = fakeController();
-    addTearDown(controller.dispose);
-    final original = await saveSession(controller);
-    final llm = controller.recordSummarizer as FakeTranslator;
-    llm.prepareFailure = 'llmUnavailable';
-    await expectLater(
-      controller.generateRecordSummary(original.id, 'zh'),
-      throwsStateError,
-    );
-    var saved = controller.records.single;
-    expect(saved.needsSummary, true);
-    expect(saved.summaryStatus, 'failed');
-    expect(saved.summaryError, contains('llmUnavailable'));
-    expect(saved.title, isNull);
-    expect(saved.status, 'completed');
-    expect(saved.lines.single.text, original.lines.single.text);
-    expect(controller.updatingRecordId, isNull);
-    llm.prepareFailure = null;
-    await controller.generateRecordSummary(original.id, 'zh');
-    saved = (await controller.store.loadRecords()).single;
-    expect(saved.summaryStatus, 'done');
-    expect(saved.summaryError, isNull);
-  });
+  test(
+    'failed backfill retries without regenerating a saved summary',
+    () async {
+      final controller = fakeController();
+      addTearDown(controller.dispose);
+      final original = await saveSession(controller);
+      final llm = controller.recordSummarizer as FakeTranslator;
+      llm.prepareFailure = 'llmUnavailable';
+      await expectLater(
+        controller.generateRecordSummary(original.id, 'zh'),
+        throwsStateError,
+      );
+      var saved = controller.records.single;
+      expect(saved.needsSummary, true);
+      expect(saved.summaryStatus, 'failed');
+      expect(saved.summaryError, contains('llmUnavailable'));
+      expect(saved.title, isNull);
+      expect(saved.status, 'completed');
+      expect(saved.lines.single.text, original.lines.single.text);
+      expect(controller.updatingRecordId, isNull);
+      llm.prepareFailure = null;
+      await controller.generateRecordSummary(original.id, 'zh');
+      saved = (await controller.store.loadRecords()).single;
+      expect(saved.summaryStatus, 'done');
+      expect(saved.summaryError, isNull);
+      expect(saved.title, '测试标题');
+      expect(saved.summary, '测试摘要');
+      expect(saved.lines.single.toJson(), original.lines.single.toJson());
+      await controller.generateRecordSummary(original.id, 'zh');
+      expect(llm.summaryCalls, hasLength(1));
+    },
+  );
 
   test(
     'backfill uses an independent LLM while live translation continues',
@@ -359,11 +316,8 @@ void main() {
     'failed disk writes do not publish edited titles or generated summaries',
     () async {
       final store = FailingStore();
-      final controller = RealtimeController(
-        audio: FakeAudio(),
-        engine: FakeEngine(),
+      final controller = testController(
         store: store,
-        translator: FakeTranslator(),
         recordSummarizer: FakeTranslator(),
       )..initialized = true;
       addTearDown(controller.dispose);

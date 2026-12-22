@@ -59,6 +59,61 @@ void Boundaries() {
   chunker.Finish(collect);
   Require(chunks.size() == 1 && chunks[0].pcm.size() == 2880, "Stop lost a short final word");
 }
+void DeviceLoss(const std::filesystem::path& model) {
+  auto disconnect = [](auto drain, auto accept) {
+    try {
+      CheckCaptureDevice([]() { throw std::runtime_error("device lost"); }, drain, accept);
+    } catch (const std::runtime_error& error) {
+      Require(std::strcmp(error.what(), "device lost") == 0, "Drain replaced the device error");
+      return;
+    }
+    throw std::runtime_error("Missing device error");
+  };
+
+  // A sentence shorter than the first preview is held entirely by the chunker.
+  SpeechChunker chunker(16000);
+  chunker.Reset(500);
+  std::vector<SpeechChunk> chunks;
+  auto collect = [&](SpeechChunk chunk) { chunks.push_back(std::move(chunk)); };
+  for (int i = 0; i < 200; ++i) chunker.Add(std::vector<int16_t>(160, 123), true, collect);
+  auto drain = [&]() { chunker.Finish(collect); };
+  CheckCaptureDevice([]() {}, drain);
+  Require(chunks.empty(), "Successful device read split a sentence");
+  disconnect(drain, []() {});
+  Require(chunks.size() == 1 && !chunks.front().partial && chunks.front().pcm.size() == 32000 &&
+          chunks.front().start_ms == 500 && chunks.front().end_ms == 2500,
+          "Device loss must finalize the buffered sentence before reporting the error");
+
+  // A release failure still leaves us the packet copied from the device.
+  AudioProcessor processor(48000, 24000, {false, false}, model);
+  size_t samples = 0;
+  auto count = [&](const std::vector<int16_t>& pcm, bool) { samples += pcm.size(); };
+  CheckCaptureDevice([]() {}, [&]() { processor.Finish(count); },
+                     [&]() { processor.Process(std::vector<float>(2400, .25f), count); });
+  const std::vector<float> last_packet(482, .25f);
+  disconnect([&]() { processor.Finish(count); }, [&]() { processor.Process(last_packet, count); });
+  Require(samples == 1441, "Device loss dropped or duplicated the final streaming samples");
+
+  int attempts = 0;
+  disconnect([&]() {
+    ++attempts;
+    throw std::runtime_error("output failed");
+  }, []() {});
+  Require(attempts == 1, "A failed drain must never be retried");
+
+  int reads = 0;
+  try {
+    CheckCaptureDevice([]() {}, [&]() { ++attempts; }, [&]() {
+      ++reads;
+      throw std::runtime_error("processor failed");
+    });
+  } catch (const std::runtime_error& error) {
+    Require(std::strcmp(error.what(), "processor failed") == 0 && reads == 1 && attempts == 1,
+            "Processor failure must not cause another delivery or drain");
+    return;
+  }
+  throw std::runtime_error("Missing processor error");
+}
 #ifdef _WIN32
 int wmain(int argc, wchar_t** argv) {
 #else
@@ -67,6 +122,7 @@ int main(int argc, char** argv) {
   try {
     if (argc < 2) return 2;
     Boundaries();
+    DeviceLoss(argv[1]);
     const auto started = std::chrono::steady_clock::now();
     for (const int rate : {16000, 24000, 44100, 48000}) {
       for (const int target : {16000, 24000}) {
@@ -112,7 +168,7 @@ int main(int argc, char** argv) {
       return std::abs(static_cast<int>(sample)) <= 32112;
     }), "A loud transient clipped or overflowed the PCM output");
     Require(Rms(output, 12800) > .13, "Peak protection failed to recover the following quiet audio");
-    std::cout << "Native boundaries, pause/reset, exact sample counts, noise suppression and peak recovery passed.\n";
+    std::cout << "Native boundaries, device loss, pause/reset, exact sample counts, noise suppression and peak recovery passed.\n";
     std::cout << "test elapsed=" << std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count() << "s\n";
     // Optional raw-float input allows the same DSP to be checked with real speech fixtures.
     if (argc == 4) {

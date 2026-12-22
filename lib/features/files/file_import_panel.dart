@@ -6,12 +6,15 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:altranscribe/app/l10n/strings.dart';
 import 'package:altranscribe/shared/ui/alt_icons.dart';
-import 'package:altranscribe/shared/ui/expressive.dart';
 import 'package:altranscribe/shared/ui/motion.dart';
 import 'package:altranscribe/shared/ui/notice.dart';
+import 'package:altranscribe/shared/ui/page_layout.dart';
+import 'package:altranscribe/shared/ui/tones.dart';
 import 'package:altranscribe/data/services/files/audio_file_decoder.dart';
 import 'package:altranscribe/data/services/files/media_paths.dart';
 import 'package:altranscribe/shared/platform/mobile_platform.dart';
+import 'package:altranscribe/shared/ui/press.dart';
+import 'package:altranscribe/shared/ui/controls.dart';
 
 /// Asks the panel to open the file picker, as its own button does.
 class FilePickRequest extends ChangeNotifier {
@@ -27,7 +30,10 @@ class FileImportPanel extends StatefulWidget {
     this.openRequest,
   });
   final List<String> paths;
-  final ValueChanged<List<String>> onChanged;
+
+  /// Null while this queue is being processed, including in the mini view.
+  final ValueChanged<List<String>>? onChanged;
+  bool get enabled => onChanged != null;
   final bool english;
   final FilePickRequest? openRequest;
   @override
@@ -48,6 +54,7 @@ class _FileImportPanelState extends State<FileImportPanel> {
   @override
   void didUpdateWidget(FileImportPanel oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!widget.enabled) dragging = false;
     if (oldWidget.openRequest == widget.openRequest) return;
     oldWidget.openRequest?.removeListener(choose);
     widget.openRequest?.addListener(choose);
@@ -60,6 +67,7 @@ class _FileImportPanelState extends State<FileImportPanel> {
   }
 
   Future<void> addPaths(Iterable<String> paths) async {
+    if (!widget.enabled) return;
     final accepted = <String>[];
     final rejected = <String>[];
     for (final path in paths) {
@@ -70,7 +78,7 @@ class _FileImportPanelState extends State<FileImportPanel> {
         accepted.add(isDocumentUri(path) ? path : File(path).absolute.path);
       }
     }
-    if (!mounted) return;
+    if (!mounted || !widget.enabled) return;
     final next = [...widget.paths];
     for (final path in accepted) {
       if (!next.any(
@@ -88,10 +96,11 @@ class _FileImportPanelState extends State<FileImportPanel> {
           ? null
           : '${t('unsupportedFile')}: ${rejected.join(', ')}';
     });
-    widget.onChanged(next);
+    widget.onChanged?.call(next);
   }
 
   Future<void> choose() async {
+    if (!widget.enabled) return;
     try {
       if (MobilePlatform.android) {
         final paths = await MobilePlatform.chooseFiles();
@@ -105,7 +114,7 @@ class _FileImportPanelState extends State<FileImportPanel> {
       );
       if (mounted) await addPaths(files.map((file) => file.path));
     } catch (e) {
-      if (mounted) setState(() => error = e.toString());
+      if (mounted && widget.enabled) setState(() => error = e.toString());
     }
   }
 
@@ -115,47 +124,54 @@ class _FileImportPanelState extends State<FileImportPanel> {
     return DropTarget(
       key: const Key('file-drop-target'),
       enable:
+          widget.enabled &&
           !MobilePlatform.android &&
           (ModalRoute.of(context)?.isCurrent ?? true),
       onDragEntered: (_) => setState(() => dragging = true),
-      onDragExited: (_) => setState(() => dragging = false),
+      onDragExited: (_) {
+        if (dragging) setState(() => dragging = false);
+      },
       onDragDone: (details) => addPaths(details.files.map((file) => file.path)),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          // A section of the page: its title and the way to add files.
           Padding(
-            padding: const EdgeInsets.fromLTRB(20, 20, 12, 4),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    t('file'),
-                    style: Theme.of(context).textTheme.titleMedium,
+            padding: const EdgeInsetsDirectional.only(
+              start: altRowBleed,
+              bottom: AltGap.xs,
+            ),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 32),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(t('file'), style: pageSectionStyle(context)),
                   ),
-                ),
-                TextButton.icon(
-                  key: const Key('choose-files'),
-                  onPressed: choose,
-                  icon: const Icon(AltIcons.add, size: 20),
-                  label: Text(t('addFiles')),
-                ),
-              ],
+                  TextButton.icon(
+                    key: const Key('choose-files'),
+                    onPressed: widget.enabled ? choose : null,
+                    icon: const Icon(AltIcons.add, size: AltIconSize.inline),
+                    label: Text(t('addFiles')),
+                  ),
+                ],
+              ),
             ),
           ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
-            child: Material(
-              color: dragging ? colors.secondaryContainer : colors.surface,
-              borderRadius: BorderRadius.circular(20),
+          pageInset(
+            Material(
+              color: dragging ? colors.selectedTone : colors.fieldTone,
+              borderRadius: BorderRadius.circular(AltRadius.inner),
               clipBehavior: Clip.antiAlias,
               child: CustomPaint(
                 foregroundPainter: _DropOutline(
-                  dragging ? colors.primary : colors.outline,
+                  dragging ? colors.onSurfaceVariant : colors.hairlineTone,
                 ),
-                child: InkWell(
-                  onTap: choose,
+                child: AltTap(
+                  onTap: widget.enabled ? choose : null,
+                  borderRadius: BorderRadius.circular(AltRadius.inner),
                   child: ConstrainedBox(
-                    constraints: const BoxConstraints(minHeight: 200),
+                    constraints: const BoxConstraints(minHeight: 140),
                     child: Padding(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 20,
@@ -164,16 +180,18 @@ class _FileImportPanelState extends State<FileImportPanel> {
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const AltBlob(
-                            icon: AltIcons.uploadFile,
-                            size: 56,
-                            iconSize: 28,
+                          Icon(
+                            AltIcons.uploadFile,
+                            size: AltIconSize.hero,
+                            color: colors.onSurfaceVariant,
                           ),
-                          const SizedBox(height: 16),
+                          const SizedBox(height: AltGap.m),
                           Text(
                             // A phone has nothing to drag from.
                             t(
-                              MobilePlatform.android
+                              !widget.enabled
+                                  ? 'fileQueueLocked'
+                                  : MobilePlatform.android
                                   ? 'tapToChooseFiles'
                                   : 'dropFiles',
                             ),
@@ -181,13 +199,15 @@ class _FileImportPanelState extends State<FileImportPanel> {
                             style: Theme.of(context).textTheme.titleMedium
                                 ?.copyWith(fontWeight: FontWeight.w500),
                           ),
-                          const SizedBox(height: 4),
-                          Text(
-                            t('fileFormats'),
-                            textAlign: TextAlign.center,
-                            style: Theme.of(context).textTheme.bodySmall
-                                ?.copyWith(color: colors.onSurfaceVariant),
-                          ),
+                          if (widget.enabled) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              t('fileFormats'),
+                              textAlign: TextAlign.center,
+                              style: Theme.of(context).textTheme.bodySmall
+                                  ?.copyWith(color: colors.onSurfaceVariant),
+                            ),
+                          ],
                           if (widget.paths.isNotEmpty) ...[
                             const SizedBox(height: 16),
                             Wrap(
@@ -196,27 +216,16 @@ class _FileImportPanelState extends State<FileImportPanel> {
                               alignment: WrapAlignment.center,
                               children: [
                                 for (var i = 0; i < widget.paths.length; i++)
-                                  InputChip(
-                                    visualDensity: altChipDensity,
-                                    avatarBoxConstraints: altChipIconBounds,
-                                    avatar: const Icon(
-                                      AltIcons.audioFile,
-                                      size: 18,
-                                    ),
-                                    label: Text(
-                                      mediaFileName(widget.paths[i]),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                    deleteIcon: Icon(
-                                      AltIcons.close,
-                                      size: 18,
-                                      key: ValueKey('remove-file-$i'),
-                                    ),
-                                    deleteButtonTooltipMessage: t('removeFile'),
-                                    onDeleted: () => widget.onChanged(
-                                      [...widget.paths]..removeAt(i),
-                                    ),
+                                  AltTag(
+                                    icon: AltIcons.audioFile,
+                                    label: mediaFileName(widget.paths[i]),
+                                    removeKey: ValueKey('remove-file-$i'),
+                                    removeTooltip: t('removeFile'),
+                                    onRemove: widget.enabled
+                                        ? () => widget.onChanged?.call(
+                                            [...widget.paths]..removeAt(i),
+                                          )
+                                        : null,
                                   ),
                               ],
                             ),
@@ -252,7 +261,7 @@ class _DropOutline extends CustomPainter {
       ..addRRect(
         RRect.fromRectAndRadius(
           (Offset.zero & size).deflate(.5),
-          const Radius.circular(20),
+          const Radius.circular(AltRadius.inner),
         ),
       );
     final paint = Paint()

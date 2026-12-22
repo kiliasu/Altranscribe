@@ -102,7 +102,6 @@ void main() {
       'audioSettings',
       'modelsEntry',
       'translationSettings',
-      'contextSettings',
     ]) {
       await tap(key('settings-$item'));
       expect(find.byType(AlertDialog), findsOneWidget);
@@ -113,10 +112,11 @@ void main() {
         expect(key('speech-provider-remote'), findsOneWidget);
         expect(key('speech-provider-openAI'), findsOneWidget);
         expect(key('whisper-large-v3'), findsNothing);
-      } else if (item == 'translationSettings') {
+      } else {
         expect(key('provider-ollama'), findsNothing);
         expect(key('provider-openAI'), findsOneWidget);
-      } else {
+        // How many earlier lines go with each translation, in its group.
+        await tap(key('translation-group'));
         await tap(key('context-auto'));
         expect(key('context-count'), findsOneWidget);
       }

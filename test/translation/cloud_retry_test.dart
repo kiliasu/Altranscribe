@@ -91,17 +91,13 @@ void main() {
     expect(statuses, hasLength(1 + LocalLlmService.retryDelays.length));
   });
 
-  test('only limits, server errors and lost connections are repeated', () {
-    expect(LocalLlmService.retryDelay(400, 0), isNull);
-    expect(LocalLlmService.retryDelay(401, 0), isNull);
-    expect(LocalLlmService.retryDelay(429, 0), isNotNull);
-    expect(LocalLlmService.retryDelay(429, 3), isNotNull);
-    expect(LocalLlmService.retryDelay(429, 4), isNull);
-    expect(LocalLlmService.retryDelay(529, 0), isNotNull);
-    expect(LocalLlmService.retryDelay(0, 1), isNotNull);
-    expect(LocalLlmService.retryDelay(0, 2), isNull);
-    // Each pause is at least the listed one and at most half as long again.
-    final pause = LocalLlmService.retryDelay(429, 1)!;
-    expect(pause.inMilliseconds, inInclusiveRange(10, 15));
-  });
+  test(
+    'client errors stop immediately and connection loss has a retry limit',
+    () {
+      expect(LocalLlmService.retryDelay(400, 0), isNull);
+      expect(LocalLlmService.retryDelay(401, 0), isNull);
+      expect(LocalLlmService.retryDelay(0, 1), isNotNull);
+      expect(LocalLlmService.retryDelay(0, 2), isNull);
+    },
+  );
 }

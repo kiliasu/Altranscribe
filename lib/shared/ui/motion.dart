@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:ui' show ImageFilter, PathMetric;
 
 import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
 import 'package:material_ui/material_ui.dart';
 
 /// The app's motion vocabulary. Each kind of change moves the same way
@@ -605,33 +606,50 @@ class AltSwap extends StatelessWidget {
 /// while [animate] is off, as when a search narrows a list at every
 /// keystroke.
 class AltFlow extends StatefulWidget {
-  const AltFlow({super.key, required this.children, this.animate = true});
-  final List<Widget> children;
+  AltFlow({super.key, required List<Widget> children, this.animate = true})
+    : assert(
+        children.every((child) => child.key != null),
+        'Every child of an AltFlow needs a key.',
+      ),
+      items = [
+        for (final child in children) AltFlowItem(child.key!, (_) => child),
+      ],
+      sliver = false;
+
+  /// A flow inside a scroll view that builds only the items in view, for a
+  /// list that can grow long.
+  const AltFlow.sliver({super.key, required this.items, this.animate = true})
+    : sliver = true;
+  final List<AltFlowItem> items;
   final bool animate;
+  final bool sliver;
   @override
   State<AltFlow> createState() => _AltFlowState();
 }
 
+/// One item of an [AltFlow]: what tells it apart, and how it is built once
+/// it is shown. An item that leaves is built from the last of these.
+class AltFlowItem {
+  const AltFlowItem(this.key, this.build);
+  final Key key;
+  final WidgetBuilder build;
+}
+
 class _FlowEntry {
-  _FlowEntry(this.child, this.controller);
-  Widget child;
+  _FlowEntry(this.item, this.controller);
+  AltFlowItem item;
   final AnimationController controller;
   bool leaving = false;
-  Key get key => child.key!;
+  Key get key => item.key;
 }
 
 class _AltFlowState extends State<AltFlow> with TickerProviderStateMixin {
   late List<_FlowEntry> entries = [
-    for (final child in widget.children) _entry(child, shown: true),
+    for (final item in widget.items) _entry(item, shown: true),
   ];
 
-  _FlowEntry _entry(Widget child, {required bool shown}) {
-    assert(child.key != null, 'Every child of an AltFlow needs a key.');
-    return _FlowEntry(
-      child,
-      AnimationController(vsync: this, value: shown ? 1 : 0),
-    );
-  }
+  _FlowEntry _entry(AltFlowItem item, {required bool shown}) =>
+      _FlowEntry(item, AnimationController(vsync: this, value: shown ? 1 : 0));
 
   @override
   void didUpdateWidget(AltFlow oldWidget) {
@@ -643,18 +661,18 @@ class _AltFlowState extends State<AltFlow> with TickerProviderStateMixin {
     final present = <Key>{};
     // The children, in their own order: those already here, and new ones
     // that open.
-    for (final child in widget.children) {
-      if (!present.add(child.key!)) continue;
-      var entry = known[child.key];
+    for (final item in widget.items) {
+      if (!present.add(item.key)) continue;
+      var entry = known[item.key];
       if (entry == null) {
-        entry = _entry(child, shown: !animate);
+        entry = _entry(item, shown: !animate);
         if (animate) {
           entry.controller
             ..duration = reduced ? AltMotion.fade : AltMotion.content
             ..forward();
         }
       } else {
-        entry.child = child;
+        entry.item = item;
         if (entry.leaving) {
           // Wanted again while it closes: it opens from where it had got.
           entry.leaving = false;
@@ -713,20 +731,30 @@ class _AltFlowState extends State<AltFlow> with TickerProviderStateMixin {
     super.dispose();
   }
 
-  @override
-  Widget build(BuildContext context) => Column(
-    mainAxisSize: MainAxisSize.min,
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      for (final entry in entries)
-        _FlowItem(
-          key: entry.key,
-          animation: entry.controller,
-          leaving: entry.leaving,
-          child: entry.child,
-        ),
-    ],
+  Widget _item(_FlowEntry entry) => _FlowItem(
+    key: entry.key,
+    animation: entry.controller,
+    leaving: entry.leaving,
+    child: Builder(builder: entry.item.build),
   );
+
+  @override
+  Widget build(BuildContext context) => widget.sliver
+      ? SliverList(
+          delegate: SliverChildBuilderDelegate(
+            (context, index) => _item(entries[index]),
+            childCount: entries.length,
+            findChildIndexCallback: (key) {
+              final index = entries.indexWhere((entry) => entry.key == key);
+              return index < 0 ? null : index;
+            },
+          ),
+        )
+      : Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [for (final entry in entries) _item(entry)],
+        );
 }
 
 class _FlowItem extends StatelessWidget {
@@ -892,7 +920,11 @@ class _PulsingDotState extends State<PulsingDot> {
   }
 
   void _update() {
-    final pulse = widget.pulsing && !AltMotion.reduced(context);
+    // Out of view, as under a panel that has scrolled away, it rests.
+    final pulse =
+        widget.pulsing &&
+        !AltMotion.reduced(context) &&
+        TickerMode.valuesOf(context).enabled;
     _pace.run(pulse);
     if (!pulse) _opacity = 1;
   }
@@ -980,8 +1012,8 @@ class _DrawnCheckmarkState extends State<DrawnCheckmark>
         size: Size.square(widget.size),
         painter: _CheckPainter(
           controller,
-          widget.color ?? colors.primary,
-          widget.checkColor ?? colors.onPrimary,
+          widget.color ?? colors.onSurface,
+          widget.checkColor ?? colors.surface,
         ),
       ),
     );
@@ -1105,7 +1137,10 @@ class _MeterPainter extends CustomPainter {
 /// Content fades out where it passes under a bar that floats over it,
 /// instead of showing through the bar's labels. The fade is drawn in the
 /// page's own color, so it needs no layer of its own.
-class EdgeFade extends StatelessWidget {
+///
+/// With [scrollAware], an edge fades only while content runs past it, so
+/// what rests at the start or the end of a box that scrolls is drawn whole.
+class EdgeFade extends StatefulWidget {
   const EdgeFade({
     super.key,
     required this.child,
@@ -1113,6 +1148,7 @@ class EdgeFade extends StatelessWidget {
     this.bottom = 0,
     this.bottomClear = 0,
     this.color,
+    this.scrollAware = false,
   });
   final Widget child;
 
@@ -1124,51 +1160,111 @@ class EdgeFade extends StatelessWidget {
   final double bottom;
   final double bottomClear;
   final Color? color;
+  final bool scrollAware;
+
+  @override
+  State<EdgeFade> createState() => _EdgeFadeState();
+}
+
+class _EdgeFadeState extends State<EdgeFade> {
+  /// Whether content runs past the top and the bottom edge.
+  bool above = false;
+  bool below = false;
+
+  bool measure(ScrollMetrics metrics, int depth) {
+    if (depth != 0 || metrics.axis != Axis.vertical) return false;
+    final runsAbove = metrics.extentBefore > .5;
+    final runsBelow = metrics.extentAfter > .5;
+    if (runsAbove == above && runsBelow == below) return false;
+    void apply() {
+      if (mounted) {
+        setState(() {
+          above = runsAbove;
+          below = runsBelow;
+        });
+      }
+    }
+
+    // A scroll can report while the frame is being laid out.
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => apply());
+    } else {
+      apply();
+    }
+    return false;
+  }
+
   @override
   Widget build(BuildContext context) {
-    final color = this.color ?? Theme.of(context).colorScheme.surface;
+    final color = widget.color ?? Theme.of(context).colorScheme.surface;
     final clear = color.withValues(alpha: 0);
-    return Stack(
+    final duration = AltMotion.reduced(context)
+        ? AltMotion.fade
+        : AltMotion.quick;
+    Widget edge(bool shown, Widget fade) => widget.scrollAware
+        ? AnimatedOpacity(
+            opacity: shown ? 1 : 0,
+            duration: duration,
+            curve: AltMotion.quickCurve,
+            child: fade,
+          )
+        : fade;
+    final stack = Stack(
       children: [
-        child,
-        if (top > 0)
+        widget.child,
+        if (widget.top > 0)
           Positioned(
             top: 0,
             left: 0,
             right: 0,
-            height: top,
+            height: widget.top,
             child: IgnorePointer(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [color, clear],
+              child: edge(
+                above,
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [color, clear],
+                    ),
                   ),
                 ),
               ),
             ),
           ),
-        if (bottom > 0)
+        if (widget.bottom > 0)
           Positioned(
             bottom: 0,
             left: 0,
             right: 0,
-            height: bottom,
+            height: widget.bottom,
             child: IgnorePointer(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.bottomCenter,
-                    end: Alignment.topCenter,
-                    stops: [0, bottomClear / bottom, 1],
-                    colors: [color, color, clear],
+              child: edge(
+                below,
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.bottomCenter,
+                      end: Alignment.topCenter,
+                      stops: [0, widget.bottomClear / widget.bottom, 1],
+                      colors: [color, color, clear],
+                    ),
                   ),
                 ),
               ),
             ),
           ),
       ],
+    );
+    if (!widget.scrollAware) return stack;
+    return NotificationListener<ScrollMetricsNotification>(
+      onNotification: (note) => measure(note.metrics, note.depth),
+      child: NotificationListener<ScrollNotification>(
+        onNotification: (note) => measure(note.metrics, note.depth),
+        child: stack,
+      ),
     );
   }
 }

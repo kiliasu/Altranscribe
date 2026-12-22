@@ -1,8 +1,53 @@
 #include "caption_window.h"
 
 #include <algorithm>
+#include <commctrl.h>
 #include <dwmapi.h>
 #include <flutter/method_result_functions.h>
+#include <windowsx.h>
+
+namespace {
+
+constexpr UINT_PTR kCaptionContentSubclass = 0xCA97;
+
+// Which edge or corner of the window a point on the screen is on, within
+// the band the system's resizing border would take; HTCLIENT inside it.
+LRESULT EdgeAt(HWND hwnd, POINT screen) {
+  RECT rect;
+  if (!GetWindowRect(hwnd, &rect)) return HTCLIENT;
+  const UINT dpi = GetDpiForWindow(hwnd);
+  const int band = GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) +
+                   GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+  const bool left = screen.x < rect.left + band;
+  const bool right = screen.x >= rect.right - band;
+  const bool top = screen.y < rect.top + band;
+  const bool bottom = screen.y >= rect.bottom - band;
+  if (top && left) return HTTOPLEFT;
+  if (top && right) return HTTOPRIGHT;
+  if (bottom && left) return HTBOTTOMLEFT;
+  if (bottom && right) return HTBOTTOMRIGHT;
+  if (left) return HTLEFT;
+  if (right) return HTRIGHT;
+  if (top) return HTTOP;
+  if (bottom) return HTBOTTOM;
+  return HTCLIENT;
+}
+
+// At the edges the Flutter view stands aside, so that the window resizes.
+LRESULT CALLBACK ContentProc(HWND hwnd, UINT message, WPARAM wparam,
+                             LPARAM lparam, UINT_PTR id, DWORD_PTR data) {
+  if (message == WM_NCHITTEST) {
+    const POINT screen{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
+    if (EdgeAt(reinterpret_cast<HWND>(data), screen) != HTCLIENT) {
+      return HTTRANSPARENT;
+    }
+  } else if (message == WM_NCDESTROY) {
+    RemoveWindowSubclass(hwnd, ContentProc, id);
+  }
+  return DefSubclassProc(hwnd, message, wparam, lparam);
+}
+
+}  // namespace
 
 CaptionWindow::CaptionWindow(const flutter::DartProject& project,
                              Channel* main_channel)
@@ -103,6 +148,8 @@ bool CaptionWindow::OnCreate() {
     }
   });
   SetChildContent(controller_->view()->GetNativeWindow(), false);
+  SetWindowSubclass(controller_->view()->GetNativeWindow(), ContentProc,
+                    kCaptionContentSubclass, reinterpret_cast<DWORD_PTR>(hwnd));
   controller_->engine()->SetNextFrameCallback([this]() {
     ready_ = true;
     if (visible_) ShowWindow(GetHandle(), SW_SHOWNOACTIVATE);
@@ -124,6 +171,13 @@ LRESULT CaptionWindow::MessageHandler(HWND hwnd, UINT message, WPARAM wparam,
     Hide();
     main_channel_->InvokeMethod("closed", nullptr);
     return 0;
+  }
+  // The system's resizing border would draw a band along the top, which
+  // light captions show as a black bar. The window is all client instead,
+  // and the band inside its edges resizes it.
+  if (message == WM_NCCALCSIZE && wparam) return 0;
+  if (message == WM_NCHITTEST) {
+    return EdgeAt(hwnd, POINT{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)});
   }
   if (message == WM_GETMINMAXINFO) {
     const double scale = GetDpiForWindow(hwnd) / 96.0;

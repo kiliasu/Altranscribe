@@ -6,6 +6,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.provider.DocumentsContract
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import io.flutter.embedding.engine.FlutterEngine
@@ -57,6 +58,10 @@ class AppRuntime private constructor(val context: Context) {
                 "chooseFiles" -> withActivity(result) { it.chooseFiles(result) }
                 "saveDocument" -> withActivity(result) {
                     it.saveDocument(call.argument<String>("name")!!, call.argument<String>("mime")!!, call.argument<ByteArray>("bytes")!!, result)
+                }
+                "chooseFolder" -> withActivity(result) { it.chooseFolder(result) }
+                "createDocument" -> async(result) {
+                    createDocument(call.argument<String>("folder")!!, call.argument<String>("name")!!, call.argument<String>("mime")!!, call.argument<ByteArray>("bytes")!!)
                 }
                 "openDocument" -> withActivity(result) { it.openDocument(call.argument<String>("uri")!!, result) }
                 "readDocument" -> async(result) { readDocument(call.argument<String>("uri")!!, call.argument<Int>("limit") ?: 64 * 1024 * 1024) }
@@ -122,6 +127,22 @@ class AppRuntime private constructor(val context: Context) {
         }
         files.attach(engine.dartExecutor.binaryMessenger)
         engine.dartExecutor.executeDartEntrypoint(DartExecutor.DartEntrypoint.createDefault())
+    }
+
+    /** Saves [bytes] as a new document in a picked folder; the provider numbers a name that is taken. */
+    private fun createDocument(folder: String, name: String, mime: String, bytes: ByteArray): Any? {
+        val tree = android.net.Uri.parse(folder)
+        val parent = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+        val target = DocumentsContract.createDocument(context.contentResolver, parent, mime, name)
+            ?: throw IllegalStateException("The folder did not accept the file")
+        try {
+            context.contentResolver.openOutputStream(target, "w")?.use { it.write(bytes) } ?: throw IllegalStateException("No output stream")
+        } catch (error: Exception) {
+            // Half a transcript would pass for a whole one.
+            try { DocumentsContract.deleteDocument(context.contentResolver, target) } catch (_: Exception) { }
+            throw error
+        }
+        return null
     }
 
     /** Reads a picked document up to [limit] bytes; exports embed it, so the ceiling matters. */

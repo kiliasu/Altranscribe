@@ -158,6 +158,7 @@ class _CaptionPanelState extends State<CaptionPanel> {
               ),
               actions: [
                 TextButton(
+                  clipBehavior: Clip.none,
                   onPressed: () => Navigator.pop(context, false),
                   child: Text(t('cancel')),
                 ),
@@ -270,35 +271,35 @@ class _CaptionPanelState extends State<CaptionPanel> {
                             Icon(
                               AltIcons.subtitles,
                               size: 20,
-                              color: colors.primary,
+                              color: colors.onSurfaceVariant,
                             ),
                             const SizedBox(width: 10),
+                            Text(
+                              t('floatingCaptions'),
+                              style: Theme.of(context).textTheme.labelLarge,
+                            ),
+                            const SizedBox(width: 12),
+                            // The state stands apart from the name, beside
+                            // its mark.
                             if (live || paused) ...[
                               // Steady, so the panel never redraws for it.
                               PulsingDot(
-                                color: paused ? colors.tertiary : recordingRed,
+                                color: paused
+                                    ? colors.onSurfaceVariant
+                                    : recordingRed,
                                 pulsing: false,
                                 size: 8,
                               ),
-                              const SizedBox(width: 8),
+                              const SizedBox(width: 6),
                             ],
                             Expanded(
-                              child: Text.rich(
-                                TextSpan(
-                                  text: t('floatingCaptions'),
-                                  children: [
-                                    TextSpan(
-                                      text: ' · $status',
-                                      style: TextStyle(
-                                        color: colors.onSurfaceVariant,
-                                      ),
-                                    ),
-                                  ],
-                                ),
+                              child: Text(
+                                status,
                                 key: const Key('caption-status'),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: Theme.of(context).textTheme.labelLarge,
+                                style: Theme.of(context).textTheme.labelLarge
+                                    ?.copyWith(color: colors.onSurfaceVariant),
                               ),
                             ),
                           ],
@@ -314,6 +315,7 @@ class _CaptionPanelState extends State<CaptionPanel> {
               child: EdgeFade(
                 top: 28,
                 color: colors.surfaceContainer,
+                scrollAware: true,
                 child: SingleChildScrollView(
                   controller: scroll,
                   padding: const EdgeInsets.fromLTRB(8, 12, 8, 0),
@@ -357,9 +359,18 @@ class _CaptionPanelState extends State<CaptionPanel> {
                                   ),
                                 if (prefs.original &&
                                     (row['original'] as String).isNotEmpty)
+                                  // Beside its translation the spoken text
+                                  // steps back, as in the session's page.
                                   StreamingText(
                                     row['original'] as String,
-                                    style: style,
+                                    style:
+                                        prefs.translation &&
+                                            widget.data['hasTranslation'] ==
+                                                true
+                                        ? style.copyWith(
+                                            color: colors.onSurfaceVariant,
+                                          )
+                                        : style,
                                     active: live && index == rows.length - 1,
                                   ),
                                 if (prefs.translation &&
@@ -381,7 +392,6 @@ class _CaptionPanelState extends State<CaptionPanel> {
                                                 live &&
                                                 index == rows.length - 1,
                                             style: style.copyWith(
-                                              color: colors.primary,
                                               fontWeight: FontWeight.w500,
                                             ),
                                           )

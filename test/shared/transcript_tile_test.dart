@@ -55,7 +55,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Hinata came.'), findsOneWidget);
     expect(find.text('Hinata → 日向'), findsOneWidget);
-    expect(find.text('依据：首选词表'), findsOneWidget);
+    expect(find.text('依据：词表'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
     // A line joined from fragments shows them, one per line.

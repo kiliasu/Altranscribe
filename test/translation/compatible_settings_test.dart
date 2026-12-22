@@ -1,53 +1,129 @@
 import 'dart:io';
 
+import 'package:altranscribe/app/l10n/strings.dart';
 import 'package:altranscribe/data/repositories/record_store.dart';
 import 'package:altranscribe/data/services/translation/translation_service.dart';
 import 'package:altranscribe/features/settings/translation_settings_dialog.dart';
 import 'package:altranscribe/features/transcription/realtime_controller.dart';
+import 'package:altranscribe/shared/ui/notice.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../support/fakes.dart';
+import 'connection_check_test.dart' show checkCompatibleConnection;
 import 'online_llm_test.dart' show NamedCredentials;
 
 class UnlistedTranslator extends FakeTranslator {
-  UnlistedTranslator(this.credentials);
-  final NamedCredentials credentials;
-  String? usedKey;
   @override
   Future<List<String>> models(
     String address, {
     LlmProvider provider = LlmProvider.ollama,
   }) async =>
       throw LlmHttpException(401, 'Listing requires separate permission');
+}
+
+/// A local service that is not running.
+class OfflineTranslator extends FakeTranslator {
   @override
-  Future<void> prepare(
-    String address,
-    String model, {
+  Future<List<String>> models(
+    String address, {
     LlmProvider provider = LlmProvider.ollama,
-  }) async {
-    usedKey = await credentials.readNamed(
-      LocalLlmService.compatibleCredentialName(address),
-    );
-    await super.prepare(address, model, provider: provider);
-  }
+  }) async => throw const SocketException('Connection refused');
+}
+
+/// A hosted service whose key has not been saved yet.
+class KeylessTranslator extends FakeTranslator {
+  @override
+  Future<List<String>> models(
+    String address, {
+    LlmProvider provider = LlmProvider.ollama,
+  }) async => throw StateError('cloudKeyMissing');
 }
 
 void main() {
+  testWidgets('a hosted service without a key opens quietly and asks for '
+      'the key once models are loaded', (tester) async {
+    useWindow(tester, const Size(900, 1200));
+    final live =
+        testController(
+            translator: KeylessTranslator(),
+            recordSummarizer: FakeTranslator(),
+            catalog: FakeModelCatalog(),
+            credentials: NamedCredentials(),
+          )
+          ..initialized = true
+          ..llmProvider = LlmProvider.openAI;
+    addTearDown(live.dispose);
+    await showTestDialog(
+      tester,
+      TranslationSettingsDialog(controller: live, english: true),
+    );
+    expect(find.byType(AltNotice), findsNothing);
+    await tester.tap(find.byKey(const Key('llm-load-models')));
+    await tester.pumpAndSettle();
+    expect(find.text(strings['cloudKeyMissing']![1]), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('translation choices save while the text service is down, '
+      'a changed service is checked', (tester) async {
+    useWindow(tester, const Size(900, 1200));
+    final live =
+        testController(
+            translator: OfflineTranslator(),
+            recordSummarizer: FakeTranslator(),
+            catalog: FakeModelCatalog(),
+            credentials: NamedCredentials(),
+          )
+          ..initialized = true
+          ..translationModel = 'test-model';
+    addTearDown(live.dispose);
+    final unreachable = strings['llmUnavailable']![1];
+    await showTestDialog(
+      tester,
+      TranslationSettingsDialog(controller: live, english: true),
+    );
+    expect(find.text(unreachable), findsOneWidget);
+    await tester.tap(find.byKey(const Key('translation-group')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const Key('translation-rules')),
+      'Keep names as spoken.',
+    );
+    await tester.ensureVisible(find.byKey(const Key('context-auto')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('context-auto')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save').last);
+    await tester.pumpAndSettle();
+    expect(find.byType(TranslationSettingsDialog), findsNothing);
+    expect(live.translationRules, 'Keep names as spoken.');
+    expect(live.translationContext.automatic, isFalse);
+    expect(live.translationModel, 'test-model');
+
+    // Another address is checked first, and says why it is not saved.
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const Key('llm-address')),
+      'http://127.0.0.1:11435',
+    );
+    await tester.tap(find.text('Save').last);
+    await tester.pumpAndSettle();
+    expect(find.byType(TranslationSettingsDialog), findsOneWidget);
+    expect(find.text(unreachable), findsOneWidget);
+    expect(live.translationAddress, isNot('http://127.0.0.1:11435'));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('manual model saves and checks the current endpoint key', (
     tester,
   ) async {
-    tester.view.physicalSize = const Size(900, 1200);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
+    useWindow(tester, const Size(900, 1200));
     final credentials = NamedCredentials();
-    final translator = UnlistedTranslator(credentials);
+    final translator = UnlistedTranslator();
     final live =
-        RealtimeController(
-            audio: FakeAudio(),
-            engine: FakeEngine(),
-            store: MemoryStore(),
+        testController(
             translator: translator,
             recordSummarizer: FakeTranslator(),
             catalog: FakeModelCatalog(),
@@ -57,22 +133,10 @@ void main() {
           ..llmProvider = LlmProvider.openAICompatible
           ..translationAddress = 'https://first.example/v1';
     addTearDown(live.dispose);
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Builder(
-          builder: (context) => TextButton(
-            onPressed: () => showDialog<void>(
-              context: context,
-              builder: (_) =>
-                  TranslationSettingsDialog(controller: live, english: true),
-            ),
-            child: const Text('Open'),
-          ),
-        ),
-      ),
+    await showTestDialog(
+      tester,
+      TranslationSettingsDialog(controller: live, english: true),
     );
-    await tester.tap(find.text('Open'));
-    await tester.pumpAndSettle();
     expect(find.text('The API key is invalid or expired.'), findsOneWidget);
     final name = LocalLlmService.compatibleCredentialName(
       live.translationAddress,
@@ -91,33 +155,23 @@ void main() {
 
     await tester.tap(find.text('Open'));
     await tester.pumpAndSettle();
-    await tester.enterText(keyInput, 'explicit-test-key');
-    await tester.ensureVisible(find.text('Save key'));
-    await tester.tap(find.text('Save key'));
-    await tester.pumpAndSettle();
-    expect(credentials.values[name], 'explicit-test-key');
-    expect(
-      find.text('The key is being saved. Try again shortly.'),
-      findsNothing,
-    );
     await tester.enterText(keyInput, 'replacement-test-key');
-    final check = find.byKey(const Key('llm-check-connection'));
-    await tester.ensureVisible(check);
-    await tester.tap(check);
-    await tester.pumpAndSettle();
-    expect(translator.usedKey, 'replacement-test-key');
-    expect(translator.calls.single, ('Hello.', 'en', 'zh'));
-    expect(
-      find.text('The model responded to the test request.'),
-      findsOneWidget,
+    await checkCompatibleConnection(
+      tester,
+      endpoint: live.translationAddress,
+      key: 'replacement-test-key',
+      model: 'manual-model',
     );
+    expect(credentials.values[name], 'current-test-key');
+    expect(translator.prepared, 0);
+    expect(translator.calls, isEmpty);
     await tester.ensureVisible(find.byKey(const Key('llm-address')));
     await tester.enterText(
       find.byKey(const Key('llm-address')),
       'https://second.example/v1',
     );
     await tester.pumpAndSettle();
-    expect(find.text('The model responded to the test request.'), findsNothing);
+    expect(find.text('Test passed'), findsNothing);
     final second = LocalLlmService.compatibleCredentialName(
       'https://second.example/v1',
     );
@@ -150,11 +204,8 @@ void main() {
       );
       final credentials = NamedCredentials()
         ..values[compatibleKeyName] = 'legacy-key';
-      final live = RealtimeController(
-        audio: FakeAudio(),
-        engine: FakeEngine(),
+      final live = testController(
         store: store,
-        translator: FakeTranslator(),
         recordSummarizer: FakeTranslator(),
         catalog: FakeModelCatalog(),
         credentials: credentials,
@@ -189,11 +240,8 @@ void main() {
       final store = RecordStore(directory);
       final credentials = NamedCredentials()
         ..values[compatibleKeyName] = 'old-unbound-key';
-      RealtimeController create() => RealtimeController(
-        audio: FakeAudio(),
-        engine: FakeEngine(),
+      RealtimeController create() => testController(
         store: store,
-        translator: FakeTranslator(),
         recordSummarizer: FakeTranslator(),
         catalog: FakeModelCatalog(),
         credentials: credentials,

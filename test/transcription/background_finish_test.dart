@@ -18,9 +18,9 @@ class _ReadFailureStore extends RecordStore {
   bool failReads = false;
 
   @override
-  Future<List<TranscriptRecord>> loadRecords() async {
+  Future<RecordLibrary> loadLibrary() async {
     if (failReads) throw const FileSystemException('Library unavailable');
-    return super.loadRecords();
+    return super.loadLibrary();
   }
 }
 
@@ -128,13 +128,15 @@ void main() {
       engine: FakeEngine(),
       store: store,
       catalog: FakeModelCatalog(),
-      translator: translator,
+      translator: FakeTranslator(),
+      recordSummarizer: translator,
       credentials: MemoryCredentials(),
       cloudSocketConnector: fixture.connect,
     );
     addTearDown(controller.dispose);
     await controller.initialize();
     controller.speechProvider = SpeechProvider.openAI;
+    controller.translationModel = 'test-model';
     await controller.start(
       microphone: true,
       system: false,
@@ -157,6 +159,7 @@ void main() {
     expect(controller.captionsVisible, isFalse);
     expect(controller.records.single.status, 'finishing');
     expect(controller.canEditRecord(controller.records.single), isFalse);
+    expect(controller.canExportRecord(controller.records.single), isFalse);
     expect((await store.loadRecords()).single.status, 'interrupted');
     await controller.start(microphone: true, system: false, language: 'en');
     expect(controller.record!.id, id);
@@ -169,13 +172,16 @@ void main() {
     send(socket, {'type': 'session.output_transcript.delta', 'delta': '最后一句。'});
     send(socket, {'type': 'session.closed'});
     await until(() => translator.summaryCalls.isNotEmpty);
-    expect(controller.backgroundFinishing, isTrue);
+    await until(() => !controller.active);
+    expect(controller.hasUnfinishedWork, isTrue);
+    expect(controller.canEditRecord(controller.records.single), isFalse);
     translator.summaryResponse!.complete(const RecordSummary('标题', '摘要'));
     await controller.stop();
     final completed = (await store.loadRecords()).single;
     expect(controller.phase, SessionPhase.idle);
     expect(controller.backgroundFinishing, isFalse);
     expect(completed.status, 'completed');
+    expect(controller.canExportRecord(completed), isTrue);
     expect(
       completed.lines.map((line) => line.text).join(' '),
       contains('Late tail.'),

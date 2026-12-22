@@ -14,6 +14,11 @@ import 'package:altranscribe/data/services/files/transcript_export.dart';
 import 'package:altranscribe/data/services/logging/app_log.dart';
 import 'package:altranscribe/shared/platform/mobile_platform.dart';
 import 'package:altranscribe/shared/ui/expressive.dart';
+import 'package:altranscribe/shared/ui/notice.dart';
+import 'package:altranscribe/shared/ui/controls.dart';
+import 'package:altranscribe/shared/ui/page_layout.dart';
+
+import 'export_storage.dart';
 
 enum ExportMedia { none, link, embed }
 
@@ -31,6 +36,7 @@ ExportLabels exportLabels(bool english) {
     },
     generatedBy: t('exportedFrom'),
     followPlayback: t('exportFollowPlayback'),
+    unaligned: t('exportUnaligned'),
   );
 }
 
@@ -74,16 +80,24 @@ Future<void> openRecordFile(
   }
 }
 
-/// Builds the document and lets the user choose where to save it. Returns the
-/// saved location, or null when they cancel.
-Future<String?> exportRecord(
+/// A web page can play the record's file from where it is. A content URI
+/// means nothing to a browser, so phones can only embed.
+bool canLinkMedia(TranscriptRecord record) =>
+    record.inputFile != null &&
+    !MobilePlatform.android &&
+    !isDocumentUri(record.inputFile!);
+
+/// The document of [record] in [format], as the bytes of its file.
+Future<Uint8List> exportBytes(
   TranscriptRecord record,
   ExportFormat format,
   ExportMedia media,
   bool english,
 ) async {
+  if (!record.canExport) {
+    throw StateError(record.lines.isEmpty ? 'noSpeechRecorded' : 'recordBusy');
+  }
   final exporter = TranscriptExporter(exportLabels(english));
-  final name = TranscriptExporter.fileName(record, format);
   final String content;
   switch (format) {
     case ExportFormat.text:
@@ -92,6 +106,8 @@ Future<String?> exportRecord(
       content = exporter.markdown(record);
     case ExportFormat.srt:
       content = exporter.srt(record);
+    case ExportFormat.vtt:
+      content = exporter.vtt(record);
     case ExportFormat.html:
       String? source;
       var mime = 'audio/mpeg';
@@ -109,7 +125,19 @@ Future<String?> exportRecord(
       }
       content = exporter.html(record, mediaSource: source, mediaMime: mime);
   }
-  final bytes = Uint8List.fromList(utf8.encode(content));
+  return Uint8List.fromList(utf8.encode(content));
+}
+
+/// Builds the document and lets the user choose where to save it. Returns the
+/// saved location, or null when they cancel.
+Future<String?> exportRecord(
+  TranscriptRecord record,
+  ExportFormat format,
+  ExportMedia media,
+  bool english,
+) async {
+  final name = TranscriptExporter.fileName(record, format);
+  final bytes = await exportBytes(record, format, media, english);
   if (MobilePlatform.android) {
     final saved = await MobilePlatform.saveDocument(
       name,
@@ -119,24 +147,79 @@ Future<String?> exportRecord(
     if (saved) AppLog.instance.info('records', 'Exported ${format.name}');
     return saved ? name : null;
   }
-  final location = await getSaveLocation(
-    suggestedName: name,
-    acceptedTypeGroups: [
-      XTypeGroup(
-        label: format.extension.toUpperCase(),
-        extensions: [format.extension],
-      ),
-    ],
+  final type = XTypeGroup(
+    label: format.extension.toUpperCase(),
+    extensions: [format.extension],
   );
-  if (location == null) return null;
-  var path = location.path;
-  if (!path.toLowerCase().endsWith('.${format.extension}')) {
-    path = '$path.${format.extension}';
+  var suggestedName = name;
+  String? directory;
+  while (true) {
+    final location = await getSaveLocation(
+      initialDirectory: directory,
+      suggestedName: suggestedName,
+      acceptedTypeGroups: [type],
+    );
+    if (location == null) return null;
+    // Windows asks about overwriting only the path returned by the picker.
+    // file_selector's type filter does not supply a default extension.
+    final path = location.path;
+    final suffix = '.${format.extension}';
+    final exact = path.toLowerCase().endsWith(suffix);
+    final target = File(exact ? path : '$path$suffix');
+    final saved = await writeExportFile(
+      target,
+      canReplace: exact,
+      write: (file) => file.writeAsBytes(bytes, flush: true),
+    );
+    if (saved) {
+      AppLog.instance.info(
+        'records',
+        'Exported ${format.name} to ${target.path}',
+      );
+      return target.path;
+    }
+    // Ask about the actual destination. A user may also rename it again.
+    directory = target.parent.path;
+    suggestedName = mediaFileName(target.path);
   }
-  await File(path).writeAsBytes(bytes, flush: true);
-  AppLog.instance.info('records', 'Exported ${format.name} to $path');
-  return path;
 }
+
+/// The formats in the order they are offered, with their names.
+const exportFormats = [
+  (ExportFormat.text, 'exportText'),
+  (ExportFormat.markdown, 'exportMarkdown'),
+  (ExportFormat.html, 'exportHtml'),
+  (ExportFormat.srt, 'exportSrt'),
+  (ExportFormat.vtt, 'exportVtt'),
+];
+
+/// Whether a web page carries a player for the record's file, and how. A
+/// [link] is offered where a browser could follow it.
+Widget exportMediaChoice({
+  required ExportMedia media,
+  required bool link,
+  required bool english,
+  required ValueChanged<ExportMedia> onChanged,
+}) => RadioGroup<ExportMedia>(
+  groupValue: media,
+  onChanged: (value) {
+    if (value != null) onChanged(value);
+  },
+  child: Column(
+    children: [
+      for (final (option, label) in [
+        (ExportMedia.none, 'exportAudioNone'),
+        if (link) (ExportMedia.link, 'exportAudioLink'),
+        (ExportMedia.embed, 'exportAudioEmbed'),
+      ])
+        AltRadioRow<ExportMedia>(
+          key: ValueKey('export-media-${option.name}'),
+          value: option,
+          title: Text(strings[label]![english ? 1 : 0]),
+        ),
+    ],
+  ),
+);
 
 Future<void> showExportDialog(
   BuildContext context,
@@ -148,9 +231,8 @@ Future<void> showExportDialog(
   var media = ExportMedia.none;
   var busy = false;
   final hasFile = record.inputFile != null;
-  // A content URI means nothing to a browser, so phones can only embed.
-  final canLink =
-      hasFile && !MobilePlatform.android && !isDocumentUri(record.inputFile!);
+  final canLink = canLinkMedia(record);
+  final missing = record.hasMissingTranslations;
   return showAltDialog<void>(
     context: context,
     barrierDismissible: false,
@@ -184,67 +266,50 @@ Future<void> showExportDialog(
         final text = Theme.of(context).textTheme;
         return AlertDialog(
           title: Text(t('exportRecord')),
+          contentPadding: altDialogPadding,
           content: SizedBox(
-            width: 440,
+            width: 440 + 2 * altRowBleed,
             child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(t('exportFormat'), style: text.labelLarge),
-                  RadioGroup<ExportFormat>(
-                    groupValue: format,
-                    onChanged: (value) {
-                      if (!busy && value != null) update(() => format = value);
-                    },
-                    child: Column(
-                      children: [
-                        for (final (option, label) in [
-                          (ExportFormat.text, 'exportText'),
-                          (ExportFormat.markdown, 'exportMarkdown'),
-                          (ExportFormat.html, 'exportHtml'),
-                          (ExportFormat.srt, 'exportSrt'),
-                        ])
-                          RadioListTile<ExportFormat>(
-                            key: ValueKey('export-${option.name}'),
-                            value: option,
-                            contentPadding: EdgeInsets.zero,
-                            title: Text(t(label)),
-                          ),
-                      ],
-                    ),
-                  ),
-                  if (format == ExportFormat.html && hasFile) ...[
-                    const SizedBox(height: 12),
-                    Text(t('exportAudio'), style: text.labelLarge),
-                    RadioGroup<ExportMedia>(
-                      groupValue: media,
-                      onChanged: (value) {
-                        if (!busy && value != null) update(() => media = value);
-                      },
-                      child: Column(
-                        children: [
-                          for (final (option, label) in [
-                            (ExportMedia.none, 'exportAudioNone'),
-                            if (canLink) (ExportMedia.link, 'exportAudioLink'),
-                            (ExportMedia.embed, 'exportAudioEmbed'),
-                          ])
-                            RadioListTile<ExportMedia>(
-                              key: ValueKey('export-media-${option.name}'),
-                              value: option,
-                              contentPadding: EdgeInsets.zero,
-                              title: Text(t(label)),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ],
+              child: altDialogBody([
+                if (missing) ...[
+                  AltNotice.warning(t('exportMissingTranslations')),
+                  const SizedBox(height: 12),
                 ],
-              ),
+                Text(t('exportFormat'), style: text.labelLarge),
+                RadioGroup<ExportFormat>(
+                  groupValue: format,
+                  onChanged: (value) {
+                    if (!busy && value != null) update(() => format = value);
+                  },
+                  child: Column(
+                    children: [
+                      for (final (option, label) in exportFormats)
+                        AltRadioRow<ExportFormat>(
+                          key: ValueKey('export-${option.name}'),
+                          value: option,
+                          title: Text(t(label)),
+                        ),
+                    ],
+                  ),
+                ),
+                if (format == ExportFormat.html && hasFile) ...[
+                  const SizedBox(height: 12),
+                  Text(t('exportAudio'), style: text.labelLarge),
+                  exportMediaChoice(
+                    media: media,
+                    link: canLink,
+                    english: english,
+                    onChanged: (value) {
+                      if (!busy) update(() => media = value);
+                    },
+                  ),
+                ],
+              ]),
             ),
           ),
           actions: [
             TextButton(
+              clipBehavior: Clip.none,
               onPressed: busy ? null : () => Navigator.pop(context),
               child: Text(t('cancel')),
             ),

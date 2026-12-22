@@ -20,11 +20,17 @@ namespace {
 using V = flutter::EncodableValue;
 using M = flutter::EncodableMap;
 
+struct AudioDeviceFailure : std::runtime_error {
+  HRESULT code;
+  AudioDeviceFailure(HRESULT hr, const std::string& message)
+      : std::runtime_error(message), code(hr) {}
+};
+
 void Check(HRESULT hr, const char* operation) {
   if (FAILED(hr)) {
     std::ostringstream message;
     message << operation << " (0x" << std::hex << static_cast<unsigned long>(hr) << ")";
-    throw std::runtime_error(message.str());
+    throw AudioDeviceFailure(hr, message.str());
   }
 }
 std::string Utf8(const wchar_t* value) {
@@ -47,6 +53,26 @@ template <typename T> T Argument(const M& args, const char* key, T fallback) {
   if (!value) throw std::runtime_error(std::string("Invalid argument: ") + key);
   return *value;
 }
+std::wstring DeviceId(IMMDevice* device) {
+  LPWSTR id = nullptr;
+  Check(device->GetId(&id), "Audio endpoint ID");
+  std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)> owned(id, CoTaskMemFree);
+  return std::wstring(owned.get());
+}
+
+// Even a healthy old loopback stream can go silent when Windows changes
+// the default speaker. A user-selected endpoint never follows that change.
+bool StillCurrent(IMMDeviceEnumerator* devices, EDataFlow flow, IMMDevice* device,
+                  const std::wstring& bound, bool follow_default) {
+  DWORD state = 0;
+  Check(device->GetState(&state), "Audio endpoint state");
+  if (state != DEVICE_STATE_ACTIVE) return false;
+  if (!follow_default) return true;
+  ComPtr<IMMDevice> current;
+  Check(devices->GetDefaultAudioEndpoint(flow, eConsole, &current), "Default audio device");
+  return DeviceId(current.Get()) == bound;
+}
+
 struct ComScope {
   ComScope() { Check(CoInitializeEx(nullptr, COINIT_MULTITHREADED), "COM initialization"); }
   ~ComScope() { CoUninitialize(); }
@@ -184,10 +210,7 @@ AudioCapture::List AudioCapture::Devices() {
     for (UINT i = 0; i < count; ++i) {
       ComPtr<IMMDevice> device;
       Check(devices->Item(i, &device), "Audio endpoint");
-      LPWSTR id = nullptr;
-      Check(device->GetId(&id), "Audio endpoint ID");
-      const std::string device_id = Utf8(id);
-      CoTaskMemFree(id);
+      const std::string device_id = Utf8(DeviceId(device.Get()).c_str());
       ComPtr<IPropertyStore> properties;
       Check(device->OpenPropertyStore(STGM_READ, &properties), "Audio endpoint properties");
       PROPVARIANT name;
@@ -203,18 +226,31 @@ AudioCapture::List AudioCapture::Devices() {
 }
 
 void AudioCapture::Capture(std::string source, std::string device_id, AudioProcessingOptions options) {
-  try {
+  using Clock = std::chrono::steady_clock;
+  const auto flow = source == "system" ? eRender : eCapture;
+  const bool follow_default = device_id.empty();
+  int64_t last_end = 0;
+  bool opened = false;
+  bool switching = false;
+  auto retry_until = Clock::time_point{};
+  const auto milliseconds = [this]() -> int64_t {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+        Clock::now() - started_).count();
+  };
+  // All interfaces, conversion filters and packet buffers belong to one
+  // endpoint. Release them on this worker before binding another format.
+  auto run = [&]() {
     ComScope com;
     ComPtr<IMMDeviceEnumerator> enumerator;
     Check(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
                            IID_PPV_ARGS(&enumerator)), "Open audio devices");
     ComPtr<IMMDevice> device;
     if (device_id.empty()) {
-      Check(enumerator->GetDefaultAudioEndpoint(source == "system" ? eRender : eCapture,
-                                                eConsole, &device), "Default audio device");
+      Check(enumerator->GetDefaultAudioEndpoint(flow, eConsole, &device), "Default audio device");
     } else {
       Check(enumerator->GetDevice(Wide(device_id).c_str(), &device), "Selected audio device");
     }
+    const auto bound = DeviceId(device.Get());
     ComPtr<IAudioClient> client;
     Check(device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr,
                            reinterpret_cast<void**>(client.GetAddressOf())), "Activate WASAPI");
@@ -244,7 +280,13 @@ void AudioCapture::Capture(std::string source, std::string device_id, AudioProce
     AudioProcessor processor(format->nSamplesPerSec, sample_rate_, options,
         std::filesystem::path(executable_path.data()).parent_path() / L"data/rnnoise-model.bin");
     SpeechChunker chunker(sample_rate_);
+    if (stopping_) return;
+    while (paused_ && !stopping_) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    if (stopping_) return;
     Check(client->Start(), "Start audio capture");
+    opened = true;
     Push(M{{V("type"), V("ready")}, {V("source"), V(source)}});
 
     std::vector<uint8_t> pcm_bytes;
@@ -257,11 +299,10 @@ void AudioCapture::Capture(std::string source, std::string device_id, AudioProce
     auto last_level = std::chrono::steady_clock::now();
     auto last_packet = last_level;
     auto last_silence = last_level;
-    auto milliseconds = [this]() -> int64_t {
-      return std::chrono::duration_cast<std::chrono::milliseconds>(
-          std::chrono::steady_clock::now() - started_).count();
-    };
+    const auto bound_at = last_level;
+    auto check_route = last_level;
     auto send_chunk = [&](SpeechChunk chunk) {
+      last_end = std::max(last_end, chunk.end_ms);
       std::vector<uint8_t> bytes(chunk.pcm.size() * 2);
       std::memcpy(bytes.data(), chunk.pcm.data(), bytes.size());
       Push(M{{V("type"), V("chunk")}, {V("source"), V(source)},
@@ -277,6 +318,7 @@ void AudioCapture::Capture(std::string source, std::string device_id, AudioProce
                {V("endMs"), V(origin_ms + (stream_samples + samples) * 1000 / sample_rate_)},
                {V("pcm"), V(std::move(pcm_bytes))}});
         stream_samples += samples;
+        last_end = origin_ms + stream_samples * 1000 / sample_rate_;
       }
       pcm_bytes.clear();
     };
@@ -290,12 +332,16 @@ void AudioCapture::Capture(std::string source, std::string device_id, AudioProce
       }
     };
     auto drain = [&]() {
+      if (!has_audio) return;
+      has_audio = false;
       processor.Finish(on_frame);
       if (streaming_) flush_stream(); else chunker.Finish(send_chunk);
     };
+    auto check_device = [&](HRESULT result, const char* operation) {
+      CheckCaptureDevice([&]() { Check(result, operation); }, drain);
+    };
     auto reset = [&]() {
       processor.Reset();
-      has_audio = false;
       stream_samples = 0;
       pcm_bytes.clear();
       last_packet = last_silence = std::chrono::steady_clock::now();
@@ -303,9 +349,25 @@ void AudioCapture::Capture(std::string source, std::string device_id, AudioProce
     while (!stopping_) {
       const auto now = std::chrono::steady_clock::now();
       const bool paused = paused_;
+      if (switching && now - bound_at >= std::chrono::seconds(1)) {
+        switching = false;
+      }
+      if (!paused && (was_paused || now >= check_route)) {
+        check_route = now + std::chrono::milliseconds(250);
+        bool current = false;
+        CheckCaptureDevice([&]() {
+          current = StillCurrent(enumerator.Get(), flow, device.Get(), bound, follow_default);
+        }, drain);
+        if (!current) {
+          // An invalidated endpoint can fail Stop. Its copied tail is ours.
+          client->Stop();
+          drain();
+          return;
+        }
+      }
       if (paused != was_paused) {
         if (paused) {
-          Check(client->Stop(), "Pause WASAPI");
+          check_device(client->Stop(), "Pause WASAPI");
           drain();
           Check(client->Reset(), "Clear paused audio");
           if (streaming_) Push(M{{V("type"), V("paused")}, {V("source"), V(source)},
@@ -325,12 +387,12 @@ void AudioCapture::Capture(std::string source, std::string device_id, AudioProce
         continue;
       }
       UINT32 available = 0;
-      Check(capture->GetNextPacketSize(&available), "Read audio packet size");
+      check_device(capture->GetNextPacketSize(&available), "Read audio packet size");
       while (available && !stopping_) {
         BYTE* data = nullptr;
         UINT32 frames = 0;
         DWORD flags = 0;
-        Check(capture->GetBuffer(&data, &frames, &flags, nullptr, nullptr), "Read audio buffer");
+        check_device(capture->GetBuffer(&data, &frames, &flags, nullptr, nullptr), "Read audio buffer");
         // No throwing operations before ReleaseBuffer except memory allocation.
         std::vector<float> mono_samples;
         const bool discontinuity = (flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY) && has_audio;
@@ -368,30 +430,39 @@ void AudioCapture::Capture(std::string source, std::string device_id, AudioProce
           }
           packet_level = frames ? std::sqrt(sum / frames) : 0;
         }
-        Check(capture->ReleaseBuffer(frames), "Release audio buffer");
-        if (discontinuity) {
-          drain();
-          reset();
-          Push(M{{V("type"), V("gap")}, {V("source"), V(source)}});
-        }
-        if (!mono_samples.empty()) {
-          if (!has_audio) {
-            origin_ms = std::max<int64_t>(0, milliseconds() - frames * 1000 / format->nSamplesPerSec);
-            chunker.Reset(origin_ms);
-            has_audio = true;
+        // The packet is already ours, even if returning the device buffer
+        // fails. Do not touch the WASAPI pointer after ReleaseBuffer.
+        auto accept_packet = [&]() {
+          if (discontinuity) {
+            drain();
+            reset();
+            Push(M{{V("type"), V("gap")}, {V("source"), V(source)},
+                    {V("endMs"), V(milliseconds())}});
           }
-          processor.Process(mono_samples, on_frame);
-        }
+          if (!mono_samples.empty()) {
+            if (!has_audio) {
+              origin_ms = std::max<int64_t>(last_end, milliseconds() -
+                  static_cast<int64_t>(frames) * 1000 / format->nSamplesPerSec);
+              chunker.Reset(origin_ms);
+              has_audio = true;
+            }
+            processor.Process(mono_samples, on_frame);
+          }
+        };
+        CheckCaptureDevice(
+            [&]() { Check(capture->ReleaseBuffer(frames), "Release audio buffer"); },
+            drain, accept_packet);
         last_packet = now;
         last_silence = now;
-        Check(capture->GetNextPacketSize(&available), "Read next audio packet");
+        check_device(capture->GetNextPacketSize(&available), "Read next audio packet");
       }
       // Idle loopback devices can stop producing packets. Cloud VAD/translation
       // still needs continuous silence so it can finalize the last spoken phrase.
       if (has_audio && now - last_packet >= std::chrono::milliseconds(100) &&
           now - last_silence >= std::chrono::milliseconds(100)) {
         processor.Process(std::vector<float>(format->nSamplesPerSec / 10, 0), on_frame);
-        last_silence = now;
+        last_silence = std::max(last_silence + std::chrono::milliseconds(100),
+                                now - std::chrono::milliseconds(100));
         packet_level = 0;
       }
       if (now - last_level >= std::chrono::milliseconds(200)) {
@@ -401,9 +472,53 @@ void AudioCapture::Capture(std::string source, std::string device_id, AudioProce
       }
       std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
-    Check(client->Stop(), "Stop WASAPI");
+    client->Stop();
     drain();
-  } catch (const std::exception& e) {
-    Push(M{{V("type"), V("error")}, {V("source"), V(source)}, {V("message"), V(e.what())}});
+  };
+
+  // Defaults can briefly disappear during a Bluetooth profile change. Bound
+  // that wait per worker; Stop must not wait for a device to come back.
+  const char* reason = "audioDeviceUnavailable";
+  while (!stopping_) {
+    if (paused_) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+      continue;
+    }
+    bool changed = false;
+    try {
+      run();
+      changed = true;
+    } catch (const AudioDeviceFailure& e) {
+      if (e.code == E_ACCESSDENIED) {
+        reason = "audioPermissionDenied";
+        break;
+      }
+    } catch (const std::exception&) {
+      reason = "audioProcessingFailed";
+      break;
+    }
+    if (stopping_) return;
+    if (!follow_default) break;
+    if (!switching) {
+      retry_until = Clock::now() + std::chrono::seconds(4);
+      switching = true;
+    }
+    // Every endpoint that reached ready needs its own boundary, even
+    // for several changes within the same retry window.
+    if (opened) {
+      opened = false;
+      Push(M{{V("type"), V("switching")}, {V("source"), V(source)},
+             {V("endMs"), V(milliseconds())}});
+    }
+    if (Clock::now() >= retry_until) break;
+    if (!changed) {
+      for (int i = 0; i < 15 && !stopping_; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+      }
+    }
+  }
+  if (!stopping_) {
+    Push(M{{V("type"), V("sourceEnded")}, {V("source"), V(source)},
+           {V("endMs"), V(milliseconds())}, {V("message"), V(reason)}});
   }
 }

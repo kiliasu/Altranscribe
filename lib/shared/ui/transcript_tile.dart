@@ -69,9 +69,24 @@ class TranscriptTile extends StatelessWidget {
         !translated &&
         (line.translationStatus == 'pending' ||
             (awaitingTranslation && line.translationStatus == 'none'));
+    final review = line.translationStatus == 'unaligned';
+    // 'streamed' retains the absence of a provider receipt on disk.
+    // It is not an outstanding job once both texts have been saved.
+    final received = line.continuous && translated && !line.timingEstimated;
+    // Also keep the guidance on older continuous streams and the
+    // untimed fallback. There is no need for a paragraph on every row.
+    final detail = !received || review
+        ? null
+        : switch (status) {
+            'streamed' => t('cloudStreamSaved'),
+            'done' => t('cloudContinuous'),
+            _ => null,
+          };
     final tag = status == 'partial'
         ? t('tagRecognizing')
-        : status == 'streamed'
+        : review
+        ? t('tagReview')
+        : status == 'streamed' && !received
         ? t('tagUnconfirmed')
         : translating
         ? t(
@@ -80,10 +95,25 @@ class TranscriptTile extends StatelessWidget {
                 : 'tagTranslationQueued',
           )
         : null;
+    final origin = t(
+      line.source == 'file'
+          ? 'file'
+          : line.source == 'system'
+          ? 'systemAudio'
+          : 'microphone',
+    );
+    final time =
+        '${line.timingEstimated ? '≈ ' : ''}${Duration(milliseconds: line.startMs).toString().split('.').first}';
     final label = text.labelMedium?.copyWith(
       color: fade(colors.onSurfaceVariant),
       fontFeatures: const [FontFeature.tabularFigures()],
     );
+    // With a translation beside it, the line's own text steps back and the
+    // translation is what reads first; alone, it is the text itself.
+    final paired = translated || translating || awaitingTranslation;
+    final source = paired
+        ? body.copyWith(color: fade(colors.onSurfaceVariant))
+        : body;
     final Widget translation = translated
         ? StreamingText(
             key: const ValueKey('translation'),
@@ -91,25 +121,51 @@ class TranscriptTile extends StatelessWidget {
             active: streaming,
             style: body.copyWith(
               fontWeight: FontWeight.w500,
-              color: fade(colors.primary),
+              color: fade(colors.onSurface),
             ),
           )
         : TranslationPlaceholder(
             key: const Key('translation-placeholder'),
             source: readableTranscript(line.displayText),
             style: body,
-            color: fade(colors.primary.withValues(alpha: .12)),
+            color: fade(colors.onSurface.withValues(alpha: .07)),
             label: t('translating'),
           );
+    final header = Text.rich(
+      TextSpan(
+        children: [
+          // Without its icon, the line names its source.
+          if (compact) ...[
+            TextSpan(text: origin),
+            const WidgetSpan(child: SizedBox(width: 10)),
+          ],
+          TextSpan(text: time),
+          if (tag != null) ...[
+            const WidgetSpan(child: SizedBox(width: 10)),
+            TextSpan(
+              text: tag,
+              style: TextStyle(color: fade(colors.onSurface)),
+            ),
+          ],
+        ],
+      ),
+      key: const Key('transcript-status'),
+      semanticsLabel: [origin, time, ?tag].join(' '),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: label,
+    );
     return AnimatedContainer(
       duration: motion == Duration.zero ? Duration.zero : AltMotion.content,
       curve: AltMotion.contentCurve,
-      padding: compact ? EdgeInsets.zero : const EdgeInsets.all(16),
+      padding: compact
+          ? EdgeInsets.zero
+          : const EdgeInsets.symmetric(horizontal: altRowBleed, vertical: 16),
       decoration: BoxDecoration(
         color: highlight
             ? colors.surfaceContainerLow
             : colors.surfaceContainerLow.withValues(alpha: 0),
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(AltRadius.panel),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -129,44 +185,28 @@ class TranscriptTile extends StatelessWidget {
                 const SizedBox(width: 6),
               ],
               Expanded(
-                child: Text.rich(
-                  TextSpan(
-                    text:
-                        '${t(line.source == 'file'
-                            ? 'file'
-                            : line.source == 'system'
-                            ? 'systemAudio'
-                            : 'microphone')} · ${line.timingEstimated ? '≈ ' : ''}${Duration(milliseconds: line.startMs).toString().split('.').first}',
-                    children: [
-                      if (tag != null)
-                        TextSpan(
-                          text: ' · $tag',
-                          style: TextStyle(color: fade(colors.primary)),
-                        ),
-                    ],
-                  ),
-                  key: const Key('transcript-status'),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: label,
-                ),
+                child: detail == null
+                    ? header
+                    : Tooltip(message: detail, child: header),
               ),
+              if (review && status != 'partial')
+                Tooltip(
+                  message: t('cloudAlignmentReview'),
+                  child: Icon(AltIcons.info, size: 16, color: label?.color),
+                ),
             ],
           ),
           SizedBox(height: compact ? 4 : 8),
-          if (line.continuous)
-            pageHint(
-              context,
-              t(line.timingEstimated ? 'cloudTimedGroups' : 'cloudContinuous'),
-            ),
+          if (line.timingEstimated && line.continuous)
+            pageHint(context, t('cloudTimedGroups')),
           if (status != 'done' && !settling)
             pageHint(context, t('cloudPartialSaved')),
           StreamingText(
             readableTranscript(line.displayText),
-            style: body,
+            style: source,
             active: streaming,
           ),
-          if (translated || translating || awaitingTranslation) ...[
+          if (paired) ...[
             SizedBox(height: compact ? 4 : 8),
             // The placeholder is sized like the text that replaces it; any
             // difference that remains is animated rather than jumped. With
@@ -196,10 +236,10 @@ class TranscriptTile extends StatelessWidget {
           if (line.textEdits.isNotEmpty ||
               line.translationEdits.isNotEmpty ||
               line.originalSegments.isNotEmpty)
-            ExpansionTile(
+            AltFold(
               key: PageStorageKey(line),
-              title: Text(t('viewOriginals')),
-              tilePadding: EdgeInsets.zero,
+              title: t('viewOriginals'),
+              bleed: false,
               children: [
                 // Its own storage key keeps the texts' scroll state apart from
                 // the tile's expanded state.
@@ -215,15 +255,23 @@ class TranscriptTile extends StatelessWidget {
                       ...line.textEdits,
                       ...line.translationEdits,
                     ])
-                      ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: Text('${edit.from} → ${edit.to}'),
-                        subtitle: Text(
-                          t(
-                            edit.evidence == 'glossary'
-                                ? 'glossaryEvidence'
-                                : 'repeatedEvidence',
-                          ),
+                      Padding(
+                        padding: const EdgeInsets.only(top: AltGap.s),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('${edit.from} → ${edit.to}'),
+                            Text(
+                              t(
+                                edit.evidence == 'glossary'
+                                    ? 'glossaryEvidence'
+                                    : 'repeatedEvidence',
+                              ),
+                              style: text.bodySmall?.copyWith(
+                                color: colors.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                   ],

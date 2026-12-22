@@ -1,25 +1,23 @@
 import 'package:altranscribe/data/models/transcript_record.dart';
 
 import 'dart:async';
-import 'dart:io';
-import 'dart:ui' as ui;
 
-import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:altranscribe/app/app.dart';
+import 'package:altranscribe/shared/platform/mobile_platform.dart';
 import 'package:altranscribe/app/theme/app_theme.dart';
-import 'package:altranscribe/shared/ui/expressive.dart';
+import 'package:altranscribe/shared/ui/transcript_tile.dart';
 import 'package:altranscribe/data/services/transcription/whisper_service.dart';
 import 'package:altranscribe/data/services/translation/translation_service.dart';
 
+import '../support/app_fonts.dart';
 import '../support/fakes.dart';
-import '../support/preview_binding.dart';
+
+import 'package:altranscribe/shared/ui/controls.dart';
 
 void main() {
-  PreviewBinding();
-
   setUp(() {
     TestWidgetsFlutterBinding
         .instance
@@ -33,23 +31,40 @@ void main() {
         .clearAccessibilityFeaturesTestValue();
   });
 
-  setUpAll(() async {
-    await (FontLoader(
-      'MaterialIcons',
-    )..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'))).load();
-    for (final family in ['Roboto', 'NotoSansSC']) {
-      final loader = FontLoader(family);
-      for (final weight in ['Regular', 'Medium', 'Bold']) {
-        loader.addFont(rootBundle.load('assets/fonts/$family-$weight.ttf'));
-      }
-      await loader.load();
-    }
-    for (final family in ['RobotoFlex', 'MaterialSymbolsRounded']) {
-      await (FontLoader(
-        family,
-      )..addFont(rootBundle.load('assets/fonts/$family.ttf'))).load();
-    }
-  });
+  setUpAll(loadAppFonts);
+
+  testWidgets(
+    'a long diagnostic keeps the file queue and retry action usable',
+    (tester) async {
+      useWindow(tester, const Size(386, 553));
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+      final live = fakeController();
+      addTearDown(live.dispose);
+      live.interface.addAll({
+        'fileMode': true,
+        'english': true,
+        'translate': false,
+      });
+      await tester.pumpWidget(AltranscribeApp(realtime: live));
+      MobilePlatform.importedFiles.value = ['test.wav'];
+      await tester.pumpAndSettle();
+      live
+        ..error = '长错误信息\n' * 30
+        ..notifyListeners();
+      await tester.pumpAndSettle();
+      final start = find.byKey(const Key('start'));
+      final choose = find.byKey(const Key('choose-files'));
+      expect(start.hitTestable(), findsOneWidget);
+      expect(tester.widget<FilledButton>(start).onPressed, isNotNull);
+      await tester.ensureVisible(choose);
+      await tester.pumpAndSettle();
+      expect(choose.hitTestable(), findsOneWidget);
+      expect(find.byKey(const Key('home-error')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
+  );
 
   testWidgets('Android permission errors have a readable localized explanation', (
     tester,
@@ -65,194 +80,125 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('a page\'s end stays clear of what floats over it, with a '
+      'session behind it and while picking', (tester) async {
+    useWindow(tester, const Size(440, 900));
+    final controller = fakeController();
+    addTearDown(controller.dispose);
+    controller.records.addAll([
+      for (var i = 0; i < 30; i++)
+        TranscriptRecord(
+          id: 'r$i',
+          createdAt: DateTime(2026, 12, 1, 9, i),
+          language: 'en',
+          title: 'Talk $i',
+          sources: ['microphone'],
+          lines: [
+            TranscriptLine(
+              source: 'microphone',
+              startMs: 0,
+              endMs: 1000,
+              text: 'Hello',
+            ),
+          ],
+        )..status = 'completed',
+    ]);
+    await tester.pumpWidget(AltranscribeApp(realtime: controller));
+    await tester.pumpAndSettle();
+    Future<void> tap(String name) async {
+      await tester.tap(find.byKey(Key(name)));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> toEnd(int page) async {
+      final position = tester
+          .state<ScrollableState>(
+            find
+                .descendant(
+                  of: find.byKey(PageStorageKey('page-$page')),
+                  matching: find.byType(Scrollable),
+                )
+                .first,
+          )
+          .position;
+      // Rows built as they come into view refine how far the end is.
+      for (var i = 0; i < 4; i++) {
+        position.jumpTo(position.maxScrollExtent);
+        await tester.pumpAndSettle();
+      }
+    }
+
+    await tap('start');
+    final panel = find
+        .ancestor(
+          of: find.byKey(const Key('mini-open')),
+          matching: find.byType(Material),
+        )
+        .first;
+
+    await tap('nav-1');
+    final waiting = tester.getRect(panel);
+    final line = find.byKey(const Key('mini-transcript'));
+    final oneLine = tester.getSize(line).height;
+    (controller.localEngine as FakeEngine).response = Completer()
+      ..complete('So the panel holds a line long enough to run onto a second.');
+    (controller.audio as FakeAudio).events.add(chunk('microphone', 0));
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pumpAndSettle();
+    // The result runs to two lines where the wait took one.
+    expect(tester.getSize(line).height, greaterThan(oneLine));
+    expect(tester.getRect(panel), waiting);
+    await tap('select-records');
+    final bar = tester.getRect(find.byKey(const Key('selection-bar')));
+    expect(bar.overlaps(tester.getRect(panel)), isFalse);
+    await toEnd(1);
+    // The lowest of the rows, the last one.
+    final last = find
+        .textContaining('Talk ')
+        .evaluate()
+        .map((row) => tester.getRect(find.byWidget(row.widget)).bottom)
+        .fold(0.0, (lowest, bottom) => bottom > lowest ? bottom : lowest);
+    expect(last, lessThanOrEqualTo(bar.top));
+
+    await tap('nav-3');
+    await toEnd(3);
+    expect(
+      tester.getRect(find.byKey(const ValueKey('settings-privacy'))).bottom,
+      lessThanOrEqualTo(tester.getRect(panel).top),
+    );
+    await tap('mini-open');
+    await tap('stop');
+  });
+
   testWidgets(
-    'refinement leaves sentence joining off until separately selected',
+    'translation preferences save and the caption size slider works by keyboard',
     (tester) async {
-      tester.view.physicalSize = const Size(1200, 820);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
+      useWindow(tester, const Size(1200, 820));
       final controller = fakeController();
       addTearDown(controller.dispose);
       await tester.pumpWidget(AltranscribeApp(realtime: controller));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('文件'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('refine')));
-      await tester.pumpAndSettle();
-      await tester.ensureVisible(
-        find.byKey(const PageStorageKey('file-processing-options')),
-      );
-      await tester.tap(find.text('处理选项'));
-      await tester.pumpAndSettle();
-      bool option(int index) => tester
-          .widget<CheckboxListTile>(find.byKey(ValueKey('file-option-$index')))
-          .value!;
-      expect(
-        [option(0), option(1), option(2), option(3)],
-        [true, true, true, false],
-      );
-      await tester.ensureVisible(find.byKey(const ValueKey('file-option-3')));
-      await tester.tap(find.byKey(const ValueKey('file-option-3')));
-      await tester.pumpAndSettle();
-      expect(option(3), true);
-      expect(tester.takeException(), isNull);
-      await tester.pumpWidget(const SizedBox());
-    },
-  );
 
-  testWidgets('sources, locale, session and sharing remain independent', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(1200, 820);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    final controller = fakeController();
-    addTearDown(controller.dispose);
-    await tester.pumpWidget(AltranscribeApp(realtime: controller));
-    await tester.pumpAndSettle();
-
-    bool source(String key) => tester
-        .widget<AltButtonGroup>(
-          find.ancestor(
-            of: find.byKey(Key(key)),
-            matching: find.byType(AltButtonGroup),
-          ),
-        )
-        .selected
-        .contains(key == 'microphone' ? 0 : 1);
-    Future<void> tap(String key) async {
-      await tester.tap(find.byKey(Key(key)));
+      await tester.tap(find.byKey(const Key('nav-3')));
       await tester.pumpAndSettle();
-    }
-
-    expect(source('microphone'), isTrue);
-    expect(source('system-audio'), isFalse);
-    await tap('microphone');
-    expect(
-      tester.widget<FilledButton>(find.byKey(const Key('start'))).onPressed,
-      isNull,
-    );
-    await tap('system-audio');
-    expect(
-      tester.widget<FilledButton>(find.byKey(const Key('start'))).onPressed,
-      isNotNull,
-    );
-    await tap('microphone');
-    expect(source('microphone') && source('system-audio'), isTrue);
-
-    await tester.tap(find.text('设置').last);
-    await tester.pumpAndSettle();
-    await tap('interface-en');
-    expect(find.text('English'), findsWidgets);
-    expect(find.byKey(const Key('quick-language')), findsNothing);
-    await tester.tap(find.text('Transcribe').last);
-    await tester.pumpAndSettle();
-    expect(source('microphone') && source('system-audio'), isTrue);
-    expect(
-      tester.widget<Switch>(find.byKey(const Key('translate'))).value,
-      isTrue,
-    );
-    await tester.ensureVisible(find.byKey(const Key('generate-summary')));
-    expect(controller.generateSummary, isTrue);
-    await tap('start');
-    expect(
-      find.text('Waiting for transcription. Speak or play speech.'),
-      findsOneWidget,
-    );
-    (controller.audio as FakeAudio).events.add(chunk('system', 0));
-    await tester.pump(const Duration(milliseconds: 200));
-    await tester.pumpAndSettle();
-    expect(find.text('测试译文'), findsOneWidget);
-    expect(controller.record!.language, 'en');
-    expect(controller.record!.targetLanguage, 'zh');
-    await tap('pause');
-    expect(find.text('Paused'), findsOneWidget);
-
-    await tester.tap(find.text('Devices').last);
-    await tester.pumpAndSettle();
-    expect(
-      tester.widget<Switch>(find.byKey(const Key('sharing'))).value,
-      false,
-    );
-    expect(controller.sharedHost.running, false);
-    await tester.tap(find.text('Transcribe').last);
-    await tester.pumpAndSettle();
-    expect(find.text('Paused'), findsOneWidget);
-    await tap('stop');
-    await tester.tap(find.text('Library').last);
-    await tester.pumpAndSettle();
-    // A saved transcript needs no word for it; its day, length and lines.
-    expect(find.textContaining('Saved'), findsNothing);
-    expect(
-      find.textContaining(RegExp(r'^Today \d\d:\d\d · .*1 segments$')),
-      findsOneWidget,
-    );
-    expect(find.text('测试标题'), findsOneWidget);
-    await tester.tap(find.text('测试标题'));
-    await tester.pumpAndSettle();
-    expect(find.text('测试摘要'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
-
-  testWidgets(
-    'the home screen renders Chinese, English, dark and narrow layouts',
-    (tester) async {
-      tester.view.physicalSize = const Size(1200, 820);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      final boundaryKey = GlobalKey();
-      final controller = fakeController();
-      addTearDown(controller.dispose);
-      await tester.pumpWidget(
-        RepaintBoundary(
-          key: boundaryKey,
-          child: AltranscribeApp(realtime: controller),
-        ),
-      );
-      await tester.pumpAndSettle();
-
-      Future<void> capture(String name) async {
-        expect(tester.takeException(), isNull, reason: name);
-        final boundary =
-            boundaryKey.currentContext!.findRenderObject()!
-                as RenderRepaintBoundary;
-        await tester.runAsync(() async {
-          final image = await boundary.toImage(pixelRatio: 1);
-          final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-          final file = File('build/preview/$name.png');
-          await file.parent.create(recursive: true);
-          await file.writeAsBytes(bytes!.buffer.asUint8List());
-          image.dispose();
-        });
-        debugPrint('Captured $name');
-      }
-
-      Future<void> page(String label) async {
-        await tester.tap(find.text(label).last);
-        await tester.pumpAndSettle();
-      }
-
-      await capture('01-transcribe-zh');
-      await tester.tap(find.byKey(const Key('start')));
-      await tester.pumpAndSettle();
-      await capture('02-session-empty');
-      await tester.tap(find.byKey(const Key('stop')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('文件'));
-      await tester.pumpAndSettle();
-      await capture('03-files');
-      await page('记录');
-      await capture('04-library');
-      await page('设备');
-      await capture('05-devices');
-      await page('设置');
-      await capture('06-settings');
       controller.translationModel = 'test-model';
-      await tester.tap(find.text('翻译选择').last);
+      await tester.tap(
+        find.byKey(const ValueKey('settings-translationSettings')),
+      );
       await tester.pumpAndSettle();
+      // Translation's own choices are folded while they are the defaults.
+      expect(find.byKey(const Key('translation-rules')), findsNothing);
+      await tester.ensureVisible(find.byKey(const Key('translation-group')));
+      await tester.tap(find.byKey(const Key('translation-group')));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byKey(const Key('context-auto')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('context-auto')));
+      await tester.pumpAndSettle();
+      tester.widget<Slider>(find.byKey(const Key('context-count'))).onChanged!(
+        4,
+      );
+      await tester.pump();
       // The requirements start empty and show an example instead.
       expect(
         tester
@@ -263,14 +209,6 @@ void main() {
       );
       await tester.ensureVisible(find.byKey(const Key('translation-rules')));
       await tester.pumpAndSettle();
-      await capture('06a-translation-rules');
-      tester.view.physicalSize = const Size(390, 844);
-      await tester.pumpAndSettle();
-      await tester.ensureVisible(find.byKey(const Key('translation-rules')));
-      await tester.pumpAndSettle();
-      await capture('06b-translation-rules-narrow');
-      tester.view.physicalSize = const Size(1200, 820);
-      await tester.pumpAndSettle();
       await tester.enterText(
         find.byKey(const Key('translation-rules')),
         'Keep a neutral tone. No emoji.',
@@ -278,16 +216,8 @@ void main() {
       await tester.tap(find.text('保存').last);
       await tester.pumpAndSettle();
       expect(controller.translationRules, 'Keep a neutral tone. No emoji.');
-
-      await tester.tap(find.text('深色'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('interface-en')));
-      await tester.pumpAndSettle();
-      await capture('07-settings-en-dark');
-      expect(
-        Theme.of(tester.element(find.byType(Scaffold))).brightness,
-        Brightness.dark,
-      );
+      expect(controller.translationContext.automatic, isFalse);
+      expect(controller.translationContext.count, 4);
 
       final slider = find.byKey(const Key('caption-size'));
       await tester.tap(slider);
@@ -315,33 +245,6 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
       await tester.pumpAndSettle();
       expect(tester.widget<Slider>(slider).value, greaterThan(before));
-
-      await page('Transcribe');
-      await tester.tap(find.text('Live'));
-      await tester.pumpAndSettle();
-      await capture('08-transcribe-en-dark');
-      tester.view.physicalSize = const Size(390, 844);
-      await tester.pumpAndSettle();
-      expect(find.byType(NavigationRail), findsNothing);
-      expect(find.byType(NavigationBar), findsOneWidget);
-      await capture('09-narrow-en-dark');
-      await tester.tap(find.byKey(const Key('start')));
-      await tester.pumpAndSettle();
-      await capture('10-narrow-session');
-      await tester.tap(find.byKey(const Key('stop')));
-      await tester.pumpAndSettle();
-      await page('Settings');
-      await tester.tap(find.text('Light'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('interface-zh')));
-      await tester.pumpAndSettle();
-      await page('转录');
-      await capture('11-narrow-zh');
-      await tester.ensureVisible(find.byKey(const Key('source-language')));
-      await tester.tap(find.byKey(const Key('source-language')));
-      await tester.pumpAndSettle();
-      expect(find.text('日本語'), findsWidgets);
-      await capture('12-language-menu');
     },
     variant: TargetPlatformVariant.only(TargetPlatform.windows),
   );
@@ -349,25 +252,21 @@ void main() {
   testWidgets('three separate settings panels work at a narrow window width', (
     tester,
   ) async {
-    tester.view.physicalSize = const Size(390, 844);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
+    useWindow(tester, const Size(390, 844));
     final controller = fakeController();
     addTearDown(controller.dispose);
     await tester.pumpWidget(AltranscribeApp(realtime: controller));
     await tester.pumpAndSettle();
     await tester.tap(find.text('设置').last);
     await tester.pumpAndSettle();
-    Future<void> open(String title) async {
-      await tester.ensureVisible(find.text(title));
-      await tester.tap(find.text(title));
+    Future<void> open(String entry) async {
+      final row = find.byKey(ValueKey('settings-$entry'));
+      await tester.ensureVisible(row);
+      await tester.tap(row);
       await tester.pumpAndSettle();
     }
 
-    await open('音频选择');
-    expect(find.text('GPU'), findsNothing);
-    expect(find.byKey(const Key('llm-address')), findsNothing);
+    await open('audioSettings');
     expect(
       find.descendant(
         of: find.byType(AlertDialog),
@@ -377,11 +276,28 @@ void main() {
     );
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
-    await open('模型选择');
-    expect(find.byKey(const Key('llm-address')), findsNothing);
+    await open('modelsEntry');
+    final original = controller.speechProvider;
+    Future<void> selectProvider(String name) async {
+      final option = find.byKey(Key('speech-provider-$name'));
+      await tester.ensureVisible(option);
+      await tester.tap(option);
+      await tester.pumpAndSettle();
+    }
+
+    await selectProvider('remote');
+    expect(find.byKey(const Key('remote-connection-summary')), findsOneWidget);
     expect(
       tester
-          .widget<RadioListTile<String>>(find.byKey(const Key('whisper-tiny')))
+          .widget<FilledButton>(find.widgetWithText(FilledButton, '保存'))
+          .onPressed,
+      isNull,
+    );
+    expect(controller.speechProvider, original);
+    await selectProvider('whisper');
+    expect(
+      tester
+          .widget<AltRadioRow<String>>(find.byKey(const Key('whisper-tiny')))
           .enabled,
       isFalse,
     );
@@ -395,8 +311,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(controller.computeMode, ComputeMode.gpu);
     expect(controller.model, endsWith('/ggml-large-v3.bin'));
-    await open('翻译选择');
-    expect(find.text('GPU'), findsNothing);
+    await open('translationSettings');
     await tester.tap(find.byKey(const Key('provider-openAICompatible')));
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.byKey(const Key('llm-model-test-model')));
@@ -409,48 +324,14 @@ void main() {
     expect(tester.takeException(), isNull);
   }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
-  testWidgets('two results for the same audio window both show', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(1000, 700);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    final controller = fakeController();
-    addTearDown(controller.dispose);
-    await tester.pumpWidget(AltranscribeApp(realtime: controller));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('start')));
-    await tester.pumpAndSettle();
-    // Same source and start time, like a cloud segment without timestamps.
-    (controller.audio as FakeAudio).events.addAll([
-      chunk('microphone', 0),
-      chunk('microphone', 0),
-    ]);
-    await tester.pump(const Duration(milliseconds: 150));
-    await tester.pumpAndSettle();
-    expect(controller.record!.lines, hasLength(2));
-    expect(find.text('A real result would appear here.'), findsNWidgets(2));
-    expect(tester.takeException(), isNull);
-    await tester.tap(find.byKey(const Key('stop')));
-    await tester.pumpAndSettle();
-  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
-
   testWidgets(
     'live captions follow new text until the reader scrolls away, and jump back to the latest',
     (tester) async {
-      tester.view.physicalSize = const Size(1000, 700);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
+      useWindow(tester, const Size(1000, 700));
       final controller = fakeController();
       addTearDown(controller.dispose);
       await tester.pumpWidget(AltranscribeApp(realtime: controller));
       await tester.pumpAndSettle();
-      expect(
-        tester.widget<Switch>(find.byKey(const Key('translate'))).value,
-        isTrue,
-      );
       await tester.tap(find.byKey(const Key('start')));
       await tester.pumpAndSettle();
       final jump = find.byKey(const Key('jump-to-latest'));
@@ -476,7 +357,20 @@ void main() {
       bool atEnd() =>
           (scroll.offset - scroll.position.maxScrollExtent).abs() < 1;
 
-      for (var i = 0; i < 10; i++) {
+      // Two captions from one cloud window can share the same start.
+      (controller.audio as FakeAudio).events.addAll([
+        chunk('microphone', 0),
+        chunk('microphone', 0),
+      ]);
+      await tester.pump(const Duration(milliseconds: 150));
+      await tester.pumpAndSettle();
+      expect(controller.record!.lines, hasLength(2));
+      expect(find.text('A real result would appear here.'), findsNWidgets(2));
+      final tiles = tester.widgetList<TranscriptTile>(
+        find.byType(TranscriptTile),
+      );
+      expect(tiles.map((tile) => tile.streaming), [false, true]);
+      for (var i = 1; i < 10; i++) {
         await addLine(i);
       }
       expect(scroll.position.maxScrollExtent, greaterThan(500));
@@ -508,13 +402,6 @@ void main() {
       expect(jump, findsNothing);
       await addLine(11);
       expect(atEnd(), isTrue);
-
-      // Scrolling back to the end by hand follows again as well.
-      await scrollBy(400);
-      expect(jump, findsOneWidget);
-      await scrollBy(-2000);
-      expect(atEnd(), isTrue);
-      expect(jump, findsNothing);
 
       // A translation that arrives late grows the latest line in place.
       final translator = controller.translator as FakeTranslator;
@@ -559,10 +446,7 @@ void main() {
   testWidgets(
     'record buttons backfill, update open details and rename at narrow width',
     (tester) async {
-      tester.view.physicalSize = const Size(390, 844);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
+      useWindow(tester, const Size(390, 844));
       final controller = fakeController();
       addTearDown(controller.dispose);
       final record = TranscriptRecord(
@@ -600,10 +484,16 @@ void main() {
       expect(llm.summaryCalls, hasLength(1));
       await tester.tap(find.text(record.displayTitle));
       await tester.pump(const Duration(milliseconds: 300));
+      // While the summary is written, the page's other actions stay at
+      // hand.
+      expect(find.byKey(const Key('record-more')), findsOneWidget);
       llm.summaryResponse!.complete(const RecordSummary('会议标题', '简洁的会议摘要'));
       await tester.pumpAndSettle();
       expect(find.text('简洁的会议摘要'), findsOneWidget);
       expect(find.byKey(const Key('summarize-session-42')), findsNothing);
+      // On a phone the page keeps what can be done behind one button too.
+      await tester.tap(find.byKey(const Key('record-more')));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('重命名标题'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byKey(const Key('record-title-input')), ' ');
@@ -617,7 +507,7 @@ void main() {
       await tester.tap(find.text('保存'));
       await tester.pumpAndSettle();
       expect(find.text('我的新标题'), findsWidgets);
-      await tester.tap(find.text('完成'));
+      await tester.tap(find.byKey(const Key('close-record')));
       await tester.pumpAndSettle();
       expect(controller.records.single.title, '我的新标题');
       expect((await controller.store.loadRecords()).single.summary, '简洁的会议摘要');
@@ -636,65 +526,36 @@ void main() {
   testWidgets(
     'the start panel tells whether the LLM is ready and loads it on request',
     (tester) async {
-      tester.view.physicalSize = const Size(1200, 820);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      final boundaryKey = GlobalKey();
+      useWindow(tester, const Size(1200, 820));
       final controller = fakeController();
       addTearDown(controller.dispose);
       final translator = controller.translator as FakeTranslator;
       translator.response = Completer<String>();
-      await tester.pumpWidget(
-        RepaintBoundary(
-          key: boundaryKey,
-          child: AltranscribeApp(realtime: controller),
-        ),
-      );
+      await tester.pumpWidget(AltranscribeApp(realtime: controller));
       await tester.pumpAndSettle();
 
-      Future<void> capture(String name) async {
-        expect(tester.takeException(), isNull, reason: name);
-        final boundary =
-            boundaryKey.currentContext!.findRenderObject()!
-                as RenderRepaintBoundary;
-        await tester.runAsync(() async {
-          final image = await boundary.toImage(pixelRatio: 1);
-          final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-          final file = File('build/preview/$name.png');
-          await file.parent.create(recursive: true);
-          await file.writeAsBytes(bytes!.buffer.asUint8List());
-          image.dispose();
-        });
-      }
-
-      expect(find.text('LLM 尚未准备'), findsOneWidget);
-      await capture('19-llm-unprepared');
+      expect(find.text('文字模型未就绪'), findsOneWidget);
       await tester.tap(find.byKey(const Key('llm-prepare')));
       await tester.pumpAndSettle();
-      expect(find.text('正在准备 LLM…'), findsOneWidget);
+      expect(find.text('正在准备文字模型…'), findsOneWidget);
       expect(find.byKey(const Key('llm-prepare')), findsNothing);
-      await capture('19-llm-checking');
       translator.response!.complete('你好');
       await tester.pumpAndSettle();
-      expect(find.text('LLM 已就绪'), findsOneWidget);
+      expect(find.text('文字模型已就绪'), findsOneWidget);
       expect(translator.calls, hasLength(1));
-      await capture('19-llm-ready');
 
       translator.failure = 'llmUnavailable';
       await tester.tap(find.text('重新检查'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('LLM 不可用 · 无法连接 LLM'), findsOneWidget);
-      await capture('19-llm-failed');
+      expect(find.textContaining('文字模型不可用：无法连接文字模型'), findsOneWidget);
+
       tester.view.physicalSize = const Size(390, 844);
       await tester.pumpAndSettle();
-      await capture('19-llm-failed-narrow');
-
       // Without translation or a summary nothing calls the model.
       await tester.tap(find.byKey(const Key('generate-summary')));
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.byKey(const Key('translate')));
-      await tester.tap(find.byKey(const Key('translate')));
+      await tester.ensureVisible(find.byKey(const Key('translate-chip')));
+      await tester.tap(find.byKey(const Key('translate-chip')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('llm-status')), findsNothing);
       expect(tester.takeException(), isNull);

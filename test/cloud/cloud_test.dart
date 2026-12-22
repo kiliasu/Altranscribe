@@ -17,6 +17,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../support/fakes.dart';
+import '../transcription/realtime_test.dart' show until;
 
 class MemoryCredentials extends CredentialStore {
   final values = {
@@ -109,17 +110,10 @@ void main() {
   testWidgets(
     'cloud settings save models and encrypted-key input independently in a narrow layout',
     (tester) async {
-      tester.view.physicalSize = const Size(390, 844);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
+      useWindow(tester, const Size(390, 844));
       final credentials = MemoryCredentials();
-      final controller = RealtimeController(
-        audio: FakeAudio(),
-        engine: FakeEngine(),
-        store: MemoryStore(),
+      final controller = testController(
         catalog: FakeModelCatalog(),
-        translator: FakeTranslator(),
         credentials: credentials,
       );
       await controller.initialize();
@@ -150,6 +144,7 @@ void main() {
       final keyField = find.byKey(const Key('api-key-gemini'));
       await tester.ensureVisible(keyField);
       await tester.enterText(keyField, 'replacement-test-key');
+      await tester.pump();
       await tester.ensureVisible(find.text('Save key'));
       await tester.tap(find.text('Save key'));
       await tester.pumpAndSettle();
@@ -159,11 +154,13 @@ void main() {
       );
       expect(tester.widget<TextField>(keyField).controller!.text, isEmpty);
       expect(tester.widget<TextField>(keyField).obscureText, isTrue);
+      await tester.enterText(keyField, 'second-draft');
       await tester.ensureVisible(find.byKey(const Key('cloud-live-false')));
       await tester.tap(find.byKey(const Key('cloud-live-false')));
       await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
       expect(controller.speechProvider, SpeechProvider.gemini);
+      expect(await credentials.read(CloudProvider.gemini), 'second-draft');
       expect(controller.cloudDirectTranslation, isFalse);
       expect(controller.cloudAutoLanguage, isTrue);
       expect(tester.takeException(), isNull);
@@ -171,230 +168,166 @@ void main() {
   );
 
   test(
-    'Gemini preview drain does not pretend the server confirmed completion',
+    'Gemini names a missing file model, cleans up and rejects foreign uploads',
     () async {
-      final fixture = await SocketFixture.start((socket, event) {
-        if (event.containsKey('setup')) send(socket, {'setupComplete': {}});
-        if (event['realtimeInput']?['audioStreamEnd'] == true) {
-          send(socket, {
-            'serverContent': {
-              'inputTranscription': {'text': 'Final words.'},
-            },
-          });
-          send(socket, {
-            'serverContent': {
-              'outputTranscription': {'text': '最后几个词。'},
-            },
-          });
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      final methods = <String>[];
+      var foreign = false;
+      server.listen((request) async {
+        methods.add('${request.method} ${request.uri.path}');
+        if (request.uri.path == '/v1beta/interactions') {
+          final body = jsonDecode(await utf8.decodeStream(request)) as Map;
+          expect(body['model'], 'gemini-3.5-transcribe');
+        } else {
+          await request.drain<void>();
         }
+        if (request.uri.path == '/upload/v1beta/files') {
+          request.response.headers.set(
+            'x-goog-upload-url',
+            foreign
+                ? 'https://untrusted.invalid/upload'
+                : 'https://generativelanguage.googleapis.com/upload/session',
+          );
+          request.response.write('{}');
+        } else if (request.uri.path == '/upload/session') {
+          request.response.write(
+            jsonEncode({
+              'file': {
+                'name': 'files/own-upload',
+                'state': 'ACTIVE',
+                'uri': 'https://generativelanguage.googleapis.com/v1beta/files/own-upload',
+              },
+            }),
+          );
+        } else if (request.uri.path == '/v1beta/interactions') {
+          request.response.statusCode = 404;
+          request.response.write('Do not log dummy-test-key');
+        } else {
+          request.response.write('{}');
+        }
+        await request.response.close();
       });
-      CloudLiveText? last;
-      final live = CloudLive(
-        credentials: MemoryCredentials(),
-        provider: SpeechProvider.gemini,
-        directTranslation: true,
-        source: 'system',
-        language: 'auto',
-        targetLanguage: 'zh',
-        connect: fixture.connect,
-        onText: (e) => last = e,
-        onError: (e) => fail(e),
+      final api = CloudApi(
+        MemoryCredentials(),
+        clientFactory: () => FixtureHttpClient(server, []),
       );
-      await live.start();
-      live.add(voice(1600), 0, 100);
-      await live.finish();
-      expect(last!.text, 'Final words.');
-      expect(last!.finalized, isTrue);
-      expect(last!.serverConfirmed, isFalse);
-      final line = TranscriptLine(
-        source: 'system',
-        startMs: 0,
-        endMs: 100,
-        text: last!.text,
-        translation: last!.translation,
-        continuous: true,
-        transcriptionStatus: 'streamed',
-        translationStatus: 'done',
+      final engine = CloudFileEngine(
+        api,
+        CloudProvider.gemini,
+        model: 'gemini-3.5-transcribe',
       );
-      final saved = TranscriptLine.fromJson(
-        jsonDecode(jsonEncode(line.toJson())) as Map<String, dynamic>,
+      await engine.start('', '', Directory('unused'));
+      await expectLater(
+        engine.transcribe(pcmToWave(voice(1600)), 'auto'),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            'cloudModelUnavailable: gemini-3.5-transcribe',
+          ),
+        ),
       );
-      expect(saved.transcriptionStatus, 'streamed');
-      expect(saved.translation, '最后几个词。');
+      expect(methods.last, 'DELETE /v1beta/files/own-upload');
+      expect(engine.cleanupWarning, isNull);
+      foreign = true;
+      await expectLater(
+        engine.transcribe(pcmToWave(voice(1600)), 'auto'),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            'cloudInvalidEndpoint',
+          ),
+        ),
+      );
+      expect(methods.last, 'POST /upload/v1beta/files');
+      await engine.stop();
     },
   );
 
-  test('Gemini file failure still deletes its upload; foreign upload URLs are rejected', () async {
-    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-    addTearDown(() => server.close(force: true));
-    final methods = <String>[];
-    var foreign = false;
-    server.listen((request) async {
-      methods.add('${request.method} ${request.uri.path}');
-      await request.drain<void>();
-      if (request.uri.path == '/upload/v1beta/files') {
-        request.response.headers.set(
-          'x-goog-upload-url',
-          foreign
-              ? 'https://untrusted.invalid/upload'
-              : 'https://generativelanguage.googleapis.com/upload/session',
-        );
-        request.response.write('{}');
-      } else if (request.uri.path == '/upload/session') {
-        request.response.write(
-          jsonEncode({
-            'file': {
-              'name': 'files/own-upload',
-              'state': 'ACTIVE',
-              'uri': 'https://generativelanguage.googleapis.com/v1beta/files/own-upload',
-            },
-          }),
-        );
-      } else if (request.uri.path == '/v1beta/interactions') {
-        request.response.statusCode = 429;
-        request.response.write('Do not log dummy-test-key');
-      } else {
-        request.response.write('{}');
-      }
-      await request.response.close();
-    });
-    final api = CloudApi(
-      MemoryCredentials(),
-      clientFactory: () => FixtureHttpClient(server, []),
-    );
-    final engine = CloudFileEngine(api, CloudProvider.gemini);
-    await engine.start('', '', Directory('unused'));
-    await expectLater(
-      engine.transcribe(pcmToWave(voice(1600)), 'auto'),
-      throwsA(isA<StateError>()),
-    );
-    expect(methods.last, 'DELETE /v1beta/files/own-upload');
-    expect(engine.cleanupWarning, isNull);
-    foreign = true;
-    await expectLater(
-      engine.transcribe(pcmToWave(voice(1600)), 'auto'),
-      throwsA(
-        isA<StateError>().having(
-          (e) => e.message,
-          'message',
-          'cloudInvalidEndpoint',
-        ),
-      ),
-    );
-    expect(methods.last, 'POST /upload/v1beta/files');
-    await engine.stop();
-  });
-  test('OpenAI continuous speech submits after four seconds without waiting for silence', () async {
-    var commits = 0;
-    final fixture = await SocketFixture.start((socket, event) {
-      if (event['type'] == 'session.update') {
-        send(socket, {'type': 'session.updated'});
-      } else if (event['type'] == 'input_audio_buffer.commit') {
-        commits++;
-        send(socket, {
-          'type': 'input_audio_buffer.committed',
-          'item_id': '$commits',
-        });
-        send(socket, {
-          'type': 'conversation.item.input_audio_transcription.completed',
-          'item_id': '$commits',
-          'transcript': 'Part $commits',
-        });
-      }
-    });
-    final updates = <CloudLiveText>[];
-    final live = CloudLive(
-      credentials: MemoryCredentials(),
-      provider: SpeechProvider.openAI,
-      directTranslation: false,
-      source: 'system',
-      language: 'en',
-      targetLanguage: null,
-      connect: fixture.connect,
-      onText: updates.add,
-      onError: (error) => fail(error),
-    );
-    addTearDown(live.cancel);
-    await live.start();
-    live.add(voice(24000 * 3), 0, 3000);
-    await Future<void>.delayed(const Duration(milliseconds: 20));
-    expect(commits, 0);
-    live.add(voice(24000), 3000, 4000);
-    for (var i = 0; i < 100 && updates.isEmpty; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 10));
-    }
-    expect(commits, 1);
-    expect(updates.single.endMs, 4000);
-    expect(updates.single.continues, true);
-    live.add(voice(24000), 4000, 5000);
-    await live.finish();
-    expect(updates.last.startMs, 4000);
-    expect(updates.last.endMs, 5000);
-    expect(updates.last.continues, false);
-  });
-
-  test('OpenAI ASR commits and associates out-of-order final items', () async {
-    var commits = 0;
-    final fixture = await SocketFixture.start((socket, event) {
-      if (event['type'] == 'session.update') {
-        final input = event['session']['audio']['input'];
-        expect(input['format']['rate'], 24000);
-        expect(input['transcription'], {'model': 'gpt-live-transcribe'});
-        expect(input['turn_detection'], isNull);
-        send(socket, {'type': 'session.updated'});
-      } else if (event['type'] == 'input_audio_buffer.commit') {
-        commits++;
-        send(socket, {
-          'type': 'input_audio_buffer.committed',
-          'item_id': '$commits',
-        });
-        send(socket, {
-          'type': 'conversation.item.input_audio_transcription.delta',
-          'item_id': '$commits',
-          'delta': 'draft',
-        });
-        if (commits == 2) {
-          for (final id in [2, 1]) {
-            send(socket, {
-              'type': 'conversation.item.input_audio_transcription.completed',
-              'item_id': '$id',
-              'transcript': 'Final $id',
-            });
+  test(
+    'OpenAI maps out-of-order results across speech and silence cuts',
+    () async {
+      var commits = 0;
+      final fixture = await SocketFixture.start((socket, event) {
+        if (event['type'] == 'session.update') {
+          final input = event['session']['audio']['input'];
+          expect(input['format']['rate'], 24000);
+          expect(input['transcription'], {'model': 'gpt-live-transcribe'});
+          expect(input['turn_detection'], isNull);
+          send(socket, {'type': 'session.updated'});
+        } else if (event['type'] == 'input_audio_buffer.commit') {
+          commits++;
+          send(socket, {
+            'type': 'input_audio_buffer.committed',
+            'item_id': '$commits',
+          });
+          send(socket, {
+            'type': 'conversation.item.input_audio_transcription.delta',
+            'item_id': '$commits',
+            'delta': 'draft',
+          });
+          if (commits == 2) {
+            for (final id in [2, 1]) {
+              send(socket, {
+                'type': 'conversation.item.input_audio_transcription.completed',
+                'item_id': '$id',
+                'transcript': 'Final $id',
+              });
+            }
           }
         }
-      }
-    });
-    final updates = <String, CloudLiveText>{};
-    final live = CloudLive(
-      credentials: MemoryCredentials(),
-      provider: SpeechProvider.openAI,
-      directTranslation: false,
-      source: 'microphone',
-      language: 'auto',
-      targetLanguage: null,
-      connect: fixture.connect,
-      onText: (e) => updates[e.id] = e,
-      onError: (error) => fail(error),
-    );
-    await live.start();
-    expect(fixture.requested.single.queryParameters['intent'], 'transcription');
-    expect(fixture.headers.single['Authorization'], 'Bearer dummy-test-key');
-    for (var i = 0; i < 2; i++) {
-      live.add(voice(2400), i * 1000, i * 1000 + 100);
-      live.add(Uint8List(28800), i * 1000 + 100, i * 1000 + 700);
-    }
-    await live.finish();
-    expect(updates['microphone:1']!.text, 'Final 1');
-    expect(updates['microphone:1']!.startMs, 0);
-    expect(updates['microphone:2']!.startMs, 700);
-    expect(updates.values.every((e) => e.finalized), isTrue);
-  });
+      });
+      final updates = <String, CloudLiveText>{};
+      final live = CloudLive(
+        credentials: MemoryCredentials(),
+        provider: SpeechProvider.openAI,
+        directTranslation: false,
+        source: 'microphone',
+        language: 'auto',
+        targetLanguage: null,
+        connect: fixture.connect,
+        onText: (e) => updates[e.id] = e,
+        onError: (error) => fail(error),
+      );
+      addTearDown(live.cancel);
+      await live.start();
+      expect(
+        fixture.requested.single.queryParameters['intent'],
+        'transcription',
+      );
+      expect(fixture.headers.single['Authorization'], 'Bearer dummy-test-key');
+      live.add(voice(24000 * 3), 0, 3000);
+      live.add(voice(24000), 3000, 4000);
+      await until(() => updates.isNotEmpty);
+      expect(commits, 1);
+      live.add(voice(2400), 4000, 4100);
+      live.add(Uint8List(28800), 4100, 4700);
+      // Silence itself must commit the second cut, before stop can flush it.
+      await until(() => commits == 2);
+      await live.finish();
+      final first = updates['microphone:1']!;
+      final last = updates['microphone:2']!;
+      expect(
+        (first.text, first.startMs, first.endMs, first.continues),
+        ('Final 1', 0, 4000, true),
+      );
+      expect(
+        (last.text, last.startMs, last.endMs, last.continues),
+        ('Final 2', 4000, 4700, false),
+      );
+      expect(updates.values.every((e) => e.finalized), isTrue);
+    },
+  );
 
   test(
-    'Gemini replaces interim text and flushes final text at audioStreamEnd',
+    'Gemini replaces quiet interim speech and flushes the last words on stop',
     () async {
+      var first = true;
       final fixture = await SocketFixture.start((socket, event) {
         if (event.containsKey('setup')) {
+          expect(event['setup']['model'], 'models/gemini-3.5-transcribe-live');
           expect(event['setup']['inputAudioTranscription']['languageCodes'], [
             'cmn-Hans-CN',
           ]);
@@ -407,6 +340,16 @@ void main() {
             event['realtimeInput']['audio']['mimeType'],
             'audio/pcm;rate=16000',
           );
+          if (first) {
+            first = false;
+            send(socket, {
+              'serverContent': {
+                'inputTranscription': {'text': 'First.'},
+                'generationComplete': true,
+              },
+            });
+            return;
+          }
           send(socket, {
             'serverContent': {
               'interimInputTranscription': {'text': 'Hell'},
@@ -432,6 +375,7 @@ void main() {
       final live = CloudLive(
         credentials: MemoryCredentials(),
         provider: SpeechProvider.gemini,
+        model: 'gemini-3.5-transcribe-live',
         directTranslation: false,
         source: 'system',
         language: 'zh',
@@ -442,85 +386,20 @@ void main() {
       );
       await live.start();
       live.add(voice(1600), 1200, 1300);
+      await until(() => texts.isNotEmpty);
+      // Below the local voice level, but the server heard words.
+      live.add(voice(1600, level: 40), 1300, 1400);
+      await until(() => texts.last.text == 'Hello');
       await live.finish();
       expect(texts.map((e) => e.text).toList(), [
+        'First.',
         'Hell',
         'Hello',
         'Hello Alice.',
       ]);
-      expect(texts.map((e) => e.id).toSet(), {'system:0'});
+      expect(texts.first.id, isNot(texts.last.id));
+      expect(texts.skip(1).map((e) => e.id).toSet(), {texts.last.id});
       expect(texts.last.finalized, isTrue);
-    },
-  );
-
-  test(
-    'Gemini waits for the final text of quiet speech the server heard',
-    () async {
-      var audio = 0;
-      final fixture = await SocketFixture.start((socket, event) {
-        if (event.containsKey('setup')) {
-          send(socket, {'setupComplete': {}});
-        } else if (event['realtimeInput']?['audio'] != null) {
-          if (++audio == 1) {
-            send(socket, {
-              'serverContent': {
-                'inputTranscription': {'text': 'First.'},
-              },
-            });
-            send(socket, {
-              'serverContent': {'generationComplete': true},
-            });
-          } else {
-            send(socket, {
-              'serverContent': {
-                'interimInputTranscription': {'text': 'the last'},
-              },
-            });
-          }
-        } else if (event['realtimeInput']?['audioStreamEnd'] == true) {
-          send(socket, {
-            'serverContent': {
-              'inputTranscription': {'text': 'The last words.'},
-            },
-          });
-          send(socket, {
-            'serverContent': {'generationComplete': true},
-          });
-        }
-      });
-      final texts = <CloudLiveText>[];
-      Future<void> heard(String text) async {
-        for (var i = 0; i < 400 && texts.every((e) => e.text != text); i++) {
-          await Future<void>.delayed(const Duration(milliseconds: 5));
-        }
-        expect(texts.map((e) => e.text), contains(text));
-      }
-
-      final live = CloudLive(
-        credentials: MemoryCredentials(),
-        provider: SpeechProvider.gemini,
-        directTranslation: false,
-        source: 'microphone',
-        language: 'en',
-        targetLanguage: null,
-        connect: fixture.connect,
-        onText: texts.add,
-        onError: (error) => fail(error),
-      );
-      await live.start();
-      live.add(voice(1600), 0, 100);
-      await heard('First.');
-      // Too quiet for the local voice level, yet the server hears words.
-      live.add(voice(1600, level: 40), 100, 200);
-      await heard('the last');
-      await live.finish();
-      expect(texts.map((e) => e.text).toList(), [
-        'First.',
-        'the last',
-        'The last words.',
-      ]);
-      expect(texts.last.finalized, isTrue);
-      expect(texts.last.id, texts[1].id);
     },
   );
 
@@ -573,9 +452,7 @@ void main() {
         live.add(voice(1600), 0, 100);
         live.add(Uint8List(12800), 100, 500);
         live.add(voice(1600), 500, 600);
-        for (var i = 0; i < 400 && texts.isEmpty; i++) {
-          await Future<void>.delayed(const Duration(milliseconds: 5));
-        }
+        await until(() => texts.isNotEmpty);
         await live.finish();
         expect(texts, merged ? ['First. Second.'] : ['First.', 'Second.']);
       },
@@ -687,6 +564,7 @@ void main() {
             expect(event['session']['audio']['output']['language'], 'zh');
             send(socket, {'type': 'session.updated'});
           } else if (event.containsKey('setup')) {
+            expect(event['setup']['model'], 'models/gemini-4-live-translate');
             final config = event['setup']['generationConfig'];
             expect(event['setup']['inputAudioTranscription'], isEmpty);
             expect(event['setup']['outputAudioTranscription'], isEmpty);

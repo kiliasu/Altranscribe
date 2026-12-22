@@ -2,6 +2,9 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:altranscribe/shared/ui/alt_icons.dart';
 
+import 'package:altranscribe/shared/ui/controls.dart';
+import 'package:altranscribe/shared/ui/page_layout.dart';
+
 import 'settings_dialog.dart';
 
 class AudioSettingsDialog extends SettingsDialog {
@@ -30,15 +33,16 @@ class _AudioSettingsState extends SettingsDialogState<AudioSettingsDialog> {
     if (mounted) setState(() => devices = result);
   }
 
+  /// The devices of one source to pick from, by name; one that is gone
+  /// stays named as unavailable while it is still the choice.
   Widget devicePicker(
     String source,
     String selected,
-    ValueChanged<String?> onChanged,
+    ValueChanged<String> onChanged,
   ) {
     final matches = devices
         .where((device) => device['source'] == source)
         .toList();
-    final label = t(source == 'system' ? 'systemAudio' : 'microphone');
     final options = <String, String>{
       '': t('systemDefault'),
       if (selected.isNotEmpty &&
@@ -47,73 +51,21 @@ class _AudioSettingsState extends SettingsDialogState<AudioSettingsDialog> {
       for (final device in matches)
         device['id'] as String: device['name'] as String,
     };
-    return SizedBox(
-      height: 72,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        child: Row(
-          children: [
-            Icon(
-              source == 'system' ? AltIcons.volumeUp : AltIcons.mic,
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
-            const SizedBox(width: 16),
-            Expanded(
-              child: DropdownButtonFormField<String>(
-                key: ValueKey(
-                  '$source-${matches.map((item) => item['id']).join()}',
-                ),
-                initialValue: selected,
-                isExpanded: true,
-                isDense: false,
-                style: Theme.of(context).textTheme.bodyLarge,
-                icon: const Icon(AltIcons.arrowDropDown),
-                decoration: InputDecoration(
-                  contentPadding: EdgeInsets.zero,
-                  isCollapsed: true,
-                  fillColor: Theme.of(context)
-                      .colorScheme
-                      .surfaceContainerLowest,
-                  border: InputBorder.none,
-                  enabledBorder: InputBorder.none,
-                ),
-                selectedItemBuilder: (_) => [
-                  for (final name in options.values)
-                    Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          label,
-                          style: Theme.of(context).textTheme.bodyLarge,
-                        ),
-                        Text(
-                          name,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.bodyMedium
-                              ?.copyWith(
-                                color: Theme.of(context)
-                                    .colorScheme
-                                    .onSurfaceVariant,
-                              ),
-                        ),
-                      ],
-                    ),
-                ],
-                items: [
-                  for (final option in options.entries)
-                    DropdownMenuItem(
-                      value: option.key,
-                      child: Text(
-                        option.value,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                ],
-                onChanged: editable ? onChanged : null,
-              ),
-            ),
+    final narrow = MediaQuery.sizeOf(context).width < 600;
+    return AltRow(
+      key: ValueKey('$source-device'),
+      name: t('audioDevice'),
+      stacked: narrow,
+      control: SizedBox(
+        width: narrow ? null : 260,
+        child: AltSelect<String>(
+          expand: true,
+          value: selected,
+          items: [
+            for (final option in options.entries)
+              AltSelectItem(option.key, option.value),
           ],
+          onChanged: editable ? onChanged : null,
         ),
       ),
     );
@@ -121,67 +73,68 @@ class _AudioSettingsState extends SettingsDialogState<AudioSettingsDialog> {
 
   @override
   List<Widget> contents() => [
+    // What a phone cannot capture fails silently, so it is said once.
     if (!controller.localInferenceAllowed) ...[
       Text(t('androidSystemAudioHint')),
       gap(),
     ],
-    choices([
-      devicePicker('microphone', mic, (value) => setState(() => mic = value!)),
-      CheckboxListTile(
-        key: const Key('microphone-denoise'),
-        value: microphoneDenoise,
-        onChanged: editable
-            ? (value) => setState(() => microphoneDenoise = value!)
-            : null,
-        title: Text(t('audioDenoise')),
-        subtitle: Text(t('audioDenoiseHint')),
-      ),
-      CheckboxListTile(
-        key: const Key('microphone-auto-gain'),
-        value: microphoneAutoGain,
-        onChanged: editable
-            ? (value) => setState(() => microphoneAutoGain = value!)
-            : null,
-        title: Text(t('audioAutoGain')),
-        subtitle: Text(t('audioAutoGainHint')),
-      ),
-    ]),
-    gap(),
-    choices([
-      devicePicker(
-        'system',
-        system,
-        (value) => setState(() => system = value!),
-      ),
-      CheckboxListTile(
-        key: const Key('system-denoise'),
-        value: systemDenoise,
-        onChanged: editable
-            ? (value) => setState(() => systemDenoise = value!)
-            : null,
-        title: Text(t('audioDenoise')),
-        subtitle: Text(t('systemDenoiseHint')),
-      ),
-      CheckboxListTile(
-        key: const Key('system-auto-gain'),
-        value: systemAutoGain,
-        onChanged: editable
-            ? (value) => setState(() => systemAutoGain = value!)
-            : null,
-        title: Text(t('audioAutoGain')),
-        subtitle: Text(t('audioAutoGainHint')),
-      ),
-    ]),
-    gap(),
-    Row(
+    AltSection(
+      title: t('microphone'),
       children: [
-        const Spacer(),
-        TextButton.icon(
-          onPressed: busy ? null : () => run(load),
-          icon: const Icon(AltIcons.refresh, size: 18),
-          label: Text(t('refreshDevices')),
+        devicePicker('microphone', mic, (value) => setState(() => mic = value)),
+        AltSwitchRow(
+          key: const Key('microphone-denoise'),
+          name: t('audioDenoise'),
+          on: microphoneDenoise,
+          onChanged: editable
+              ? (value) => setState(() => microphoneDenoise = value)
+              : null,
+        ),
+        AltSwitchRow(
+          key: const Key('microphone-auto-gain'),
+          name: t('audioAutoGain'),
+          on: microphoneAutoGain,
+          onChanged: editable
+              ? (value) => setState(() => microphoneAutoGain = value)
+              : null,
         ),
       ],
+    ),
+    gap(),
+    AltSection(
+      title: t('systemAudio'),
+      children: [
+        devicePicker(
+          'system',
+          system,
+          (value) => setState(() => system = value),
+        ),
+        AltSwitchRow(
+          key: const Key('system-denoise'),
+          name: t('audioDenoise'),
+          on: systemDenoise,
+          onChanged: editable
+              ? (value) => setState(() => systemDenoise = value)
+              : null,
+        ),
+        AltSwitchRow(
+          key: const Key('system-auto-gain'),
+          name: t('audioAutoGain'),
+          on: systemAutoGain,
+          onChanged: editable
+              ? (value) => setState(() => systemAutoGain = value)
+              : null,
+        ),
+      ],
+    ),
+    gap(),
+    Align(
+      alignment: AlignmentDirectional.centerEnd,
+      child: TextButton.icon(
+        onPressed: busy ? null : () => run(load),
+        icon: const Icon(AltIcons.refresh, size: 18),
+        label: Text(t('refreshDevices')),
+      ),
     ),
   ];
   @override

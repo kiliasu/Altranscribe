@@ -6,7 +6,7 @@ import 'package:altranscribe/data/services/cloud/cloud_provider.dart';
 import 'package:altranscribe/data/services/files/audio_file_decoder.dart';
 import 'package:altranscribe/data/services/files/pause_cutter.dart';
 import 'package:altranscribe/data/services/files/text_cleanup.dart';
-import 'package:altranscribe/data/services/models/model_catalog.dart';
+import 'package:altranscribe/data/services/transcription/local_speech_server.dart';
 import 'package:altranscribe/data/services/transcription/transcribe_service.dart';
 import 'package:altranscribe/data/services/transcription/whisper_service.dart';
 import 'package:altranscribe/data/services/translation/translation_context.dart';
@@ -144,7 +144,7 @@ void main() {
   setUp(events.clear);
 
   test('the server\'s words become milliseconds beside the text', () {
-    final transcript = TranscribeService.decodeTranscript({
+    final transcript = LocalSpeechServer.decodeTranscript({
       'text': ' Hello John, how are you? ',
       'words': [
         {'word': 'Hello', 'start': 0.555, 'end': 0.713},
@@ -161,11 +161,11 @@ void main() {
       ],
     );
     expect(
-      TranscribeService.decodeTranscript({'text': 'Hi.'}, 'en').words,
+      LocalSpeechServer.decodeTranscript({'text': 'Hi.'}, 'en').words,
       isEmpty,
     );
     expect(
-      () => TranscribeService.decodeTranscript({'words': []}, 'en'),
+      () => LocalSpeechServer.decodeTranscript({'words': []}, 'en'),
       throwsFormatException,
     );
   });
@@ -267,7 +267,9 @@ void main() {
     final record = (await controller.store.loadRecords()).single;
     expect(record.status, 'completed');
     expect(record.lines.single.text, 'One sentence here.');
-    expect(controller.error, contains('llmUnavailable'));
+    expect(controller.error, isNull);
+    expect(record.lines.single.translationError, contains('llmUnavailable'));
+    expect(translator.calls, isEmpty);
   });
 
   Future<RealtimeController> liveSession(
@@ -367,16 +369,4 @@ void main() {
       expect(controller.sharedGpuFits, isTrue);
     },
   );
-
-  test('the Transcribe model is a folder of its two files', () {
-    final catalog = ModelCatalog(Directory('build/test-models'));
-    final model = ModelCatalog.transcribeModels.single;
-    expect(model.files, hasLength(2));
-    expect(
-      catalog.decoderPath(model),
-      endsWith('/nemotron-transcribe-nvfp4/${model.files.first.name}'),
-    );
-    expect(model.bytes, 21349066496);
-    expect(SpeechProvider.transcribe.isCloud, isFalse);
-  });
 }

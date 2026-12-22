@@ -25,6 +25,7 @@ class MainActivity : FlutterActivity() {
     private var capture: Pair<Map<String, Any?>, MethodChannel.Result>? = null
     private var picker: MethodChannel.Result? = null
     private var saver: Pair<ByteArray, MethodChannel.Result>? = null
+    private var folder: MethodChannel.Result? = null
     private var scanner: MethodChannel.Result? = null
     private var overlay: (() -> Unit)? = null
     override fun provideFlutterEngine(context: Context): FlutterEngine = runtime.engine
@@ -57,6 +58,7 @@ class MainActivity : FlutterActivity() {
         capture = null
         picker?.success(emptyList<String>()); picker = null
         saver?.second?.success(false); saver = null
+        folder?.success(null); folder = null
         scanner?.success(null); scanner = null
         super.onDestroy()
     }
@@ -70,6 +72,12 @@ class MainActivity : FlutterActivity() {
         saver = bytes to result
         startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).setType(mime)
             .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE, name), 105)
+    }
+    fun chooseFolder(result: MethodChannel.Result) {
+        if (folder != null) { result.error("busy", "Folder picker already open", null); return }
+        folder = result
+        startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION), 108)
     }
     fun openDocument(uri: String, result: MethodChannel.Result) {
         val target = Uri.parse(uri).buildUpon().fragment(null).build()
@@ -156,6 +164,7 @@ class MainActivity : FlutterActivity() {
                 if (data?.getBooleanExtra(ScanActivity.EXTRA_DENIED, false) == true) pending.error("cameraDenied", "Camera permission denied", null)
                 else pending.success(if (resultCode == Activity.RESULT_OK) data?.getStringExtra(ScanActivity.EXTRA_TEXT) else null)
             }
+            108 -> { folder?.success(if (resultCode == Activity.RESULT_OK) data?.data?.toString() else null); folder = null }
         }
     }
     private fun documents(intent: Intent): List<String> {

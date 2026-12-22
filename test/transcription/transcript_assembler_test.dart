@@ -75,42 +75,6 @@ void main() {
     expect(transcriptSentences('♪'), ['♪']);
   });
 
-  test('snapshots revise the same audio window; final sentences retain timing and reload', () {
-    final item = record(), assembler = TranscriptAssembler();
-    void add(String text, int end, {bool partial = true}) => assembler.accept(
-      item,
-      source: 'microphone',
-      startMs: 0,
-      endMs: end,
-      text: text,
-      partial: partial,
-    );
-    add('识别错字', 3000);
-    expect(item.lines.single.transcriptionStatus, 'partial');
-    add('识别正确内容。还有后续', 6000);
-    expect(item.lines.map((line) => line.text), ['识别正确内容。', '还有后续']);
-    expect(
-      item.lines.every((line) => line.transcriptionStatus == 'partial'),
-      true,
-    );
-    add('识别正确内容。还有后续完整句。', 8000, partial: false);
-    expect(item.lines.length, 2);
-    expect(item.lines.first.startMs, 0);
-    expect(item.lines.last.endMs, 8000);
-    expect(item.lines.first.endMs, item.lines.last.startMs);
-    expect(item.lines.every((line) => line.timingEstimated), true);
-    final loaded = TranscriptRecord.fromJson(item.toJson());
-    expect(
-      loaded.lines.every((line) => line.transcriptionStatus == 'done'),
-      true,
-    );
-    expect(loaded.lines.last.text, '还有后续完整句。');
-    expect(loaded.lines.last.timingEstimated, true);
-    final old = Map<String, dynamic>.from(item.lines.first.toJson())
-      ..remove('timingEstimated');
-    expect(TranscriptLine.fromJson(old).timingEstimated, false);
-  });
-
   test(
     'unfinished tails join only continuous adjacent audio from the same source',
     () {
@@ -167,12 +131,7 @@ void main() {
     final engine = SequenceEngine(['草稿', '正确原文。还没说完', '正确原文。现在说完了。']);
     final audio = FakeAudio(), translator = FakeTranslator();
     final live =
-        RealtimeController(
-            audio: audio,
-            engine: engine,
-            store: MemoryStore(),
-            translator: translator,
-          )
+        testController(audio: audio, engine: engine, translator: translator)
           ..initialized = true
           ..generateSummary = false;
     addTearDown(live.dispose);
@@ -185,6 +144,7 @@ void main() {
     audio.events.add(snapshot(3000));
     await until(() => live.record!.lines.isNotEmpty);
     expect(live.record!.lines.single.text, '草稿');
+    expect(live.record!.lines.single.transcriptionStatus, 'partial');
     expect(live.active, true);
     expect(translator.calls, isEmpty);
     audio.events.add(snapshot(6000));
@@ -192,27 +152,33 @@ void main() {
     expect(live.record!.lines.any((line) => line.text == '草稿'), false);
     audio.finalEvents.add(snapshot(8000, partial: false));
     await live.stop();
-    expect(live.records.single.lines.map((line) => line.text), [
-      '正确原文。',
-      '现在说完了。',
-    ]);
+    final saved = (await live.store.loadRecords()).single;
+    expect(saved.lines.map((line) => line.text), ['正确原文。', '现在说完了。']);
     expect(translator.calls.map((call) => call.$1), ['正确原文。', '现在说完了。']);
+    expect(saved.lines.first.startMs, 0);
+    expect(saved.lines.first.endMs, saved.lines.last.startMs);
+    expect(saved.lines.last.endMs, 8000);
     expect(
-      live.records.single.lines.every(
-        (line) => line.translationStatus == 'done',
+      saved.lines.every(
+        (line) =>
+            line.timingEstimated &&
+            line.transcriptionStatus == 'done' &&
+            line.translationStatus == 'done',
       ),
-      true,
+      isTrue,
     );
+    final legacy = Map<String, dynamic>.from(saved.lines.first.toJson())
+      ..remove('timingEstimated');
+    expect(TranscriptLine.fromJson(legacy).timingEstimated, isFalse);
   });
 
   test('slow inference coalesces previews and keeps final audio ahead of stale snapshots', () async {
     final engine = SequenceEngine(['Early preview', 'Final sentence.'])
       ..first = Completer<void>();
     final audio = FakeAudio();
-    final live =
-        RealtimeController(audio: audio, engine: engine, store: MemoryStore())
-          ..initialized = true
-          ..generateSummary = false;
+    final live = testController(audio: audio, engine: engine)
+      ..initialized = true
+      ..generateSummary = false;
     addTearDown(live.dispose);
     await live.start(microphone: true, system: false, language: 'en');
     audio.events.add(snapshot(3000));
@@ -236,12 +202,7 @@ void main() {
     final audio = FakeAudio(), translator = FakeTranslator();
     final stale = translator.response = Completer<String>();
     final live =
-        RealtimeController(
-            audio: audio,
-            engine: engine,
-            store: MemoryStore(),
-            translator: translator,
-          )
+        testController(audio: audio, engine: engine, translator: translator)
           ..initialized = true
           ..generateSummary = false;
     addTearDown(live.dispose);
@@ -274,12 +235,7 @@ void main() {
     ]);
     final audio = FakeAudio(), translator = FakeTranslator();
     final live =
-        RealtimeController(
-            audio: audio,
-            engine: engine,
-            store: MemoryStore(),
-            translator: translator,
-          )
+        testController(audio: audio, engine: engine, translator: translator)
           ..initialized = true
           ..generateSummary = false;
     addTearDown(live.dispose);

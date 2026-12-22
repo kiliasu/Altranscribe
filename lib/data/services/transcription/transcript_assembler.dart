@@ -1,15 +1,9 @@
 import 'dart:math';
 
 import 'package:altranscribe/data/models/transcript_record.dart';
+import 'package:altranscribe/data/services/transcription/sentence_boundaries.dart';
 import 'package:altranscribe/data/services/transcription/whisper_service.dart';
 
-final _ends = RegExp(
-  r'''[。！？!?]+[”’"）)\]」』》】]*|\.+[”’"）)\]」』》】]*(?=\s|$)|\n+''',
-);
-final _abbreviation = RegExp(
-  r'(?:\b(?:Mr|Mrs|Ms|Dr|Prof|Sr|Jr|St|vs|e\.g|i\.e)|\b[A-Z])$',
-  caseSensitive: false,
-);
 final _cjk = RegExp(r'[\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff]');
 
 /// Han and kana, which are written without spaces between words. Korean,
@@ -66,14 +60,9 @@ List<String> transcriptSentences(String text) {
   }
 
   var start = 0;
-  for (final end in _ends.allMatches(text)) {
-    if (end[0]!.startsWith('.') &&
-        end.end < text.length &&
-        _abbreviation.hasMatch(text.substring(start, end.start))) {
-      continue;
-    }
-    add(text.substring(start, end.end));
-    start = end.end;
+  for (final end in sentenceEnds(text)) {
+    add(text.substring(start, end));
+    start = end;
   }
   add(text.substring(start));
   return result;

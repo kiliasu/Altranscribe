@@ -9,6 +9,8 @@ import 'package:altranscribe/shared/platform/mobile_platform.dart';
 import 'package:altranscribe/shared/ui/confirmation_dialog.dart';
 import 'package:altranscribe/shared/ui/alt_icons.dart';
 import 'package:altranscribe/shared/ui/expressive.dart';
+import 'package:altranscribe/shared/ui/page_layout.dart';
+import 'package:altranscribe/app/l10n/strings.dart';
 import 'package:altranscribe/data/services/cloud/cloud_api.dart';
 import 'package:altranscribe/data/services/cloud/cloud_provider.dart';
 import 'package:altranscribe/data/services/models/model_catalog.dart';
@@ -18,6 +20,8 @@ import 'package:altranscribe/data/services/transcription/whisper_service.dart';
 
 import 'settings_dialog.dart';
 import 'cloud_key_editor.dart';
+
+import 'package:altranscribe/shared/ui/controls.dart';
 
 class ModelSettingsDialog extends SettingsDialog {
   const ModelSettingsDialog({
@@ -39,6 +43,7 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
   late SpeechProvider provider = controller.speechProvider;
   late String? nemotronSelected = controller.nemotronModel;
   late String? transcribeSelected = controller.transcribeModel;
+  late String? cohereSelected = controller.cohereModel;
 
   /// Run the local text model beside Transcribe in live sessions anyway.
   late bool keepLocal = controller.liveLocalLlm;
@@ -63,8 +68,20 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
         ? controller.transcribeExecutable
         : '',
   );
+  late String? cohereChoice = programChoice(controller.cohereExecutable);
+  late final cohereProgram = TextEditingController(
+    text: cohereChoice == customProgram ? controller.cohereExecutable : '',
+  );
   late bool direct = controller.cloudDirectTranslation;
+
+  /// The hosted model picked for each service and task, until it is saved.
+  late final cloudChoice = {
+    for (final service in [SpeechProvider.openAI, SpeechProvider.gemini])
+      for (final task in CloudTask.values)
+        (service, task): controller.cloudModel(task, service),
+  };
   late bool autoLanguage = controller.cloudAutoLanguage;
+  final keyEditor = GlobalKey<CloudKeyEditorState>();
   List<String>? cloudModels;
   late String? selected = ModelCatalog.models
       .where(
@@ -95,10 +112,14 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
     final whisper = whisperProgram ?? programChoice(controller.executable);
     final transcribe =
         transcribeChoice ?? programChoice(controller.transcribeExecutable);
-    if (whisper != whisperProgram || transcribe != transcribeChoice) {
+    final cohere = cohereChoice ?? programChoice(controller.cohereExecutable);
+    if (whisper != whisperProgram ||
+        transcribe != transcribeChoice ||
+        cohere != cohereChoice) {
       setState(() {
         whisperProgram = whisper;
         transcribeChoice = transcribe;
+        cohereChoice = cohere;
       });
     }
   }
@@ -122,11 +143,16 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
           nemotronSelected = model.id;
         } else if (model is TranscribeModel) {
           transcribeSelected = model.id;
+        } else if (model is CohereModel) {
+          cohereSelected = model.id;
         } else if (model is ProgramPackage) {
-          if (model.engine == ProgramEngine.whisper) {
-            whisperProgram = model.id;
-          } else {
-            transcribeChoice = model.id;
+          switch (model.engine) {
+            case ProgramEngine.whisper:
+              whisperProgram = model.id;
+            case ProgramEngine.transcribe:
+              transcribeChoice = model.id;
+            case ProgramEngine.cohere:
+              cohereChoice = model.id;
           }
         } else {
           selected = model.id;
@@ -161,6 +187,11 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
               : null;
         }
         if (!ready(transcribeSelected)) transcribeSelected = null;
+        if (!ready(cohereSelected)) {
+          cohereSelected = ready(controller.cohereModel)
+              ? controller.cohereModel
+              : null;
+        }
         if (!ready(selected)) {
           selected = ModelCatalog.models
               .where(
@@ -179,6 +210,9 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
         if (transcribeChoice != customProgram && !ready(transcribeChoice)) {
           transcribeChoice = programChoice(controller.transcribeExecutable);
         }
+        if (cohereChoice != customProgram && !ready(cohereChoice)) {
+          cohereChoice = programChoice(controller.cohereExecutable);
+        }
       });
     });
   }
@@ -189,6 +223,7 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
     controller.removeListener(programsChanged);
     executable.dispose();
     transcribeProgram.dispose();
+    cohereProgram.dispose();
     super.dispose();
   }
 
@@ -221,34 +256,43 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
         onChanged: onChanged,
         child: choices([
           for (final model in models)
-            RadioListTile<String>(
+            AltRadioRow<String>(
               key: Key('$keyPrefix-${model.id}'),
-              contentPadding: const EdgeInsets.fromLTRB(8, 0, 16, 0),
-              minTileHeight: 56,
-              controlAffinity: ListTileControlAffinity.leading,
               // The builds of one program differ in what they run on; the
               // program and its release stand with the license.
               title: Text(
                 model is ProgramPackage ? model.variant : model.label,
-                style: const TextStyle(fontSize: 16, letterSpacing: .5),
               ),
               subtitle: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    '${model.size} · ${t(controller.catalog.downloadingModel == model ? 'modelDownloading' : 'model_${(available[model.id] ?? ModelAvailability.missing).name}')}',
-                    style: const TextStyle(fontSize: 14, letterSpacing: .25),
-                  ),
+                  Text(switch ((
+                    controller.catalog.downloadingModel == model,
+                    available[model.id],
+                  )) {
+                    (true, _) => t('modelDownloading'),
+                    (_, ModelAvailability.incomplete) => afterComma(
+                      model.size,
+                      t('model_incomplete'),
+                      widget.english,
+                    ),
+                    _ => model.size,
+                  }),
                   if (model is FolderModel)
                     Text(
                       '${t('modelLicense')}: ${model.licenseName}',
-                      style: const TextStyle(fontSize: 12, letterSpacing: .25),
+                      style: Theme.of(context).textTheme.bodySmall,
                     ),
-                  if (model is ProgramPackage)
+                  if (model is ProgramPackage) ...[
                     Text(
-                      '${model.name} ${model.version} · ${model.licenseName}',
-                      style: const TextStyle(fontSize: 12, letterSpacing: .25),
+                      '${model.name} ${model.version}',
+                      style: Theme.of(context).textTheme.bodySmall,
                     ),
+                    Text(
+                      '${t('modelLicense')}: ${model.licenseName}',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
                   if (catalog.downloadingModel == model) ...[
                     LinearProgressIndicator(
                       key: const Key('model-download-progress'),
@@ -272,7 +316,7 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
               ),
               // The tile merges its semantics; the tooltip's overlay has to stay
               // inside the button, or its node is sent detached from the tree.
-              secondary: catalog.downloadingModel == model
+              trailing: catalog.downloadingModel == model
                   ? withLocalOverlay(
                       IconButton(
                         key: const Key('cancel-model-download'),
@@ -286,6 +330,7 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
                       children: [
                         if (available[model.id] != ModelAvailability.available)
                           TextButton(
+                            clipBehavior: Clip.none,
                             key: Key('download-${model.id}'),
                             onPressed:
                                 editable && catalog.downloadingModel == null
@@ -320,10 +365,6 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
         ]),
       ),
       // What a download says is said under the list it belongs to.
-      if (models.contains(catalog.downloadingModel)) ...[
-        const SizedBox(height: 8),
-        Text(t('modelDownloadBackground')),
-      ],
       if (catalog.downloadError case final downloadError?
           when models.contains(catalog.lastDownload)) ...[
         const SizedBox(height: 8),
@@ -340,7 +381,6 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
   /// while that is the choice.
   List<Widget> programTiles(
     ProgramEngine engine,
-    String title,
     String? value,
     ValueChanged<String?> onChanged,
     TextEditingController path,
@@ -348,35 +388,29 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
   ) {
     final packages = controller.catalog.programsFor(engine);
     return [
-      Text(title, style: Theme.of(context).textTheme.titleSmall),
-      const SizedBox(height: 8),
       ...modelTiles(
         packages,
         'program',
         value,
         onChanged,
         more: [
-          RadioListTile<String>(
+          AltRadioRow<String>(
             key: const Key('program-custom'),
-            contentPadding: const EdgeInsets.fromLTRB(8, 0, 16, 0),
-            minTileHeight: 56,
-            controlAffinity: ListTileControlAffinity.leading,
-            title: Text(
-              t('programCustom'),
-              style: const TextStyle(fontSize: 16, letterSpacing: .5),
-            ),
+            title: Text(t('programCustom')),
             value: customProgram,
             enabled: editable,
           ),
           AltReveal(
             child: value == customProgram
                 ? Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                    child: TextField(
-                      key: const Key('program-path'),
-                      controller: path,
-                      enabled: editable,
-                      decoration: InputDecoration(labelText: fileName),
+                    padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+                    child: AltField(
+                      label: fileName,
+                      child: TextField(
+                        key: const Key('program-path'),
+                        controller: path,
+                        enabled: editable,
+                      ),
                     ),
                   )
                 : null,
@@ -401,6 +435,25 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
     ];
   }
 
+  /// An engine's programs, folded away while it has one to run. Once the
+  /// models on disk are known, a missing program opens the fold.
+  Widget programFold(
+    String title,
+    String? choice,
+    TextEditingController path,
+    List<Widget> children,
+  ) => AltFold(
+    key: const Key('program-fold'),
+    title: title,
+    open:
+        available.isNotEmpty &&
+        (choice == null ||
+            (choice == customProgram
+                ? path.text.trim().isEmpty
+                : available[choice] != ModelAvailability.available)),
+    children: children,
+  );
+
   /// The path of the program chosen for an engine: the executable of the
   /// download, or what was typed. With nothing chosen, the engine keeps
   /// the program it has, [current].
@@ -419,7 +472,7 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
             '';
 
   /// Links to the model source, a rescan and the folder on disk.
-  Widget folderRow({String? sourceUrl}) => Column(
+  Widget folderRow({String? sourceUrl, String label = 'modelSource'}) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       Wrap(
@@ -434,7 +487,7 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
                 ]);
               }),
               icon: const Icon(AltIcons.openInNew),
-              label: Text(t('modelSource')),
+              label: Text(t(label)),
             ),
           TextButton.icon(
             onPressed: busy ? null : () => run(load),
@@ -455,18 +508,57 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
           ),
         ],
       ),
-      SelectableText(
-        controller.catalog.directory.path,
-        style: Theme.of(context).textTheme.bodySmall,
-      ),
     ],
   );
+
+  /// The model [task] uses, by its name, where it is the only one offered.
+  Widget? chosenAlone(CloudTask task) {
+    final offered = provider.models(task);
+    return offered.length == 1 ? Text(offered.single.label) : null;
+  }
+
+  /// Picks among the hosted models for [task], where there is more than one,
+  /// under the choice it belongs to.
+  List<Widget> cloudModelPicker(CloudTask task, {double indent = 50}) {
+    final offered = provider.models(task);
+    if (offered.length < 2) return const [];
+    return [
+      Padding(
+        padding: EdgeInsetsDirectional.only(start: indent, bottom: 12),
+        child: AltButtonGroup(
+          key: Key('cloud-model-${task.name}'),
+          height: 32,
+          items: [
+            for (final model in offered)
+              AltGroupItem(model.label, key: Key('cloud-model-${model.id}')),
+          ],
+          selected: {
+            offered.indexWhere(
+              (model) => model.id == cloudChoice[(provider, task)],
+            ),
+          },
+          onPressed: editable
+              ? (i) => setState(
+                  () => cloudChoice[(provider, task)] = offered[i].id,
+                )
+              : null,
+        ),
+      ),
+    ];
+  }
+
+  /// An engine by its name; null stands for a remote host.
+  String engineLabel(SpeechProvider? option) =>
+      option == null ? t('remoteHost') : option.label.split(' · ').first;
 
   /// Engines in display order; null stands for a remote Windows host.
   List<SpeechProvider?> get speechOptions => [
     if (controller.localInferenceAllowed) SpeechProvider.whisper,
     SpeechProvider.nemotron,
-    if (controller.localInferenceAllowed) SpeechProvider.transcribe,
+    if (controller.localInferenceAllowed) ...[
+      SpeechProvider.transcribe,
+      SpeechProvider.cohere,
+    ],
     null,
     SpeechProvider.openAI,
     SpeechProvider.gemini,
@@ -477,19 +569,15 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
     // One engine is chosen, so this is the app's single-choice button group,
     // as in the translation settings, not filter chips whose check mark
     // slides in and reflows the row.
-    AltButtonGroup(
+    AltChoices(
       key: const Key('speech-providers'),
-      height: 32,
-      stretch: true,
-      items: [
+      labels: [for (final option in speechOptions) engineLabel(option)],
+      keys: [
         for (final option in speechOptions)
-          AltGroupItem(
-            option?.label ?? 'Whisper · Remote',
-            key: Key('speech-provider-${option?.name ?? 'remote'}'),
-          ),
+          Key('speech-provider-${option?.name ?? 'remote'}'),
       ],
-      selected: {speechOptions.indexOf(remotePreview ? null : provider)},
-      onPressed: editable
+      selected: speechOptions.indexOf(remotePreview ? null : provider),
+      onSelected: editable
           ? (i) {
               final option = speechOptions[i];
               if (option == null
@@ -507,19 +595,12 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
     ),
     gap(),
     if (remotePreview) ...[
-      Text(
-        t('remoteProcessingHint'),
+      AltRow(
         key: const Key('remote-connection-summary'),
-      ),
-      ListTile(
-        contentPadding: EdgeInsets.zero,
-        title: Text(
-          controller.remoteConnection.name.isEmpty
-              ? t('noRemote')
-              : controller.remoteConnection.name,
-        ),
-        subtitle: Text(controller.remoteConnection.address),
-        trailing: const Icon(AltIcons.chevronRight),
+        name: controller.remoteConnection.name.isEmpty
+            ? t('noRemote')
+            : controller.remoteConnection.name,
+        value: controller.remoteConnection.address,
         onTap: editable
             ? () async {
                 await showAltDialog<void>(
@@ -534,8 +615,6 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
             : null,
       ),
     ] else if (provider == SpeechProvider.nemotron) ...[
-      Text(t('nemotronHint')),
-      gap(),
       ...modelTiles(
         ModelCatalog.nemotronModels,
         'nemotron',
@@ -552,23 +631,27 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
         transcribeSelected,
         (value) => setState(() => transcribeSelected = value),
       ),
-      folderRow(sourceUrl: ModelCatalog.transcribeModels.first.sourceUrl),
+      folderRow(
+        sourceUrl: ModelCatalog.transcribeModels.first.sourceUrl,
+        label: 'modelPage',
+      ),
       gap(),
-      ...programTiles(
-        ProgramEngine.transcribe,
+      programFold(
         t('transcribeProgram'),
         transcribeChoice,
-        (value) => setState(() => transcribeChoice = value),
         transcribeProgram,
-        'nemo-speech.exe',
+        programTiles(
+          ProgramEngine.transcribe,
+          transcribeChoice,
+          (value) => setState(() => transcribeChoice = value),
+          transcribeProgram,
+          'nemo-speech.exe',
+        ),
       ),
       // A local text model and Transcribe do not fit in the GPU together.
       if (controller.llmLocal) ...[
         gap(),
-        Text(
-          t('transcribeLiveTitle'),
-          style: Theme.of(context).textTheme.titleSmall,
-        ),
+        pageGroupTitle(context, t('transcribeLiveTitle')),
         const SizedBox(height: 8),
         RadioGroup<bool>(
           groupValue: keepLocal,
@@ -576,17 +659,15 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
             if (value != null && editable) setState(() => keepLocal = value);
           },
           child: choices([
-            RadioListTile<bool>(
+            AltRadioRow<bool>(
               key: const Key('live-llm-after-stop'),
               value: false,
-              controlAffinity: ListTileControlAffinity.leading,
               title: Text(t('llmTranslateAfterStop')),
               enabled: editable,
             ),
-            RadioListTile<bool>(
+            AltRadioRow<bool>(
               key: const Key('live-llm-local'),
               value: true,
-              controlAffinity: ListTileControlAffinity.leading,
               title: Text(t('liveRunLocal')),
               subtitle: Text(t('llmSharesGpu')),
               enabled: editable,
@@ -594,74 +675,131 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
           ]),
         ),
       ],
+    ] else if (provider == SpeechProvider.cohere) ...[
+      ...modelTiles(
+        ModelCatalog.cohereModels,
+        'cohere',
+        cohereSelected,
+        (value) => setState(() => cohereSelected = value),
+      ),
+      folderRow(
+        sourceUrl:
+            (ModelCatalog.cohere(cohereSelected ?? '') ??
+                    ModelCatalog.cohereModels.first)
+                .modelCard,
+        label: 'modelPage',
+      ),
+      gap(),
+      programFold(
+        t('cohereProgram'),
+        cohereChoice,
+        cohereProgram,
+        programTiles(
+          ProgramEngine.cohere,
+          cohereChoice,
+          (value) => setState(() => cohereChoice = value),
+          cohereProgram,
+          'crispasr.exe',
+        ),
+      ),
     ] else if (provider.isCloud) ...[
       Text(t('cloudAudioNotice')),
       CloudKeyEditor(
-        key: ValueKey(provider.cloud),
+        key: keyEditor,
         provider: provider.cloud,
         credentials: controller.credentials,
         english: widget.english,
-        enabled: editable,
+        enabled: canSave,
+        onChanged: () => setState(() => cloudModels = null),
       ),
-      Text(t('cloudLiveMode')),
-      for (final translate in [false, true])
-        CheckboxListTile(
-          key: Key('cloud-live-$translate'),
-          contentPadding: EdgeInsets.zero,
-          controlAffinity: ListTileControlAffinity.leading,
-          value: direct == translate,
-          title: Text(t(translate ? 'cloudDirect' : 'cloudAsr')),
-          subtitle: Text(provider.liveModel(translate)),
-          onChanged: editable
-              ? (_) => setState(() => direct = translate)
-              : null,
+      pageGroupTitle(context, t('cloudLiveMode')),
+      RadioGroup<bool>(
+        groupValue: direct,
+        onChanged: (value) {
+          if (value != null && editable) setState(() => direct = value);
+        },
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final translate in [false, true]) ...[
+              AltRadioRow<bool>(
+                key: Key('cloud-live-$translate'),
+                value: translate,
+                title: Text(t(translate ? 'cloudDirect' : 'cloudAsr')),
+                // Where there is a choice, it shows below; else the one.
+                subtitle: chosenAlone(
+                  translate ? CloudTask.translate : CloudTask.live,
+                ),
+                enabled: editable,
+              ),
+              ...cloudModelPicker(
+                translate ? CloudTask.translate : CloudTask.live,
+              ),
+            ],
+          ],
         ),
+      ),
       Text(t('cloudDirectHint')),
       gap(),
-      CheckboxListTile(
-        contentPadding: EdgeInsets.zero,
-        controlAffinity: ListTileControlAffinity.leading,
-        value: true,
-        onChanged: null,
-        title: Text(t('cloudFileModel')),
-        subtitle: Text(provider.fileModel),
-      ),
-      Text(t('cloudFileHint')),
-      CheckboxListTile(
-        contentPadding: EdgeInsets.zero,
-        controlAffinity: ListTileControlAffinity.leading,
-        title: Text(t('cloudAutoLanguage')),
-        subtitle: Text(t('cloudLanguageHint')),
-        value: autoLanguage,
+      pageGroupTitle(context, t('cloudFileModel')),
+      const SizedBox(height: 4),
+      if (chosenAlone(CloudTask.file) case final alone?) ...[
+        DefaultTextStyle.merge(
+          style: Theme.of(context).textTheme.bodyMedium
+              ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
+          child: KeyedSubtree(key: const Key('cloud-file-model'), child: alone),
+        ),
+      ],
+      const SizedBox(height: 8),
+      ...cloudModelPicker(CloudTask.file, indent: 0),
+      AltSwitchRow(
+        key: const Key('cloud-auto-language'),
+        name: t('cloudAutoLanguage'),
+        on: autoLanguage,
         onChanged: editable
-            ? (value) => setState(() => autoLanguage = value!)
+            ? (value) => setState(() => autoLanguage = value)
             : null,
       ),
-      TextButton.icon(
-        onPressed: editable
-            ? () => run(() async {
-                final api = CloudApi(controller.credentials);
-                try {
-                  final values = await api.models(provider.cloud);
-                  if (mounted) setState(() => cloudModels = values);
-                } finally {
-                  api.close();
-                }
-              })
-            : null,
-        icon: const Icon(AltIcons.refresh),
-        label: Text(t('cloudCheckModels')),
+      Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: TextButton.icon(
+          key: const Key('cloud-load-models'),
+          onPressed: editable
+              ? () => run(() async {
+                  final api = CloudApi(
+                    keyEditor.currentState?.preview ?? controller.credentials,
+                  );
+                  try {
+                    final values = await api.models(provider.cloud);
+                    if (mounted) setState(() => cloudModels = values);
+                  } finally {
+                    api.close();
+                  }
+                })
+              : null,
+          icon: const Icon(AltIcons.refresh),
+          label: Text(t('loadModels')),
+        ),
       ),
       if (cloudModels != null)
-        for (final name in [
-          provider.liveModel(false),
-          provider.liveModel(true),
-          provider.fileModel,
-        ])
-          Text(
-            '$name · ${t(cloudModels!.contains(name) ? 'cloudListed' : 'cloudNotListed')}',
-          ),
-      Text(t('cloudAvailabilityHint')),
+        for (final task in CloudTask.values)
+          for (final model in provider.models(task))
+            Row(
+              children: [
+                Expanded(child: Text(model.label)),
+                const SizedBox(width: 12),
+                Text(
+                  t(
+                    cloudModels!.contains(model.id)
+                        ? 'cloudListed'
+                        : 'cloudNotListed',
+                  ),
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
     ] else ...[
       ...modelTiles(
         ModelCatalog.models,
@@ -671,43 +809,42 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
       ),
       folderRow(sourceUrl: ModelCatalog.sourceUrl),
       gap(),
-      ...programTiles(
-        ProgramEngine.whisper,
-        t('whisperProgram'),
-        whisperProgram,
-        (value) => setState(() => whisperProgram = value),
-        executable,
-        'whisper-server.exe',
-      ),
-      gap(),
-      Text(t('computeBackend')),
-      const SizedBox(height: 8),
-      AltButtonGroup(
-        height: 32,
-        items: [
-          AltGroupItem(t('automatic')),
-          const AltGroupItem('GPU'),
-          const AltGroupItem('CPU'),
-        ],
-        selected: {
-          [
-            ComputeMode.automatic,
-            ComputeMode.gpu,
-            ComputeMode.cpu,
-          ].indexOf(compute),
-        },
-        onPressed: editable
-            ? (i) => setState(
-                () => compute = [
-                  ComputeMode.automatic,
-                  ComputeMode.gpu,
-                  ComputeMode.cpu,
-                ][i],
-              )
-            : null,
-      ),
-      gap(),
-      Text(t('gpuHint')),
+      programFold(t('programAndBackend'), whisperProgram, executable, [
+        ...programTiles(
+          ProgramEngine.whisper,
+          whisperProgram,
+          (value) => setState(() => whisperProgram = value),
+          executable,
+          'whisper-server.exe',
+        ),
+        gap(),
+        pageFieldLabel(context, t('computeBackend')),
+        const SizedBox(height: AltGap.s),
+        AltButtonGroup(
+          height: 32,
+          items: [
+            AltGroupItem(t('automatic')),
+            const AltGroupItem('GPU'),
+            const AltGroupItem('CPU'),
+          ],
+          selected: {
+            [
+              ComputeMode.automatic,
+              ComputeMode.gpu,
+              ComputeMode.cpu,
+            ].indexOf(compute),
+          },
+          onPressed: editable
+              ? (i) => setState(
+                  () => compute = [
+                    ComputeMode.automatic,
+                    ComputeMode.gpu,
+                    ComputeMode.cpu,
+                  ][i],
+                )
+              : null,
+        ),
+      ]),
     ],
   ];
   @override
@@ -758,10 +895,41 @@ class _ModelSettingsState extends SettingsDialogState<ModelSettingsDialog> {
       await controller.saveSettings();
       return;
     }
+    if (provider == SpeechProvider.cohere) {
+      final result = await controller.catalog.scan();
+      final chosen = cohereSelected;
+      if (chosen == null || result[chosen] != ModelAvailability.available) {
+        throw const FormatException('cohereModelMissing');
+      }
+      // As with Whisper, the start page says so while there is no program.
+      final program = chosenProgram(
+        cohereChoice,
+        cohereProgram,
+        controller.cohereExecutable,
+      );
+      if (cohereChoice == customProgram && !File(program).existsSync()) {
+        throw const FormatException('cohereProgramMissing');
+      }
+      controller.cohereModel = chosen;
+      controller.cohereExecutable = program;
+      controller.useRemote = false;
+      controller.speechProvider = provider;
+      await controller.saveSettings();
+      return;
+    }
     if (provider.isCloud) {
+      await keyEditor.currentState?.savePending();
+      if (!mounted) return;
       controller.useRemote = false;
       controller.speechProvider = provider;
       controller.cloudDirectTranslation = direct;
+      for (final task in CloudTask.values) {
+        controller.chooseCloudModel(
+          provider,
+          task,
+          cloudChoice[(provider, task)]!,
+        );
+      }
       controller.cloudAutoLanguage = autoLanguage;
       await controller.saveSettings();
       return;

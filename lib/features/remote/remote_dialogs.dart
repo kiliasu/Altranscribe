@@ -14,6 +14,8 @@ import 'package:altranscribe/data/services/remote/shared_host.dart';
 import 'package:altranscribe/shared/ui/alt_icons.dart';
 import 'package:altranscribe/shared/ui/notice.dart';
 import 'package:altranscribe/shared/ui/qr_code.dart';
+import 'package:altranscribe/shared/ui/controls.dart';
+import 'package:altranscribe/shared/ui/page_layout.dart';
 
 String remoteIssue(Object error, bool english) {
   final text = error.toString();
@@ -60,13 +62,13 @@ class _RemoteConnectionState extends State<RemoteConnectionDialog> {
     });
     try {
       final target = address.text.trim();
-      final code = secret.text.trim();
+      final input = secret.text.trim();
       if (target.startsWith('altranscribe://')) {
         await widget.controller.pairWithInvite(target);
-      } else if (PairingInvite.codePattern.hasMatch(code)) {
+      } else if (PairingInvite.manualCode(input) case final code?) {
         await widget.controller.pairWithHost(target, code);
       } else {
-        await widget.controller.connectRemote(target, code, '');
+        await widget.controller.connectRemote(target, input, '');
       }
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
@@ -95,31 +97,33 @@ class _RemoteConnectionState extends State<RemoteConnectionDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(t('remoteProcessingHint')),
-            const SizedBox(height: 16),
-            TextField(
-              key: const Key('remote-address'),
-              controller: address,
-              enabled: editable,
-              autocorrect: false,
-              decoration: InputDecoration(
-                labelText: t('remoteAddress'),
-                hintText: 'http://192.168.1.20:8178',
+            AltField(
+              label: t('remoteAddress'),
+              child: TextField(
+                key: const Key('remote-address'),
+                controller: address,
+                enabled: editable,
+                autocorrect: false,
+                decoration: const InputDecoration(
+                  hintText: 'http://192.168.1.20:8178',
+                ),
               ),
             ),
             const SizedBox(height: 16),
-            TextField(
-              key: const Key('remote-token'),
-              controller: secret,
-              enabled: editable,
-              autocorrect: false,
-              enableSuggestions: false,
-              decoration: InputDecoration(
-                labelText: t('codeOrToken'),
-                helperText: t('codeOrTokenHint'),
-                helperMaxLines: 3,
+            AltField(
+              label: t('codeOrToken'),
+              child: TextField(
+                key: const Key('remote-token'),
+                controller: secret,
+                enabled: editable,
+                autocorrect: false,
+                enableSuggestions: false,
+                decoration: InputDecoration(
+                  helperText: t('codeOrTokenHint'),
+                  helperMaxLines: 3,
+                ),
+                onSubmitted: editable ? (_) => connect() : null,
               ),
-              onSubmitted: editable ? (_) => connect() : null,
             ),
             const SizedBox(height: 16),
             Text(t('remoteNetworkHint')),
@@ -135,6 +139,7 @@ class _RemoteConnectionState extends State<RemoteConnectionDialog> {
     ),
     actions: [
       TextButton(
+        clipBehavior: Clip.none,
         onPressed: () => Navigator.pop(context),
         child: Text(t('cancel')),
       ),
@@ -167,9 +172,7 @@ class _SharedHostState extends State<SharedHostDialog> {
   String? model;
   List<WhisperModel> models = [];
   late ComputeMode compute = widget.controller.computeMode;
-  late bool translation =
-      !widget.controller.llmProvider.isCloud &&
-      widget.controller.translationModel.isNotEmpty;
+  bool wantsTranslation = true;
   bool loading = true;
   String? error;
   Timer? clock;
@@ -202,7 +205,7 @@ class _SharedHostState extends State<SharedHostDialog> {
 
   Future<void> load() async {
     try {
-      final found = await sharingAddresses();
+      final found = await host.availableAddresses();
       final available = await widget.controller.catalog.scan();
       if (!mounted) return;
       setState(() {
@@ -227,7 +230,7 @@ class _SharedHostState extends State<SharedHostDialog> {
     }
   }
 
-  Future<void> start() async {
+  Future<void> start({required bool shareTranslation}) async {
     final selectedPort = int.tryParse(port.text);
     if (selectedPort == null || selectedPort < 1 || selectedPort > 65535) {
       setState(() => error = t('remotePortInvalid'));
@@ -248,7 +251,7 @@ class _SharedHostState extends State<SharedHostDialog> {
         ),
         compute: compute,
         directory: controller.store.directory,
-        shareTranslation: translation,
+        shareTranslation: shareTranslation,
         llmProvider: controller.llmProvider,
         llmAddress: controller.translationAddress,
         llmModel: controller.translationModel,
@@ -271,13 +274,6 @@ class _SharedHostState extends State<SharedHostDialog> {
     name.dispose();
     port.dispose();
     super.dispose();
-  }
-
-  /// " · 3 models available" when the shared service lists more than one.
-  String sharedModelCount(Object? listed) {
-    final count = listed is List ? listed.length : 0;
-    if (count < 2) return '';
-    return widget.english ? ' · $count models available' : ' · 共 $count 个模型可选';
   }
 
   PairingInvite invite(String code) => PairingInvite(
@@ -313,7 +309,8 @@ class _SharedHostState extends State<SharedHostDialog> {
       const SizedBox(height: 16),
       if (code == null)
         Center(
-          child: FilledButton.tonalIcon(
+          child: OutlinedButton.icon(
+            clipBehavior: Clip.none,
             onPressed: offerCode,
             icon: const Icon(AltIcons.refresh, size: 20),
             label: Text(t('refreshCode')),
@@ -340,7 +337,10 @@ class _SharedHostState extends State<SharedHostDialog> {
         ),
         Center(
           child: Text(
-            '${t('pairingCode')} · ${minutes.toString().padLeft(2, '0')}:${seconds.toString().padLeft(2, '0')}',
+            t('expiresIn').replaceFirst(
+              '{time}',
+              '${minutes.toString().padLeft(2, '0')}:${seconds.toString().padLeft(2, '0')}',
+            ),
             style: text.bodySmall,
           ),
         ),
@@ -372,128 +372,134 @@ class _SharedHostState extends State<SharedHostDialog> {
   @override
   Widget build(BuildContext context) {
     final editable = !loading && !host.busy && !host.running;
+    final controller = widget.controller;
+    final localText = SharedHost.canShareTranslation(
+      controller.llmProvider,
+      controller.translationAddress,
+    );
+    final canShareText =
+        localText && controller.translationModel.trim().isNotEmpty;
+    final shareText = canShareText && wantsTranslation;
     return AlertDialog(
       title: Text(t('shareLocalModels')),
+      contentPadding: altDialogPadding,
       content: SizedBox(
-        width: 520,
+        width: 520 + 2 * altRowBleed,
         child: SingleChildScrollView(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(t('shareLocalHint')),
+          child: altDialogBody([
+            if (host.running) ...[
+              Text('${host.info['model']}'),
+              Text(
+                host.info['llmModel'] == null
+                    ? t('llmNotShared')
+                    : '${host.info['llmProvider']} ${host.info['llmModel']}',
+              ),
               const SizedBox(height: 16),
-              if (host.running) ...[
-                Text('${host.info['model']} · ${host.info['backend']}'),
-                Text(
-                  host.info['llmModel'] == null
-                      ? t('llmNotShared')
-                      : '${host.info['llmProvider']} · ${host.info['llmModel']}'
-                            '${sharedModelCount(host.info['llmModels'])}',
-                ),
-                const SizedBox(height: 16),
-                Text(t('remoteAddress')),
-                SelectableText(host.address),
-                const SizedBox(height: 20),
-                ...pairingSection(context),
-              ] else ...[
-                TextField(
+              Text(t('remoteAddress')),
+              SelectableText(host.address),
+              const SizedBox(height: 20),
+              ...pairingSection(context),
+            ] else ...[
+              AltField(
+                label: t('deviceName'),
+                child: TextField(
                   controller: name,
                   enabled: editable,
                   maxLength: 80,
-                  decoration: InputDecoration(labelText: t('deviceName')),
+                  decoration: const InputDecoration(counterText: ''),
                 ),
-                DropdownButtonFormField<String>(
-                  initialValue: selectedAddress,
-                  key: ValueKey(selectedAddress),
-                  isExpanded: true,
-                  decoration: InputDecoration(labelText: t('sharingNetwork')),
+              ),
+              const SizedBox(height: 12),
+              AltField(
+                label: t('sharingNetwork'),
+                child: AltSelect<String>(
+                  expand: true,
+                  value: selectedAddress,
                   items: [
                     for (final item in addresses)
-                      DropdownMenuItem(
-                        value: item.$2.address,
-                        child: Text(
-                          '${item.$1} · ${item.$2.address}',
-                          overflow: TextOverflow.ellipsis,
-                        ),
+                      AltSelectItem(
+                        item.$2.address,
+                        '${item.$1} ${item.$2.address}',
                       ),
                   ],
                   onChanged: editable
                       ? (value) => setState(() => selectedAddress = value)
                       : null,
                 ),
-                if (!loading && addresses.isEmpty) Text(t('remoteNoNetwork')),
-                const SizedBox(height: 12),
-                TextField(
+              ),
+              if (!loading && addresses.isEmpty) Text(t('remoteNoNetwork')),
+              const SizedBox(height: 12),
+              AltField(
+                label: t('sharingPort'),
+                child: TextField(
                   controller: port,
                   enabled: editable,
                   keyboardType: TextInputType.number,
-                  decoration: InputDecoration(labelText: t('sharingPort')),
                 ),
-                const SizedBox(height: 12),
-                DropdownButtonFormField<String>(
-                  initialValue: model,
+              ),
+              const SizedBox(height: 12),
+              AltField(
+                label: t('modelsEntry'),
+                child: AltSelect<String>(
                   key: ValueKey('host-model-$model'),
-                  decoration: InputDecoration(labelText: t('modelsEntry')),
+                  expand: true,
+                  value: model,
                   items: [
                     for (final item in models)
-                      DropdownMenuItem(value: item.id, child: Text(item.label)),
+                      AltSelectItem(item.id, item.label),
                   ],
                   onChanged: editable
                       ? (value) => setState(() => model = value)
                       : null,
                 ),
-                if (!loading && models.isEmpty) Text(t('whisperModelMissing')),
-                const SizedBox(height: 12),
-                DropdownButtonFormField<ComputeMode>(
-                  initialValue: compute,
-                  decoration: InputDecoration(labelText: t('computeBackend')),
+              ),
+              if (!loading && models.isEmpty) Text(t('whisperModelMissing')),
+              const SizedBox(height: 12),
+              AltField(
+                label: t('computeBackend'),
+                child: AltSelect<ComputeMode>(
+                  expand: true,
+                  value: compute,
                   items: [
                     for (final value in ComputeMode.values)
-                      DropdownMenuItem(
-                        value: value,
-                        child: Text(
-                          value == ComputeMode.automatic
-                              ? t('automatic')
-                              : value.name.toUpperCase(),
-                        ),
+                      AltSelectItem(
+                        value,
+                        value == ComputeMode.automatic
+                            ? t('automatic')
+                            : value.name.toUpperCase(),
                       ),
                   ],
                   onChanged: editable
-                      ? (value) => setState(() => compute = value!)
+                      ? (value) => setState(() => compute = value)
                       : null,
                 ),
-                CheckboxListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(t('shareTranslation')),
-                  isThreeLine: !widget.controller.llmProvider.isCloud,
-                  subtitle: Text(
-                    widget.controller.llmProvider.isCloud
-                        ? t('remoteLocalOnly')
-                        : '${widget.controller.llmProvider.label} · ${widget.controller.translationModel}\n${t('shareTranslationHint')}',
-                  ),
-                  value: translation,
-                  onChanged:
-                      editable &&
-                          !widget.controller.llmProvider.isCloud &&
-                          widget.controller.translationModel.isNotEmpty
-                      ? (value) => setState(() => translation = value!)
-                      : null,
-                ),
-              ],
-              const SizedBox(height: 16),
-              Text(t('remoteNetworkHint')),
-              if (loading || host.busy) const LinearProgressIndicator(),
-              if (error != null) ...[
-                const SizedBox(height: 12),
-                AltNotice.error(error!),
-              ],
+              ),
+              const SizedBox(height: 8),
+              AltSwitchRow(
+                key: const Key('share-translation'),
+                name: t('shareTranslation'),
+                value: localText
+                    ? '${controller.llmProvider.label} ${controller.translationModel}'
+                    : t('remoteLocalOnly'),
+                on: shareText,
+                onChanged: editable && canShareText
+                    ? (value) => setState(() => wantsTranslation = value)
+                    : null,
+              ),
             ],
-          ),
+            const SizedBox(height: 16),
+            Text(t('remoteNetworkHint')),
+            if (loading || host.busy) const LinearProgressIndicator(),
+            if (error != null) ...[
+              const SizedBox(height: 12),
+              AltNotice.error(error!),
+            ],
+          ]),
         ),
       ),
       actions: [
         TextButton(
+          clipBehavior: Clip.none,
           onPressed: () => Navigator.pop(context),
           child: Text(t('done')),
         ),
@@ -506,7 +512,7 @@ class _SharedHostState extends State<SharedHostDialog> {
           FilledButton(
             key: const Key('start-sharing'),
             onPressed: editable && model != null && selectedAddress != null
-                ? start
+                ? () => start(shareTranslation: shareText)
                 : null,
             child: Text(t('startSharing')),
           ),

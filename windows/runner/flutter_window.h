@@ -9,6 +9,7 @@
 #include "win32_window.h"
 #include "audio_capture.h"
 #include "caption_window.h"
+#include "window_frame.h"
 
 // The main window: hosts the Flutter view, the audio bridge and the caption window.
 class FlutterWindow : public Win32Window {
@@ -38,6 +39,7 @@ class FlutterWindow : public Win32Window {
   std::unique_ptr<AudioCapture> audio_capture_;
   std::unique_ptr<CaptionWindow::Channel> caption_channel_;
   std::unique_ptr<CaptionWindow> caption_window_;
+  std::unique_ptr<WindowFrame> frame_;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

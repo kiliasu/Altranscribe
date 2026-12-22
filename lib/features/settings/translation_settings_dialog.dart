@@ -4,11 +4,17 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:altranscribe/shared/ui/alt_icons.dart';
 import 'package:altranscribe/shared/ui/expressive.dart';
+import 'package:altranscribe/shared/ui/motion.dart';
+import 'package:altranscribe/shared/ui/page_layout.dart';
+import 'package:altranscribe/data/services/cloud/cloud_api.dart';
+import 'package:altranscribe/data/services/translation/translation_context.dart';
 import 'package:altranscribe/data/services/translation/translation_service.dart';
 import 'package:altranscribe/data/services/translation/translation_terms.dart';
 
 import 'settings_dialog.dart';
 import 'cloud_key_editor.dart';
+
+import 'package:altranscribe/shared/ui/controls.dart';
 
 class TranslationSettingsDialog extends SettingsDialog {
   const TranslationSettingsDialog({
@@ -48,9 +54,11 @@ class _TranslationSettingsState
     text: controller.translationModel,
   );
   late final rules = TextEditingController(text: controller.translationRules);
+  late bool automaticContext = controller.translationContext.automatic;
+  late int contextCount = controller.translationContext.count;
   String get selected => modelInput.text.trim();
   set selected(String value) => modelInput.text = value;
-  final compatibleEditor = GlobalKey<CloudKeyEditorState>();
+  final keyEditor = GlobalKey<CloudKeyEditorState>();
   String? get credentialName {
     try {
       return LocalLlmService.compatibleCredentialName(address.text);
@@ -60,8 +68,24 @@ class _TranslationSettingsState
   }
 
   List<String> models = [];
+  int _listRequest = 0;
+  LocalLlmService? _connectionCheck;
   bool connected = false;
+  bool _listedDraft = false;
   bool verified = false;
+
+  // A previous successful list or test cannot describe the current request
+  // while it is pending or after it failed. Keep the choices for a retry.
+  String? get connectionLabel {
+    if (busy || error != null) return null;
+    if (verified) return t('llmConnectionVerified');
+    if (!connected ||
+        (keyEditor.currentState?.hasDraft == true) != _listedDraft) {
+      return null;
+    }
+    return t(models.isEmpty ? 'llmNoModels' : 'llmConnected');
+  }
+
   @override
   String get title => 'translationSettings';
 
@@ -70,14 +94,47 @@ class _TranslationSettingsState
   bool get canSave => editable && controller.updatingRecordId == null;
   @override
   void dispose() {
+    _connectionCheck?.stop();
     address.dispose();
     modelInput.dispose();
     rules.dispose();
     super.dispose();
   }
 
+  /// Opening, resuming or switching services only reads saved credentials.
+  /// On a switch, the previous service's editor may still be mounted.
   @override
-  Future<void> load() async {
+  Future<void> load() => listModels(automatic: true);
+
+  CloudKeyEditorState? get _editor {
+    if (usingHost) return null;
+    final expected = provider.isCloud
+        ? provider.cloud.name
+        : provider == LlmProvider.openAICompatible
+        ? credentialName
+        : null;
+    final editor = keyEditor.currentState;
+    return editor?.widget.credentialName == expected ? editor : null;
+  }
+
+  void _keyChanged() => setState(() {
+    verified = false;
+    if (_listedDraft) {
+      models = [];
+      connected = false;
+    }
+  });
+
+  Future<void> listModels({bool automatic = false}) async {
+    final request = ++_listRequest;
+    final service = provider;
+    final endpoint = address.text;
+    bool current() =>
+        mounted &&
+        request == _listRequest &&
+        !usingHost &&
+        provider == service &&
+        address.text == endpoint;
     if (mounted) {
       setState(() {
         connected = false;
@@ -93,44 +150,74 @@ class _TranslationSettingsState
       return;
     }
     try {
-      await compatibleEditor.currentState?.savePending();
-      final result = await controller.localTranslator.models(
-        address.text,
-        provider: provider,
-      );
-      if (mounted) {
+      final draft = automatic ? null : _editor?.preview;
+      final reader = draft == null
+          ? controller.localTranslator
+          : LocalLlmService(cloudApi: CloudApi(draft));
+      final List<String> result;
+      try {
+        result = await reader.models(endpoint, provider: service);
+      } finally {
+        if (draft != null) reader.stop();
+      }
+      if (current()) {
         setState(() {
           models = result;
+          _listedDraft = draft != null;
           connected = true;
         });
       }
-    } on SocketException {
-      throw const FormatException('llmUnavailable');
+    } catch (e) {
+      if (!current()) return;
+      if (e is SocketException) throw const FormatException('llmUnavailable');
+      if (automatic && e is StateError && e.message == 'cloudKeyMissing') {
+        return;
+      }
+      rethrow;
     }
   }
 
   Future<void> checkConnection() async {
-    await compatibleEditor.currentState?.savePending();
-    if (selected.isEmpty) {
+    final route = ModalRoute.of(context);
+    final endpoint = address.text;
+    final model = selected;
+    bool current() =>
+        mounted &&
+        route?.isCurrent != false &&
+        !usingHost &&
+        provider == LlmProvider.openAICompatible &&
+        address.text == endpoint &&
+        selected == model;
+    if (!current()) return;
+    if (model.isEmpty) {
       throw const FormatException('translationModelMissing');
     }
-    final service = controller.localTranslator;
+    // Closing the dialog can overlap a new session. Never prepare or stop
+    // the session's translator here. The test sentence itself warms the model.
+    final service = _connectionCheck = LocalLlmService(
+      cloudApi: CloudApi(_editor?.preview ?? controller.credentials),
+    );
     try {
-      await service.prepare(address.text, selected, provider: provider);
+      await service.prepare(endpoint, model, provider: provider);
+      if (!current()) return;
       await service.translate('Hello.', 'en', 'zh');
-      if (mounted) setState(() => verified = true);
+      if (current()) setState(() => verified = true);
     } finally {
       service.stop();
+      if (identical(_connectionCheck, service)) _connectionCheck = null;
     }
   }
 
   String get hostLlmText {
     final info = controller.remoteConnection.info;
     final model = controller.hostLlmModel;
-    if (info == null) return t('hostLlmUnknown');
+    if (info == null) return t('noRemote');
     if (model == null) return t('hostLlmNone');
     final name = controller.remoteConnection.name;
-    return '${name.isEmpty ? t('noRemote') : name} · ${info['llmProvider']}';
+    if (name.isEmpty) return t('noRemote');
+    return t('onHost')
+        .replaceFirst('{host}', name)
+        .replaceFirst('{name}', '${info['llmProvider']}');
   }
 
   List<Widget> sourceSection() => [
@@ -142,22 +229,17 @@ class _TranslationSettingsState
         run(load);
       },
       child: choices([
-        RadioListTile<bool>(
+        AltRadioRow<bool>(
           key: const Key('llm-source-host'),
           value: true,
-          contentPadding: const EdgeInsets.symmetric(horizontal: 8),
-          controlAffinity: ListTileControlAffinity.leading,
           title: Text(t('llmFromHost')),
           subtitle: Text(hostLlmText),
           enabled: editable,
         ),
-        RadioListTile<bool>(
+        AltRadioRow<bool>(
           key: const Key('llm-source-own'),
           value: false,
-          contentPadding: const EdgeInsets.symmetric(horizontal: 8),
-          controlAffinity: ListTileControlAffinity.leading,
           title: Text(t('llmOwnService')),
-          subtitle: Text(t('llmOwnServiceHint')),
           enabled: editable,
         ),
       ]),
@@ -166,12 +248,7 @@ class _TranslationSettingsState
       gap(),
       Row(
         children: [
-          Expanded(
-            child: Text(
-              t('hostModels'),
-              style: Theme.of(context).textTheme.titleSmall,
-            ),
-          ),
+          Expanded(child: pageGroupTitle(context, t('hostModels'))),
           TextButton.icon(
             key: const Key('refresh-host-models'),
             onPressed: busy
@@ -194,16 +271,10 @@ class _TranslationSettingsState
         },
         child: choices([
           for (final name in controller.hostLlmModels)
-            RadioListTile<String>(
+            AltRadioRow<String>(
               key: ValueKey('host-model-$name'),
               value: name,
-              contentPadding: const EdgeInsets.symmetric(horizontal: 8),
-              minTileHeight: 56,
-              controlAffinity: ListTileControlAffinity.leading,
-              title: Text(
-                name,
-                style: const TextStyle(fontSize: 16, letterSpacing: .5),
-              ),
+              title: Text(name),
               subtitle: name == controller.hostLlmModel
                   ? Text(t('hostDefaultModel'))
                   : null,
@@ -215,15 +286,12 @@ class _TranslationSettingsState
   ];
 
   List<Widget> ownServiceSection() => [
-    AltButtonGroup(
-      height: 32,
-      stretch: true,
-      items: [
-        for (final option in providers)
-          AltGroupItem(option.label, key: Key('provider-${option.name}')),
-      ],
-      selected: {providers.indexOf(provider)},
-      onPressed: editable
+    AltChoices(
+      key: const Key('translation-providers'),
+      labels: [for (final option in providers) option.label],
+      keys: [for (final option in providers) Key('provider-${option.name}')],
+      selected: providers.indexOf(provider),
+      onSelected: editable
           ? (i) {
               final option = providers[i];
               if (provider == option) return;
@@ -243,84 +311,79 @@ class _TranslationSettingsState
     if (provider.isCloud) ...[
       Text(t('cloudTextNotice')),
       CloudKeyEditor(
-        key: ValueKey(provider.cloud),
+        key: keyEditor,
         provider: provider.cloud,
         credentials: controller.credentials,
         english: widget.english,
-        enabled: editable,
+        enabled: canSave,
+        onChanged: _keyChanged,
         onSaved: () => run(load),
       ),
     ] else ...[
-      TextField(
-        key: const Key('llm-address'),
-        controller: address,
-        enabled: editable,
-        decoration: InputDecoration(labelText: t('llmAddress')),
-        onChanged: (_) => setState(() {
-          connected = false;
-          verified = false;
-          models = [];
-          selected = '';
-          error = null;
-        }),
+      AltField(
+        label: t('llmAddress'),
+        child: TextField(
+          key: const Key('llm-address'),
+          controller: address,
+          enabled: editable,
+          onChanged: (_) => setState(() {
+            connected = false;
+            verified = false;
+            models = [];
+            selected = '';
+            error = null;
+          }),
+        ),
       ),
       if (provider == LlmProvider.openAICompatible) ...[
         gap(),
-        Text(t('compatibleKeyHint')),
         if (credentialName != null)
           CloudKeyEditor(
-            key: compatibleEditor,
+            key: keyEditor,
             name: credentialName,
-            onChanged: () => setState(() => verified = false),
+            onChanged: _keyChanged,
             label: t('compatibleKeyLabel'),
             credentials: controller.credentials,
             english: widget.english,
-            enabled: editable,
+            enabled: canSave,
             onSaved: () => run(load),
           ),
-        TextField(
-          key: const Key('llm-model-input'),
-          controller: modelInput,
-          enabled: editable,
-          onChanged: (_) => setState(() => verified = false),
-          decoration: InputDecoration(
-            labelText: t('translationModel'),
-            helperText: t('compatibleModelHint'),
-            helperMaxLines: 3,
+        AltField(
+          label: t('translationModel'),
+          child: TextField(
+            key: const Key('llm-model-input'),
+            controller: modelInput,
+            enabled: editable,
+            onChanged: (_) => setState(() => verified = false),
           ),
         ),
-        TextButton(
-          key: const Key('llm-check-connection'),
-          onPressed: canSave ? () => run(checkConnection) : null,
-          child: Text(t('llmCheckConnection')),
-        ),
-        if (verified) Text(t('llmConnectionVerified')),
       ],
     ],
-    gap(),
-    Row(
+    const SizedBox(height: 4),
+    Wrap(
+      spacing: 8,
+      crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        Expanded(
-          child: connected
-              ? Text(
-                  t(models.isEmpty ? 'llmNoModels' : 'llmConnected'),
-                  style: Theme.of(context).textTheme.labelLarge
-                      ?.copyWith(color: Theme.of(context).colorScheme.primary),
-                )
-              : const SizedBox.shrink(),
-        ),
-        const SizedBox(width: 12),
         TextButton.icon(
-          onPressed: busy ? null : () => run(load),
+          key: const Key('llm-load-models'),
+          onPressed: busy ? null : () => run(listModels),
           icon: const Icon(AltIcons.refresh, size: 18),
-          label: Text(
-            t(
-              provider == LlmProvider.ollama
-                  ? 'loadLocalModels'
-                  : 'cloudCheckModels',
+          label: Text(t('loadModels')),
+        ),
+        if (provider == LlmProvider.openAICompatible)
+          TextButton(
+            clipBehavior: Clip.none,
+            key: const Key('llm-check-connection'),
+            onPressed: canSave ? () => run(checkConnection) : null,
+            child: Text(t('llmCheckConnection')),
+          ),
+        if (connectionLabel case final label?)
+          Text(
+            label,
+            style: Theme.of(context).textTheme.labelLarge?.copyWith(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
             ),
           ),
-        ),
       ],
     ),
     gap(),
@@ -336,15 +399,9 @@ class _TranslationSettingsState
       },
       child: choices([
         for (final name in models)
-          RadioListTile<String>(
+          AltRadioRow<String>(
             key: ValueKey('llm-model-$name'),
-            contentPadding: const EdgeInsets.symmetric(horizontal: 8),
-            minTileHeight: 56,
-            controlAffinity: ListTileControlAffinity.leading,
-            title: Text(
-              name,
-              style: const TextStyle(fontSize: 16, letterSpacing: .5),
-            ),
+            title: Text(name),
             value: name,
             enabled: editable,
           ),
@@ -362,24 +419,90 @@ class _TranslationSettingsState
     if (hostMode) ...[...sourceSection(), gap()],
     if (!usingHost) ...ownServiceSection(),
     gap(),
-    // The user's own additions; the translation instructions stay fixed.
-    TextField(
-      key: const Key('translation-rules'),
-      controller: rules,
-      enabled: editable,
-      minLines: 2,
-      maxLines: 6,
-      decoration: InputDecoration(
-        labelText: t('translationRules'),
-        hintText: t('translationRulesExample'),
-        helperText: t('translationRulesHint'),
-        helperMaxLines: 2,
-      ),
+    // Folded while it holds nothing of the user's own.
+    AltFold(
+      key: const Key('translation-group'),
+      title: t('translationToggle'),
+      open:
+          rules.text.trim().isNotEmpty ||
+          !automaticContext ||
+          !controller.translationContext.automatic,
+      children: [
+        // The user's own additions; the translation instructions stay fixed.
+        AltField(
+          label: t('translationRules'),
+          child: TextField(
+            key: const Key('translation-rules'),
+            controller: rules,
+            enabled: editable,
+            minLines: 2,
+            maxLines: 6,
+          ),
+        ),
+        gap(),
+        pageFieldLabel(context, t('translationContext')),
+        AltSwitchRow(
+          key: const Key('context-auto'),
+          name: t('contextAuto'),
+          on: automaticContext,
+          onChanged: editable
+              ? (value) => setState(() => automaticContext = value)
+              : null,
+        ),
+        AltReveal(
+          child: automaticContext
+              ? null
+              : AltSliderRow(
+                  name: t('contextCount'),
+                  value: '$contextCount',
+                  stacked: MediaQuery.sizeOf(context).width < 600,
+                  slider: sliderWithLocalOverlay(
+                    Slider(
+                      key: const Key('context-count'),
+                      value: contextCount.toDouble(),
+                      min: 0,
+                      max: 20,
+                      divisions: 20,
+                      onChanged: editable
+                          ? (value) =>
+                                setState(() => contextCount = value.round())
+                          : null,
+                    ),
+                  ),
+                ),
+        ),
+      ],
     ),
   ];
 
+  void saveTranslationChoices() {
+    controller.translationRules = normalizeTranslationRules(rules.text);
+    controller.translationContext = TranslationContextPolicy(
+      automatic: automaticContext,
+      count: contextCount,
+    );
+  }
+
+  /// Whether the service or its model differs from what is saved. Only
+  /// then does saving check them, so the translation requirements and the
+  /// earlier lines can be changed while the service is not running.
+  bool get serviceChanged =>
+      fromHost != controller.hostLlm ||
+      (usingHost
+          ? hostModel != controller.remoteLlmModel
+          : provider != controller.llmProvider ||
+                address.text.trim() != controller.translationAddress ||
+                selected != controller.translationModel);
+
   @override
   Future<void> save() async {
+    await _editor?.savePending();
+    if (!mounted) return;
+    if (!serviceChanged) {
+      saveTranslationChoices();
+      await controller.saveSettings();
+      return;
+    }
     if (usingHost) {
       if (hostModel.isNotEmpty &&
           !controller.hostLlmModels.contains(hostModel)) {
@@ -387,13 +510,12 @@ class _TranslationSettingsState
       }
       controller.hostLlm = true;
       controller.remoteLlmModel = hostModel;
-      controller.translationRules = normalizeTranslationRules(rules.text);
+      saveTranslationChoices();
       await controller.saveSettings();
       return;
     }
     if (provider == LlmProvider.openAICompatible) {
       final base = LocalLlmService.serviceAddress(address.text, provider);
-      await compatibleEditor.currentState?.savePending();
       if (selected.isEmpty) {
         throw const FormatException('translationModelMissing');
       }
@@ -402,11 +524,20 @@ class _TranslationSettingsState
         throw StateError('cloudKeyMissing');
       }
     } else {
-      final currentModels = await controller.localTranslator.models(
-        address.text,
-        provider: provider,
-      );
+      final List<String> currentModels;
+      try {
+        currentModels = await controller.localTranslator.models(
+          address.text,
+          provider: provider,
+        );
+      } on SocketException {
+        throw const FormatException('llmUnavailable');
+      }
+      if (!mounted) return;
       if (!currentModels.contains(selected)) {
+        models = currentModels;
+        _listedDraft = false;
+        connected = true;
         throw const FormatException('translationModelMissing');
       }
     }
@@ -414,7 +545,7 @@ class _TranslationSettingsState
     controller.llmProvider = provider;
     controller.translationAddress = address.text.trim();
     controller.translationModel = selected;
-    controller.translationRules = normalizeTranslationRules(rules.text);
+    saveTranslationChoices();
     await controller.saveSettings();
   }
 }

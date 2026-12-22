@@ -182,6 +182,9 @@ void main() {
         everyElement('interrupted'),
       );
       expect(current.status, 'interrupted');
+      expect(task.translatedLines, 1);
+      expect(task.processedTranslations, 1);
+      expect(task.failedTranslations, 0);
     },
   );
 

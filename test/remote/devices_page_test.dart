@@ -2,6 +2,7 @@ import 'package:altranscribe/app/app.dart';
 import 'package:altranscribe/data/services/cloud/cloud_provider.dart';
 import 'package:altranscribe/data/services/remote/discovery.dart';
 import 'package:altranscribe/data/services/remote/remote_protocol.dart';
+import 'package:altranscribe/features/remote/remote_dialogs.dart';
 import 'package:altranscribe/features/transcription/realtime_controller.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -65,10 +66,7 @@ ScriptedHosts pairedWithStudy(List<DiscoveredHost> nearby) {
 
 void main() {
   Future<void> openDevices(WidgetTester tester, ScriptedHosts live) async {
-    tester.view.physicalSize = const Size(1200, 1600);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
+    useWindow(tester, const Size(1200, 1600));
     addTearDown(live.dispose);
     await tester.pumpWidget(AltranscribeApp(realtime: live));
     await tester.pumpAndSettle();
@@ -91,24 +89,25 @@ void main() {
   testWidgets(
     'the connected host shows once, marked connected, with what it does',
     (tester) async {
-      final live = pairedWithStudy([study, lab]);
+      final live = pairedWithStudy([study, lab])
+        ..hostStatus = HostStatus.offline;
       await openDevices(tester, live);
-
-      expect(status(tester), '已连接 · 同一网络');
+      expect(live.probes, greaterThanOrEqualTo(2));
+      live.show(HostStatus.online);
+      await tester.pumpAndSettle();
+      expect(status(tester), '已连接');
       expect(find.text('Study PC'), findsOneWidget);
-      expect(find.textContaining('192.168.1.20:8178'), findsOneWidget);
       expect(find.textContaining('负责转录和翻译'), findsOneWidget);
       // Found nearby too, but listed only as the connected host.
       expect(find.byKey(const ValueKey('nearby-study')), findsNothing);
       expect(find.byKey(const ValueKey('nearby-lab')), findsOneWidget);
-      expect(find.text('连接其他主机'), findsOneWidget);
       expect(find.byKey(const Key('recheck-host')), findsNothing);
 
       // Recognizing speech here while the host lends its text model.
       live.speechProvider = SpeechProvider.nemotron;
       live.show(HostStatus.busy);
       await tester.pumpAndSettle();
-      expect(status(tester), '已连接 · 忙碌 · 同一网络');
+      expect(status(tester), '已连接，忙碌');
       expect(find.textContaining('负责翻译和摘要'), findsOneWidget);
       live.hostLlm = false;
       live.show(HostStatus.busy);
@@ -118,7 +117,7 @@ void main() {
       // An unreachable host says so and can be checked again.
       live.show(HostStatus.offline);
       await tester.pumpAndSettle();
-      expect(status(tester), startsWith('离线 · '));
+      expect(status(tester), startsWith('离线，'));
       final before = live.probes;
       await tester.tap(find.byKey(const Key('recheck-host')));
       await tester.pumpAndSettle();
@@ -134,28 +133,62 @@ void main() {
     variant: TargetPlatformVariant.only(TargetPlatform.windows),
   );
 
-  testWidgets('a saved host found nearby is checked again rather than listed', (
-    tester,
-  ) async {
-    final live = pairedWithStudy([study])..hostStatus = HostStatus.offline;
-    final before = live.probes;
-    await openDevices(tester, live);
-    // Watching the page checks once; finding the host nearby checks again.
-    expect(live.probes, greaterThanOrEqualTo(before + 2));
-    expect(find.byKey(const ValueKey('nearby-study')), findsNothing);
-    expect(find.text('附近没有其他共享中的主机。'), findsOneWidget);
-    await tester.pumpWidget(const SizedBox());
-  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+  testWidgets(
+    'a narrow unpaired page offers discovery and manual entry without sharing',
+    (tester) async {
+      useWindow(tester, const Size(360, 780));
+      final live = ScriptedHosts([study])..initialized = true;
+      live.interface['english'] = true;
+      addTearDown(live.dispose);
+      await tester.pumpWidget(AltranscribeApp(realtime: live));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('nav-2')));
+      await tester.pumpAndSettle();
+      final title = find.text('Connect to host');
+      expect(
+        tester.getTopLeft(find.byKey(const Key('connect-manually'))).dy,
+        greaterThanOrEqualTo(tester.getBottomLeft(title).dy),
+      );
+      expect(find.byKey(const Key('host-status')), findsNothing);
+      await tester.ensureVisible(find.byKey(const Key('find-hosts')));
+      await tester.tap(find.byKey(const Key('find-hosts')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('nearby-study')), findsOneWidget);
+      await tester.ensureVisible(find.byKey(const Key('connect-manually')));
+      await tester.tap(find.byKey(const Key('connect-manually')));
+      await tester.pumpAndSettle();
+      expect(find.byType(RemoteConnectionDialog), findsOneWidget);
+      expect(live.sharedHost.running, isFalse);
+      expect(live.useRemote, isFalse);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 
-  testWidgets('without a saved host the page offers hosts to connect to', (
+  testWidgets('on a phone the saved host keeps the row, its state beneath', (
     tester,
   ) async {
-    final live = ScriptedHosts([study])..initialized = true;
-    await openDevices(tester, live);
-    expect(find.byKey(const Key('host-status')), findsNothing);
-    expect(find.text('连接主机'), findsOneWidget);
-    expect(find.byKey(const ValueKey('nearby-study')), findsOneWidget);
-    expect(find.byKey(const Key('connect-manually')), findsOneWidget);
+    useWindow(tester, const Size(360, 780));
+    final live = pairedWithStudy([study])..hostStatus = HostStatus.busy;
+    live.interface['english'] = true;
+    addTearDown(live.dispose);
+    await tester.pumpWidget(AltranscribeApp(realtime: live));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('nav-2')));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('find-hosts')));
+    await tester.tap(find.byKey(const Key('find-hosts')));
+    await tester.pumpAndSettle();
+    final address = find.text('192.168.1.20:8178');
+    final state = find.byKey(const Key('host-status'));
+    expect(
+      find.descendant(of: state, matching: find.textContaining('busy')),
+      findsOneWidget,
+    );
+    expect(
+      tester.getTopLeft(state).dy,
+      greaterThanOrEqualTo(tester.getBottomLeft(address).dy),
+    );
+    expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
-  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+  });
 }

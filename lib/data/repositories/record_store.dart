@@ -2,10 +2,12 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
-import 'package:altranscribe/data/services/logging/app_log.dart';
 import 'package:altranscribe/shared/platform/mobile_platform.dart';
 
 import '../models/transcript_record.dart';
+
+/// The readable transcripts and the number left untouched on disk.
+typedef RecordLibrary = ({List<TranscriptRecord> records, int unreadable});
 
 class RecordStore {
   RecordStore(this.directory);
@@ -90,13 +92,9 @@ class RecordStore {
     await file.rename('${directory.path}/$name');
   }
 
-  Future<List<TranscriptRecord>> loadRecords() async {
-    final (records, unreadable) = await _loadRecords(directory.path);
-    for (final name in unreadable) {
-      AppLog.instance.warn('records', 'Could not read $name. The file was retained.');
-    }
-    return records;
-  }
+  Future<RecordLibrary> loadLibrary() => _loadLibrary(directory.path);
+  Future<List<TranscriptRecord>> loadRecords() async =>
+      (await loadLibrary()).records;
 }
 
 // Only the record crosses the isolate boundary, never the store/write queue.
@@ -106,27 +104,35 @@ Future<List<int>> _encodeRecord(TranscriptRecord record) => Isolate.run(
       utf8.encode(const JsonEncoder.withIndent('  ').convert(record.toJson())),
 );
 
-Future<(List<TranscriptRecord>, List<String>)> _loadRecords(String path) =>
-    Isolate.run(() async {
-      final records = <TranscriptRecord>[];
-      final unreadable = <String>[];
-      await for (final file in Directory(path).list()) {
-        if (file is File &&
-            RegExp(r'[/\\]session-\d+\.json$').hasMatch(file.path)) {
-          try {
-            records.add(
-              TranscriptRecord.fromJson(
-                jsonDecode(await file.readAsString()) as Map<String, dynamic>,
-              ),
-            );
-          } catch (error) {
-            if (error is! FormatException && error is! TypeError && error is! FileSystemException) {
-              rethrow;
-            }
-            unreadable.add(file.uri.pathSegments.last);
-          }
+Future<RecordLibrary> _loadLibrary(String path) => Isolate.run(() async {
+  final records = <TranscriptRecord>[];
+  var unreadable = 0;
+  await for (final file in Directory(path).list()) {
+    if (file is File &&
+        RegExp(r'[/\\]session-\d+\.json$').hasMatch(file.path)) {
+      // Keep a bad or inaccessible file for recovery. Failures to list
+      // the directory itself must still reach the caller.
+      try {
+        final item = TranscriptRecord.fromJson(
+          jsonDecode(await file.readAsString()) as Map<String, dynamic>,
+        );
+        // Editing and deletion resolve the path from the record ID. A
+        // renamed backup must never point those operations at another file.
+        if (file.uri.pathSegments.last != '${item.id}.json') {
+          unreadable++;
+          continue;
         }
+        records.add(item);
+      } catch (e) {
+        if (e is! FormatException &&
+            e is! TypeError &&
+            e is! FileSystemException) {
+          rethrow;
+        }
+        unreadable++;
       }
-      records.sort((a, b) => b.createdAt.compareTo(a.createdAt));
-      return (records, unreadable);
-    });
+    }
+  }
+  records.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+  return (records: records, unreadable: unreadable);
+});

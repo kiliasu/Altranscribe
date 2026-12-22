@@ -4,6 +4,8 @@ import 'package:flutter/rendering.dart' show RenderProxyBox;
 import 'package:material_ui/material_ui.dart';
 
 import 'motion.dart';
+import 'tones.dart';
+import 'radius.dart';
 
 // Account for the native chip's two-pixel border to keep a 32px height.
 const altChipDensity = VisualDensity(vertical: -1);
@@ -75,14 +77,16 @@ class AltGroupItem {
   final Key? key;
 }
 
-/// Connected buttons with a two-pixel gap and press expansion.
+/// A segmented control: the choices sit on one grey track and the chosen
+/// one is raised from it. Where they do not fit side by side, each stands
+/// on its own.
 class AltButtonGroup extends StatefulWidget {
   const AltButtonGroup({
     super.key,
     required this.items,
     required this.selected,
     required this.onPressed,
-    this.height = 40,
+    this.height = 36,
     this.stretch = false,
   });
   final List<AltGroupItem> items;
@@ -95,7 +99,6 @@ class AltButtonGroup extends StatefulWidget {
 }
 
 class _AltButtonGroupState extends State<AltButtonGroup> {
-  int? pressed;
   bool get medium => widget.height >= 56;
   double get horizontal => medium
       ? 24.0
@@ -151,40 +154,25 @@ class _AltButtonGroupState extends State<AltButtonGroup> {
               ? constraints.maxWidth
               : math.min(
                   constraints.maxWidth,
-                  natural * count + 2 * (count - 1),
+                  natural * count + 2 * _GroupSizing.inset,
                 );
-          final weights = List<double>.generate(
-            count,
-            (i) => pressed == null
-                ? 1
-                : pressed == i
-                ? 1.15
-                : (pressed! - i).abs() == 1
-                ? .9
-                : 1,
-          );
-          final sum = weights.reduce((a, b) => a + b);
           return SizedBox(
             width: width,
             height: widget.height,
-            child: Row(
-              children: [
-                for (var i = 0; i < count; i++) ...[
-                  if (i != 0) const SizedBox(width: 2),
-                  TweenAnimationBuilder<double>(
-                    tween: Tween(end: weights[i] / sum),
-                    duration: MediaQuery.disableAnimationsOf(context)
-                        ? Duration.zero
-                        : AltMotion.springFast,
-                    curve: altSpatialFast,
-                    builder: (context, weight, child) => Expanded(
-                      flex: (weight * 1000000).round(),
-                      child: child!,
-                    ),
-                    child: button(context, i, true),
-                  ),
-                ],
-              ],
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: Theme.of(context).colorScheme.trackTone,
+                borderRadius: BorderRadius.circular(AltRadius.control),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(_GroupSizing.inset),
+                child: Row(
+                  children: [
+                    for (var i = 0; i < count; i++)
+                      Expanded(child: button(context, i, true)),
+                  ],
+                ),
+              ),
             ),
           );
         },
@@ -192,7 +180,7 @@ class _AltButtonGroupState extends State<AltButtonGroup> {
     );
   }
 
-  /// One segment; [connected] segments share edges and grow while pressed.
+  /// One segment; [connected] segments sit on the shared track.
   Widget button(BuildContext context, int i, bool connected) {
     final count = widget.items.length;
     final selected = widget.selected.contains(i);
@@ -218,80 +206,79 @@ class _AltButtonGroupState extends State<AltButtonGroup> {
     double progress,
   ) {
     final colors = Theme.of(context).colorScheme;
-    final fill = Color.lerp(colors.surfaceContainer, colors.primary, progress)!;
-    final ink = Color.lerp(
-      colors.onSurfaceVariant,
-      colors.onPrimary,
+    final dark = colors.brightness == Brightness.dark;
+    // On the track the unchosen are bare; standing alone, each has the track.
+    final fill = Color.lerp(
+      connected ? colors.thumbTone.withValues(alpha: 0) : colors.trackTone,
+      connected ? colors.thumbTone : colors.selectedTone,
       progress,
     )!;
+    final ink = Color.lerp(
+      colors.onSurfaceVariant,
+      colors.onSurface,
+      progress,
+    )!;
+    final label = labelStyle(
+      context,
+    ).copyWith(fontWeight: progress > .5 ? FontWeight.w600 : FontWeight.w500);
     return Semantics(
       selected: selected,
-      child: Listener(
-        behavior: HitTestBehavior.translucent,
-        onPointerDown: widget.onPressed == null || !connected
-            ? null
-            : (_) => setState(() => pressed = i),
-        onPointerUp: (_) => setState(() => pressed = null),
-        onPointerCancel: (_) => setState(() => pressed = null),
-        child: FilledButton(
-          key: widget.items[i].key,
-          onPressed: widget.onPressed == null
-              ? null
-              : () => widget.onPressed!(i),
-          onHover: (hover) {
-            if (!hover && pressed == i) setState(() => pressed = null);
-          },
-          style: ButtonStyle(
-            minimumSize: WidgetStatePropertyAll(Size(0, widget.height)),
-            padding: WidgetStatePropertyAll(
-              EdgeInsets.symmetric(horizontal: connected ? 8 : horizontal),
-            ),
-            backgroundColor: WidgetStatePropertyAll(fill),
-            foregroundColor: WidgetStatePropertyAll(ink),
-            textStyle: WidgetStatePropertyAll(labelStyle(context)),
-            tapTargetSize: connected ? null : MaterialTapTargetSize.shrinkWrap,
-            shape: WidgetStateProperty.resolveWith((states) {
-              if (!connected) {
-                return RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(widget.height),
-                );
-              }
-              final down = states.contains(WidgetState.pressed);
-              // The shape follows the same tokens for mouse and keyboard presses.
-              final inner = down || selected ? (medium ? 12.0 : 8.0) : 8.0;
-              return RoundedRectangleBorder(
-                borderRadius: BorderRadius.horizontal(
-                  left: Radius.circular(i == 0 ? widget.height : inner),
-                  right: Radius.circular(
-                    i == count - 1 ? widget.height : inner,
-                  ),
-                ),
-              );
-            }),
+      child: FilledButton(
+        key: widget.items[i].key,
+        onPressed: widget.onPressed == null ? null : () => widget.onPressed!(i),
+        style: ButtonStyle(
+          minimumSize: WidgetStatePropertyAll(
+            Size(0, widget.height - (connected ? 2 * _GroupSizing.inset : 0)),
           ),
-          child: Row(
-            mainAxisSize: connected ? MainAxisSize.max : MainAxisSize.min,
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              if (widget.items[i].icon != null) ...[
-                Icon(
-                  widget.items[i].icon,
-                  size: medium ? 24 : 20,
-                  fill: selected ? 1 : 0,
-                  color: ink,
-                ),
-                const SizedBox(width: 8),
-              ],
-              Flexible(
-                child: Text(
-                  widget.items[i].label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: ink),
-                ),
+          padding: WidgetStatePropertyAll(
+            EdgeInsets.symmetric(horizontal: connected ? 8 : horizontal),
+          ),
+          backgroundColor: WidgetStatePropertyAll(fill),
+          foregroundColor: WidgetStatePropertyAll(ink),
+          overlayColor: WidgetStateProperty.resolveWith(
+            (states) => states.contains(WidgetState.pressed)
+                ? colors.pressedTone
+                : states.contains(WidgetState.hovered)
+                ? colors.hoverTone
+                : null,
+          ),
+          // The raised choice casts a faint shadow where the page is light.
+          elevation: WidgetStatePropertyAll(
+            connected && !dark && selected ? 1 : 0,
+          ),
+          shadowColor: const WidgetStatePropertyAll(Color(0x1F000000)),
+          textStyle: WidgetStatePropertyAll(label),
+          tapTargetSize: connected ? null : MaterialTapTargetSize.shrinkWrap,
+          shape: WidgetStatePropertyAll(
+            RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(
+                connected ? AltRadius.small : AltRadius.control,
               ),
-            ],
+            ),
           ),
+        ),
+        child: Row(
+          mainAxisSize: connected ? MainAxisSize.max : MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            if (widget.items[i].icon != null) ...[
+              Icon(
+                widget.items[i].icon,
+                size: medium ? 24 : 20,
+                fill: selected ? 1 : 0,
+                color: ink,
+              ),
+              const SizedBox(width: 8),
+            ],
+            Flexible(
+              child: Text(
+                widget.items[i].label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: ink),
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -312,8 +299,11 @@ class _GroupSizing extends SingleChildRenderObjectWidget {
   final bool stretch;
   static const spacing = 4.0;
 
+  /// The track's margin around the choices.
+  static const inset = 3.0;
+
   static double connectedWidth(List<double> widths) =>
-      widths.fold(0.0, math.max) * widths.length + 2 * (widths.length - 1);
+      widths.fold(0.0, math.max) * widths.length + 2 * inset;
   static bool fits(List<double> widths, double width) =>
       !width.isFinite || connectedWidth(widths) <= width;
   static double wrappedHeight(
@@ -389,13 +379,13 @@ class AltBlob extends StatelessWidget {
   Widget build(BuildContext context) => ClipPath(
     clipper: const _BlobClipper(),
     child: ColoredBox(
-      color: background ?? Theme.of(context).colorScheme.primaryContainer,
+      color: background ?? Theme.of(context).colorScheme.fieldTone,
       child: SizedBox.square(
         dimension: size,
         child: Icon(
           icon,
           size: iconSize,
-          color: foreground ?? Theme.of(context).colorScheme.onPrimaryContainer,
+          color: foreground ?? Theme.of(context).colorScheme.onSurfaceVariant,
         ),
       ),
     ),
@@ -419,10 +409,15 @@ class _BlobClipper extends CustomClipper<Path> {
   bool shouldReclip(_BlobClipper oldClipper) => false;
 }
 
+/// Work under way: a ring with a gap that turns, in the quiet ink, or in
+/// [color] where it stands on an accent.
 class AltLoading extends StatefulWidget {
-  const AltLoading({super.key, this.size = 40, this.shape = 0});
+  const AltLoading({super.key, this.size = 40, this.shape = 0, this.color});
   final double size;
+
+  /// Kept for the callers that picked one of the old turning shapes.
   final int shape;
+  final Color? color;
   static const shapeCount = 7;
   @override
   State<AltLoading> createState() => _AltLoadingState();
@@ -458,10 +453,9 @@ class _AltLoadingState extends State<AltLoading> {
       child: SizedBox.square(
         dimension: widget.size,
         child: CustomPaint(
-          painter: _LoadingPainter(
+          painter: _RingPainter(
             pace,
-            Theme.of(context).colorScheme.primary,
-            widget.shape,
+            widget.color ?? Theme.of(context).colorScheme.onSurfaceVariant,
           ),
         ),
       ),
@@ -469,112 +463,9 @@ class _AltLoadingState extends State<AltLoading> {
   );
 }
 
-class _LoadingPainter extends CustomPainter {
-  _LoadingPainter(this.pace, this.color, this.shapeIndex)
-    : super(repaint: pace);
-  final AltPace pace;
-  final Color color;
-  final int shapeIndex;
-
-  /// One turn.
-  static const _turn = 3500000;
-  @override
-  void paint(Canvas canvas, Size size) {
-    final progress = pace.elapsed.inMicroseconds % _turn / _turn;
-    canvas.translate(size.width / 2, size.height / 2);
-    canvas.rotate(progress * math.pi * 2);
-    canvas.scale(size.width * .8, size.height * .8);
-    canvas.translate(-.5, -.5);
-    canvas.drawPath(shape(shapeIndex), Paint()..color = color);
-  }
-
-  RRect inset(int index) {
-    final amount = index == 3
-        ? .08
-        : index == 6
-        ? .05
-        : 0.0;
-    final radii = switch (index) {
-      3 => const [
-        Radius.elliptical(.30, .30),
-        Radius.elliptical(.70, .30),
-        Radius.elliptical(.70, .70),
-        Radius.elliptical(.30, .70),
-      ],
-      5 => const [
-        Radius.elliptical(.50, .60),
-        Radius.elliptical(.50, .60),
-        Radius.elliptical(.50, .40),
-        Radius.elliptical(.50, .40),
-      ],
-      6 => const [
-        Radius.circular(.20),
-        Radius.circular(.20),
-        Radius.circular(.20),
-        Radius.circular(.20),
-      ],
-      _ => const [
-        Radius.circular(.50),
-        Radius.circular(.50),
-        Radius.circular(.50),
-        Radius.circular(.50),
-      ],
-    };
-    return RRect.fromRectAndCorners(
-      Rect.fromLTRB(amount, amount, 1 - amount, 1 - amount),
-      topLeft: radii[0],
-      topRight: radii[1],
-      bottomRight: radii[2],
-      bottomLeft: radii[3],
-    );
-  }
-
-  Path shape(int index) {
-    final vertices = switch (index) {
-      0 => const [
-        Offset(.50, 0),
-        Offset(.61, .35),
-        Offset(.98, .35),
-        Offset(.68, .57),
-        Offset(.79, .91),
-        Offset(.50, .70),
-        Offset(.21, .91),
-        Offset(.32, .57),
-        Offset(.02, .35),
-        Offset(.39, .35),
-      ],
-      2 => const [
-        Offset(.50, 0),
-        Offset(.80, .10),
-        Offset(1, .35),
-        Offset(1, .70),
-        Offset(.80, .90),
-        Offset(.50, 1),
-        Offset(.20, .90),
-        Offset(0, .70),
-        Offset(0, .35),
-        Offset(.20, .10),
-      ],
-      4 => const [
-        Offset(.50, 0),
-        Offset(1, .50),
-        Offset(.50, 1),
-        Offset(0, .50),
-      ],
-      _ => null,
-    };
-    return vertices == null
-        ? (Path()..addRRect(inset(index)))
-        : (Path()..addPolygon(vertices, true));
-  }
-
-  @override
-  bool shouldRepaint(_LoadingPainter oldDelegate) =>
-      color != oldDelegate.color || shapeIndex != oldDelegate.shapeIndex;
-}
-
-/// Custom track geometry with Slider's native input and accessibility.
-class AltSliderTrack extends GappedSliderTrackShape {
+/// A slider's track: four pixels, round-ended, in ink up to the value and
+/// in a shade of ink beyond it, with no gap at the handle and no end dot.
+class AltSliderTrack extends RoundedRectSliderTrackShape {
   const AltSliderTrack();
   @override
   void paint(
@@ -589,69 +480,106 @@ class AltSliderTrack extends GappedSliderTrackShape {
     bool isDiscrete = false,
     bool isEnabled = false,
     double additionalActiveTrackHeight = 2,
+  }) => super.paint(
+    context,
+    offset,
+    parentBox: parentBox,
+    sliderTheme: sliderTheme,
+    enableAnimation: enableAnimation,
+    textDirection: textDirection,
+    thumbCenter: thumbCenter,
+    secondaryOffset: secondaryOffset,
+    isDiscrete: isDiscrete,
+    isEnabled: isEnabled,
+    additionalActiveTrackHeight: 0,
+  );
+}
+
+/// A slider's handle: a sixteen-pixel disc, paper edged with a hairline
+/// and a slight shadow on light, ink on dark, a little larger while held.
+class AltSliderThumb extends SliderComponentShape {
+  const AltSliderThumb({required this.dark, required this.edge});
+  final bool dark;
+  final Color edge;
+  static const radius = 8.0;
+
+  @override
+  Size getPreferredSize(bool isEnabled, bool isDiscrete) =>
+      const Size.fromRadius(radius);
+
+  @override
+  void paint(
+    PaintingContext context,
+    Offset center, {
+    required Animation<double> activationAnimation,
+    required Animation<double> enableAnimation,
+    required bool isDiscrete,
+    required TextPainter labelPainter,
+    required RenderBox parentBox,
+    required SliderThemeData sliderTheme,
+    required TextDirection textDirection,
+    required double value,
+    required double textScaleFactor,
+    required Size sizeWithOverflow,
   }) {
-    final rect = getPreferredRect(
-      parentBox: parentBox,
-      offset: offset,
-      sliderTheme: sliderTheme,
-      isEnabled: isEnabled,
-      isDiscrete: isDiscrete,
-    );
-    final active = Color.lerp(
-      sliderTheme.disabledActiveTrackColor,
-      sliderTheme.activeTrackColor,
-      enableAnimation.value,
-    )!;
-    final inactive = Color.lerp(
-      sliderTheme.disabledInactiveTrackColor,
-      sliderTheme.inactiveTrackColor,
-      enableAnimation.value,
-    )!;
-    final ltr = textDirection == TextDirection.ltr;
-    const outer = Radius.circular(12), inner = Radius.circular(2);
-    final left = Rect.fromLTRB(
-      rect.left,
-      rect.top,
-      math.max(rect.left, thumbCenter.dx - 6),
-      rect.bottom,
-    );
-    final right = Rect.fromLTRB(
-      math.min(rect.right, thumbCenter.dx + 6),
-      rect.top,
-      rect.right,
-      rect.bottom,
-    );
-    if (!left.isEmpty) {
-      context.canvas.drawRRect(
-        RRect.fromRectAndCorners(
-          left,
-          topLeft: outer,
-          bottomLeft: outer,
-          topRight: inner,
-          bottomRight: inner,
+    final canvas = context.canvas;
+    final disc = Path()
+      ..addOval(
+        Rect.fromCircle(
+          center: center,
+          radius: radius * (1 + .12 * activationAnimation.value),
         ),
-        Paint()..color = ltr ? active : inactive,
       );
-    }
-    if (!right.isEmpty) {
-      context.canvas.drawRRect(
-        RRect.fromRectAndCorners(
-          right,
-          topLeft: inner,
-          bottomLeft: inner,
-          topRight: outer,
-          bottomRight: outer,
-        ),
-        Paint()..color = ltr ? inactive : active,
-      );
-    }
-    final stopX = ltr ? rect.right - 20 : rect.left + 20;
-    if (ltr ? stopX > right.left + 2 : stopX < left.right - 2) {
-      context.canvas.drawCircle(
-        Offset(stopX, rect.center.dy),
-        2,
-        Paint()..color = sliderTheme.inactiveTickMarkColor!,
+    if (!dark) canvas.drawShadow(disc, const Color(0xFF000000), 1.5, false);
+    canvas.drawPath(
+      disc,
+      Paint()
+        ..color = Color.lerp(
+          sliderTheme.disabledThumbColor,
+          sliderTheme.thumbColor,
+          enableAnimation.value,
+        )!,
+    );
+    if (!dark) {
+      canvas.drawPath(
+        disc,
+        Paint()
+          ..color = edge
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1,
       );
     }
   }
+}
+
+/// Three quarters of a ring, two pixels wide with round ends, turning once
+/// in 900 ms.
+class _RingPainter extends CustomPainter {
+  _RingPainter(this.pace, this.color) : super(repaint: pace);
+  final AltPace pace;
+  final Color color;
+  static const _turn = 900000;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final progress = pace.elapsed.inMicroseconds % _turn / _turn;
+    const stroke = 2.0;
+    final rect = (Offset.zero & size).deflate(
+      stroke / 2 + size.shortestSide * .1,
+    );
+    canvas.drawArc(
+      rect,
+      progress * math.pi * 2,
+      math.pi * 1.5,
+      false,
+      Paint()
+        ..color = color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = stroke
+        ..strokeCap = StrokeCap.round,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_RingPainter old) => color != old.color;
 }

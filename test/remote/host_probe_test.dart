@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:altranscribe/data/services/remote/paired_devices.dart';
+import 'package:altranscribe/data/services/files/text_cleanup.dart';
 import 'package:altranscribe/data/services/remote/remote_protocol.dart';
 import 'package:altranscribe/data/services/remote/shared_host.dart';
 import 'package:altranscribe/features/transcription/realtime_controller.dart';
@@ -15,6 +16,8 @@ import 'remote_test.dart' show startHost;
 /// Keeps the last settings the controller saved.
 class SettingsStore extends MemoryStore {
   Map<String, Object?> saved = {};
+  @override
+  Future<Map<String, dynamic>> loadSettings() async => Map.of(saved);
   @override
   Future<void> saveSettings(Map<String, Object?> value) async =>
       saved = Map.of(value);
@@ -79,38 +82,58 @@ class SlowHost {
   }
 }
 
-RealtimeController savingController(SettingsStore store) => RealtimeController(
-  audio: FakeAudio(),
-  engine: FakeEngine(),
+RealtimeController savingController(SettingsStore store) => testController(
   store: store,
-  translator: FakeTranslator(),
   recordSummarizer: FakeTranslator(),
   catalog: FakeModelCatalog(),
   credentials: MemoryCredentials(),
 )..initialized = true;
 
 void main() {
-  test('probing a host refreshes its status, name and shared model', () async {
+  test('after a stale probe the new host alone is refreshed and remembered offline', () async {
+    final slow = await SlowHost.start('a' * 43);
+    addTearDown(() => slow.server.close(force: true));
     final host = SharedHost(engine: FakeEngine(), translator: FakeTranslator());
     await startHost(host);
     addTearDown(() async {
       await host.stop();
       host.dispose();
     });
-    final live = fakeController()..useRemote = true;
+    final token = (await host.devices.create('Client')).token;
+    final store = SettingsStore();
+    final live = savingController(store)..useRemote = true;
     addTearDown(live.dispose);
     live.remoteConnection
-      ..address = host.address
-      ..token = (await host.devices.create('Client')).token
-      ..name = 'Old name';
-    expect(live.hostStatus, HostStatus.unknown);
+      ..address = slow.address
+      ..token = slow.token
+      ..name = 'Host A'
+      ..hostId = 'host-a';
+
+    final stale = live.probeHost(discover: false);
+    await slow.asked.future;
+    await live.connectRemote(
+      host.address,
+      token,
+      '',
+      hostId: host.devices.hostId,
+    );
+    slow.release.complete();
+    await stale;
+
+    expect(live.remoteConnection.address, host.address);
+    expect(live.remoteConnection.hostId, host.devices.hostId);
+    expect(live.remoteConnection.name, 'Test host');
+    expect(live.remoteConnection.info!['hostId'], host.devices.hostId);
+    expect(live.hostLlmModel, 'test-llm');
+    expect(store.saved['remoteAddress'], host.address);
+    expect(store.saved['remoteHostId'], host.devices.hostId);
+    expect(store.saved['remoteName'], 'Test host');
+    live.remoteConnection.name = 'Old name';
     await live.probeHost(discover: false);
     expect(live.hostStatus, HostStatus.online);
     expect(live.hostSeen, isNotNull);
     expect(live.remoteConnection.name, 'Test host');
     expect(live.remoteConnection.hostId, host.devices.hostId);
-    expect(live.hostLlmModel, 'test-llm');
-    expect(live.sessionLlmModel, 'test-llm');
     expect(host.devices.devices.single.lastSeen, isNotNull);
 
     await host.stop();
@@ -123,84 +146,53 @@ void main() {
     );
   });
 
-  test(
-    'a probe that answers after the host changed cannot rewrite the new one',
-    () async {
-      final slow = await SlowHost.start('a' * 43);
-      addTearDown(() => slow.server.close(force: true));
-      final host = SharedHost(
-        engine: FakeEngine(),
-        translator: FakeTranslator(),
-      );
-      await startHost(host);
-      addTearDown(() async {
-        await host.stop();
-        host.dispose();
-      });
-      final token = (await host.devices.create('Client')).token;
-      final store = SettingsStore();
-      final live = savingController(store)..useRemote = true;
-      addTearDown(live.dispose);
-      live.remoteConnection
-        ..address = slow.address
-        ..token = slow.token
-        ..name = 'Host A'
-        ..hostId = 'host-a';
+  test('forgetting during a stale probe survives restart without changing destinations', () async {
+    final slow = await SlowHost.start('a' * 43);
+    addTearDown(() => slow.server.close(force: true));
+    final store = SettingsStore();
+    final live = savingController(store)..useRemote = true;
+    addTearDown(live.dispose);
+    live.remoteConnection
+      ..address = slow.address
+      ..token = slow.token
+      ..name = 'Host A'
+      ..hostId = 'host-a';
 
-      final stale = live.probeHost(discover: false);
-      await slow.asked.future;
-      await live.connectRemote(
-        host.address,
-        token,
-        '',
-        hostId: host.devices.hostId,
-      );
-      slow.release.complete();
-      await stale;
+    final stale = live.probeHost(discover: false);
+    await slow.asked.future;
+    await live.forgetHost();
+    slow.release.complete();
+    await stale;
 
-      expect(live.remoteConnection.address, host.address);
-      expect(live.remoteConnection.hostId, host.devices.hostId);
-      expect(live.remoteConnection.name, 'Test host');
-      expect(live.remoteConnection.info!['hostId'], host.devices.hostId);
-      expect(live.hostLlmModel, 'test-llm');
-      expect(store.saved['remoteAddress'], host.address);
-      expect(store.saved['remoteHostId'], host.devices.hostId);
-      expect(store.saved['remoteName'], 'Test host');
-      // The next check still recognises the new host.
-      await live.probeHost(discover: false);
-      expect(live.hostStatus, HostStatus.online);
-    },
-  );
-
-  test(
-    'forgetting the host while a probe is out leaves nothing of it',
-    () async {
-      final slow = await SlowHost.start('a' * 43);
-      addTearDown(() => slow.server.close(force: true));
-      final store = SettingsStore();
-      final live = savingController(store)..useRemote = true;
-      addTearDown(live.dispose);
-      live.remoteConnection
-        ..address = slow.address
-        ..token = slow.token
-        ..name = 'Host A'
-        ..hostId = 'host-a';
-
-      final stale = live.probeHost(discover: false);
-      await slow.asked.future;
-      await live.forgetHost();
-      slow.release.complete();
-      await stale;
-
-      expect(live.remoteConnection.address, isEmpty);
-      expect(live.remoteConnection.name, isEmpty);
-      expect(live.remoteConnection.hostId, isEmpty);
-      expect(live.remoteConnection.info, isNull);
-      expect(live.hostStatus, HostStatus.unknown);
-      expect(store.saved['remoteName'], '');
-      expect(store.saved['remoteHostId'], '');
-    },
-  );
+    expect(live.remoteConnection.address, isEmpty);
+    expect(live.remoteConnection.name, isEmpty);
+    expect(live.remoteConnection.hostId, isEmpty);
+    expect(live.remoteConnection.info, isNull);
+    expect(live.hostStatus, HostStatus.unknown);
+    expect(store.saved['remoteName'], '');
+    expect(store.saved['remoteHostId'], '');
+    expect(live.remoteHostMissing, isTrue);
+    final reopened = savingController(store)..initialized = false;
+    addTearDown(reopened.dispose);
+    await reopened.initialize();
+    expect(reopened.remoteHostMissing, isTrue);
+    await reopened.startFiles(
+      paths: ['a.wav'],
+      language: 'en',
+      summaryLanguage: 'en',
+      options: const CleanupOptions(),
+    );
+    await reopened.start(microphone: true, system: false, language: 'en');
+    expect(reopened.active, isFalse);
+    expect(reopened.error, isNull);
+    expect(reopened.records, isEmpty);
+    expect((reopened.audio as FakeAudio).options, isNull);
+    reopened.useRemote = false;
+    expect(reopened.remoteHostMissing, isFalse);
+    await reopened.start(microphone: true, system: false, language: 'en');
+    expect(reopened.phase, SessionPhase.listening);
+    await reopened.stop();
+  });
 
   test(
     'a connection that answers after a local session started leaves it alone',

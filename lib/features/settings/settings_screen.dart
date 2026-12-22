@@ -15,10 +15,12 @@ import 'package:altranscribe/features/transcription/realtime_controller.dart';
 import 'package:altranscribe/features/settings/audio_settings_dialog.dart';
 import 'package:altranscribe/features/settings/model_settings_dialog.dart';
 import 'package:altranscribe/features/settings/translation_settings_dialog.dart';
-import 'package:altranscribe/features/settings/context_settings_dialog.dart';
 import 'package:altranscribe/features/settings/caption_settings_dialog.dart';
 
 import 'package:altranscribe/shared/ui/page_layout.dart';
+import 'package:altranscribe/shared/ui/controls.dart';
+import 'package:altranscribe/data/models/transcript_record.dart';
+import 'package:altranscribe/shared/ui/transcript_tile.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({
@@ -79,19 +81,14 @@ class SettingsScreen extends StatelessWidget {
       builder: (_) => CaptionSettingsDialog(controller: live, english: english),
     );
 
-    Future<void> contextSettings() => showAltDialog<void>(
-      context: context,
-      builder: (_) => ContextSettingsDialog(controller: live, english: english),
-    );
-
     Future<void> privacyDialog() => showAltDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
-        icon: const Icon(AltIcons.shield),
         title: Text(t('privacy')),
         content: Text('${t('storedLocally')}\n\n${t('processingPrivacy')}'),
         actions: [
           TextButton(
+            clipBehavior: Clip.none,
             onPressed: () => Navigator.pop(context),
             child: Text(t('done')),
           ),
@@ -125,220 +122,212 @@ class SettingsScreen extends StatelessWidget {
       }
     }
 
-    return pageStack([
-      pageColumns(
-        context,
-        pagePanel(
-          context,
-          pageStack([
-            Text(t('appearance'), style: text.titleMedium),
-            pageStack([
-              Text(
-                t('interfaceLanguage'),
-                style: text.labelLarge?.copyWith(
-                  color: colors.onSurfaceVariant,
-                ),
-              ),
-              AltButtonGroup(
-                items: const [
-                  AltGroupItem('简体中文', key: Key('interface-zh')),
-                  AltGroupItem('English', key: Key('interface-en')),
-                ],
-                selected: {english ? 1 : 0},
-                onPressed: (i) => onLocale(i == 1),
-              ),
-            ], gap: 8),
-            pageStack([
-              Text(
-                t('themeLabel'),
-                style: text.labelLarge?.copyWith(
-                  color: colors.onSurfaceVariant,
-                ),
-              ),
-              AltButtonGroup(
-                items: [
-                  AltGroupItem(t('light'), icon: AltIcons.lightMode),
-                  AltGroupItem(t('dark'), icon: AltIcons.darkMode),
-                  AltGroupItem(t('system'), icon: AltIcons.brightnessAuto),
-                ],
-                selected: {
-                  themeMode == ThemeMode.light
-                      ? 0
-                      : themeMode == ThemeMode.dark
-                      ? 1
-                      : 2,
-                },
-                onPressed: (i) => onTheme(
-                  [ThemeMode.light, ThemeMode.dark, ThemeMode.system][i],
-                ),
-              ),
-            ], gap: 8),
-            pageStack([
-              Text(
-                t('palette'),
-                style: text.labelLarge?.copyWith(
-                  color: colors.onSurfaceVariant,
-                ),
-              ),
-              AltButtonGroup(
-                items: [
-                  AltGroupItem(t('amber'), key: const Key('palette-amber')),
-                  AltGroupItem(
-                    t('baseline'),
-                    key: const Key('palette-baseline'),
-                  ),
-                ],
-                selected: {palette.index},
-                onPressed: (i) => onPalette(AppPalette.values[i]),
-              ),
-            ], gap: 8),
-            Row(
-              children: [
-                Expanded(child: Text(t('reduceMotion'), style: text.bodyLarge)),
-                const SizedBox(width: 16),
-                Switch(
-                  key: const Key('reduce-motion'),
-                  value: reduceMotion,
-                  onChanged: onMotion,
-                ),
-              ],
-            ),
-          ]),
-          padding: const EdgeInsets.all(16),
-        ),
-        pagePanel(
-          context,
-          pageStack([
-            Text(t('subtitleSize'), style: text.titleMedium),
-            pagePanel(
-              context,
-              pageStack([
-                Text(
-                  t('captionPreview'),
-                  style: text.bodyLarge?.copyWith(
-                    fontSize: captionSize,
-                    height: 1.45,
-                    letterSpacing: .2,
-                  ),
-                ),
-                Text(
-                  'Make the conversation clear.',
-                  style: text.bodyLarge?.copyWith(
-                    fontSize: captionSize,
-                    height: 1.45,
-                    letterSpacing: .2,
-                    fontWeight: FontWeight.w500,
-                    color: colors.primary,
-                  ),
-                ),
-              ], gap: 6),
-              radius: altInnerRadius,
-              padding: const EdgeInsets.all(20),
-              color: colors.surfaceContainerHighest,
-            ),
-            Row(
-              children: [
-                Icon(
-                  AltIcons.textDecrease,
-                  size: 20,
-                  color: colors.onSurfaceVariant,
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: sliderWithLocalOverlay(
-                    Slider(
-                      key: const Key('caption-size'),
-                      value: captionSize,
-                      min: 16,
-                      max: 36,
-                      divisions: 10,
-                      label: '${captionSize.round()}',
-                      onChanged: onCaptionSize,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Icon(AltIcons.textIncrease, color: colors.onSurfaceVariant),
-                const SizedBox(width: 12),
-                SizedBox(
-                  width: 40,
-                  child: Text(
-                    '${captionSize.round()}px',
-                    textAlign: TextAlign.right,
-                    style: text.labelLarge?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ]),
-          padding: const EdgeInsets.all(16),
-        ),
-      ),
-      pagePanel(
-        context,
-        pageStack([
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
-            child: Text(t('modelSettings'), style: text.titleMedium),
+    final narrow = MediaQuery.sizeOf(context).width < 600;
+    final link = TextButton.styleFrom(
+      textStyle: text.bodySmall,
+      visualDensity: VisualDensity.compact,
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+    );
+    return pageStack(gap: AltGap.xxl, [
+      AltSection(
+        title: t('modelSettings'),
+        children: [
+          AltRow(
+            key: const ValueKey('settings-audioSettings'),
+            name: t('audioSettings'),
+            value: audioSummary,
+            onTap: audioSettings,
           ),
-          for (final entry in [
-            ('audioSettings', AltIcons.graphicEq, audioSummary, audioSettings),
-            ('modelsEntry', AltIcons.memory, modelSummary, modelSettings),
-            (
-              'translationSettings',
-              AltIcons.translate,
-              llmSummary,
-              translationSettings,
-            ),
-            (
-              'contextSettings',
-              AltIcons.autoFixHigh,
-              live.translationContext.automatic
-                  ? t('contextAuto')
-                  : '${t('contextCount')}: ${live.translationContext.count}',
-              contextSettings,
-            ),
-            (
-              'floatingCaptions',
-              AltIcons.subtitles,
-              t('captionSettingsSummary'),
-              captionSettings,
-            ),
-            ('privacy', AltIcons.shield, null, privacyDialog),
-            if (AppLog.instance.directory != null)
-              (
-                'logs',
-                AltIcons.description,
-                MobilePlatform.android
-                    ? t('shareLog')
-                    : AppLog.instance.directory!.path,
-                openLogs,
-              ),
-          ])
-            ListTile(
-              key: entry.$1 == 'floatingCaptions'
-                  ? const Key('caption-settings')
-                  : ValueKey('settings-${entry.$1}'),
-              minTileHeight: 72,
-              contentPadding: const EdgeInsets.symmetric(horizontal: 16),
-              leading: Icon(entry.$2),
-              title: Text(t(entry.$1)),
-              subtitle: entry.$3 == null ? null : Text(entry.$3!),
-              trailing: const Icon(AltIcons.chevronRight),
-              onTap: entry.$4,
-            ),
-        ], gap: 0),
+          AltRow(
+            key: const ValueKey('settings-modelsEntry'),
+            name: t('modelsEntry'),
+            value: modelSummary,
+            onTap: modelSettings,
+          ),
+          AltRow(
+            key: const ValueKey('settings-translationSettings'),
+            name: t('translationSettings'),
+            value: llmSummary,
+            onTap: translationSettings,
+          ),
+        ],
       ),
-      Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        child: Text(
-          'Altranscribe $appVersion',
-          key: const Key('app-version'),
-          style: text.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+      AltSection(
+        title: t('captions'),
+        children: [
+          // A line of the session as it will read, at the size chosen.
+          _TranscriptPreview(size: captionSize, english: english),
+          AltSliderRow(
+            name: t('subtitleSize'),
+            value: '${captionSize.round()}',
+            stacked: narrow,
+            lessIcon: AltIcons.textDecrease,
+            moreIcon: AltIcons.textIncrease,
+            lessTooltip: t('smallerCaptions'),
+            moreTooltip: t('largerCaptions'),
+            less: captionSize > 16
+                ? () => onCaptionSize(captionSize - 2)
+                : null,
+            more: captionSize < 36
+                ? () => onCaptionSize(captionSize + 2)
+                : null,
+            slider: sliderWithLocalOverlay(
+              Slider(
+                key: const Key('caption-size'),
+                value: captionSize,
+                min: 16,
+                max: 36,
+                divisions: 10,
+                onChanged: onCaptionSize,
+              ),
+            ),
+          ),
+          AltRow(
+            key: const Key('caption-settings'),
+            name: t('floatingCaptions'),
+            onTap: captionSettings,
+          ),
+        ],
+      ),
+      AltSection(
+        title: t('appearance'),
+        children: [
+          AltRow(
+            name: t('interfaceLanguage'),
+            stacked: narrow,
+            control: AltButtonGroup(
+              stretch: narrow,
+              items: const [
+                AltGroupItem('简体中文', key: Key('interface-zh')),
+                AltGroupItem('English', key: Key('interface-en')),
+              ],
+              selected: {english ? 1 : 0},
+              onPressed: (i) => onLocale(i == 1),
+            ),
+          ),
+          AltRow(
+            name: t('themeLabel'),
+            stacked: narrow,
+            control: AltButtonGroup(
+              stretch: narrow,
+              items: [
+                // A phone has room for the three words, not for their icons.
+                AltGroupItem(
+                  t('light'),
+                  icon: narrow ? null : AltIcons.lightMode,
+                ),
+                AltGroupItem(
+                  t('dark'),
+                  icon: narrow ? null : AltIcons.darkMode,
+                ),
+                AltGroupItem(
+                  t('system'),
+                  icon: narrow ? null : AltIcons.brightnessAuto,
+                ),
+              ],
+              selected: {
+                themeMode == ThemeMode.light
+                    ? 0
+                    : themeMode == ThemeMode.dark
+                    ? 1
+                    : 2,
+              },
+              onPressed: (i) => onTheme(
+                [ThemeMode.light, ThemeMode.dark, ThemeMode.system][i],
+              ),
+            ),
+          ),
+          AltRow(
+            name: t('palette'),
+            stacked: narrow,
+            control: AltButtonGroup(
+              stretch: narrow,
+              items: [
+                AltGroupItem(t('amber'), key: const Key('palette-amber')),
+                AltGroupItem(t('baseline'), key: const Key('palette-baseline')),
+              ],
+              selected: {palette.index},
+              onPressed: (i) => onPalette(AppPalette.values[i]),
+            ),
+          ),
+          AltRow(
+            name: t('reduceMotion'),
+            control: AltSwitch(
+              key: const Key('reduce-motion'),
+              value: reduceMotion,
+              onChanged: onMotion,
+            ),
+          ),
+        ],
+      ),
+      pageInset(
+        Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: AltGap.s,
+          children: [
+            Text(
+              'Altranscribe $appVersion',
+              key: const Key('app-version'),
+              style: text.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+            ),
+            TextButton(
+              clipBehavior: Clip.none,
+              key: const ValueKey('settings-privacy'),
+              style: link,
+              onPressed: privacyDialog,
+              child: Text(t('privacy')),
+            ),
+            if (AppLog.instance.directory != null)
+              TextButton(
+                clipBehavior: Clip.none,
+                key: const ValueKey('settings-logs'),
+                style: link,
+                onPressed: openLogs,
+                child: Text(t(MobilePlatform.android ? 'shareLog' : 'logs')),
+              ),
+          ],
         ),
       ),
     ]);
+  }
+}
+
+/// A line of a live session, set as the session sets it: the spoken text a
+/// step back and its translation in ink. It keeps the room the largest size
+/// takes at this width, so the slider under it never moves while dragged.
+class _TranscriptPreview extends StatelessWidget implements AltRowLike {
+  const _TranscriptPreview({required this.size, required this.english});
+  final double size;
+  final bool english;
+
+  @override
+  Widget build(BuildContext context) {
+    final line = TranscriptLine(
+      source: 'microphone',
+      startMs: 0,
+      endMs: 2400,
+      text: english ? '让对话清晰可见。' : 'Make the conversation clear.',
+      translation: english ? 'Make the conversation clear.' : '让对话清晰可见。',
+      translationStatus: 'done',
+    );
+    TranscriptTile tile(double size) =>
+        TranscriptTile(english: english, captionSize: size, line: line);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: AltGap.xs),
+      child: Stack(
+        children: [
+          Visibility(
+            visible: false,
+            maintainSize: true,
+            maintainAnimation: true,
+            maintainState: true,
+            child: ExcludeSemantics(child: tile(36)),
+          ),
+          Positioned.fill(
+            child: Align(alignment: Alignment.topLeft, child: tile(size)),
+          ),
+        ],
+      ),
+    );
   }
 }

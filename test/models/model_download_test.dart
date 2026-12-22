@@ -91,16 +91,6 @@ void main() {
     expect(catalog.downloadError, isNull);
   });
 
-  test('HTTP failure leaves no model or temporary download', () async {
-    server.listen((request) async {
-      request.response.statusCode = 403;
-      await request.response.close();
-    });
-    expect(await catalog.download(model), isFalse);
-    expect(catalog.downloadError, 'modelDownloadFailed');
-    expect(directory.listSync(), isEmpty);
-  });
-
   test('truncated transfer cannot become an available model', () async {
     server.listen((request) async {
       request.response.add(bytes.take(32).toList());
@@ -120,6 +110,7 @@ void main() {
       });
       final download = catalog.download(model);
       await requested.future;
+      await expectLater(catalog.download(model), throwsStateError);
       catalog.cancelDownload();
       expect(await download.timeout(const Duration(seconds: 2)), isFalse);
       expect(catalog.downloadError, isNull);
@@ -127,14 +118,6 @@ void main() {
       expect(directory.listSync(), isEmpty);
     },
   );
-
-  test('a second download is refused while one is active', () async {
-    final first = catalog.download(model);
-    await expectLater(catalog.download(model), throwsStateError);
-    catalog.cancelDownload();
-    expect(await first, isFalse);
-    expect(directory.listSync(), isEmpty);
-  });
 
   /// A catalog that reconnects at once and treats 300 ms of silence as a
   /// stall.
@@ -181,15 +164,6 @@ void main() {
     });
     return seen;
   }
-
-  test('a dropped connection resumes where it stopped', () async {
-    final ranges = serve((index) => index == 0 ? 50000 : null);
-    final catalog = quick();
-    expect(await catalog.download(model), isTrue);
-    expect(ranges, [null, matches(RegExp(r'^bytes=[1-9][0-9]*-$'))]);
-    expect(await File(catalog.path(model)).readAsBytes(), bytes);
-    expect(directory.listSync(), hasLength(1));
-  });
 
   test('a stalled response reconnects and resumes', () async {
     final hold = Completer<void>();
@@ -291,38 +265,36 @@ void main() {
   }
 
   test(
-    'a busy server is tried again and the downloaded part is kept',
+    'retry exhaustion preserves the partial download for the next attempt',
     () async {
       final catalog = quick();
-      await interrupted(catalog, 50000);
-      final ranges = refuse(503, (index) => index < 2);
+      final partial = await interrupted(catalog, 50000);
+      final ranges = refuse(503, (index) => index <= ModelCatalog.retries);
+      expect(await catalog.download(model), isFalse);
+      expect(catalog.downloadError, 'modelDownloadFailed');
+      expect(ranges, hasLength(ModelCatalog.retries + 1));
+      expect(await partial.readAsBytes(), bytes.sublist(0, 50000));
       expect(await catalog.download(model), isTrue);
-      expect(ranges, List.filled(3, 'bytes=50000-'));
+      expect(ranges, everyElement('bytes=50000-'));
       expect(await File(catalog.path(model)).readAsBytes(), bytes);
     },
   );
 
   test(
-    'a server that stays unavailable keeps the partial file for later',
+    'a permanent refusal preserves both original and partial files',
     () async {
       final catalog = quick();
       final partial = await interrupted(catalog, 50000);
-      final ranges = refuse(503, (_) => true);
+      final original = File(catalog.path(model));
+      await original.writeAsBytes([1, 2, 3]);
+      final ranges = refuse(404, (_) => true);
       expect(await catalog.download(model), isFalse);
+      expect(ranges, hasLength(1));
+      expect(await partial.length(), 50000);
       expect(catalog.downloadError, 'modelDownloadFailed');
-      expect(ranges, hasLength(ModelCatalog.retries + 1));
-      expect(await partial.readAsBytes(), bytes.sublist(0, 50000));
+      expect(await original.readAsBytes(), [1, 2, 3]);
     },
   );
-
-  test('a refused request keeps what was downloaded', () async {
-    final catalog = quick();
-    final partial = await interrupted(catalog, 50000);
-    final ranges = refuse(404, (_) => true);
-    expect(await catalog.download(model), isFalse);
-    expect(ranges, hasLength(1));
-    expect(await partial.length(), 50000);
-  });
 
   test('a range the server cannot serve starts the file over', () async {
     final catalog = quick();
@@ -349,14 +321,27 @@ void main() {
     },
   );
 
-  test('a failed replacement preserves the existing file', () async {
-    final original = [1, 2, 3];
-    await File(catalog.path(model)).writeAsBytes(original);
-    server.listen((request) async {
-      request.response.statusCode = 404;
-      await request.response.close();
-    });
-    expect(await catalog.download(model), isFalse);
-    expect(await File(catalog.path(model)).readAsBytes(), original);
-  });
+  test(
+    'official Tiny download passes the pinned SHA-256 and catalog scan',
+    () async {
+      final directory = await Directory('build').createTemp('model-network-');
+      final catalog = ModelCatalog(directory);
+      try {
+        final model = ModelCatalog.models.firstWhere(
+          (item) => item.id == 'tiny',
+        );
+        expect(
+          await catalog.download(model),
+          isTrue,
+          reason: catalog.downloadError,
+        );
+        expect((await catalog.scan())[model.id], ModelAvailability.available);
+      } finally {
+        catalog.dispose();
+        await directory.delete(recursive: true);
+      }
+    },
+    skip: !const bool.fromEnvironment('MODEL_DOWNLOAD_SMOKE'),
+    timeout: const Timeout(Duration(minutes: 10)),
+  );
 }

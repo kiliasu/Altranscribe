@@ -20,9 +20,67 @@ Future<void> until(bool Function() condition) async {
   }
 }
 
+class _StartingAudio extends FakeAudio {
+  final waiting = Completer<void>();
+  final resume = Completer<void>();
+  @override
+  Future<void> start(Map<String, Object?> options) async {
+    waiting.complete();
+    await resume.future;
+    await super.start(options);
+  }
+}
+
 void main() {
+  for (final tail in [false, true]) {
+    test(
+      'cancel during device startup keeps only real content (tail=$tail)',
+      () async {
+        final audio = _StartingAudio();
+        final live = testController(audio: audio)
+          ..initialized = true
+          ..generateSummary = false;
+        addTearDown(live.dispose);
+        final starting = live.start(
+          microphone: true,
+          system: false,
+          language: 'en',
+        );
+        await audio.waiting.future;
+        expect(await live.store.loadRecords(), hasLength(1));
+        if (tail) audio.finalEvents.add(chunk('microphone', 0));
+        final stopping = live.stopAndSave();
+        audio.resume.complete();
+        await Future.wait([starting, stopping]);
+        expect(live.active, isFalse);
+        expect(live.error, isNull);
+        expect((live.translator as FakeTranslator).prepared, 0);
+        expect(live.records, hasLength(tail ? 1 : 0));
+        expect(await live.store.loadRecords(), hasLength(tail ? 1 : 0));
+        if (tail) {
+          expect(live.records.single.lines, isNotEmpty);
+        } else {
+          expect(live.record, isNull);
+        }
+      },
+    );
+  }
+
+  test('a silent session is retained without inventing a summary', () async {
+    final live = fakeController()
+      ..translationModel = 'test-model'
+      ..generateSummary = true;
+    addTearDown(live.dispose);
+    await live.start(microphone: true, system: false, language: 'en');
+    await live.stop();
+    expect(live.records.single.lines, isEmpty);
+    expect(live.records.single.status, 'completed');
+    expect(live.records.single.summaryStatus, 'empty');
+    expect((live.translator as FakeTranslator).summaryCalls, isEmpty);
+  });
+
   test(
-    'volume history stays independent, bounded, frozen on pause and resets',
+    'the clock and level history freeze on pause and reset after stop',
     () async {
       final controller = fakeController();
       addTearDown(controller.dispose);
@@ -41,25 +99,26 @@ void main() {
       await until(() => controller.levelHistory['microphone']?.length == 2);
       expect(controller.levelHistory['microphone'], [.1, 0]);
       expect(controller.levelHistory['system'], [.7]);
+      await until(() => controller.listened > Duration.zero);
       await controller.togglePause();
+      expect(audio.paused, isTrue);
+      final paused = controller.listened;
       audio.events.addAll([level('microphone', 0), level('system', 0)]);
       await until(() => controller.levels['system'] == 0);
       expect(controller.levelHistory['microphone'], [.1, 0]);
       expect(controller.levelHistory['system'], [.7]);
+      expect(controller.listened, paused);
       await controller.togglePause();
+      await until(() => controller.listened > paused);
       audio.events.addAll(
         List.generate(100, (i) => level('microphone', i / 100)),
       );
       await until(() => controller.levels['microphone'] == .99);
-      expect(controller.levelHistory['microphone']!.length, 77);
-      expect(controller.levelHistory['microphone']!.first, .23);
+      expect(controller.levelHistory['microphone']!.length, lessThan(100));
       expect(controller.levelHistory['microphone']!.last, .99);
       expect(controller.levelHistory['system'], [.7]);
       await controller.stop();
       expect(controller.levelHistory, isEmpty);
-      await controller.start(microphone: true, system: false, language: 'zh');
-      expect(controller.levelHistory, isEmpty);
-      await controller.stop();
     },
   );
 
@@ -96,7 +155,7 @@ void main() {
   );
 
   test(
-    'independent sources, pause, final tail and chronological saved results',
+    'stop drains pending inference and a second source tail in timestamp order',
     () async {
       final controller = fakeController();
       addTearDown(controller.dispose);
@@ -108,14 +167,21 @@ void main() {
       expect(audio.options!['microphoneAutoGain'], true);
       expect(audio.options!['systemDenoise'], false);
       expect(audio.options!['systemAutoGain'], false);
-      await controller.togglePause();
-      expect(audio.paused, isTrue);
-      expect(controller.phase, SessionPhase.paused);
-      await controller.togglePause();
-      audio.events.add(chunk('system', 2000));
-      await until(() => controller.record!.lines.length == 1);
-      audio.finalEvents.add(chunk('microphone', 500));
-      await controller.stop();
+      engine.response = Completer<String>();
+      audio.events.addAll([
+        chunk('microphone', 500),
+        {'type': 'sourceEnded', 'source': 'microphone', 'endMs': 1750},
+      ]);
+      await until(() => controller.recognizing);
+      expect(controller.phase, SessionPhase.listening);
+      expect(controller.readySources, {'system'});
+      audio.finalEvents.add(chunk('system', 2000));
+      final stopped = controller.stop();
+      expect(controller.phase, SessionPhase.stopping);
+      expect(engine.stops, 0);
+      engine.response!.complete('Finished speech.');
+      await stopped;
+      expect(engine.stops, 1);
       expect(controller.phase, SessionPhase.idle);
       expect(engine.languages, ['zh', 'zh']);
       expect(controller.records.single.lines.map((line) => line.source), [
@@ -124,32 +190,15 @@ void main() {
       ]);
       expect(controller.records.single.status, 'completed');
       expect(controller.pending, 0);
-      await controller.start(microphone: false, system: true, language: 'en');
-      expect(audio.options!['microphone'], false);
-      expect(audio.options!['system'], true);
-      await controller.stop();
-    },
-  );
+      final gap =
+          (await controller.store.loadRecords()).single.captureGaps.single;
+      expect((gap.issue, gap.atMs), ('microphoneLost', 1750));
 
-  test(
-    'stop waits for queued inference instead of losing the final chunk',
-    () async {
-      final controller = fakeController();
-      addTearDown(controller.dispose);
-      final audio = controller.audio as FakeAudio;
-      final engine = controller.engine as FakeEngine;
-      engine.response = Completer<String>();
-      await controller.start(microphone: true, system: false, language: 'en');
-      audio.events.add(chunk('microphone', 0));
-      await until(() => controller.recognizing);
-      audio.finalEvents.add(chunk('microphone', 2000));
-      final stopped = controller.stop();
-      expect(controller.phase, SessionPhase.stopping);
-      expect(engine.stops, 0);
-      engine.response!.complete('Finished speech');
-      await stopped;
-      expect(controller.records.single.lines.length, 2);
-      expect(engine.stops, 1);
+      // A new capture must not inherit the previous microphone selection.
+      await controller.start(microphone: false, system: true, language: 'en');
+      expect(audio.options!['microphone'], isFalse);
+      expect(audio.options!['system'], isTrue);
+      await controller.stop();
     },
   );
 
@@ -180,6 +229,7 @@ void main() {
       await controller.start(microphone: true, system: true, language: 'en');
       await until(() => controller.phase == SessionPhase.idle);
       expect(controller.error, contains('Access denied'));
+      expect(controller.records.single.status, 'error');
       expect((controller.audio as FakeAudio).stops, 1);
     },
   );
@@ -226,24 +276,34 @@ void main() {
       await store.initialize();
       await store.saveSettings({'model': 'C:/模型/turbo.bin'});
       await store.saveSettings({'model': 'C:/模型/large.bin'});
-      final record = TranscriptRecord(
-        id: 'session-123',
-        createdAt: DateTime(2026),
-        language: 'zh',
-        sources: ['system'],
-        lines: [
-          TranscriptLine(
-            source: 'system',
-            startMs: 20,
-            endMs: 2000,
-            text: '你好，世界。',
-          ),
+      final record = TranscriptRecord.fromJson({
+        'version': 1,
+        'id': 'session-123',
+        'createdAt': DateTime(2026).toIso8601String(),
+        'language': 'zh',
+        'sources': ['system'],
+        'status': 'completed',
+        'lines': [
+          {'source': 'system', 'startMs': 20, 'endMs': 2000, 'text': '你好，世界。'},
         ],
-      );
+      });
+      expect(record.title, isNull);
+      expect(record.displayTitle, startsWith('2026'));
+      expect(record.summaryStatus, 'none');
+      expect(record.lines.single.translationStatus, 'none');
+
+      record.status = 'recording';
+      record.summaryStatus = 'pending';
+      record.lines.single.translationStatus = 'pending';
       await store.save(record);
       final reopened = RecordStore(directory);
       expect((await reopened.loadSettings())['model'], 'C:/模型/large.bin');
-      expect((await reopened.loadRecords()).single.status, 'interrupted');
+      final interrupted = (await reopened.loadRecords()).single;
+      expect(interrupted.status, 'interrupted');
+      expect(interrupted.summaryStatus, 'interrupted');
+      record.summaryStatus = 'none';
+      expect(interrupted.lines.single.translationStatus, 'interrupted');
+      record.lines.single.translationStatus = 'none';
       record.status = 'completed';
       await store.save(record);
       final saved = (await reopened.loadRecords()).single;

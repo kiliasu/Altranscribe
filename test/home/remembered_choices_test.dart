@@ -10,6 +10,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../support/fakes.dart';
 
+import 'package:altranscribe/shared/ui/controls.dart';
+
 /// Keeps settings in memory, and gives them back at once as a file would.
 class RememberingStore extends MemoryStore {
   RememberingStore([Map<String, Object?> saved = const {}])
@@ -26,11 +28,8 @@ class RememberingStore extends MemoryStore {
   }
 }
 
-RealtimeController controller(RecordStore store) => RealtimeController(
-  audio: FakeAudio(),
-  engine: FakeEngine(),
+RealtimeController controller(RecordStore store) => testController(
   store: store,
-  translator: FakeTranslator(),
   recordSummarizer: FakeTranslator(),
   catalog: FakeModelCatalog(),
 )..initialized = true;
@@ -68,10 +67,7 @@ void main() {
   testWidgets('the app opens the way it was left and keeps each new choice', (
     tester,
   ) async {
-    tester.view.physicalSize = const Size(1200, 900);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
+    useWindow(tester, const Size(1200, 900));
     final store = RememberingStore({
       'interface': {
         'english': true,
@@ -95,15 +91,11 @@ void main() {
       Theme.of(tester.element(find.byType(Scaffold))).brightness,
       Brightness.dark,
     );
-    expect(
-      tester.widget<Switch>(find.byKey(const Key('translate'))).value,
-      isFalse,
-    );
     expect(find.text('日本語'), findsOneWidget);
     expect(store.writes, 0);
 
     // Turning translation on and adding the microphone are written at once.
-    await tester.tap(find.byKey(const Key('translate')));
+    await tester.tap(find.byKey(const Key('translate-chip')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('microphone')));
     await tester.pumpAndSettle();
@@ -120,6 +112,14 @@ void main() {
     live.notifyListeners();
     await tester.pumpAndSettle();
     expect(store.writes, writes);
+
+    // Change the input independently of the app and target languages.
+    await tester.tap(find.byKey(const Key('source-language')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('简体中文').last);
+    await tester.pumpAndSettle();
+    expect((store.saved['interface']! as Map)['source'], 'zh');
+    expect((store.saved['interface']! as Map)['target'], 'en');
 
     // The language and the look are kept as well.
     await tester.tap(find.text('Settings').last);
@@ -139,16 +139,57 @@ void main() {
     await tester.pump();
     expect(find.text('转录'), findsWidgets);
     expect(
+      find.descendant(
+        of: find.byKey(const Key('source-language')),
+        matching: find.text('简体中文'),
+      ),
+      findsOneWidget,
+    );
+    expect(
       Theme.of(tester.element(find.byType(Scaffold))).brightness,
       Brightness.light,
     );
     expect(
-      tester.widget<Switch>(find.byKey(const Key('translate'))).value,
+      tester.widget<AltSwitch>(find.byKey(const Key('translate-chip'))).value,
       isTrue,
     );
     await tester.pumpWidget(const SizedBox());
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'refinement and spellings survive leaving before starting a task',
+    (tester) async {
+      useWindow(tester, const Size(1186, 813));
+      final store = RememberingStore();
+      final live = controller(store);
+      addTearDown(live.dispose);
+      await tester.pumpWidget(AltranscribeApp(realtime: live));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('文件').first);
+      await tester.pumpAndSettle();
+      final refine = find.byKey(const Key('refine'));
+      await tester.ensureVisible(refine);
+      await tester.tap(refine);
+      await tester.pumpAndSettle();
+      final saved = store.saved['interface']! as Map;
+      expect(saved['fileOptions'], [true, true, true, false]);
+      final option = find.byKey(const Key('file-option-3'));
+      await tester.ensureVisible(option);
+      await tester.tap(option);
+      await tester.pumpAndSettle();
+      final spellings = find.byKey(const Key('preferred-spellings'));
+      await tester.ensureVisible(spellings);
+      await tester.enterText(spellings, 'Neverland');
+      await tester.pumpWidget(const SizedBox());
+      final next = controller(RememberingStore(store.saved));
+      addTearDown(next.dispose);
+      await tester.pumpWidget(AltranscribeApp(realtime: next));
+      await tester.pumpAndSettle();
+      expect(tester.widget<AltChoice>(option).selected, isTrue);
+      expect(tester.widget<TextFormField>(spellings).initialValue, 'Neverland');
+    },
+  );
 
   testWidgets('a first run follows the system language only when asked to', (
     tester,

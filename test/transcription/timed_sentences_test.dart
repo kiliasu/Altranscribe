@@ -46,24 +46,6 @@ class TimedEngine extends FakeEngine implements TimedSpeechEngine {
 }
 
 void main() {
-  test('sentences take their words\' times, whatever the punctuation', () {
-    final timed = timedSentences(
-      'Good morning, everyone. Today we start chapter three!',
-      [
-        ...words('good morning everyone', 1000),
-        ...words('today we start chapter three', 5000),
-      ],
-      9000,
-    );
-    expect(timed.map((s) => s.text), [
-      'Good morning, everyone.',
-      'Today we start chapter three!',
-    ]);
-    expect([timed[0].startMs, timed[0].endMs], [1000, 1850]);
-    expect([timed[1].startMs, timed[1].endMs], [5000, 6450]);
-    expect(timed.any((s) => s.estimated), isFalse);
-  });
-
   test('Chinese is timed character by character', () {
     final timed = timedSentences('大家好。我们开始吧！', [
       for (final (i, character) in '大家好我们开始吧'.split('').indexed)
@@ -100,7 +82,7 @@ void main() {
         lines: [],
       );
       final engine = TimedEngine([
-        TimedTranscript('Welcome back. Last time we saw', [
+        TimedTranscript('Welcome, back! Last time we saw', [
           ...words('welcome back', 2000),
           ...words('last time we saw', 26000),
         ]),
@@ -119,7 +101,7 @@ void main() {
               );
       expect(ok, isTrue);
       expect(record.lines.map((line) => line.text), [
-        'Welcome back.',
+        'Welcome, back!',
         // Cut at a pause mid-sentence, the halves join again.
         'Last time we saw how vectors add.',
         'Now matrices.',

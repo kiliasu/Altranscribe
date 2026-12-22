@@ -2,11 +2,19 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
+
+import 'package:altranscribe/shared/platform/windows_proxy.dart';
+
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show kDebugMode;
+
+import 'package:altranscribe/data/services/audio/speech_detector.dart';
 import 'package:altranscribe/data/services/cloud/cloud_provider.dart';
 import 'package:altranscribe/data/services/cloud/credential_store.dart';
+import 'package:altranscribe/data/services/cloud/gemini_transcript.dart';
+import 'package:altranscribe/data/services/cloud/gemini_translation_progress.dart';
 
 class CloudLiveText {
   const CloudLiveText({
@@ -22,6 +30,7 @@ class CloudLiveText {
     this.continues = false,
     this.translationFinalized,
     this.timingEstimated = false,
+    this.alignmentUncertain = false,
   });
   final String id, source, text;
   final String? translation;
@@ -29,7 +38,7 @@ class CloudLiveText {
   final bool finalized, continuous, continues;
   final bool serverConfirmed;
   final bool? translationFinalized;
-  final bool timingEstimated;
+  final bool timingEstimated, alignmentUncertain;
 }
 
 class _TranslationWindow {
@@ -53,36 +62,113 @@ class CloudLive {
     required this.targetLanguage,
     required this.onText,
     required this.onError,
+    String? model,
     this.onExpiring,
+    this.onIdleClosed,
+    this.idleAfter = const Duration(seconds: 60),
     CloudSocketConnector? connect,
+    this.speechDetector,
+    this.debugReceived,
     this.drainTimeout = const Duration(seconds: 20),
-  }) : connect =
-           connect ??
-           ((uri, headers) =>
-               WebSocket.connect(uri.toString(), headers: headers));
+  }) : model =
+           model ??
+           provider
+               .modelFor(
+                 directTranslation ? CloudTask.translate : CloudTask.live,
+               )
+               .id,
+       _connector = connect;
   final CredentialStore credentials;
   final SpeechProvider provider;
   final bool directTranslation;
+
+  /// The hosted model this connection speaks to, by the provider's name.
+  final String model;
   final String source, language;
   final String? targetLanguage;
   final void Function(CloudLiveText) onText;
   final void Function(String) onError;
   final void Function(Duration?)? onExpiring;
-  final CloudSocketConnector connect;
+
+  /// The provider closed this connection after it had gone [idleAfter]
+  /// without audio, as Google does at 120 seconds and without notice, for
+  /// one when the computer slept through a pause. Quiet expiry itself need
+  /// not stop the recording. Any one-sided text is still incomplete.
+  final void Function()? onIdleClosed;
+  final Duration idleAfter;
+  bool _idleClosed = false;
+  final CloudSocketConnector? _connector;
+  HttpClient? _opening;
+  final SpeechDetector? speechDetector;
+  final void Function(int audioMs, Object payload)? debugReceived;
   final Duration drainTimeout;
   int get sampleRate => provider == SpeechProvider.openAI ? 24000 : 16000;
   bool get atQuietBoundary => _firstMs < 0 || _quietBytes >= sampleRate * 2;
+  bool get writable =>
+      !_cancelled &&
+      !_closedByServer &&
+      _failure == null &&
+      _socket?.readyState == WebSocket.open;
+  int _sentStart = -1, _sentEnd = 0;
+  bool get hasSentAudio => _sentStart >= 0;
+  int get endMs => _sentEnd;
+  int _lastTextEnd = -1;
+  // A possible loss starts after the last completed caption, not at the
+  // much later instant the transport finally reports it is broken.
+  int get uncertainFromMs => max(0, max(_sentStart, _lastTextEnd));
   WebSocket? _socket;
   final _ready = Completer<bool>();
   Completer<void> _changed = Completer<void>();
   bool _cancelled = false, _finishing = false, _closedByServer = false;
   String? _failure;
   int _lastMs = 0, _firstMs = -1, _windowStart = 0, _windowBytes = 0;
+  bool _afterGap = false;
   int _quietBytes = 0, _sequence = 0, _pendingCommits = 0;
   bool _windowHasVoice = false, _awaitingOutput = false;
   String _input = '', _output = '';
-  DateTime? _lastTranscriptAt;
-  bool _generationCompleted = false;
+
+  bool get _interpreting =>
+      provider == SpeechProvider.gemini && directTranslation;
+  late final _progress = GeminiTranslationProgress(speechDetector);
+  bool get hasUnansweredAudio => _interpreting && _unansweredAudio;
+  bool _unansweredAudio = false;
+  // Observer-only replay time. Count the flush frames as well, then use
+  // elapsed time after end-of-stream. Neither affects transcript timestamps.
+  int _sentMs = 0;
+  Stopwatch? _debugEnd;
+  Future<void>? _pendingUpdate;
+
+  late final _transcript = GeminiTranscript(
+    (cue) => _emit(
+      cue.id,
+      cue.input,
+      translation: cue.output,
+      continuous: true,
+      finalized: cue.finalized,
+      serverConfirmed: cue.confirmed,
+      alignmentUncertain: cue.review,
+      range: (cue.start, cue.end),
+    ),
+  );
+  bool _transcriptionCompleted = false, _streamEnded = false;
+
+  bool get _cleanClose =>
+      _socket?.closeCode == WebSocketStatus.normalClosure ||
+      _socket?.closeCode == WebSocketStatus.noStatusReceived;
+
+  bool get _expectedIdleClose {
+    final code = _socket?.closeCode;
+    final reason = _socket?.closeReason?.toLowerCase() ?? '';
+    return _cleanClose ||
+        (code == WebSocketStatus.policyViolation &&
+            (reason.contains('inactiv') || reason.contains('idle')));
+  }
+
+  bool get _normalEnd {
+    if (!directTranslation) return _transcriptionCompleted;
+    return _cleanClose &&
+        (_streamEnded || (_transcript.confirmed && !_progress.hasAudio));
+  }
 
   /// Gemini answers each turn of speech with a completion, in order, without
   /// saying which audio it covered. Runs of voice it has not answered yet,
@@ -90,6 +176,11 @@ class CloudLive {
   int _unansweredRuns = 0, _lastVoiceMs = -1;
   bool _turnText = false;
   DateTime _lastEventAt = DateTime.now();
+  final _sinceAudio = Stopwatch();
+
+  /// How long the open connection has had no audio to send. The provider
+  /// counts this too; the pings that keep the socket open do not.
+  Duration get idle => _sinceAudio.elapsed;
 
   /// How long the server must stay quiet after the stream end before a stop
   /// gives up on text it may still owe.
@@ -104,17 +195,46 @@ class CloudLive {
   int _inputWindow = -1, _outputWindow = -1;
   static const _translationWindowMs = 5000;
 
-  Uri endpoint(String key) => provider == SpeechProvider.openAI
+  Future<WebSocket> _connect(Uri endpoint, Map<String, String> headers) async {
+    // A custom API-key header must never follow an upgrade redirect to
+    // another origin. Use a fresh client with the same TLS and proxy routes.
+    final client = _opening = WindowsProxy.client();
+    client.connectionFactory = (uri, proxyHost, proxyPort) {
+      if (uri.scheme != 'https' ||
+          uri.host != endpoint.host ||
+          uri.port != 443) {
+        throw StateError('cloudConnectionFailed');
+      }
+      return proxyHost == null
+          ? SecureSocket.startConnect(uri.host, uri.port)
+          : Socket.startConnect(proxyHost, proxyPort!);
+    };
+    try {
+      return await WebSocket.connect(
+        endpoint.toString(),
+        headers: headers,
+        customClient: client,
+      );
+    } finally {
+      _opening = null;
+      client.close();
+    }
+  }
+
+  // With a custom socket factory Dart forwards a missing wss port as 0
+  // when constructing the HTTPS upgrade. Specify 443 on both hosts.
+  Uri get endpoint => provider == SpeechProvider.openAI
       ? Uri.parse(
           directTranslation
-              ? 'wss://api.openai.com/v1/realtime/translations?model=gpt-realtime-translate'
-              : 'wss://api.openai.com/v1/realtime?intent=transcription',
+              ? 'wss://api.openai.com:443/v1/realtime/translations?model=$model'
+              : 'wss://api.openai.com:443/v1/realtime?intent=transcription',
         )
-      : Uri.https(
-          'generativelanguage.googleapis.com',
-          '/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent',
-          {'key': key},
-        ).replace(scheme: 'wss');
+      : Uri(
+          scheme: 'wss',
+          host: 'generativelanguage.googleapis.com',
+          port: 443,
+          path: '/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent',
+        );
 
   Map<String, Object?> setup() {
     if (provider == SpeechProvider.openAI) {
@@ -135,7 +255,7 @@ class CloudLive {
                   'input': {
                     'format': {'type': 'audio/pcm', 'rate': 24000},
                     'transcription': {
-                      'model': 'gpt-live-transcribe',
+                      'model': model,
                       if (language != 'auto') 'languages': [language],
                     },
                     // Commit at a quiet boundary (or 20 s); deltas still arrive live.
@@ -147,7 +267,7 @@ class CloudLive {
     }
     return {
       'setup': {
-        'model': 'models/${provider.liveModel(directTranslation)}',
+        'model': 'models/$model',
         'generationConfig': directTranslation
             ? {
                 'responseModalities': ['AUDIO'],
@@ -180,8 +300,11 @@ class CloudLive {
       final key = await credentials.read(provider.cloud);
       if (_cancelled) throw StateError('cloudCancelled');
       if (key.isEmpty) throw StateError('cloudKeyMissing');
-      final connection = connect(endpoint(key), {
-        if (provider == SpeechProvider.openAI) 'Authorization': 'Bearer $key',
+      final connection = (_connector ?? _connect)(endpoint, {
+        if (provider == SpeechProvider.openAI)
+          'Authorization': 'Bearer $key'
+        else
+          'x-goog-api-key': key,
       });
       // Close late connections even if startup was cancelled or timed out.
       unawaited(
@@ -191,9 +314,17 @@ class CloudLive {
       );
       _socket = await connection.timeout(const Duration(seconds: 15));
       if (_cancelled) throw StateError('cloudCancelled');
-      _socket!.pingInterval = const Duration(seconds: 15);
+      // dart:io waits one interval to ping and one more for the pong.
+      // This checks transport liveness even when the speaker is silent.
+      _socket!.pingInterval = const Duration(seconds: 3);
       _socket!.listen(
         (data) {
+          if (kDebugMode) {
+            debugReceived?.call(
+              _sentMs + (_debugEnd?.elapsedMilliseconds ?? 0),
+              data as Object,
+            );
+          }
           try {
             handle(
               jsonDecode(data is String ? data : utf8.decode(data as List<int>))
@@ -206,12 +337,34 @@ class CloudLive {
         onError: (Object _) => _fail('cloudConnectionFailed'),
         onDone: () {
           if (_cancelled || _closedByServer) return;
-          if (provider == SpeechProvider.gemini &&
+          final refusal = closeIssue(
+            _socket?.closeCode,
+            _socket?.closeReason,
+            model,
+            setup: !_ready.isCompleted,
+          );
+          if (refusal != null) {
+            _fail(refusal);
+          } else if (onIdleClosed != null &&
+              (!_finishing || _interpreting) &&
+              _failure == null &&
+              _ready.isCompleted &&
+              idle >= idleAfter &&
+              _expectedIdleClose) {
+            _idleClosed = _closedByServer = true;
+            if (!_finishing) onIdleClosed!();
+          } else if (provider == SpeechProvider.gemini &&
               _finishing &&
-              _generationCompleted) {
-            // A completed drain may be followed immediately by server expiry.
+              (_normalEnd ||
+                  (_interpreting && _cleanClose && _pendingUpdate != null))) {
+            // Stop writing immediately. The last message may still be
+            // waiting for local inference when the close frame arrives.
             _closedByServer = true;
-            _signal();
+            _inOrder(() {
+              if (!_normalEnd) _fail('cloudDisconnected');
+              _signal();
+              return null;
+            });
           } else {
             _fail('cloudDisconnected');
           }
@@ -221,9 +374,13 @@ class CloudLive {
       if (!await _ready.future.timeout(const Duration(seconds: 15))) {
         throw StateError(_failure ?? 'cloudCancelled');
       }
+      _sinceAudio.start();
     } catch (e) {
       cancel();
       if (e is StateError) rethrow;
+      if (e case WebSocketException(httpStatusCode: final int status)) {
+        throw StateError('cloudHttp$status');
+      }
       throw StateError('cloudConnectionFailed');
     }
   }
@@ -234,34 +391,41 @@ class CloudLive {
       _fail('cloudDisconnected');
       return;
     }
-    _socket!.add(jsonEncode(message));
+    try {
+      _socket!.add(jsonEncode(message));
+    } on Object {
+      // A concurrent close leaves delivery ambiguous. Never replay the frame.
+      _fail('cloudDisconnected');
+    }
+  }
+
+  /// OpenAI associates each transcription with the range committed here.
+  /// Finish speech before a break and start the next range at the first
+  /// frame we actually receive, however long capture was paused.
+  void gap() {
+    if (provider != SpeechProvider.openAI || directTranslation) return;
+    if (_cancelled || _finishing || _failure != null) return;
+    // Even quiet frames are already in the provider's buffer.
+    _commit();
+    _afterGap = true;
   }
 
   void add(Uint8List pcm, int startMs, int endMs) {
     if (_cancelled || _finishing || _failure != null) return;
-    if (_firstMs < 0) {
-      _firstMs = startMs;
-      _windowStart = startMs;
+    _sinceAudio.reset();
+    // Speech detection can still be queued when the transport drops.
+    if (_sentStart < 0) _sentStart = startMs;
+    _sentEnd = endMs;
+    if (kDebugMode && debugReceived != null) _sentMs = endMs;
+    if (_pendingUpdate == null) {
+      _observeAudio(pcm, startMs, endMs);
+    } else {
+      // Keep attribution in capture order while sending audio without delay.
+      _inOrder(() {
+        _observeAudio(pcm, startMs, endMs);
+        return null;
+      });
     }
-    _lastMs = endMs;
-    var energy = 0.0;
-    final data = ByteData.sublistView(pcm);
-    for (var i = 0; i + 1 < pcm.length; i += 2) {
-      final sample = data.getInt16(i, Endian.little) / 32768;
-      energy += sample * sample;
-    }
-    final voice = pcm.isNotEmpty && sqrt(energy / (pcm.length / 2)) >= 0.002;
-    if (voice) {
-      // Voice after a pause is a run the server may answer on its own.
-      if (_lastVoiceMs < 0 || _quietBytes >= sampleRate * 2 * 3 ~/ 10) {
-        _unansweredRuns++;
-      }
-      _lastVoiceMs = endMs;
-      _windowHasVoice = true;
-      _awaitingOutput = true;
-    }
-    _quietBytes = voice ? 0 : _quietBytes + pcm.length;
-    _windowBytes += pcm.length;
     _send(
       provider == SpeechProvider.openAI
           ? {
@@ -285,6 +449,40 @@ class CloudLive {
             (_windowHasVoice && _quietBytes >= sampleRate * 2 * 0.6))) {
       _commit(continues: _quietBytes < sampleRate * 2 * 0.6);
     }
+  }
+
+  void _observeAudio(Uint8List pcm, int startMs, int endMs) {
+    if (_firstMs < 0) {
+      _firstMs = startMs;
+      _windowStart = startMs;
+    } else if (_afterGap) {
+      _windowStart = startMs;
+    }
+    _afterGap = false;
+    _lastMs = endMs;
+    var energy = 0.0;
+    final data = ByteData.sublistView(pcm);
+    for (var i = 0; i + 1 < pcm.length; i += 2) {
+      final sample = data.getInt16(i, Endian.little) / 32768;
+      energy += sample * sample;
+    }
+    final rms = pcm.isEmpty ? 0.0 : sqrt(energy / (pcm.length / 2));
+    final voice = rms >= 0.002;
+    if (voice) {
+      // Voice after a pause is a run the server may answer on its own.
+      if (_lastVoiceMs < 0 || _quietBytes >= sampleRate * 2 * 3 ~/ 10) {
+        _unansweredRuns++;
+      }
+      _lastVoiceMs = endMs;
+      _windowHasVoice = true;
+      _awaitingOutput = true;
+    }
+    _quietBytes = voice ? 0 : _quietBytes + pcm.length;
+    if (_interpreting) {
+      _progress.audio(pcm, audible: voice, inGap: _quietBytes > sampleRate * 2);
+      _transcript.audio(startMs, endMs, rms: rms, quietMs: _quietBytes ~/ 32);
+    }
+    _windowBytes += pcm.length;
   }
 
   void _commit({bool continues = false}) {
@@ -315,8 +513,12 @@ class CloudLive {
     bool serverConfirmed = true,
     bool? translationFinalized,
     bool timingEstimated = false,
+    bool alignmentUncertain = false,
     (int, int)? range,
   }) {
+    if (finalized && text.trim().isNotEmpty) {
+      _lastTextEnd = max(_lastTextEnd, range?.$2 ?? _lastMs);
+    }
     onText(
       CloudLiveText(
         id: '$source:$id',
@@ -330,20 +532,91 @@ class CloudLive {
         serverConfirmed: serverConfirmed,
         translationFinalized: translationFinalized,
         timingEstimated: timingEstimated,
+        alignmentUncertain: alignmentUncertain,
         continues: _continuations.contains(id),
       ),
     );
   }
 
-  void _continuous({bool finalized = false, bool serverConfirmed = true}) =>
-      _emit(
-        'stream',
-        _input,
-        translation: _output,
-        continuous: true,
-        finalized: finalized,
-        serverConfirmed: serverConfirmed,
+  // OpenAI's fallback for output without timing metadata.
+  void _continuous({bool finalized = false}) => _emit(
+    'stream',
+    _input,
+    translation: _output,
+    continuous: true,
+    finalized: finalized,
+  );
+
+  // Most events are synchronous. Only the first output across an ambiguous
+  // audio gap needs local inference. Later events cannot overtake it.
+  void _inOrder(Future<void>? Function() apply) {
+    final previous = _pendingUpdate;
+    final task = previous == null
+        ? apply()
+        : previous.then<void>((_) async {
+            if (!_cancelled) await apply();
+          });
+    if (task == null) return;
+    late final Future<void> ordered;
+    ordered = task
+        .catchError((Object _) => _fail('cloudInvalidResponse'))
+        .whenComplete(() {
+          if (_pendingUpdate == ordered) _pendingUpdate = null;
+        });
+    _pendingUpdate = ordered;
+  }
+
+  Future<void> _settleUpdates() async {
+    while (!_cancelled && _pendingUpdate != null) {
+      await _pendingUpdate;
+    }
+  }
+
+  Future<void>? _interpret({
+    String? input,
+    String? output,
+    required bool interim,
+    required bool generation,
+    required bool turn,
+    required bool interrupted,
+  }) {
+    final hasInput = input?.trim().isNotEmpty == true;
+    final hasOutput = output?.trim().isNotEmpty == true;
+    final outputOnly = hasOutput && !hasInput && !interim;
+    final canLead = outputOnly && _transcript.canStartWithOutput;
+    void accept(bool continuation) {
+      if (_cancelled) return;
+      if (hasInput || hasOutput || interim) {
+        // A late rendering of earlier speech does not answer new audio.
+        _progress.text(
+          output: hasOutput,
+          keepAudio: outputOnly && !canLead && _transcript.speechResumed,
+        );
+      }
+      _transcript.accept(
+        input: input,
+        output: output,
+        interim: interim,
+        receipt: _progress.receipt(
+          generation: generation || interrupted,
+          turn: turn,
+          output: hasOutput,
+        ),
+        continuation: continuation,
+        interrupted: interrupted,
       );
+    }
+
+    // A delayed suffix after room noise should amend the last cue. Audio
+    // classification must never move a rendering past an outstanding source.
+    if (canLead) {
+      if (_progress.hasAudio) return _progress.backgroundOnly().then(accept);
+      accept(true);
+    } else {
+      accept(false);
+    }
+    return null;
+  }
 
   void _translationDelta(Map<String, dynamic> event, {required bool input}) {
     final delta = event['delta'] as String;
@@ -401,13 +674,19 @@ class CloudLive {
     if (_eventIds.length > 4096) _eventIds.remove(_eventIds.first);
     if (event['type'] == 'error' || event['error'] != null) {
       final code = (event['error'] as Map?)?['code'];
-      _fail(
-        code == 'insufficient_quota' ||
-                code == 'rate_limit_exceeded' ||
-                code == 429
-            ? 'cloudHttp429'
-            : 'cloudResponseFailed',
-      );
+      _fail(switch (code) {
+        'insufficient_quota' || 'rate_limit_exceeded' || 429 => 'cloudHttp429',
+        'invalid_api_key' || 401 => 'cloudHttp401',
+        'permission_denied' || 403 => 'cloudHttp403',
+        'server_error' ||
+        'unavailable' ||
+        500 ||
+        502 ||
+        503 ||
+        504 => 'cloudHttp503',
+        'model_not_found' || 404 => 'cloudModelUnavailable: $model',
+        _ => 'cloudResponseFailed',
+      });
       return;
     }
     if (event['type'] == 'session.updated' ||
@@ -479,6 +758,29 @@ class CloudLive {
         }
       }
       final content = event['serverContent'] as Map?;
+      if (directTranslation) {
+        final activity = (event['voiceActivity'] as Map?)?['type'];
+        final parts = (content?['modelTurn'] as Map?)?['parts'];
+        if (activity == 'ACTIVITY_START' ||
+            (parts is List && parts.isNotEmpty)) {
+          final playback =
+              parts is List &&
+              parts.isNotEmpty &&
+              parts.every((p) {
+                if (p is! Map || p.length != 1) return false;
+                final inline = p['inlineData'];
+                final type = inline is Map ? inline['mimeType'] : null;
+                return type is String && type.startsWith('audio/');
+              });
+          _inOrder(() {
+            _progress.serviceActivity(
+              speechStart: activity == 'ACTIVITY_START',
+              trailingPlayback: playback && _transcript.bilingualBoundary,
+            );
+            return null;
+          });
+        }
+      }
       if (content != null) {
         final interim =
             (content['interimInputTranscription'] as Map?)?['text'] as String?;
@@ -486,13 +788,19 @@ class CloudLive {
             (content['inputTranscription'] as Map?)?['text'] as String?;
         final output =
             (content['outputTranscription'] as Map?)?['text'] as String?;
+        final generation = content['generationComplete'] == true;
+        final turn = content['turnComplete'] == true;
         if (directTranslation) {
-          if (input != null) _input += input;
-          if (output != null) _output += output;
-          if (input?.isNotEmpty == true || output?.isNotEmpty == true) {
-            _lastTranscriptAt = DateTime.now();
-          }
-          if (input != null || output != null) _continuous();
+          _inOrder(
+            () => _interpret(
+              input: input,
+              output: output,
+              interim: interim?.trim().isNotEmpty == true,
+              generation: generation,
+              turn: turn,
+              interrupted: content['interrupted'] == true,
+            ),
+          );
         } else {
           if (interim != null || input != null) _turnText = true;
           if (interim != null) {
@@ -517,18 +825,44 @@ class CloudLive {
         }
         // Transcribe Live sends generationComplete without turnComplete.
         // We consume text and do not wait for generated audio to be played.
-        if (content['generationComplete'] == true ||
-            content['turnComplete'] == true) {
+        if (!directTranslation && (generation || turn)) {
           _awaitingOutput = false;
-          _generationCompleted = true;
+          _transcriptionCompleted = true;
           // A turn's text answers one run; a second signal for it does not.
           if (_turnText && _unansweredRuns > 0) _unansweredRuns--;
           _turnText = false;
         }
-        if (content['interrupted'] == true) _fail('cloudIncomplete');
+        if (!directTranslation && content['interrupted'] == true) {
+          _fail('cloudIncomplete');
+        }
       }
     }
     _signal();
+  }
+
+  /// What a closed connection says about why, where it says something the
+  /// user can act on: a key that is refused, quota that ran out, a model
+  /// that is not offered. [setup] is a close before the connection was
+  /// ready, which is otherwise a connection that could not be made. Null
+  /// leaves the close to the usual handling. The reason is only matched
+  /// here, never shown or logged: it may echo the request.
+  static String? closeIssue(
+    int? code,
+    String? reason,
+    String model, {
+    required bool setup,
+  }) {
+    final text = (reason ?? '').toLowerCase();
+    bool says(List<String> words) => words.any(text.contains);
+    if (says(['api key', 'api_key', 'unauthenticated'])) return 'cloudHttp401';
+    if (says(['quota', 'resource_exhausted', 'rate limit'])) {
+      return 'cloudHttp429';
+    }
+    if (says(['permission', 'denied'])) return 'cloudHttp403';
+    if (says(['not found', 'not supported', 'unknown model'])) {
+      return 'cloudModelUnavailable: $model';
+    }
+    return setup ? 'cloudConnectionFailed' : null;
   }
 
   /// Voice from the last few seconds that no completion has answered. Older
@@ -553,18 +887,51 @@ class CloudLive {
     onError(error);
   }
 
-  /// Flush the final spoken audio before closing; a timeout is an incomplete
-  /// record, never a successful stop with silently missing last words.
+  /// Flush the final spoken audio. A missing half of an interpretation is
+  /// distinct from sound for which the service returned neither text.
   Future<void> finish() async {
     if (_cancelled) return;
+    if (_idleClosed && !_interpreting) {
+      // The provider is already gone. A pause must not silently turn
+      // outstanding speech or an uncommitted translation into a success.
+      final pending = provider == SpeechProvider.gemini
+          ? _awaitingOutput
+          : directTranslation
+          ? _windowHasVoice ||
+                _translationWindows.isNotEmpty ||
+                _input.isNotEmpty ||
+                _output.isNotEmpty
+          : _pendingCommits > 0 || _windowHasVoice;
+      cancel();
+      if (pending) throw StateError('cloudIncomplete');
+      return;
+    }
     _finishing = true;
-    _generationCompleted = false;
-    if (provider == SpeechProvider.gemini &&
-        directTranslation &&
-        _firstMs >= 0) {
+    _transcriptionCompleted = false;
+    if (_pendingUpdate != null) await _settleUpdates();
+    if (_cancelled) return;
+    if (_failure != null) {
+      // Preserve both tracks received before a cut. A new socket never
+      // supplies a receipt or a missing translation for this utterance.
+      try {
+        if (_interpreting) _transcript.finish();
+      } finally {
+        cancel();
+      }
+      throw StateError(_failure!);
+    }
+    // Assess in parallel with the flush. If the idle peer has closed first
+    // we skip the flush but still use the same bounded check.
+    final assessment = _interpreting ? _progress.beginDrain() : null;
+    if (_interpreting && !_closedByServer && _firstMs >= 0) {
       // This interpreter advances on audio frames. Give it trailing silence at
       // real-time pace before ending the stream, so final words can be emitted.
-      for (var i = 0; i < 30 && !_cancelled && _failure == null; i++) {
+      for (
+        var i = 0;
+        i < 30 && !_cancelled && !_closedByServer && _failure == null;
+        i++
+      ) {
+        if (kDebugMode && debugReceived != null) _sentMs += 100;
         _send({
           'realtimeInput': {
             'audio': {
@@ -582,33 +949,48 @@ class CloudLive {
       } else {
         _commit();
       }
-    } else {
+    } else if (!_closedByServer) {
+      _streamEnded = true;
+      if (kDebugMode && debugReceived != null) _debugEnd = Stopwatch()..start();
       _send({
         'realtimeInput': {'audioStreamEnd': true},
       });
     }
     final deadline = DateTime.now().add(drainTimeout);
     try {
-      if (provider == SpeechProvider.gemini && directTranslation) {
-        // The preview interpreter may never emit a completion event. A bounded
-        // text drain is useful, but must NOT be presented as server-confirmed.
+      if (_interpreting) {
         final drainStarted = DateTime.now();
-        while (!_cancelled && _failure == null && !_generationCompleted) {
+        await assessment;
+        while (!_cancelled) {
+          if (_pendingUpdate != null) await _settleUpdates();
+          if (_cancelled || _failure != null) break;
           final now = DateTime.now();
-          final quietFrom =
-              _lastTranscriptAt == null ||
-                  _lastTranscriptAt!.isBefore(drainStarted)
-              ? drainStarted
-              : _lastTranscriptAt!;
-          if (now.difference(quietFrom) >= const Duration(seconds: 2) &&
-              (_firstMs < 0 || (_input.isNotEmpty && _output.isNotEmpty))) {
+          final last = _progress.lastActivity;
+          final quietFrom = last != null && last.isAfter(drainStarted)
+              ? last
+              : drainStarted;
+          final state = _progress.drain(
+            now.difference(quietFrom),
+            expired: _closedByServer || !now.isBefore(deadline),
+            missingText: _transcript.missingText,
+            needsReview: _transcript.needsReview,
+            confirmed: _transcript.confirmed && _transcript.bilingualBoundary,
+            hasText: _transcript.hasText,
+          );
+          if (state != GeminiDrain.waiting) {
+            _transcript.finish();
+            if (state == GeminiDrain.incomplete) {
+              throw StateError('cloudIncomplete');
+            }
+            _unansweredAudio = state == GeminiDrain.noText;
             break;
           }
-          if (now.isAfter(deadline)) throw TimeoutException('drain');
           await Future<void>.delayed(const Duration(milliseconds: 100));
         }
-        if (_failure != null) throw StateError(_failure!);
-        _continuous(finalized: true, serverConfirmed: _generationCompleted);
+        if (_failure != null) {
+          _transcript.finish();
+          throw StateError(_failure!);
+        }
         return;
       }
       bool pending() => provider == SpeechProvider.openAI
@@ -643,8 +1025,15 @@ class CloudLive {
     }
   }
 
+  /// Stop waiting on a retiring socket during a known transport outage.
+  /// Locally queued transcript events still run before finish() returns.
+  void disconnect() => _fail('cloudDisconnected');
+
   void cancel() {
     _cancelled = true;
+    _opening?.close(force: true);
+    _opening = null;
+    if (_interpreting) _progress.dispose();
     if (!_ready.isCompleted) _ready.complete(false);
     _signal();
     unawaited(_socket?.close());
