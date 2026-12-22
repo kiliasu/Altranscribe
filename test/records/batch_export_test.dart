@@ -301,8 +301,13 @@ void main() {
         expect(find.text('已导出 2 个文件'), findsOneWidget);
         // Done: the library is back to opening transcripts.
         expect(bar, findsNothing);
-        await tap(tester, find.text('打开文件夹'));
-        expect(opened, [folder.path]);
+        // Only the Windows app can open a folder.
+        if (Platform.isWindows) {
+          await tap(tester, find.text('打开文件夹'));
+          expect(opened, [folder.path]);
+        } else {
+          expect(find.text('打开文件夹'), findsNothing);
+        }
         await tester.pumpWidget(const SizedBox());
       },
     );
@@ -348,10 +353,14 @@ void main() {
       expect(read('Gamma.html'), contains('data:audio/wav;base64,AQID'));
       expect(read('Alpha plan.html'), isNot(contains('data:audio')));
       // Exporting again would write the text a second time; what was
-      // written can be looked at.
+      // written can be looked at, on Windows from here.
       expect(find.byKey(const Key('batch-export')), findsNothing);
-      await tap(tester, find.byKey(const Key('batch-open-folder')));
-      expect(opened, [folder.path]);
+      if (Platform.isWindows) {
+        await tap(tester, find.byKey(const Key('batch-open-folder')));
+        expect(opened, [folder.path]);
+      } else {
+        expect(find.byKey(const Key('batch-open-folder')), findsNothing);
+      }
       expect(find.text('导出所选记录'), findsOneWidget);
       await tap(tester, find.byKey(const Key('batch-cancel')));
       expect(find.text('已选 3 条'), findsOneWidget);
