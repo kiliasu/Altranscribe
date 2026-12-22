@@ -55,6 +55,9 @@ func spokenLength(_ seconds: Double) -> String {
 /// A model by its own name, as its maker writes it.
 func modelName(_ id: String) -> String { id }
 
+/// An LLM's model the same way; Apple's, which has no such name, as Settings calls it.
+func textModelName(_ id: String) -> String { id == NativeAppleText.modelName ? L("Apple Intelligence") : modelName(id) }
+
 /// The locale dates and times are written in: the person's own region and clock when it speaks the interface's
 /// language, otherwise the interface language's.
 var displayLocale: Locale {

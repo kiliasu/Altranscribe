@@ -79,6 +79,36 @@ final class StorageToleranceTests: XCTestCase {
         XCTAssertEqual(try store.load().records.first?.hasRecording, true)
     }
 
+    func testTheModelThatTranslatedIsKeptWhereItIsKnownAndAddsNothingToOlderTranscripts() throws {
+        let (store, root) = try store()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var record = TranscriptRecord(title: "Lecture", source: .microphone, language: "en", speechModel: "gemini-transcribe-live-1")
+        record.status = .completed
+        record.targetLanguage = "zh"
+        record.segments = [TranscriptSegment(start: 0, end: 1, text: "Good morning.")]
+        record.segments[0].translation = "早上好。"
+        try store.save(record)
+        let url = store.paths.records.appendingPathComponent("\(record.id).json")
+        let older = try Data(contentsOf: url)
+        XCTAssertNil(try object(at: url)["translationModel"])
+        let loaded = try XCTUnwrap(store.load().records.first)
+        XCTAssertNil(loaded.translationModel)
+        try RecordStore(paths: store.paths).save(loaded)
+        XCTAssertEqual(try Data(contentsOf: url), older, "A transcript that doesn't know its model is written as it was")
+
+        record.translationModel = "claude-sonnet-5-5"
+        try store.save(record)
+        let known = try object(at: url)
+        XCTAssertEqual(known["translationModel"] as? String, "claude-sonnet-5-5")
+        XCTAssertEqual(known["version"] as? Int, 2)
+        // Read, renamed and saved by an app that never shows it.
+        let reopened = RecordStore(paths: store.paths)
+        let renamed = try reopened.rename(try XCTUnwrap(reopened.load().records.first), title: "Renamed")
+        XCTAssertEqual(renamed.translationModel, "claude-sonnet-5-5")
+        XCTAssertEqual(try reopened.load().records.first, renamed)
+        XCTAssertNil(reopened.recoveryFolder(for: record.id), "Nothing in it was unfamiliar")
+    }
+
     func testATranscriptWithAnUnknownValueOrADamagedLineStillOpens() throws {
         let (store, root) = try store()
         defer { try? FileManager.default.removeItem(at: root) }

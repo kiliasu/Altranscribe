@@ -100,6 +100,22 @@ enum LLMChoice: Hashable {
         case .apple: L("Apple Intelligence")
         }
     }
+
+    /// The LLM as people speak of it: Anthropic's goes by Claude.
+    var everydayName: String { self == .service(.anthropic) ? "Claude" : name }
+}
+
+extension AppSettings {
+    /// The model a speech model's service would run a session with, as things are set; nil for Apple Speech, which has
+    /// only the one.
+    func liveModel(of engine: SpeechProvider) -> String? {
+        var asked = self
+        asked.speechProvider = engine
+        return asked.usesCloudLive ? asked.liveSpeechModel : nil
+    }
+
+    /// The LLM's model by its own name; nil while a server of one's own has none.
+    var llmModel: String? { effectiveTextModel.isEmpty ? nil : textModelName(effectiveTextModel) }
 }
 
 extension KeyService {

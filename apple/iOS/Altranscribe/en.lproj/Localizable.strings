@@ -133,3 +133,9 @@
 "Add %@ API Key…" = "Add %@ API Key…";
 "Allow Microphone…" = "Allow Microphone…";
 "Download %@" = "Download %@";
+
+/* Who transcribes and who translates */
+"%@ transcribes" = "%@ transcribes";
+"%@ transcribes and translates into %@" = "%@ transcribes and translates into %@";
+"%@ transcribes, %@ translates into %@" = "%@ transcribes, %@ translates into %@";
+"Translation Model" = "Translation Model";

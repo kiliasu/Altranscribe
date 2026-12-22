@@ -10,7 +10,7 @@ struct LiveTranscriptTests {
     }
 
     @Test func aGrowingLineIsReplacedThenSettles() {
-        var transcript = LiveTranscript(direct: false)
+        var transcript = LiveTranscript(direct: nil)
         var record = emptyRecord()
         var line = TranscriptSegment(start: 0, end: 0.5, text: "Good")
         #expect(transcript.apply([], partial: line, to: &record, provider: .appleSpeech) == .soon)
@@ -31,7 +31,7 @@ struct LiveTranscriptTests {
     }
 
     @Test func linesStayInTimeOrder() {
-        var transcript = LiveTranscript(direct: false)
+        var transcript = LiveTranscript(direct: nil)
         var record = emptyRecord()
         let later = TranscriptSegment(start: 10, end: 12, text: "Second sentence.")
         let earlier = TranscriptSegment(start: 2, end: 4, text: "First sentence.")
@@ -43,7 +43,7 @@ struct LiveTranscriptTests {
     /// OpenAI's timed windows: every window but the newest keeps its translation as it comes, and a lost connection
     /// keeps what was shown; a window still without its translation is heard again from the audio.
     @Test func timedWindowsKeepTheirTranslationsThroughADisconnect() {
-        var transcript = LiveTranscript(direct: true)
+        var transcript = LiveTranscript(direct: "gemini-4-live-translate")
         var record = emptyRecord()
         var first = TranscriptSegment(start: 0, end: 5, text: "Good morning, everyone.", estimated: true)
         first.translation = "大家早上好。"
@@ -66,7 +66,7 @@ struct LiveTranscriptTests {
             line.translationNeedsReview = true
             return line
         }
-        var transcript = LiveTranscript(direct: true)
+        var transcript = LiveTranscript(direct: "gemini-4-live-translate")
         var record = emptyRecord()
         record.targetLanguage = "zh"
         var earlier = line(0, "Hello.", "你好。")

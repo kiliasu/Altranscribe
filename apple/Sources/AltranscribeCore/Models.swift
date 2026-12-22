@@ -473,6 +473,9 @@ public struct TranscriptRecord: Codable, Equatable, Identifiable, Sendable {
     /// The optional replacement belongs to this target, not the published one.
     public var replacementLanguage: String?
     public var speechModel: String
+    /// The model the translation is by: the speech model's own live translation, or the text model that was given
+    /// the lines. Missing where it isn't known, as on older records, and without a translation.
+    public var translationModel: String?
     /// Live translation can supply bilingual ranges without any finer timing.
     /// Older records identify the built-in service by its speech model.
     public var preservesTranslationRanges: Bool?

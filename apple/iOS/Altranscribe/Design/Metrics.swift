@@ -51,9 +51,18 @@ enum Size {
     /// A window this wide has room in its sidebar's bar for Import beside More and search, a window's own controls
     /// included: a full-screen 11-inch iPad is 834 pt across, a window at its first size 740.
     static let roomyWindow: CGFloat = 800
+    /// The least of a model's name that still tells which it is, where it is cut short in a bar's second line.
+    static let cutName: CGFloat = 48
     /// The longest line of text, about seventy characters of body text. On iPadOS 27 the system's readable width is the
     /// whole column less its margins, so text on a wide window is held to this as well.
     static let measure: CGFloat = 640
+}
+
+/// How much smaller words short of room may be set before a part of them goes, a step at a time; and, where they are
+/// small already, at the least.
+enum Fit {
+    static let steps: [CGFloat] = [1, 0.95, 0.9, 0.85, 0.8]
+    static let least: CGFloat = 0.85
 }
 
 /// Corner radii that are not capsules, circles or the system's.
@@ -89,6 +98,7 @@ struct Scaled: DynamicProperty {
     @ScaledMetric(relativeTo: .body) var barRecordDisc = Size.barRecordDisc
     @ScaledMetric(relativeTo: .body) var lowBarRecordDisc = Size.lowBarRecordDisc
     @ScaledMetric(relativeTo: .body) var levelBar = Size.levelBar
+    @ScaledMetric(relativeTo: .caption2) var cutName = Size.cutName
     @ScaledMetric(relativeTo: .body) var measure = Size.measure
     @ScaledMetric(relativeTo: .title3) var sessionMeasure = Size.measure
 }

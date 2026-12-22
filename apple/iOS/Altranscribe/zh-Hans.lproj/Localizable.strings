@@ -133,3 +133,9 @@
 "Add %@ API Key…" = "添加 %@ API 密钥…";
 "Allow Microphone…" = "允许使用麦克风…";
 "Download %@" = "下载%@";
+
+/* Who transcribes and who translates */
+"%@ transcribes" = "%@ 转写";
+"%@ transcribes and translates into %@" = "%@ 转写并翻译为%@";
+"%@ transcribes, %@ translates into %@" = "%@ 转写，%@ 翻译为%@";
+"Translation Model" = "翻译模型";

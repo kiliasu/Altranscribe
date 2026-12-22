@@ -7,15 +7,16 @@ struct LiveTranscript {
     /// How the change should reach the disk: a growing draft is written at most once a second, anything final at once.
     enum Save: Equatable { case none, soon, now }
 
-    /// A direct speech translation: the service gives the translation with each line.
-    let direct: Bool
+    /// The speech model of a direct translation: the service gives the translation with each line.
+    let directModel: String?
+    var direct: Bool { directModel != nil }
     private var sentences = LiveSentenceAssembler()
     private(set) var partialID: UUID?
     private var directDrafts: [UUID: UUID] = [:]
     /// The newest of OpenAI's timed windows: the one of them whose words and translation may still change.
     private var windowDraft: UUID?
 
-    init(direct: Bool) { self.direct = direct }
+    init(direct model: String?) { directModel = model }
 
     /// A cloud session's update.
     mutating func apply(_ update: CloudSpeechUpdate, to record: inout TranscriptRecord, provider: SpeechProvider) -> Save {
@@ -27,6 +28,9 @@ struct LiveTranscript {
                         directLine: CloudSpeechUpdate.DirectLine? = nil, superseded: [UUID] = [],
                         to record: inout TranscriptRecord, provider: SpeechProvider) -> Save {
         var segments = segments, partial = partial
+        if let directModel, (segments + (partial.map { [$0] } ?? [])).contains(where: \.hasTranslation) {
+            record.translated(by: directModel, asHeard: true)
+        }
         // Direct speech protocols supply bilingual boundaries themselves.
         if directLine == nil { (segments, partial) = sentences.update(segments, partial: partial) }
         let previousDraft: UUID?

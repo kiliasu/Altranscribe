@@ -87,6 +87,7 @@ struct PairMenu: View {
     var body: some View {
         @Bindable var model = model
         let pair = model.pairLabel
+        let chain = ModelChain(model.sessionSettings)
         Menu {
             // What stands in the way of the next session, or would leave it short, as the things to do about it.
             let issues = model.setupIssues
@@ -99,11 +100,13 @@ struct PairMenu: View {
             }
             // Under a title of its own — a picker's group shows none in a menu — each checked when it is the one; one
             // whose key isn't saved asks for it first, and stays unchosen if the key sheet is closed without one.
+            // Each with the model it would run the next session with.
             Section(T("Speech Model")) {
                 ForEach(model.speechEngines, id: \.self) { engine in
-                    Toggle(speechServiceName(engine), isOn: Binding { model.settings.speechProvider == engine } set: {
-                        if $0 { model.pick(engine: engine) }
-                    })
+                    Toggle(isOn: Binding { model.settings.speechProvider == engine } set: { if $0 { model.pick(engine: engine) } }) {
+                        Text(speechServiceName(engine))
+                        if let name = model.sessionSettings.liveModel(of: engine) { Text(modelName(name)) }
+                    }
                 }
             }
             Menu {
@@ -114,18 +117,23 @@ struct PairMenu: View {
                 }
                 .pickerStyle(.inline)
                 .labelsHidden()
-                // OpenAI's and Gemini's speech models translate as they listen, or the LLM does: under a title of its
-                // own, so the pair isn't read as two more languages.
-                if pair.to != nil, model.speechModelTranslates {
-                    // Under a title of its own — a picker's group shows none in a menu — each checked when it is the one.
-                    Section(T("Translate With")) {
-                        Toggle(T("Speech Model"), isOn: Binding { model.translatesWithEngine } set: { if $0 { model.translatesWithEngine = true } })
-                        Toggle(T("LLM"), isOn: Binding { !model.translatesWithEngine } set: { if $0 { model.translatesWithEngine = false } })
-                    }
-                }
             } label: {
                 Text(L("Translate To"))
                 Text(pair.to ?? L("Off"))
+            }
+            // OpenAI's and Gemini's speech models translate as they listen, or the LLM does: the one checked, and the
+            // model that either would be.
+            if pair.to != nil, model.speechModelTranslates {
+                Section(T("Translate With")) {
+                    Toggle(isOn: Binding { model.translatesWithEngine } set: { if $0 { model.translatesWithEngine = true } }) {
+                        Text(T("Speech Model"))
+                        Text(modelName(model.settings.liveSpeechModel(direct: true)))
+                    }
+                    Toggle(isOn: Binding { !model.translatesWithEngine } set: { if $0 { model.translatesWithEngine = false } }) {
+                        Text(T("LLM"))
+                        Text(model.settings.llmModel ?? LLMChoice(model.settings).name)
+                    }
+                }
             }
             if model.choosesSpokenLanguage {
                 Menu {
@@ -149,9 +157,8 @@ struct PairMenu: View {
             }
         } label: {
             // The language heard only when one is chosen by hand: "Auto" after a model's name reads as part of it.
-            let label = PairLabel(engine: speechServiceName(model.settings.speechProvider),
-                                  from: model.choosesSpokenLanguage && model.spokenLanguage != "auto" ? pair.from : nil,
-                                  to: pair.to, warns: !model.setupIssues.isEmpty, room: room.map { max(.zero, $0) })
+            let label = PairLabel(chain: chain, from: model.choosesSpokenLanguage && model.spokenLanguage != "auto" ? pair.from : nil,
+                                  warns: !model.setupIssues.isEmpty, room: room.map { max(.zero, $0) })
             if room != nil {
                 label
                     .padding(.horizontal, Space.x12)
@@ -166,13 +173,12 @@ struct PairMenu: View {
         .menuOrder(.fixed)
         .lineLimit(1)
         .accessibilityLabel(T("Speech Model and Language"))
-        .accessibilityValue(spokenValue)
+        .accessibilityValue(spokenValue(chain))
     }
 
-    private var spokenValue: String {
-        let pair = model.pairLabel
-        let parts = [speechServiceName(model.settings.speechProvider), pair.from]
-            + (pair.to.map { [L("Translate To") + " " + $0] } ?? [])
+    /// Who does what, said as a sentence, then the language listened for, when it can be chosen, and what is missing.
+    private func spokenValue(_ chain: ModelChain) -> String {
+        let parts = [chain.spoken] + (model.choosesSpokenLanguage ? [L("Language") + ": " + model.pairLabel.from] : [])
             + (model.setupIssues.isEmpty ? [] : [T("Needs Setup")])
         return parts.joined(separator: ", ")
     }
@@ -190,64 +196,94 @@ struct PairMenu: View {
     }
 }
 
-/// The capsule's words: the speech model, then what the next session translates into, or the language it listens for
-/// when one is chosen by hand — the model in the primary colour, the language in the secondary one, after a small arrow
-/// or the symbol that says language. Short of room the language goes with its mark; the model's name stays, on one
-/// line, cut short only when nothing else is left. A small orange mark before it when something needs setting up.
+/// The capsule's words: the chain of who does the next session's work, a small arrow between one and the next — the
+/// models in the primary colour, the language they end in in the secondary one — or, with nothing to translate, the
+/// speech model and the language it listens for when one is chosen by hand, after the symbol that says language. Short
+/// of room the words get a little smaller, then the language goes with its mark. The speech model and the LLM that
+/// translates stay: one over the other where a line can't hold both, and cut short only when nothing else is left. A
+/// small orange mark before them when something needs setting up.
 struct PairLabel: View {
-    let engine: String
+    let chain: ModelChain
     /// The language listened for, when chosen rather than left to the model.
     let from: String?
-    let to: String?
     let warns: Bool
     /// Where the room is known beforehand — a phone's bottom row — the forms are tried in that room, both when the
     /// label is measured and when it is placed: a menu's button in a bar offers its label a room of its own choosing,
     /// and not the same each time it asks. Elsewhere the label tries its forms in the room it is given.
     var room: CGFloat?
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         if let room {
-            Capped(width: room) { forms }
+            Capped(width: room) { words }
                 // Its own size, which the bar's button can't squeeze into another form.
                 .fixedSize()
         } else {
-            forms
+            words
         }
     }
 
-    private var forms: some View {
+    /// The parts on one line, at a step of their size, or the two models on a line each.
+    private enum Form: Hashable { case line([ModelChain.Part], CGFloat), stack([ModelChain.Part]) }
+
+    private var forms: [Form] {
+        let lines = chain.forms(heard: from)
+        // With nothing to translate the words keep their size: the language heard goes when it doesn't fit.
+        guard chain.target != nil else { return lines.map { .line($0, 1) } }
+        let least = lines.last ?? []
+        guard least.count > 1 else { return lines.flatMap { parts in Fit.steps.map { .line(parts, $0) } } }
+        // Words set larger on purpose go under one another before they are made smaller.
+        let steps = typeSize > .large ? [1] : Fit.steps
+        return lines.flatMap { parts in steps.map { .line(parts, $0) } } + [.stack(least)]
+    }
+
+    private var words: some View {
         ViewThatFits(in: .horizontal) {
-            // A language alone after a model's name could read as part of it: the arrow, or the symbol that says
-            // language, goes only with it. Small, and the mark itself the gap, so the pair fits where a phone's row
-            // leaves little room.
-            if let to {
-                line(spacing: Space.x4) { Text("\(Text(Image(systemName: "arrow.right")).font(.caption2)) \(to)") }
-            } else if let from {
-                line(spacing: Space.x4) { Text("\(Text(Image(systemName: "translate")).font(.caption2)) \(from)") }
+            ForEach(forms, id: \.self) { form in
+                switch form {
+                case .line(let parts, let step):
+                    HStack(spacing: Space.x4) {
+                        mark
+                        ForEach(parts, id: \.self) { text($0, follows: $0 != parts.first, step: step) }
+                    }
+                    .font(.subheadline.scaled(by: step))
+                case .stack(let parts):
+                    VStack(alignment: .leading, spacing: .zero) {
+                        ForEach(parts, id: \.self) { part in
+                            HStack(spacing: Space.x4) {
+                                if part == parts.first { mark }
+                                text(part, follows: part != parts.first)
+                            }
+                        }
+                    }
+                    // Both lines within the height of a bar's items.
+                    .font(.footnote.leading(.tight))
+                    .minimumScaleFactor(Fit.least)
+                }
             }
-            model
         }
-        .font(.subheadline)
         // As tall as a target inside its glass.
         .frame(minHeight: Size.glassLabel)
     }
 
-    private func line<Language: View>(spacing: CGFloat = Space.x8, @ViewBuilder _ language: () -> Language) -> some View {
-        HStack(spacing: spacing) {
-            model
-            language().foregroundStyle(.secondary)
+    /// A part's name, after a small arrow when it follows another. A language heard goes after the symbol that says
+    /// language: alone behind a model's name it could read as part of it.
+    private func text(_ part: ModelChain.Part, follows: Bool, step: CGFloat = 1) -> Text {
+        let name: Text, link: String
+        switch part {
+        case .model(let model): (name, link) = (Text(model).foregroundStyle(.primary), "arrow.right")
+        case .language(let language): (name, link) = (Text(language).foregroundStyle(.secondary), "arrow.right")
+        case .heard(let language): (name, link) = (Text(language).foregroundStyle(.secondary), "translate")
         }
+        guard follows else { return name }
+        return Text("\(Text(Image(systemName: link)).font(.caption2.scaled(by: step)).foregroundStyle(.secondary)) \(name)")
     }
 
-    /// The mark, when there is one, and the model's name.
-    private var model: some View {
-        HStack(spacing: Space.x4) {
-            if warns {
-                Image(systemName: "exclamationmark.circle.fill")
-                    .foregroundStyle(.orange)
-                    .accessibilityHidden(true)
-            }
-            Text(engine).foregroundStyle(.primary)
+    @ViewBuilder private var mark: some View {
+        if warns {
+            Image(systemName: "exclamationmark.circle.fill")
+                .foregroundStyle(.orange)
+                .accessibilityHidden(true)
         }
     }
 }

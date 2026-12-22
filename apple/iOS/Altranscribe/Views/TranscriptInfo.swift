@@ -36,6 +36,9 @@ struct TranscriptInfo: View {
                             LabeledContent(L("Translate To"), value: AppModel.languageName(target))
                         }
                         LabeledContent(L("Speech Model"), value: Self.engine(record.speechModel))
+                        if let translator = record.translationModel {
+                            LabeledContent(T("Translation Model"), value: textModelName(translator))
+                        }
                         LabeledContent(L("Source"), value: record.source == .file ? L("File") : L("Microphone"))
                         if record.hasRecording == true { LabeledContent(L("Recording"), value: L("Saved")) }
                     }

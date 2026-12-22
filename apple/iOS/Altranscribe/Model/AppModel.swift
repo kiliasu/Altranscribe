@@ -122,7 +122,7 @@ enum AppAlert: Equatable {
     @ObservationIgnored private var recorder: Recorder?
     @ObservationIgnored private var cloud: CloudSpeechSession?
     @ObservationIgnored private let appleSpeech = NativeAppleSpeech()
-    @ObservationIgnored private var transcript = LiveTranscript(direct: false)
+    @ObservationIgnored private var transcript = LiveTranscript(direct: nil)
     @ObservationIgnored private var work: Task<Void, Never>?
     @ObservationIgnored private var deferredSave: Task<Void, Never>?
     @ObservationIgnored private var revision: UInt64 = 0
@@ -132,7 +132,7 @@ enum AppAlert: Equatable {
     @ObservationIgnored private var observers: [any NSObjectProtocol] = []
     /// For each transcript, the last of the changes to its files — a rename, its audio being kept — waiting their turn.
     @ObservationIgnored private var fileChanges: [UUID: Task<Void, Never>] = [:]
-    @ObservationIgnored private let api = APIClient(keylessServers: true)
+    @ObservationIgnored private let api: APIClient
     /// Whether the running session has lost its connection; it keeps recording and catches up when it is back.
     private(set) var isOffline = false
     /// A stretch a session heard without a connection, as the transcript shows it until its text is in.
@@ -158,6 +158,9 @@ enum AppAlert: Equatable {
     @ObservationIgnored private var translator: LineTranslator?
     /// Whether the running session translates as it listens.
     @ObservationIgnored private var sessionDirect = false
+    /// Who does the running session's work, as it was started: Settings may choose others meanwhile. It stays when the
+    /// session ends, for its page to close with.
+    private(set) var sessionChain: ModelChain?
     /// Each transcript's lines are translated one after another: the newest task of its chain.
     @ObservationIgnored private var lineTranslations: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var queuedLines: Set<UUID> = []
@@ -199,9 +202,10 @@ enum AppAlert: Equatable {
         return (clockPausedAt ?? .now).timeIntervalSince(clockStart)
     }
 
-    init(paths: AppPaths = AppModel.defaultPaths) {
+    init(paths: AppPaths = AppModel.defaultPaths, api: APIClient = APIClient(keylessServers: true)) {
         KeychainStore.service = "app.altranscribe.ios.api"
         self.paths = paths
+        self.api = api
         store = RecordStore(paths: paths)
         writer = RecordWriter(store: store)
         // Decided once: settings an earlier version saved keep their Summary as it was; a new install's follows the text
@@ -771,7 +775,8 @@ enum AppAlert: Equatable {
         translator = nil
         translationOffline = false
         sessionDirect = configuration.usesDirectSpeechTranslation
-        transcript = LiveTranscript(direct: configuration.usesDirectSpeechTranslation)
+        sessionChain = ModelChain(configuration)
+        transcript = LiveTranscript(direct: configuration.usesDirectSpeechTranslation ? configuration.liveSpeechModel : nil)
         work = Task { [self] in await run(configuration) }
     }
 
@@ -1507,6 +1512,10 @@ enum AppAlert: Equatable {
         } catch {
             guard id == activeRecordID else { return }
             alert = .problem(LocalizedText(error: error))
+            // The session goes on without a translation, and its page no longer names who would have made one.
+            var listening = configuration
+            listening.translate = false
+            sessionChain = ModelChain(listening)
         }
     }
 
@@ -1592,6 +1601,7 @@ enum AppAlert: Equatable {
             if case .success = result, records[index].segments[line].text != text { continue }
             switch result {
             case .success(let translation):
+                records[index].translated(by: translator.configuration.effectiveTextModel)
                 records[index].segments[line].translation = translation
                 records[index].segments[line].translationError = nil
                 if id == activeRecordID { translationOffline = false }
@@ -1770,6 +1780,7 @@ enum AppAlert: Equatable {
         }
         guard let index = self.index(of: id) else { return }
         records[index].targetLanguage = target
+        records[index].translationModel = configuration.effectiveTextModel
         let detached = records[index].detachedTranslations
         records[index].segments.removeAll { detached.contains($0.id) }
         // Translated as it was heard, its lines kept the passages they came in; now each line is translated alone.
@@ -3430,6 +3441,9 @@ extension AppModel {
                 try? await Task.sleep(for: .seconds(step))
             }
             if configuration.translate { segment.translation = translation }
+            if configuration.translate, let index = self.index(of: id) {
+                records[index].translated(by: sessionDirect ? configuration.liveSpeechModel : configuration.effectiveTextModel)
+            }
             await apply([segment], partial: nil, to: id, provider: .appleSpeech)
         }
         while (phase == .recording || phase == .paused) && !discarding { try? await Task.sleep(for: .milliseconds(100)) }
@@ -3545,11 +3559,13 @@ extension AppModel {
                     return segment
                 }
                 record.targetLanguage = "zh"
+                record.translationModel = TextModelPresets.anthropic[0]
             } else {
                 record.segments = [TranscriptSegment(start: 0, end: 4, text: "…"), TranscriptSegment(start: item.3 - 4, end: item.3, text: "…")]
             }
             if index == 3 {
-                // One translated transcript whose last line failed, for the triangle and the row under its title.
+                // One translated transcript whose last line failed, for the triangle and the row under its title; made
+                // before the model that translates was kept.
                 record.targetLanguage = "zh"
                 record.segments[0].translation = "…"
                 record.segments[1].translationError = LocalizedText("Connect to the internet and try again.")

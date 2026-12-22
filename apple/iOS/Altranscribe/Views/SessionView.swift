@@ -68,7 +68,7 @@ struct SessionView: View {
             .animation(.smooth(duration: 0.25), value: blocks.count)
         }
         .scrollPosition($position)
-        .fadesUnderBottomBar(barHeight)
+        .fadesUnderBottomBar(barHeight, title: true)
         // The words fade under the bars rather than meeting a line.
         .scrollEdgeEffectStyle(.soft, for: .vertical)
         .safeAreaBar(edge: .bottom) { SessionDeck(model: model).modifier(BarHeightReader(height: $barHeight)) }
@@ -108,8 +108,18 @@ struct SessionView: View {
         }
         .overlay(alignment: .bottomTrailing) { jumpToLatest(visible: !following && !blocks.isEmpty) }
         .animation(.smooth(duration: 0.2), value: following)
+        .navigationTitle(model.sessionChain?.titles.first ?? "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            // Who does the session's work, and with which models: the page's title and subtitle, drawn here rather than
+            // by the bar, which would cut the LLM's model off on an upright phone and have VoiceOver read the arrows.
+            if let chain = model.sessionChain {
+                ToolbarItem(placement: .title) { ChainTitle(chain: chain) }
+                // As large as a bar's words get, which the least room for a name's beginning goes by too.
+                if chain.namesModels {
+                    ToolbarItem(placement: .subtitle) { ChainModels(chain: chain).dynamicTypeSize(...DynamicTypeSize.xxxLarge) }
+                }
+            }
             if let collapse {
                 ToolbarItem(placement: .topBarLeading) {
                     Button(action: collapse) { Label(T("Collapse"), systemImage: "chevron.down") }
@@ -167,6 +177,91 @@ struct SessionView: View {
             .padding(.bottom, barHeight + Space.x12)
             .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.85)))
         }
+    }
+}
+
+/// The session page's title: the chain of who does its work, in the bar's own type, which is smaller over a second line.
+/// Short of room the words get a little smaller, then the language goes, as in the capsule beside Record.
+private struct ChainTitle: View {
+    let chain: ModelChain
+
+    private struct Form: Hashable { let words: String, step: CGFloat }
+    private var forms: [Form] { chain.titles.flatMap { words in Fit.steps.map { Form(words: words, step: $0) } } }
+
+    var body: some View {
+        let font = chain.namesModels ? Font.subheadline.weight(.semibold) : .headline
+        LeadingInRoom {
+            ViewThatFits(in: .horizontal) {
+                ForEach(forms, id: \.self) { Text($0.words).font(font.scaled(by: $0.step)) }
+            }
+        }
+        .lineLimit(1)
+        // As large as a bar's words get.
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        // Said with the models' names, which the bar would have VoiceOver come to after its buttons.
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(chain.spoken)
+        .accessibilityValue(chain.namesModels ? chain.models.joined(separator: ", ") : "")
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityShowsLargeContentViewer { Text(chain.titles[0]) }
+    }
+}
+
+/// Under it the models themselves, by their makers' names. Short of room the LLM's stays whole — it is what the title
+/// can't say — and the speech model's is cut short, or goes once too little of it would be left to tell it by.
+private struct ChainModels: View {
+    let chain: ModelChain
+    private var s = Scaled()
+
+    init(chain: ModelChain) { self.chain = chain }
+
+    /// What is left of what stands before the LLM's name: the speech model's and the arrow, or the arrow, or neither.
+    private enum Before { case whole, cut, arrow, nothing }
+
+    var body: some View {
+        LeadingInRoom {
+            ViewThatFits(in: .horizontal) {
+                names(.whole).font(.caption)
+                names(.whole).font(.caption2)
+                names(.cut).font(.caption2)
+                names(.arrow).font(.caption2)
+                names(.nothing).font(.caption2)
+            }
+        }
+        .foregroundStyle(.secondary)
+        .lineLimit(1)
+        .truncationMode(.middle)
+        .accessibilityHidden(true)
+        .accessibilityShowsLargeContentViewer { Text(chain.models.joined(separator: ", ")) }
+    }
+
+    private func names(_ before: Before) -> some View {
+        HStack(spacing: Space.x4) {
+            if chain.models.count > 1 {
+                switch before {
+                case .whole: Text(chain.models[0])
+                case .cut: Text(chain.models[0]).truncationMode(.tail).frame(idealWidth: s.cutName)
+                case .arrow, .nothing: EmptyView()
+                }
+                if before != .nothing { Text(verbatim: "→").fixedSize() }
+            }
+            Text(chain.models.last ?? "").layoutPriority(1)
+        }
+    }
+}
+
+/// As wide as what it holds would like to be, or as the room it gets, and then from its leading edge: words made shorter
+/// to fit the bar would otherwise stand in the middle of their room, off the line above or below them.
+private struct LeadingInRoom: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let held = subviews.first else { return .zero }
+        let ideal = held.sizeThatFits(.unspecified)
+        guard let room = proposal.width, room < ideal.width else { return ideal }
+        return CGSize(width: room, height: held.sizeThatFits(proposal).height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading, proposal: ProposedViewSize(bounds.size))
     }
 }
 
