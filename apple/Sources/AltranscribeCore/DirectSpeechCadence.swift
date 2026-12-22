@@ -14,13 +14,18 @@ struct DirectSpeechCadence {
         var question: Bool { text.contains { "?？؟".contains($0) } }
         var numbers = ""
         var names: Set<String> = []
+        var isInterjection = false
 
         /// Names and product codes sometimes survive a language change
         /// verbatim. Only a repeated *sequence* of distinct shared tokens
         /// can anchor the two tracks, never a single name or sentence count.
         mutating func collectAnchors() {
-            // In some languages ordinary prose contains numeric letters
-            // (e.g. 一 in 一起). Only compare explicit ASCII digits.
+            if text.utf8.count <= 16 {
+                let sounds = text.lowercased().filter(\.isLetter)
+                isInterjection = ["嗯", "嗯嗯", "唔", "呃", "hm", "hmm", "hhm", "mm", "ahm", "uh", "um"].contains(sounds)
+            }
+            // Ordinary prose can contain numeric letters (e.g. 一 in 一起).
+            // Only compare explicit ASCII digits.
             numbers = text.split { !$0.isASCII || !$0.isNumber }.joined(separator: " ")
             let words = text.split { !$0.isASCII || !($0.isLetter || $0.isNumber) }
             names = Set(words.filter { word in
@@ -30,7 +35,8 @@ struct DirectSpeechCadence {
         }
 
         func agrees(with other: Phrase) -> Bool {
-            question == other.question && (numbers.isEmpty || other.numbers.isEmpty || numbers == other.numbers)
+            question == other.question && isInterjection == other.isInterjection &&
+                (numbers.isEmpty || other.numbers.isEmpty || numbers == other.numbers)
         }
 
         // A single packet can contain several complete sentences with one
@@ -247,44 +253,129 @@ struct DirectSpeechCadence {
         return transitions >= 2 || literals.count >= 2
     }
 
-    /// A local overlap can leave an otherwise ordinary stream stuck at
-    /// the very first disputed pair. Look past it for two *new* exchanges.
-    /// We require a balanced prefix, progress past both of its last words,
-    /// and a complete exchange before the next input finishes. A stream
-    /// that simply stays one reply behind cannot pass this boundary.
-    private func rejoinedBoundary() -> Cut? {
+    /// A short backchannel, missing line or merge can interrupt a run
+    /// of separate exchanges. Require the *same* pattern on both sides:
+    /// distinct input and reply packets, no overlap with the next exchange
+    /// and a consistent response window. Keep both possible inputs together.
+    /// Without a content clue, wait for the final inventory before acting.
+    private func localInterruption(finishing: Bool) -> Cut? {
         let a = source.closed, b = reply.closed
-        let last = min(a.count, b.count) - 2
-        guard last >= 2 else { return nil }
-        // Most disruptions are short. If the backlog is large, also
-        // inspect the newest opportunities without rescanning the session.
-        let candidates = Array(2...min(4, last)) + (last > 4 ? Array(max(5, last - 2)...last) : [])
-        for i in candidates {
-            let input = a[i], output = b[i], next = a[i + 1], following = b[i + 1]
-            guard a[i - 1].lastPacket < output.firstPacket, b[i - 1].lastPacket < input.lastPacket,
-                  input.lastPacket <= output.lastPacket, output.lastPacket < next.lastPacket,
-                  next.lastPacket <= following.lastPacket, output.lastPacket < following.firstPacket,
-                  input.end > a[i - 1].end, next.end > input.end,
-                  input.compatibleRange(with: output), next.compatibleRange(with: following) else { continue }
-            return Cut(inputs: i, outputs: i, lag: 0, review: true)
+        guard a.count >= 4, b.count >= 3, a.count > b.count,
+              delays.count >= 2, let delay, a[1].lastPacket <= b[0].lastPacket,
+              b[0].lastPacket < a[2].firstPacket else { return nil }
+        let tolerance = max(Self.clockJitter, delays.map { abs($0 - delay) }.sorted()[delays.count / 2] * 2)
+        func onTime(_ input: Phrase, _ output: Phrase) -> Bool {
+            let lag = output.observed - input.observed
+            return abs(lag - delay) <= tolerance
         }
-        return nil
+        let aside = a[0].isInterjection != a[1].isInterjection && !b[0].isInterjection
+        guard (aside || finishing), onTime(a[0], b[0]) || onTime(a[1], b[0]) else { return nil }
+        for j in 1...2 {
+            let input = a[j + 1], output = b[j]
+            guard b[j - 1].lastPacket < input.firstPacket,
+                  input.lastPacket <= output.lastPacket, input.compatibleRange(with: output),
+                  onTime(input, output) else { return nil }
+        }
+        if a.count > 4, b[2].lastPacket >= a[4].firstPacket { return nil }
+        return Cut(inputs: 2, outputs: 1, lag: 0, review: true)
     }
 
-    private func nextCut(witnessed: Bool) -> Cut? {
+    /// Resolve a backlog only after the provider's remaining text has
+    /// been drained. An extra translation packet can balance *every*
+    /// intermediate prefix while a whole sentence is still in flight.
+    /// Keep those prefixes revisable, including after a save to disk.
+    private func settledBacklog(from origin: Double) -> [TranscriptSegment]? {
+        let a = source.closed, b = reply.closed
+        guard source.draft == nil, reply.draft == nil, a.count >= 2,
+              b.count == a.count || b.count == a.count + 1 else { return nil }
+
+        // Accept one compact split only if the two whole sentences form
+        // the unique burst inside an otherwise continuous run. Never cut
+        // words or manufacture two times from one packet.
+        var split: Int?
+        if b.count > a.count {
+            guard a.count >= 4 else { return nil }
+            for i in 0..<(a.count - 1) {
+                let gap = b[i + 1].observed - b[i].observed
+                let before = i > 0 ? b[i].observed - b[i - 1].observed : a[1].observed - a[0].observed
+                let after = b[i + 2].observed - b[i + 1].observed
+                guard gap >= 0, gap * 2 < min(before, after),
+                      b[i].lastPacket < b[i + 1].firstPacket,
+                      a[i].lastPacket <= b[i].lastPacket else { continue }
+                guard split == nil else { return nil }
+                split = i
+            }
+            guard split != nil else { return nil }
+        }
+
+        var rows: [TranscriptSegment] = [], lags: [Double] = []
+        var from = origin, depth: Int?, observedInputs = 0, steady = true
+        for i in a.indices {
+            let j = i + ((split ?? a.count) < i ? 1 : 0)
+            let k = j + (split == i ? 1 : 0)
+            let input = a[i], answer = b[k]
+            guard input.lastPacket <= answer.lastPacket,
+                  (i == 0 || (a[i - 1].end < input.end && b[j - 1].lastPacket < b[j].firstPacket &&
+                              b[j - 1].observed < answer.observed)),
+                  (split == i || input.compatibleRange(with: answer)) else { return nil }
+            while observedInputs < a.count, a[observedInputs].lastPacket <= answer.lastPacket { observedInputs += 1 }
+            // A regular queue drains from the same depth at the end.
+            let ahead = observedInputs - i - 1
+            if let depth { steady = steady && ahead == min(depth, a.count - i - 1) }
+            else { depth = ahead }
+            lags.append(answer.observed - input.observed)
+            rows.append(span(a[i...i], b[j...k], from: from, review: split == i))
+            from = input.end
+        }
+        // Variable speech need not have a constant delay. Two replies
+        // beyond the last input resolve a queue with stable packet order.
+        // If depth changed, require an independently consistent response
+        // clock throughout, including across the suspected split.
+        let center = lags.sorted()[lags.count / 2]
+        let consistent = lags.allSatisfy { abs($0 - center) <= Self.clockJitter * 2 }
+        let caughtUp = (depth ?? 0) > 0 && steady && b[b.count - 2].lastPacket >= a.last!.lastPacket
+        guard (caughtUp && split == nil) || (consistent && a.count >= 3) else { return nil }
+        return rows
+    }
+
+    private func nextCut(witnessed: Bool, finishing: Bool) -> Cut? {
         let a = source.closed, b = reply.closed
         guard let first = a.first, let response = b.first,
               let next = a.dropFirst().first ?? source.draft,
               let following = b.dropFirst().first ?? reply.draft else { return nil }
         let ordinary = Cut(inputs: 1, outputs: 1, lag: response.observed - first.observed)
         if witnessed { return ordinary }
+        // A split can straddle the next input. Even an apparently
+        // alternating stream then stays one sentence off. Keep a burst
+        // open when its two parts are closer together than either the
+        // original speech or the first response to it. A new fragment
+        // can still extend the reply and remove the ambiguity.
+        if first.lastPacket <= response.firstPacket, response.lastPacket < next.firstPacket,
+           next.lastPacket <= following.firstPacket,
+           2 * (following.observed - response.observed) < min(next.observed - first.observed, ordinary.lag) {
+            return supportedBoundary()
+        }
         // Independent exchanges. An input transcript can trail its own
         // output, so do not require both halves in any fixed wire order.
-        if first.agrees(with: response), response.lastPacket < next.firstPacket, next.firstPacket <= following.firstPacket,
+        if response.lastPacket < next.firstPacket, next.firstPacket <= following.firstPacket,
            first.lastPacket < following.firstPacket, next.end > first.end {
-            return ordinary
+            // Differing punctuation within a self-contained exchange is a
+            // local review, not a reason to strand every following reply.
+            return Cut(inputs: 1, outputs: 1, lag: ordinary.lag, review: !first.compatibleRange(with: response))
         }
         guard a.count >= 2, b.count >= 2 else { return nil }
+
+        // A reply already in progress before a short interjection can
+        // finish after it. If both tracks independently contain that
+        // interjection (or the same literal) as the next *whole* phrase,
+        // the first answer need not absorb it.
+        if response.firstPacket < next.firstPacket, response.lastPacket < following.firstPacket,
+           next.lastPacket < following.firstPacket, first.compatibleRange(with: response),
+           next.compatibleRange(with: following),
+           next.isInterjection || (!next.numbers.isEmpty && next.numbers == following.numbers) ||
+               !next.names.isDisjoint(with: following.names) {
+            return ordinary
+        }
 
         // Extra target fragments before the next exchange stay together.
         let split = b.prefix { $0.lastPacket < next.firstPacket }.count
@@ -301,21 +392,7 @@ struct DirectSpeechCadence {
             return ordinary
         }
 
-        // A backlog can drain during a pause or after stop. Use two distinct
-        // outputs beyond the last source observation, plus in-order progress
-        // on each side, before accepting FIFO. Never create an offset just
-        // because one would make the measured lags more uniform.
-        if a.count == b.count, source.draft == nil, reply.draft == nil,
-           b[b.count - 2].observed >= a.last!.observed, b.last!.observed > b[b.count - 2].observed,
-           a.indices.allSatisfy({ i in
-               a[i].lastPacket <= b[i].lastPacket && a[i].agrees(with: b[i]) &&
-                   (i == 0 || (a[i - 1].end < a[i].end && b[i - 1].observed < b[i].observed))
-           }) {
-            var backlog = ordinary
-            backlog.followingPairs = a.count - 2
-            return backlog
-        }
-        return supportedBoundary() ?? rejoinedBoundary()
+        return supportedBoundary() ?? localInterruption(finishing: finishing)
     }
 
     // A split can become apparent only after a newer input has arrived.
@@ -350,7 +427,7 @@ struct DirectSpeechCadence {
         // Re-evaluating that shrinking run could lose its last contrast and
         // strand it beside the next unrelated omission. Keep its tail open.
         var witnessed = 0
-        while let cut = nextCut(witnessed: witnessed > 0) {
+        while let cut = nextCut(witnessed: witnessed > 0, finishing: finishing) {
             witnessed = max(witnessed - 1, cut.followingPairs)
             let a = source.closed.prefix(cut.inputs), b = reply.closed.prefix(cut.outputs)
             if max(cut.inputs, cut.outputs) > 4 {
@@ -371,7 +448,7 @@ struct DirectSpeechCadence {
                 result.committed.append(row)
             }
             start = a.last?.end ?? start
-            if !cut.review, cut.lag > 0 {
+            if !cut.review, cut.inputs == 1, cut.outputs == 1, cut.lag > 0 {
                 delays.append(cut.lag)
                 if delays.count > 7 { delays.removeFirst() }
             }
@@ -380,6 +457,11 @@ struct DirectSpeechCadence {
         }
 
         let from = start ?? 0
+        if finishing, let resolved = settledBacklog(from: from) {
+            result.pending = resolved
+            result.publishLast = true
+            return result
+        }
         let gap = unansweredFrom
         let separate = max(source.count, reply.count) > 4
         if separate || reply.isEmpty && source.count > 1 {
