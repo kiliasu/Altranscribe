@@ -920,6 +920,11 @@ final class CloudSessionTests: XCTestCase {
         server.socket(7).drop()
         try await wait(for: { capture.failureCount == 1 })
         XCTAssertEqual(server.connectionCount, 7, "A quota refusal must stop recovery")
+        let refused = await speech.gaps
+        XCTAssertEqual(refused.count, 1)
+        let gap = try XCTUnwrap(refused.first)
+        XCTAssertEqual(gap.start, 4, accuracy: 0.001)
+        XCTAssertEqual(gap.end, 5, accuracy: 0.001)
         await speech.cancel()
 
         // A caller maintaining its own offline interval must learn of

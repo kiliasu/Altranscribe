@@ -330,8 +330,10 @@ public actor CloudSpeechSession {
             // A send may fail before the reader notices the same outage.
             // Delivery of this frame is uncertain. Never send it twice.
             if id == active {
-                guard Self.transient.contains(error.message.key) else { throw error }
-                guard recoveryPolicy == .keepRecording else { reject(id, with: error); throw error }
+                guard recoveryPolicy == .keepRecording, Self.transient.contains(error.message.key) else {
+                    reject(id, with: error)
+                    throw error
+                }
                 loseTransport(id, error: error)
             }
         }
@@ -984,6 +986,12 @@ public actor CloudSpeechSession {
     }
     private func fail(_ error: AppError) {
         guard failure == nil, !cancelled else { return }
+        if recoveryPolicy == .keepRecording {
+            // A terminal refusal can follow a successful reconnect. The
+            // caller still needs to locate speech left without a result.
+            if let active, let connection = connections[active] { notePending(connection) }
+            for chunk in unsent { noteUnsent(chunk) }
+        }
         failure = error; renewTimer?.cancel(); replacement?.cancel(); idleWatch?.cancel(); onFailure(error)
     }
     private func close(_ id: UUID) { connections.removeValue(forKey: id)?.close() }
