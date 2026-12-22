@@ -49,6 +49,19 @@ struct ParagraphsTests {
         #expect(Paragraphs.make([segment(0, 2, "", "零。")], translated: true).map(\.translation) == ["零。"])
     }
 
+    @Test func whatIsSaidInTheTargetLanguageAlreadyStandsOnceByItself() {
+        let lines = [segment(0, 1, "Hello.", "大家好。"), segment(1.2, 2, "今天開會。", "今天开会。"), segment(2.2, 3, "明天休息。", "明天休息。"),
+                     segment(3.2, 4, "Goodbye.", "再见。")]
+        let paragraphs = Paragraphs.make(lines, translated: true)
+        #expect(paragraphs.map(\.original) == ["Hello.", "今天开会。明天休息。", "Goodbye."])
+        #expect(paragraphs.map(\.translation) == ["大家好。", nil, "再见。"])
+        #expect(paragraphs.filter(\.awaitingTranslation).isEmpty)
+        // The same when the service gave the words and their repetition apart.
+        #expect(Paragraphs.make([segment(0, 1, "谢谢。"), segment(1, 2, "", "谢谢。")], translated: true).map(\.translation) == [nil])
+        // Really said twice, it is there twice.
+        #expect(Paragraphs.make([segment(0, 1, "谢谢。", "谢谢。"), segment(1.5, 2.5, "谢谢。", "谢谢。")], translated: true).map(\.original) == ["谢谢。谢谢。"])
+    }
+
     @Test func gapsSitWhereTheyWereHeard() {
         let paragraphs = Paragraphs.make([segment(0, 1, "Before."), segment(30, 31, "After.")], translated: false)
         let blocks = Paragraphs.blocks(paragraphs, gaps: [AppModel.GapState(start: 10, end: 20)])

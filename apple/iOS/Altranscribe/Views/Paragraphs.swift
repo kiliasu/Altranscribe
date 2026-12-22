@@ -70,12 +70,16 @@ enum Paragraphs {
             var result = Array(made.prefix(keep)), resultStarts = Array(starts.prefix(keep)), resultEnds = Array(ends.prefix(keep))
             var count = 0
             var lastEnd = resultEnds.last
+            // Whether the paragraph is of lines said in the target language already, which are shown once. Such lines
+            // stand by themselves: with others they would be missing where only translations or originals show.
+            var once = false
             // The first line kept from before began a paragraph, and still does.
             var startsOne = keep > 0
             for index in (keep > 0 ? starts[keep] : 0)..<segments.count {
                 let segment = segments[index]
-                let text = segment.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                let translation = segment.translation?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+                let shown = segment.shown
+                let text = shown.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                let translation = shown.translation?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
                 guard !text.isEmpty || translation != nil else { continue }
                 // A translation that came without the words it belongs to goes on with what is being read: it is no
                 // sentence of its own, and the time it came at is no pause in the speech.
@@ -84,8 +88,9 @@ enum Paragraphs {
                     continue
                 }
                 let paused = lastEnd.map { segment.start - $0 >= pause } ?? true
-                if startsOne || result.isEmpty || paused || count >= limit {
+                if startsOne || result.isEmpty || paused || count >= limit || once != segment.repeatsItself {
                     startsOne = false
+                    once = segment.repeatsItself
                     result.append(Paragraph(id: segment.id, start: segment.start, original: text, translation: translation))
                     resultStarts.append(index)
                     resultEnds.append(segment.end)
@@ -98,6 +103,13 @@ enum Paragraphs {
                     count += 1
                 }
                 lastEnd = segment.end
+            }
+            // Words and a translation that came in lines of their own can say the same too.
+            for index in keep..<result.count {
+                if let translation = result[index].translation, let one = TranscriptSegment.once(result[index].original, translation) {
+                    result[index].original = one
+                    result[index].translation = nil
+                }
             }
             // Only the newest words can still be waiting for their translation, and not once it has failed.
             if translated, let last = segments.last(where: { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }),

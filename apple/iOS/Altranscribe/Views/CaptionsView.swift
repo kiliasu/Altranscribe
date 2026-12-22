@@ -162,7 +162,8 @@ struct CaptionsView: View {
     /// A sentence as a caption: with a translation, the original small above it, or the translation alone; as spoken
     /// when it has none; small, and only its latest words, while its translation is on its way.
     @ViewBuilder private func caption(_ segment: TranscriptSegment, role: Role, original: Bool, size: CGFloat) -> some View {
-        let translation = Self.hasTranslation(segment) ? segment.translation : nil
+        // Said in the target language already, it is there once: all that was heard, while its translation is coming in.
+        let translation = !Self.hasTranslation(segment) ? nil : segment.repeatsItself ? segment.shown.text : segment.translation
         let spoken = model.activeRecord?.language, target = model.activeRecord?.targetLanguage
         VStack(alignment: .leading, spacing: s.x8) {
             if role == .waiting {
@@ -178,7 +179,7 @@ struct CaptionsView: View {
                     // Should the guess at their width fall short, it is still the newest words that show.
                     .truncationMode(.head)
             } else if let translation {
-                if original && !translationOnly && segment.text.contains(where: { !$0.isWhitespace }) {
+                if original && !translationOnly && !segment.repeatsItself && segment.text.contains(where: { !$0.isWhitespace }) {
                     Text(Self.keepingWords(segment.text, language: spoken))
                         .accessibilityLabel(segment.text)
                         .typeset(spoken)

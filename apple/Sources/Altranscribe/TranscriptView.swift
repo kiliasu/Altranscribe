@@ -340,7 +340,8 @@ struct SegmentRow: View, Equatable {
     }
 
     private func line<Control: View>(@ViewBuilder control: () -> Control) -> some View {
-        let translation = segment.displayedTranslation
+        let once = segment.repeatsItself
+        let translation = once ? nil : segment.displayedTranslation
         return HStack(alignment: .firstTextBaseline, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 Text((estimatedTime ? "≈ " : "") + timestamp(segment.start))
@@ -352,7 +353,7 @@ struct SegmentRow: View, Equatable {
             }
             .frame(width: stampWidth, alignment: .leading)
             VStack(alignment: .leading, spacing: textSize * 0.4) {
-                let source = segment.liveParagraphs(segment.text)
+                let source = segment.liveParagraphs(once ? segment.shown.text : segment.text)
                 let target = translation.map { segment.liveParagraphs($0.text) }
                 if segment.translationIsProvisional == true, segment.recoveredTranslation != nil,
                    source.contains("\n"), let target, target.contains("\n") {

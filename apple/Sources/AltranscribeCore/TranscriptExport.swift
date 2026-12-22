@@ -39,6 +39,7 @@ public enum TranscriptExport {
         var record = record.committedSnapshot
         let independent = Localization.text("Unpaired translation", language: language)
         let review = Localization.text("Check alignment", language: language)
+        for i in record.segments.indices { (record.segments[i].text, record.segments[i].translation) = record.segments[i].shown }
         for i in record.segments.indices where marksReview && record.segments[i].hasTranslation {
             let segment = record.segments[i]
             if !segment.text.contains(where: { !$0.isWhitespace }), let words = segment.translation {

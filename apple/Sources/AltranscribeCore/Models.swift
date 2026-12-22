@@ -378,6 +378,36 @@ public struct TranscriptSegment: Codable, Equatable, Identifiable, Sendable {
     /// out of automatic gap filling without claiming it has a translation.
     public var translationNeedsReview: Bool?
     public var hasTranslation: Bool { translation?.contains { !$0.isWhitespace } == true }
+    /// What there is to read of the line: its words and their translation, or one text for both when what was said is in
+    /// the target language already and the translation only says it again.
+    public var shown: (text: String, translation: String?) {
+        guard let translation, hasTranslation else { return (text, nil) }
+        return Self.once(text, translation).map { ($0, nil) } ?? (text, translation)
+    }
+    /// Whether the translation only repeats the words, so the line is shown once.
+    public var repeatsItself: Bool { hasTranslation && shown.translation == nil }
+    /// The one text for words and a translation that say the same, but for punctuation, case and the script Chinese is
+    /// written in: the translation, as the target language is written, or the words while the rest of it is on its way.
+    public static func once(_ text: String, _ translation: String) -> String? {
+        func isLetter(_ character: Character) -> Bool { character.isLetter || character.isNumber }
+        func isHan(_ character: Character) -> Bool { character.unicodeScalars.first.map { (0x3400...0x9FFF).contains($0.value) } ?? false }
+        func isKana(_ character: Character) -> Bool { character.unicodeScalars.first.map { (0x3040...0x30FF).contains($0.value) } ?? false }
+        func words(_ text: String) -> [Substring] { text.split { !isLetter($0) } }
+        var a = text.lowercased().filter(isLetter).map { $0 }, b = translation.lowercased().filter(isLetter).map { $0 }
+        // Most translations differ from their first letter on.
+        guard let start = a.first, let other = b.first, start == other || (isHan(start) && isHan(other)) else { return nil }
+        if isHan(start) {
+            let simplified = StringTransform("Hant-Hans")
+            a = Array(String(a).applyingTransform(simplified, reverse: false) ?? String(a))
+            b = Array(String(b).applyingTransform(simplified, reverse: false) ?? String(b))
+        }
+        if a == b { return translation }
+        // What both languages share, such as a name or the characters a Japanese word is written with, is no repetition.
+        guard a.starts(with: b) else { return nil }
+        if b.contains(where: isHan) { return a.contains(where: isKana) == b.contains(where: isKana) ? text : nil }
+        let again = words(translation.lowercased())
+        return again.count > 1 && words(text.lowercased()).starts(with: again) ? text : nil
+    }
     public var displayedTranslation: (text: String, recovered: Bool)? {
         if let translation, hasTranslation { return (translation, false) }
         if let recoveredTranslation, recoveredTranslation.contains(where: { !$0.isWhitespace }) {

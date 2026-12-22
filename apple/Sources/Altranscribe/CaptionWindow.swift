@@ -166,13 +166,14 @@ private struct CaptionView: View {
         let size = model.settings.captionSize
         let translationOnly = model.settings.captionTranslationOnly && model.captionRecord?.targetLanguage != nil
         let current = segment.id == model.currentCaption?.id
+        let shown = segment.shown
         VStack(alignment: .leading, spacing: size * 0.25) {
             if !translationOnly {
-                StreamingText(segment.liveParagraphs(segment.text, limit: model.settings.visibleCaptionCount), active: current)
+                StreamingText(segment.liveParagraphs(shown.text, limit: model.settings.visibleCaptionCount), active: current)
                     .font(.system(size: size, weight: .semibold))
                     .textSelection(.enabled)
             }
-            if let translation = segment.translation, segment.hasTranslation {
+            if let translation = translationOnly ? segment.translation : shown.translation, segment.hasTranslation {
                 // A translation that may still change is drawn fainter until it is final.
                 StreamingText(segment.liveParagraphs(translation, limit: model.settings.visibleCaptionCount), active: current)
                     .font(.system(size: translationOnly ? size : size * 0.92, weight: translationOnly ? .semibold : .regular))
