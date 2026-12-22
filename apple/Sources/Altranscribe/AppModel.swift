@@ -831,7 +831,13 @@ private actor RecordWriter {
             } catch is CancellationError {
                 if let recordID, capturing { await finishInterrupted(recordID) }
             } catch {
-                if let recordID, capturing { await failRecord(recordID, error: error) }
+                if let recordID, capturing {
+                    if let gaps = await cloudSpeech?.gaps, !gaps.isEmpty,
+                       let row = records.firstIndex(where: { $0.id == recordID }), records[row].gaps == nil {
+                        records[row].gaps = gaps
+                    }
+                    await failRecord(recordID, error: error)
+                }
                 self.error = LocalizedText(error: error)
                 // The alert waits for the window to come to the front. A recording that stopped by itself
                 // while the person is in another app must not go unnoticed until then.
@@ -885,6 +891,9 @@ private actor RecordWriter {
             }
         } catch is CaptureSourceInterruption {
             sourceEnded = true
+            // The recording ended without a click. Keep the background
+            // indication even when its transcript can be saved normally.
+            if let app = NSApp, !app.isActive { app.requestUserAttention(.informationalRequest) }
         }
         try Task.checkCancellation()
         phase = .finishing
