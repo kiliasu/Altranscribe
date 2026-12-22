@@ -503,6 +503,15 @@ struct SummaryCard: View {
     }
 }
 
+extension AppModel {
+    /// The app is at work on this transcript, so what it lacks may still arrive: a session being captured or finished,
+    /// the file the queue is on, or a text task. A session's transcript stays the active one after its end, also while
+    /// the next one is prepared.
+    func isWorking(on id: UUID) -> Bool {
+        id == postProcessingID || id == fileRun?.recordID || ((isCapturing || phase == .finishing) && id == activeRecordID)
+    }
+}
+
 /// The title at the top of a transcript, over one quiet line: when it was made and how long it is. Double-click the
 /// title, or choose Rename, to edit it in place. The other facts are in the Info popover. A live session's header
 /// is its title alone; the bar below has its time.
@@ -521,6 +530,7 @@ struct RecordHeader: View {
     }
 
     private var renaming: Bool { model.renamingRecordID == record.id }
+    private var working: Bool { model.isWorking(on: record.id) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -580,7 +590,8 @@ struct RecordHeader: View {
             }
             let message = record.retryMessage
             let summaryFailure = record.error?.context == "Summary failed: " && message != nil
-            if let message {
+            // While the app works on this transcript, nothing in it counts as missing yet.
+            if let message, !working {
                 HStack {
                     let detail = summaryFailure ? record.error?.text : nil
                     let title = summaryFailure && record.retryableTextGaps == .summary ? detail ?? message : message
@@ -610,9 +621,10 @@ struct RecordHeader: View {
             guard !model.busy, !renaming else { return }
             originalFolder = model.store.recoveryFolder(for: record.id)
         }
-        // A generated title, a new status or an error settle in like other content; renaming itself stays immediate.
+        // A generated title, a new status, a notice or an error settle in like other content; renaming itself stays immediate.
         .animation(Motion.content, value: record.title)
         .animation(Motion.content, value: record.status)
+        .animation(Motion.content, value: working)
         .animation(Motion.content, value: record.error)
     }
 

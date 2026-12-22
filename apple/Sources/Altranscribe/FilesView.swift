@@ -131,6 +131,9 @@ private struct QueueRow: View {
         _initialStatus = State(initialValue: item.status)
     }
 
+    /// A retry of the missing text is under way: until it ends, the row does not call the text incomplete.
+    private var retrying: Bool { item.recordID.map(model.isWorking(on:)) ?? false }
+
     var body: some View {
         HStack(spacing: 12) {
             Image(nsImage: NSWorkspace.shared.icon(forFile: item.url.path))
@@ -150,7 +153,7 @@ private struct QueueRow: View {
                         .transition(.opacity)
                 } else if let error = item.error {
                     Text(error.text).font(.caption).foregroundStyle(.secondary).lineLimit(2).transition(.opacity)
-                } else if let message = item.gaps.message {
+                } else if let message = item.gaps.message, !retrying {
                     Text(message).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
                 } else if item.status == .cancelled {
                     Text(L("Stopped")).font(.caption).foregroundStyle(.secondary).transition(.opacity)
@@ -204,7 +207,7 @@ private struct QueueRow: View {
             Group {
                 switch item.status {
                 case .completed where !item.gaps.isEmpty:
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    if !retrying { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
                 case .completed: DrawnCheckmark(animated: initialStatus != .completed).foregroundStyle(.green)
                 case .failed: FailureMark(animated: initialStatus != .failed).transition(.pop)
                 default: EmptyView()

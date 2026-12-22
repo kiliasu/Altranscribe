@@ -1,4 +1,5 @@
 import XCTest
+import SwiftUI
 @testable import Altranscribe
 @testable import AltranscribeCore
 
@@ -69,6 +70,14 @@ private final class ResponseGate: @unchecked Sendable {
         let deadline = Date().addingTimeInterval(3)
         while !predicate(), Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertTrue(predicate(), "The operation did not settle")
+    }
+    /// Whether a transcript's header says anything under the title. Its height tells, in every language.
+    private func hasNotice(_ app: AppModel, _ id: UUID) throws -> Bool {
+        func height(_ record: TranscriptRecord) -> CGFloat {
+            NSHostingView(rootView: RecordHeader(model: app, record: record, compact: true).frame(width: 600)).fittingSize.height
+        }
+        let record = try XCTUnwrap(app.records.first { $0.id == id })
+        return height(record) > height(TranscriptRecord(title: record.title, source: .file, language: "en", speechModel: "test"))
     }
 
     private func fileFixture() throws -> (AppModel, URL) {
@@ -771,6 +780,7 @@ private final class ResponseGate: @unchecked Sendable {
         XCTAssertNotNil(app.records.first?.segments.last?.translationError)
         XCTAssertEqual(app.records.first?.segments.last?.text, "Retain original 9")
         let finishingSettings = settings
+        app.phase = .finishing
         var finished = false
         let finish = Task {
             try await app.finishRecord(record.id, configuration: finishingSettings, textKey: "")
@@ -783,6 +793,7 @@ private final class ResponseGate: @unchecked Sendable {
         XCTAssertEqual(saved.fullText, app.records.first?.fullText)
         XCTAssertEqual(saved.retryableTextGaps, .translation)
         XCTAssertFalse(finished, "Stop and Save must wait for pending translations")
+        XCTAssertFalse(try hasNotice(app, record.id), "A translation on its way is not missing")
         backlog.reply("先完成的第二句", index: 1)
         try await waitUntil { app.records.first?.segments.contains(where: { $0.translation == "先完成的第二句" }) == true }
         XCTAssertFalse(finished, "A later translation must arrive while the first is still pending")
@@ -795,6 +806,10 @@ private final class ResponseGate: @unchecked Sendable {
         XCTAssertEqual(final.segments.suffix(11).map(\.translation),
                        ["等待", "先完成的第二句"] + Array(repeating: "已翻译", count: 8) + [nil],
                        "Only the line that found the queue full is left for later")
+        for phase: SessionPhase in [.idle, .preparing] {
+            app.phase = phase
+            XCTAssertTrue(try hasNotice(app, record.id), "The missing line is said after the session, also while the next is prepared")
+        }
     }
 
     func testInterimSpeechIsCheckpointedWithoutExportingADraftTranslation() async throws {
@@ -911,8 +926,10 @@ private final class ResponseGate: @unchecked Sendable {
         WorkflowProtocol.handler = { cancelled.receive($0) }
         app.postProcess(record, summary: false)
         try await waitUntil { cancelled.count == 4 }
+        XCTAssertFalse(try hasNotice(app, record.id), "The bar of the running task already says how far it is")
         app.cancel()
         try await waitUntil { !app.busy }
+        XCTAssertTrue(try hasNotice(app, record.id))
         XCTAssertNil(app.error)
         XCTAssertEqual(try app.store.load().records.first, checkpoint)
 
@@ -958,7 +975,9 @@ private final class ResponseGate: @unchecked Sendable {
             record.status = status; record.error = error; record.hasRecording = missingAudio
             record.segments = [TranscriptSegment(start: 0, end: 1, text: "Captured speech.")]
             app.records = [record]; try app.store.save(record); app.error = nil
+            XCTAssertTrue(try hasNotice(app, record.id))
             app.postProcess(record, summary: true)
+            XCTAssertEqual(try hasNotice(app, record.id), error != summaryError, "Only the failure being retried is left out")
             try await waitUntil { !app.busy }
             let saved = try XCTUnwrap(app.store.load().records.first { $0.id == record.id })
             XCTAssertEqual(saved.status, status); XCTAssertEqual(saved.error, expected)
@@ -1022,6 +1041,10 @@ private final class ResponseGate: @unchecked Sendable {
             let (app, _) = try fileFixture()
             app.settings.translate = false
             app.settings.summarize = true
+            var earlier = TranscriptRecord(title: "Earlier", source: .microphone, language: "en", speechModel: "test")
+            earlier.status = .completed; earlier.targetLanguage = "zh"
+            earlier.segments = [TranscriptSegment(start: 0, end: 1, text: "Not translated.")]
+            app.records = [earlier]; app.activeRecordID = earlier.id
             let gate = ResponseGate()
             WorkflowProtocol.handler = { gate.receive($0) }
             app.startQueue()
@@ -1030,6 +1053,8 @@ private final class ResponseGate: @unchecked Sendable {
                 gate.last?.replyJSON(["text": "Every word of the file."])
                 try await waitUntil { gate.count == 2 }
                 XCTAssertEqual(app.fileRun?.stage, .summarizing)
+                XCTAssertFalse(try hasNotice(app, XCTUnwrap(app.fileRun?.recordID)), "A summary on its way is not missing")
+                XCTAssertTrue(try hasNotice(app, earlier.id), "Work on another transcript changes nothing here")
             }
             app.cancel()
             try await waitUntil { !app.busy }
@@ -1040,6 +1065,7 @@ private final class ResponseGate: @unchecked Sendable {
                 XCTAssertEqual(record.status, .completed)
                 XCTAssertEqual(record.segments.map(\.text), ["Every word of the file."])
                 XCTAssertNil(record.summary)
+                XCTAssertTrue(try hasNotice(app, record.id))
                 XCTAssertEqual(item.status, .completed)
             } else {
                 XCTAssertEqual(record.status, .interrupted, "Stopped while transcribing, it is still marked as unfinished")
