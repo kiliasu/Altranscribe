@@ -100,16 +100,37 @@ struct CloudSpeechState {
     var failure: AppError?
     var expiringIn: Double?
     var first: Double?, end = 0.0, windowStart = 0.0, windowDuration = 0.0, quiet = 0.0
-    var hasVoice = false, windowHasVoice = false, awaitingOutput = false, turnHasText = false
-    var unansweredActivities = 0, pending = 0, sequence = 0
-    var lastText = ContinuousClock.now, lastAudio = ContinuousClock.now
+    var hasVoice = false, windowHasVoice = false, awaitingOutput = false
+    var pending = 0, sequence = 0
+    var lastText = ContinuousClock.now, lastAudio = ContinuousClock.now, lastVoice = ContinuousClock.now
+    /// When the last Gemini activity ended whose answer is still to come. One that starts sooner is ignored as a whole.
+    var activityEnded: ContinuousClock.Instant?
+    /// Where in the recording it ended. What is heard while its answer is on the way belongs to the next one.
+    private var activityEnd: Double?
+    /// The last final text of a Gemini transcription, which the first interim texts after it begin by repeating.
+    private var lastFinal = ""
+    /// The answer to the last activity's end has come: the same text once more is the same answer, not said again.
+    private var answered = false
+    /// While a direct translation is drained: from when on a report without words says that no more were heard, how many
+    /// reports have come, and how many without words the translation has given since the source had none left.
+    var heardOutAfter: ContinuousClock.Instant?
+    private var sourceReports = 0, sourceHeardOut = false, emptyReplies = 0
+    /// The last words come with the first or the second report after the last sound. One that a slow network has held
+    /// up can't be told by its time, but by its number.
+    static let firstLateReport = 3
     var commits: [(Double, Double)] = []
     var ranges: [String: (Double, Double)] = [:]
     var lines: [String: TranscriptSegment] = [:]
     var completed: Set<String> = [], eventIDs: Set<String> = []
 
     var quietBoundary: Bool { quiet >= Self.quietBoundarySeconds || !hasVoice || lastAudio.duration(to: .now) >= .milliseconds(600) }
-    var mayOweText: Bool { provider == .gemini && !direct && unansweredActivities > 0 }
+    /// Whether words of the open activity are on the screen without their final text.
+    var showsInterim: Bool { lines[String(sequence)] != nil }
+    /// Whether the live translation has given all there is: it reports on each track about once a second, without words
+    /// when there are none. Its last words are in once the source has none left and then the translation neither —
+    /// asked twice when the two don't come out even, since a translation can pause between sentences, and longer when
+    /// words have none at all.
+    var directHeardOut: Bool { sourceHeardOut && emptyReplies >= (lines.isEmpty || live.isEven ? 1 : live.pairAvailable ? 2 : 4) }
     var windowShouldCommit: Bool { windowDuration >= Self.maxWindowSeconds || (windowHasVoice && quiet >= Self.quietBoundarySeconds) }
     var activityShouldEnd: Bool { windowHasVoice && (quiet >= Self.quietBoundarySeconds || windowDuration >= Self.maxActivitySeconds) }
     /// Direct translation has no per-sentence acknowledgement. The input and output may arrive separately.
@@ -183,8 +204,7 @@ struct CloudSpeechState {
         end = chunk.start + chunk.duration; lastAudio = .now
         let voice = Self.hasSignal(chunk)
         if voice {
-            if !windowHasVoice { unansweredActivities += 1 }
-            hasVoice = true; windowHasVoice = true; awaitingOutput = true
+            hasVoice = true; windowHasVoice = true; awaitingOutput = true; lastVoice = .now
             if resumed { directProgress.resumedSinceText = true }
         }
         quiet = voice ? 0 : quiet + chunk.duration
@@ -200,9 +220,9 @@ struct CloudSpeechState {
         if pending > 8 { failure = AppError("Cloud transcription could not keep up. The received text was retained.") }
     }
 
-    /// Silent activities need no response. Voice energy may be speech or noise; only a response can confirm it.
-    mutating func endActivity() {
-        windowHasVoice = false; windowDuration = 0
+    mutating func startActivity() { activityEnded = nil; activityEnd = nil }
+    mutating func endActivity(at end: ContinuousClock.Instant = .now) {
+        windowHasVoice = false; windowDuration = 0; activityEnded = end; activityEnd = self.end; answered = false
     }
 
     mutating func emit(_ key: String, text: String? = nil, translation: String? = nil,
@@ -308,6 +328,7 @@ struct CloudSpeechState {
             let value = away["timeLeft"] as? String ?? ""
             expiringIn = value.hasSuffix("s") ? (Double(value.dropLast()) ?? 0) : 0
         }
+        if (event["voiceActivity"] as? [String: Any])?["type"] as? String == "ACTIVITY_END" { activityEnded = nil }
         guard let content = event["serverContent"] as? [String: Any] else { return [] }
         let interim = (content["interimInputTranscription"] as? [String: Any])?["text"] as? String
         let input = (content["inputTranscription"] as? [String: Any])?["text"] as? String
@@ -317,6 +338,15 @@ struct CloudSpeechState {
         let turnEnded = content["turnComplete"] as? Bool == true
         let interrupted = content["interrupted"] as? Bool == true
         if direct {
+            if finishing {
+                // Before it has heard any language, its reports are blank.
+                let blank = content.isEmpty && lines.isEmpty, source = blank || content["inputTranscription"] != nil
+                if source { sourceReports += 1 }
+                if input?.contains(where: Self.isWord) == true { sourceHeardOut = false; emptyReplies = 0 }
+                else if source, sourceReports >= Self.firstLateReport, let heardOutAfter, now >= heardOutAfter { sourceHeardOut = true }
+                if output?.contains(where: Self.isWord) == true { emptyReplies = 0 }
+                else if blank || content["outputTranscription"] != nil, sourceHeardOut { emptyReplies += 1 }
+            }
             let changed = input?.isEmpty == false || output?.isEmpty == false
             let words = input?.contains(where: Self.isWord) == true || output?.contains(where: Self.isWord) == true
             let paused = lastText.duration(to: now) >= directSegmentGap
@@ -334,25 +364,52 @@ struct CloudSpeechState {
             if words { directProgress.resumedSinceText = false }
             updates = apply(revision)
         } else {
-            if interim != nil || input != nil { turnHasText = true; lastText = .now }
+            if interim != nil || input != nil { lastText = .now }
             if let interim {
-                if !interim.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { awaitingOutput = true }
-                updates.append(emit(String(sequence), text: interim)) // Interim text replaces, never appends.
+                let fresh = Self.withoutRepeat(of: lastFinal, in: interim)
+                if fresh.contains(where: Self.isWord) {
+                    awaitingOutput = true
+                    updates.append(emit(String(sequence), text: fresh)) // Interim text replaces, never appends.
+                }
             }
-            if let input {
-                updates.append(emit(String(sequence), text: input, finalized: true))
-                sequence += 1; windowStart = end
+            if let input, !(answered && input == lastFinal) {
+                let range = (windowStart, activityEnd ?? end)
+                updates.append(emit(String(sequence), text: input, finalized: true, range: range))
+                sequence += 1; windowStart = range.1
+                if input.contains(where: Self.isWord) { lastFinal = input; answered = true }
             }
             if generated || turnEnded {
-                awaitingOutput = false; generationComplete = true
-                // A turn's text answers one activity; a second signal for the same turn does not.
-                if turnHasText { unansweredActivities = max(0, unansweredActivities - 1) }
-                turnHasText = false
+                awaitingOutput = false; generationComplete = true; activityEnded = nil
             }
         }
         if interrupted { failure = AppError("Cloud speech ended before all audio was confirmed. The received text was retained.") }
         // modelTurn audio is deliberately ignored. This application never plays cloud output.
         return updates
+    }
+
+    /// Gemini hears a little of the activity before along with a new one, and its interim texts begin with those words
+    /// until the final text corrects them. Left as they are, a short sentence stands there twice. Whole words are
+    /// compared, or characters where words aren't written apart; what is really said again comes back with its final text.
+    static func withoutRepeat(of previous: String, in interim: String) -> String {
+        func tokens(_ text: String) -> [(word: String, end: String.Index)] {
+            var result: [(word: String, end: String.Index)] = [], open = false
+            for index in text.indices {
+                let character = text[index]
+                guard isWord(character) else { open = false; continue }
+                let wide = character.unicodeScalars.contains { (0x3040...0x9FFF).contains($0.value) || (0xF900...0xFAFF).contains($0.value) }
+                if open, !wide, let last = result.last {
+                    result[result.count - 1] = (last.word + character.lowercased(), text.index(after: index))
+                } else { result.append((character.lowercased(), text.index(after: index))) }
+                open = !wide
+            }
+            return result
+        }
+        let before = tokens(previous).map(\.word), now = tokens(interim)
+        var shared = min(before.count, now.count)
+        while shared > 0, !before.suffix(shared).elementsEqual(now.prefix(shared).lazy.map(\.word)) { shared -= 1 }
+        // One character of a longer text can agree by chance.
+        guard shared > 1 || (shared == 1 && (now.count == 1 || now[0].word.count > 1)) else { return interim }
+        return String(interim[now[shared - 1].end...].drop { !isWord($0) })
     }
 
     /// Only the open suffix may change. A late resolution can replace several

@@ -51,13 +51,27 @@ final class URLSessionSpeechSocket: CloudSpeechSocket, @unchecked Sendable {
 
 /// Timings that tests shorten. The defaults are the validated production values.
 struct CloudSpeechTuning: Sendable {
-    /// Paced trailing silence that releases Gemini's buffered final words before a stream ends.
-    var trailingSilenceFrames = 30
-    /// How long a direct translation drain waits after the last text before keeping the result.
+    /// How long the answer to the end of a Gemini activity may take, beyond the time a message takes to and fro, before
+    /// its connection counts as lost, and at the end of a recording. It comes within half a second, for noise as for words.
+    var answerLimit: Duration = .seconds(5)
+    var lastAnswerLimit: Duration = .seconds(3)
+    /// When an activity's end that got no answer is said once more, beyond that time too.
+    var askAgainAfter: Duration = .milliseconds(500)
+    /// How many seconds of sound Gemini works through in one. What was kept through an outage or a pause goes to it all at
+    /// once, and an end that follows is answered only when it has come to it.
+    var paceOfService = 2.0
+    /// Gemini's live translation works through what it hears a second at a time, a little behind. So long after the last
+    /// sound, and the time a message takes to and fro, a report without words says that there are none left.
+    var directReportLag: Duration = .milliseconds(1400)
+    /// How soon each tenth of a second of silence follows the one before at the end of a live translation. The service
+    /// keeps up with sound that comes faster than it is spoken, so it is done sooner.
+    var silencePace: Duration = .milliseconds(25)
+    /// For a service that sends no such reports: how long a finished translation is waited for after its last text, and
+    /// how long at least.
     var directSettle: Duration = .seconds(2)
-    /// Additional opportunity for unacknowledged output after audioStreamEnd. The Live
-    /// Translate sample listens for five seconds. This is a grace period, never proof of completion.
     var directFlush: Duration = .seconds(5)
+    /// How long words without any translation are waited for.
+    var directLimit: Duration = .seconds(8)
     /// Quiet time after which a direct translation line is finished and the next sentence starts a new one.
     var directSegmentGap: Duration = .seconds(2)
     /// How often a connection is pinged, and how long its answer may take before it counts as lost. What went to a
@@ -116,12 +130,25 @@ public actor CloudSpeechSession {
         var waitingForCommit: SuspendingClock.Instant?
         var delivering = 0
         var sending = false, activityOpen = false
+        /// Sound that waits for the answer to the last activity before the next one can start.
+        var held: [AudioChunk] = []
+        /// When the end of the last activity was said last.
+        var asked = ContinuousClock.now
+        /// About what a message takes to and fro: how long the setup took, then the latest ping.
+        var trip = Duration.zero
+        /// When the service will have worked through the sound it was given.
+        private var caughtUp = ContinuousClock.now
+        private let paceOfService: Double
+        /// How long that takes from now.
+        var behind: Duration { max(.zero, ContinuousClock.now.duration(to: caughtUp)) }
+        func gave(_ seconds: Double) { caughtUp = max(caughtUp, .now).advanced(by: .seconds(seconds / paceOfService)) }
         /// Set when the socket ended or the service rejected it. Fatal only for the live connection.
         var lost: AppError?
         var reader: Task<Void, Never>?, ping: Task<Void, Never>?
         var transcriptionAcknowledged: Bool { state.windowDuration == 0 && state.pending == 0 && state.commits.isEmpty }
         init(socket: any CloudSpeechSocket, settings: AppSettings, tuning: CloudSpeechTuning) {
             self.socket = socket
+            paceOfService = tuning.paceOfService
             state = CloudSpeechState(provider: settings.speechProvider, direct: settings.usesDirectSpeechTranslation,
                                      model: settings.liveSpeechModel)
             state.directSegmentGap = tuning.directSegmentGap
@@ -261,6 +288,7 @@ public actor CloudSpeechSession {
         }
         do {
             try await send(setup, to: id)
+            let sent = ContinuousClock.now
             while !connection.state.ready {
                 try check()
                 if let lost = connection.lost { throw lost }
@@ -270,6 +298,7 @@ public actor CloudSpeechSession {
             try check()
             if let lost = connection.lost { throw lost }
             guard connections[id] != nil, !stopping else { throw CancellationError() }
+            connection.trip = sent.duration(to: .now)
             connection.lastInput = .now
             let patience = tuning.pongTimeout, interval = tuning.pingInterval
             connection.ping = Task { [weak self] in
@@ -278,10 +307,12 @@ public actor CloudSpeechSession {
                     // A network path that died with the interface still up never fails a send: the
                     // socket just stops answering. Without a limit the session would sit on it until
                     // the system gives up, minutes later, with the recording apparently still running.
+                    let asked = ContinuousClock.now
                     guard await Self.answers(socket, within: patience) else {
                         if !Task.isCancelled { socket.cancel(); await self?.disconnected(id) }
                         return
                     }
+                    await self?.note(trip: asked.duration(to: .now), of: id)
                 }
             }
             return id
@@ -312,6 +343,10 @@ public actor CloudSpeechSession {
         guard let id = active, let connection = connections[id] else { throw Self.connectionLost }
         connection.sending = true
         defer { connection.sending = false }
+        // While the recording is paused nobody asks for an answer that is still to come: its time starts again with the sound.
+        if let ended = connection.state.activityEnded, connection.state.lastAudio.duration(to: .now) >= tuning.askAgainAfter {
+            connection.state.activityEnded = max(ended, .now)
+        }
         connection.state.accept(chunk)
         if connection.state.quiet == 0, connection.state.hasVoice {
             if connection.pendingSpeech == nil { connection.pendingSpeech = chunk.start }
@@ -319,8 +354,16 @@ public actor CloudSpeechSession {
         }
         do {
             if settings.speechProvider == .gemini && !settings.usesDirectSpeechTranslation && !connection.activityOpen {
-                connection.activityOpen = true
-                try await send(["realtimeInput": ["activityStart": [String: String]()]], to: id)
+                connection.held.append(chunk)
+                if let ended = connection.state.activityEnded {
+                    // Asked again and again without an answer, the service is as good as gone.
+                    guard ended.duration(to: .now) < tuning.answerLimit + connection.trip else { throw Self.connectionLost }
+                    try await askAgain(connection)
+                    return
+                }
+                try await startActivity(connection)
+                if connection.state.activityShouldEnd { try await endActivity(id) }
+                return
             }
             var samples = chunk.samples
             if settings.speechProvider == .compatible {
@@ -355,6 +398,8 @@ public actor CloudSpeechSession {
         try check()
     }
 
+    private func note(trip: Duration, of id: UUID) { connections[id]?.trip = trip }
+
     /// Whether a ping is answered in time. Decided once, by the pong or by the clock.
     private static func answers(_ socket: any CloudSpeechSocket, within limit: Duration) async -> Bool {
         final class Answer: @unchecked Sendable {
@@ -380,6 +425,7 @@ public actor CloudSpeechSession {
         let event: [String: Any]
         if settings.speechProvider == .gemini {
             event = ["realtimeInput": ["audio": ["data": pcm.base64EncodedString(), "mimeType": "audio/pcm;rate=16000"]]]
+            connections[id]?.gave(Double(pcm.count) / 32_000)
         } else {
             event = ["type": settings.usesDirectSpeechTranslation ? "session.input_audio_buffer.append" : "input_audio_buffer.append",
                      "audio": pcm.base64EncodedString()]
@@ -396,10 +442,33 @@ public actor CloudSpeechSession {
         if let error = connection.state.failure { reject(id, with: error); throw error }
     }
 
+    /// The service ignores an activity that starts before the one before it was answered, with all that is said in it.
+    /// So each waits for that answer, and what was heard meanwhile goes out with it.
+    private func startActivity(_ connection: Connection) async throws {
+        connection.activityOpen = true
+        connection.state.startActivity()
+        try await send(["realtimeInput": ["activityStart": [String: String]()]], to: connection.id)
+        while !connection.held.isEmpty {
+            let chunk = connection.held.removeFirst()
+            try await sendAudio(Data(WaveEncoder.encode(chunk.samples).dropFirst(44)), to: connection.id)
+        }
+    }
+
+    /// Now and then the service misses an activity's end, when it comes while the service is at work on its sound, and
+    /// takes all that follows for one long activity. Told once more, after a little more to hear, it answers.
+    private func askAgain(_ connection: Connection) async throws {
+        guard connection.asked.duration(to: .now) >= tuning.askAgainAfter + connection.trip else { return }
+        connection.asked = .now
+        try await sendAudio(Data(repeating: 0, count: 6400), to: connection.id)
+        try await send(["realtimeInput": ["activityEnd": [String: String]()]], to: connection.id)
+    }
+
     private func endActivity(_ id: UUID) async throws {
         guard let connection = connections[id], connection.activityOpen else { return }
         connection.activityOpen = false
-        connection.state.endActivity()
+        // The time for the answer runs from when the service comes to it.
+        connection.asked = .now.advanced(by: connection.behind)
+        connection.state.endActivity(at: connection.asked)
         try await send(["realtimeInput": ["activityEnd": [String: String]()]], to: id)
     }
 
@@ -581,6 +650,14 @@ public actor CloudSpeechSession {
         guard id == active, let connection = connections[id], !stopping else { return }
         connection.lost = error
         offline = true
+        // What waited for its activity was never sent: it goes out on the next connection.
+        if let first = connection.held.first {
+            unsent.insert(contentsOf: connection.held, at: 0)
+            sampleCount += connection.held.reduce(0) { $0 + $1.samples.count }
+            connection.held = []
+            if let start = connection.pendingSpeech, start >= first.start { connection.pendingSpeech = nil }
+            connection.lastSpeechEnd = connection.lastSpeechEnd.map { min($0, first.start) }
+        }
         notePending(connection)
         park(id, alive: false)
     }
@@ -814,8 +891,8 @@ public actor CloudSpeechSession {
             try check()
             guard owner == active else { return }
             var next = try await connectWithRetry()
-            // Switch at a quiet boundary, or at the deadline whatever the audio is doing. A frame
-            // still being sent stays with the old connection; later frames go to the new one.
+            // Switch at a quiet boundary with no sound waiting for its turn, or at the deadline whatever the audio is
+            // doing. A frame still being sent stays with the old connection; later frames go to the new one.
             while true {
                 try check()
                 if stopping { close(next); return }
@@ -828,7 +905,8 @@ public actor CloudSpeechSession {
                     continue
                 }
                 guard owner == active, let previous = connections[owner] else { close(next); return }
-                if (!previous.sending && previous.state.quietBoundary) || ContinuousClock.now >= (renewalDeadline ?? .now) { break }
+                let waits = previous.sending || previous.held.contains(where: CloudSpeechState.hasSignal)
+                if (!waits && previous.state.quietBoundary) || ContinuousClock.now >= (renewalDeadline ?? .now) { break }
                 try await Task.sleep(for: .milliseconds(20))
             }
             guard let previous = active else { close(next); return }
@@ -957,19 +1035,15 @@ public actor CloudSpeechSession {
             guard ContinuousClock.now < sendDeadline else { throw Self.connectionLost }
             try await Task.sleep(for: .milliseconds(20))
         }
-        if settings.speechProvider == .gemini && connection.state.first != nil {
-            // Both Gemini speech pipelines need paced trailing silence to release buffered final words.
-            for _ in 0..<tuning.trailingSilenceFrames {
-                try await sendAudio(Data(repeating: 0, count: 3200), to: id)
-                try await Task.sleep(for: .milliseconds(100))
-            }
+        if settings.speechProvider == .gemini {
+            guard connection.state.first != nil else { return .confirmed }
+            return settings.usesDirectSpeechTranslation ? try await finishTranslation(connection) : try await finishTranscription(connection)
         }
         if settings.speechProvider == .compatible {
             if settings.usesDirectSpeechTranslation { try await send(["type": "session.close"], to: id) }
             else { try await commit(id) }
-        } else if settings.usesDirectSpeechTranslation { try await send(["realtimeInput": ["audioStreamEnd": true]], to: id) }
-        else { try await endActivity(id) }
-        let ended = ContinuousClock.now, deadline = ended.advanced(by: drainTimeout)
+        }
+        let deadline = ContinuousClock.now.advanced(by: drainTimeout)
         while true {
             try check()
             if let lost = connection.lost { throw lost }
@@ -978,29 +1052,6 @@ public actor CloudSpeechSession {
                 // The final event is not saved until the consumer finishes its update.
             } else if settings.speechProvider == .compatible {
                 if settings.usesDirectSpeechTranslation ? state.closed : connection.transcriptionAcknowledged { return .confirmed }
-            } else if settings.usesDirectSpeechTranslation {
-                let now = ContinuousClock.now
-                let quiet = max(ended, state.lastText).duration(to: now)
-                if quiet >= tuning.directSettle, state.directTailConfirmed { return .confirmed }
-
-                // Extra sound is a reason to listen for late words, not proof that a
-                // translation is missing. Allow a flush plus one settling interval
-                // after it. New one-sided text still gets the entire drain budget.
-                let grace = state.awaitingOutput ? tuning.directFlush + tuning.directSettle : tuning.directFlush
-                let flushed = quiet >= tuning.directSettle && ended.duration(to: now) >= grace
-                // Sound without either transcript is not a missing translation.
-                // A source without a reply still gets the full deadline.
-                if state.lines.isEmpty, flushed || now >= deadline { return .received }
-                let ready = state.directPairAvailable && flushed
-                if ready || now >= deadline {
-                    try await publishTail(of: connection, drained: ready)
-                    guard ready else { return .incomplete }
-                    // Quiet audio after an acknowledged pair does not
-                    // revoke that acknowledgement once the flush is over.
-                    return state.directOutputAcknowledged ? .confirmed : .received
-                }
-            } else if !state.awaitingOutput && !state.mayOweText {
-                return .confirmed
             }
             guard ContinuousClock.now < deadline else {
                 // Keep accepted text even if a healthy-looking connection
@@ -1012,13 +1063,80 @@ public actor CloudSpeechSession {
                     }
                     return .incomplete
                 }
-                if settings.speechProvider == .gemini && !settings.usesDirectSpeechTranslation &&
-                    !state.turnHasText && connection.delivering == 0 {
-                    return .incomplete
-                }
                 throw AppError("Cloud speech ended before all audio was confirmed. The received text was retained.")
             }
             try await Task.sleep(for: .milliseconds(100))
+        }
+    }
+
+    /// The last words come with the answer to their activity's end, soon after the service has heard of it. On a slow
+    /// network that can be a while, so the time for it runs from when a ping sent after the end has come back.
+    private func finishTranscription(_ connection: Connection) async throws -> DrainResult {
+        func answered() async throws -> Bool {
+            guard connection.delivering > 0 || connection.state.activityEnded != nil else { return true }
+            let reached = await Self.answers(connection.socket, within: tuning.lastAnswerLimit)
+            try check()
+            if let lost = connection.lost { throw lost }
+            guard reached else { throw Self.connectionLost }
+            let deadline = max(.now, connection.asked).advanced(by: tuning.lastAnswerLimit)
+            while connection.delivering > 0 || connection.state.activityEnded != nil {
+                try check()
+                if let lost = connection.lost { throw lost }
+                if connection.delivering == 0 {
+                    if ContinuousClock.now >= deadline { return false }
+                    try await askAgain(connection)
+                }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            return true
+        }
+        if connection.activityOpen {
+            guard connection.state.windowHasVoice || connection.state.showsInterim else { return .confirmed }
+            try await endActivity(connection.id)
+        }
+        var complete = try await answered()
+        if connection.held.contains(where: CloudSpeechState.hasSignal) {
+            guard complete else { throw Self.connectionLost }
+            try await startActivity(connection)
+            try await endActivity(connection.id)
+            complete = try await answered()
+        }
+        if complete { return .confirmed }
+        // Without its final text, what was heard last is kept as it stands on the screen. With nothing there of a sound,
+        // the service is as good as gone.
+        guard connection.state.showsInterim else { throw Self.connectionLost }
+        return .received
+    }
+
+    /// Live translation gives its last words only while it hears on, so silence follows them until it reports that there
+    /// are none left.
+    private func finishTranslation(_ connection: Connection) async throws -> DrainResult {
+        let id = connection.id, stopped = ContinuousClock.now, behind = connection.behind, asked = stopped.advanced(by: behind)
+        let trip = Task { await Self.answers(connection.socket, within: tuning.directSettle) ? stopped.duration(to: .now) : nil }
+        defer { trip.cancel() }
+        Task {
+            guard let trip = await trip.value else { return }
+            connection.state.heardOutAfter = connection.state.lastVoice.advanced(by: tuning.directReportLag + behind + trip)
+        }
+        while true {
+            try check()
+            if let lost = connection.lost { throw lost }
+            let state = connection.state, now = ContinuousClock.now
+            if connection.delivering == 0 {
+                let quiet = max(asked, state.lastText).duration(to: now), waited = asked.duration(to: now)
+                let settled = quiet >= tuning.directSettle && waited >= tuning.directFlush
+                if state.directHeardOut || (quiet >= tuning.directSettle && state.directTailConfirmed) ||
+                    (settled && (state.lines.isEmpty || state.directPairAvailable)) || waited >= tuning.directLimit {
+                    // Sound without either text is no missing translation.
+                    if state.lines.isEmpty { return .received }
+                    let paired = state.directPairAvailable
+                    try await publishTail(of: connection, drained: paired)
+                    guard paired else { return .incomplete }
+                    return state.directHeardOut || state.directOutputAcknowledged ? .confirmed : .received
+                }
+            }
+            try await sendAudio(Data(repeating: 0, count: 3200), to: id)
+            try await Task.sleep(for: tuning.silencePace)
         }
     }
 

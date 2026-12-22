@@ -38,7 +38,7 @@ final class CloudSpeechTests: XCTestCase {
         XCTAssertEqual(state.pending, 0, "Gemini activities are not counted; the service answers only the ones with speech")
         XCTAssertEqual(first.segment.id, next.segment.id); XCTAssertEqual(first.segment.id, final.segment.id)
         XCTAssertEqual(next.segment.text, "hello"); XCTAssertEqual(final.segment.text, "hello world")
-        XCTAssertTrue(final.finalized); XCTAssertFalse(state.awaitingOutput); XCTAssertFalse(state.mayOweText)
+        XCTAssertTrue(final.finalized); XCTAssertFalse(state.awaitingOutput); XCTAssertNil(state.activityEnded); XCTAssertFalse(state.showsInterim)
         _ = state.receive(["goAway": ["timeLeft": "45.5s"]]); XCTAssertEqual(state.expiringIn, 45.5)
         var settings = AppSettings(); settings.speechProvider = .gemini; settings.translate = true
         let setup = try XCTUnwrap(settings.cloudSetup()["setup"] as? [String: Any])

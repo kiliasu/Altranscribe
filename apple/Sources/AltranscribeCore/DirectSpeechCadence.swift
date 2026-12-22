@@ -154,6 +154,12 @@ struct DirectSpeechCadence {
         return input.compatibleRange(with: target)
     }
 
+    /// Whether what is still open has as many sentences on one side as on the other.
+    var isEven: Bool {
+        guard source.count == reply.count, let input = source.last, let target = reply.last else { return source.isEmpty && reply.isEmpty }
+        return input.compatibleRange(with: target)
+    }
+
     var terminal: Bool {
         acknowledged && (settled || (source.draft == nil && reply.draft == nil))
     }

@@ -9,9 +9,10 @@ private final class FakeSpeechServer: @unchecked Sendable {
         var failConnections: Set<Int> = []
         /// Connections that never answer an activity end.
         var silentConnections: Set<Int> = []
-        /// Activities (1-based per connection) the service hears as noise: like the real service, it sends
-        /// no event at all for them, not even a completion.
+        /// Activities (1-based per connection) the service hears as noise: it answers their end without any text.
         var noiseTurns: Set<Int> = []
+        /// Activities whose first end the service misses, as the real one does now and then.
+        var missedEnds: Set<Int> = []
         var responseDelay: Duration = .zero
         var firstAudioSendDelay: Duration = .zero
         /// Connections that receive a GoAway with this timeLeft once their first audio frame arrives.
@@ -20,6 +21,8 @@ private final class FakeSpeechServer: @unchecked Sendable {
         var refusal: Int?
         /// Connections that go silent after setup: the socket stays open and no ping is ever answered.
         var unansweredPings: Set<Int> = []
+        /// What a ping takes to and fro on a slow network.
+        var pingDelay: Duration = .zero
         /// The service closes the connection at setup with this reason.
         var closeAtSetup: String?
         /// The connection fails on this side at setup, such as with no network.
@@ -42,6 +45,7 @@ private final class FakeSpeechServer: @unchecked Sendable {
             let socket = FakeSocket(index: sockets.count + 1, server: self)
             socket.refusal = options.refusal
             socket.answersPings = !options.unansweredPings.contains(socket.index)
+            socket.pingDelay = options.pingDelay
             sockets.append(socket)
             return socket
         }
@@ -64,17 +68,24 @@ private final class FakeSpeechServer: @unchecked Sendable {
             return
         }
         guard let input = event["realtimeInput"] as? [String: Any] else { return }
-        if input["audio"] != nil, let timeLeft = options.goAwayAfterAudio[socket.index], socket.markGoAwaySent() {
-            socket.push(["goAway": ["timeLeft": timeLeft]])
+        if let audio = input["audio"] as? [String: Any] {
+            if let timeLeft = options.goAwayAfterAudio[socket.index], socket.markGoAwaySent() { socket.push(["goAway": ["timeLeft": timeLeft]]) }
+            socket.hear(voice: (audio["data"] as? String).flatMap { Data(base64Encoded: $0) }?.contains { $0 != 0 } == true)
         }
-        if input["activityEnd"] != nil {
+        // As the real service has it: an activity that starts before the one before was answered is ignored, with all
+        // the sound that follows until one is accepted, and so is an end with nothing open.
+        if input["activityStart"] != nil { socket.startActivity() }
+        if input["activityEnd"] != nil, let turn = socket.endActivity(missing: options.missedEnds) {
             guard !options.silentConnections.contains(socket.index) else { return }
-            let turn = socket.nextTurn()
-            guard !options.noiseTurns.contains(turn) else { return }
+            let noise = options.noiseTurns.contains(turn)
             let respond = {
-                socket.push(["serverContent": ["interimInputTranscription": ["text": "turn \(turn)"]]])
-                socket.push(["serverContent": ["inputTranscription": ["text": "turn \(turn) on \(socket.index)"]]])
-                socket.push(["serverContent": ["generationComplete": true]])
+                if !noise {
+                    socket.push(["serverContent": ["interimInputTranscription": ["text": "turn \(turn)"]]])
+                    socket.push(["serverContent": ["inputTranscription": ["text": "turn \(turn) on \(socket.index)"]]])
+                    socket.push(["serverContent": ["generationComplete": true]])
+                }
+                socket.answered()
+                socket.push(["serverContent": [String: String](), "voiceActivity": ["type": "ACTIVITY_END"]])
             }
             if options.responseDelay == .zero { respond() }
             else {
@@ -92,10 +103,16 @@ private final class FakeSocket: CloudSpeechSocket, @unchecked Sendable {
     private var queue: [Data] = []
     private var waiter: CheckedContinuation<Data?, Error>?
     private var closed: Error?
-    private var turns = 0, goAwaySent = false, audioStarted = false
+    private var goAwaySent = false, audioStarted = false
+    private enum Activity { case none, open, ended }
+    private var activity = Activity.none, turns = 0, missed: Set<Int> = []
+    private var unheard = 0
+    /// Frames with a voice in them that fell outside every activity the service had accepted.
+    var unheardVoice: Int { lock.withLock { unheard } }
     private var sent: [[String: Any]] = []
     var refusal: Int?
     var answersPings = true
+    var pingDelay = Duration.zero
     var httpStatus: Int? { refusal }
     var closeCode: Int?
     var closeReason: String?
@@ -131,6 +148,7 @@ private final class FakeSocket: CloudSpeechSocket, @unchecked Sendable {
         }
     }
     func ping() async throws {
+        if pingDelay > .zero { try await Task.sleep(for: pingDelay) }
         // A peer that went silent answers nothing until the socket is given up.
         while !answersPings {
             if let closed = lock.withLock({ self.closed }) { throw closed }
@@ -147,7 +165,17 @@ private final class FakeSocket: CloudSpeechSocket, @unchecked Sendable {
         if let waiter { self.waiter = nil; lock.unlock(); waiter.resume(returning: data) }
         else { queue.append(data); lock.unlock() }
     }
-    func nextTurn() -> Int { lock.withLock { () -> Int in turns += 1; return turns } }
+    func startActivity() { lock.withLock { if activity == .none { activity = .open; turns += 1 } } }
+    func hear(voice: Bool) { lock.withLock { if voice, activity != .open { unheard += 1 } } }
+    func endActivity(missing: Set<Int>) -> Int? {
+        lock.withLock { () -> Int? in
+            guard activity == .open else { return nil }
+            if missing.contains(turns), missed.insert(turns).inserted { return nil }
+            activity = .ended
+            return turns
+        }
+    }
+    func answered() { lock.withLock { activity = .none } }
     func markGoAwaySent() -> Bool {
         lock.withLock { () -> Bool in
             if goAwaySent { return false }
@@ -156,6 +184,14 @@ private final class FakeSocket: CloudSpeechSocket, @unchecked Sendable {
     }
     func count(_ key: String) -> Int {
         lock.withLock { sent.filter { ($0["realtimeInput"] as? [String: Any])?[key] != nil }.count }
+    }
+    var voicedCount: Int {
+        lock.withLock {
+            sent.filter {
+                let audio = ($0["realtimeInput"] as? [String: Any])?["audio"] as? [String: Any]
+                return (audio?["data"] as? String).flatMap { Data(base64Encoded: $0) }?.contains { $0 != 0 } == true
+            }.count
+        }
     }
     var commitCount: Int { lock.withLock { sent.filter { $0["type"] as? String == "input_audio_buffer.commit" }.count } }
     var sentCount: Int { lock.withLock { sent.count } }
@@ -182,6 +218,7 @@ private final class Capture: @unchecked Sendable {
     }
     var finalizedCount: Int { lock.withLock { finalized.count } }
     var finalizedText: [String] { lock.withLock { finalized.compactMap { lines[$0]?.text }.sorted() } }
+    var ends: [Double] { lock.withLock { lines.values.map(\.end).sorted() } }
     var streamCount: Int { lock.withLock { streams.count } }
     func fail(_ error: AppError) { lock.withLock { failures.append(error) } }
     var text: String { lock.withLock { lines.values.sorted { $0.start < $1.start }.map(\.text).joined(separator: " ") } }
@@ -200,12 +237,16 @@ final class CloudSessionTests: XCTestCase {
                          drainTimeout: Duration = .seconds(5), settings: AppSettings? = nil,
                          idleLimit: Duration = .seconds(90), pausedLoss: Duration = .seconds(30),
                          resumeLimit: Duration = .seconds(40), recovery: CloudSpeechSession.RecoveryPolicy = .keepRecording,
-                         directFlush: Duration = .milliseconds(200)) -> CloudSpeechSession {
+                         directFlush: Duration = .milliseconds(200), directLimit: Duration = .seconds(2),
+                         lastAnswerLimit: Duration = .seconds(1), paceOfService: Double = 1_000) -> CloudSpeechSession {
         var tuning = CloudSpeechTuning()
         tuning.idleLimit = idleLimit; tuning.pausedLoss = pausedLoss; tuning.resumeLimit = resumeLimit
-        tuning.trailingSilenceFrames = 1
+        tuning.answerLimit = .milliseconds(300); tuning.lastAnswerLimit = lastAnswerLimit; tuning.askAgainAfter = .milliseconds(120)
+        tuning.directReportLag = .milliseconds(100); tuning.directLimit = directLimit
         tuning.directSettle = .milliseconds(200); tuning.directSegmentGap = .milliseconds(50)
         tuning.directFlush = directFlush
+        // The tests give a session its sound as fast as it takes it.
+        tuning.paceOfService = paceOfService
         return CloudSpeechSession(settings: settings ?? gemini(), key: "test-key", renewAfter: renewAfter, renewBy: renewBy,
                                   drainTimeout: drainTimeout, tuning: tuning, session: nil, makeSocket: server.factory,
                                   recovery: recovery, onUpdate: { capture.accept($0) }, onFailure: { capture.fail($0) })
@@ -287,29 +328,275 @@ final class CloudSessionTests: XCTestCase {
         }
     }
 
-    func testARepeatedCompletionCannotClearAnEarlierUnansweredActivity() async throws {
-        let server = FakeSpeechServer(.init(noiseTurns: [1, 3])), capture = Capture()
-        let speech = session(server, capture: capture, drainTimeout: .milliseconds(400))
+    func testNoiseAfterTheLastSentenceIsNeitherWaitedForNorAnError() async throws {
+        // A sentence, then only noise, and Stop: the words are all there, so nothing is waited for or complained about.
+        let server = FakeSpeechServer(.init(noiseTurns: [2, 3], responseDelay: .milliseconds(80))), capture = Capture()
+        let speech = session(server, capture: capture)
         try await speech.start()
         var at = try await feed(speech, seconds: 1, voice: true, from: 0)
         at = try await feed(speech, seconds: 0.7, voice: false, from: at)
-        at = try await feed(speech, seconds: 1, voice: true, from: at)
-        try await feed(speech, seconds: 0.7, voice: false, from: at)
-        try await wait(for: { capture.finalizedCount == 1 })
-        server.socket(1).push(["serverContent": ["turnComplete": true]])
+        for _ in 0..<2 {
+            try await Task.sleep(for: .milliseconds(150))
+            at = try await feed(speech, seconds: 0.2, voice: true, from: at)
+            at = try await feed(speech, seconds: 0.7, voice: false, from: at)
+        }
+        try await Task.sleep(for: .milliseconds(150))
+        try await feed(speech, seconds: 0.1, voice: true, from: at)
         let began = ContinuousClock.now
         let confirmed = try await speech.finish()
-        XCTAssertFalse(confirmed)
+        XCTAssertTrue(confirmed)
         let warning = await speech.warning
-        XCTAssertNotNil(warning)
-        XCTAssertLessThan(began.duration(to: .now), .seconds(2))
-        XCTAssertEqual(capture.text, "turn 2 on 1")
+        XCTAssertNil(warning)
+        XCTAssertLessThan(began.duration(to: .now), .milliseconds(700))
+        XCTAssertEqual(capture.finalizedText, ["turn 1 on 1", "turn 4 on 1"])
         XCTAssertEqual(capture.failureCount, 0)
+        XCTAssertEqual(server.socket(1).unheardVoice, 0)
+    }
+
+    func testASentenceSaidWhileTheOneBeforeIsAnsweredIsHeardWhole() async throws {
+        let server = FakeSpeechServer(.init(missedEnds: [2], responseDelay: .milliseconds(150))), capture = Capture()
+        let speech = session(server, capture: capture)
+        try await speech.start()
+        var at = 0.0
+        for _ in 0..<4 {
+            // Speech goes on in the very moment the service is still at work on the end of the last sentence.
+            at = try await feed(speech, seconds: 0.8, voice: true, from: at)
+            at = try await feed(speech, seconds: 0.6, voice: false, from: at)
+            at = try await feed(speech, seconds: 0.2, voice: true, from: at)
+            for _ in 0..<5 {
+                try await Task.sleep(for: .milliseconds(80))
+                at = try await feed(speech, seconds: 0.1, voice: false, from: at)
+            }
+        }
+        let confirmed = try await speech.finish()
+        XCTAssertTrue(confirmed)
+        XCTAssertEqual(server.socket(1).unheardVoice, 0, "Whatever is said must reach the service inside an activity")
+        XCTAssertEqual(server.socket(1).voicedCount, 40)
+        XCTAssertEqual(capture.text, "turn 1 on 1 turn 2 on 1 turn 3 on 1 turn 4 on 1 turn 5 on 1")
+        XCTAssertGreaterThan(server.socket(1).count("activityEnd"), 5, "The end that was missed is said again")
+    }
+
+    func testWordsWithoutTheirFinalTextAreKeptAndSilenceFromTheServiceIsALostConnection() async throws {
+        for shown in [true, false] {
+            let server = FakeSpeechServer(.init(silentConnections: [1])), capture = Capture()
+            let speech = session(server, capture: capture, recovery: .callerManaged, lastAnswerLimit: .milliseconds(300))
+            try await speech.start()
+            try await feed(speech, seconds: 1, voice: true, from: 0)
+            if shown {
+                server.socket(1).push(["serverContent": ["interimInputTranscription": ["text": "Good morning"]]])
+                try await wait(for: { capture.lineCount == 1 })
+            }
+            do {
+                let confirmed = try await speech.finish()
+                XCTAssertTrue(shown); XCTAssertFalse(confirmed)
+                let warning = await speech.warning
+                XCTAssertNil(warning, "The words are there")
+                XCTAssertEqual(capture.text, "Good morning")
+            } catch let error as AppError {
+                XCTAssertFalse(shown)
+                XCTAssertEqual(error.message.key, "The cloud speech connection was lost. The received text was retained.",
+                               "The caller hears the end again from its recording")
+            }
+        }
+    }
+
+    /// The service ignores what is said before it has answered the last end, so nothing is sent until then. When no
+    /// answer comes at all, the connection is lost, and what waited goes out on the next one.
+    func testAServiceThatStopsAnsweringIsLeftWithoutLosingWhatWaited() async throws {
+        let server = FakeSpeechServer(.init(silentConnections: [1])), capture = Capture()
+        let speech = session(server, capture: capture)
+        try await speech.start()
+        var at = try await feed(speech, seconds: 0.8, voice: true, from: 0)
+        at = try await feed(speech, seconds: 0.6, voice: false, from: at)
+        for _ in 0..<12 {
+            at = try await feed(speech, seconds: 0.1, voice: true, from: at)
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        try await wait(for: { server.connectionCount == 2 && server.socket(2).voicedCount == 12 })
+        XCTAssertEqual(server.socket(1).count("activityStart"), 1)
+        XCTAssertEqual(server.socket(1).voicedCount, 8)
+        let confirmed = try await speech.finish()
+        XCTAssertFalse(confirmed, "The first sentence never got its text")
+        XCTAssertEqual(capture.text, "turn 1 on 2")
+        XCTAssertEqual(capture.failureCount, 0)
+        let gaps = await speech.gaps
+        XCTAssertEqual(gaps.count, 1)
+        XCTAssertEqual(try XCTUnwrap(gaps.first).start, 0, accuracy: 0.001)
+        XCTAssertLessThan(try XCTUnwrap(gaps.first).end, 1.5, "What went out on the next connection is no gap")
+
+        // The same at the end: what waits is not sent where nobody listens. The caller hears it from its recording.
+        let silent = FakeSpeechServer(.init(silentConnections: [1])), lines = Capture()
+        let ending = session(silent, capture: lines, recovery: .callerManaged, lastAnswerLimit: .milliseconds(200))
+        try await ending.start()
+        try await feed(ending, seconds: 0.8, voice: true, from: 0)
+        try await feed(ending, seconds: 0.6, voice: false, from: 0.8)
+        try await feed(ending, seconds: 0.3, voice: true, from: 1.4)
+        do { _ = try await ending.finish(); XCTFail("The last words are not there") }
+        catch let error as AppError { XCTAssertEqual(error.message.key, "The cloud speech connection was lost. The received text was retained.") }
+        XCTAssertEqual(silent.socket(1).count("activityStart"), 1)
+    }
+
+    func testAnAnswerIsAskedForAgainAfterAPauseAndSoundThatWaitsIsNotLeftToAnOldConnection() async throws {
+        // The service missed the end of the last sentence, and then the recording was paused for longer than an answer may take.
+        let server = FakeSpeechServer(.init(missedEnds: [1])), capture = Capture()
+        let speech = session(server, capture: capture)
+        try await speech.start()
+        try await feed(speech, seconds: 0.8, voice: true, from: 0)
+        try await feed(speech, seconds: 0.6, voice: false, from: 0.8)
+        try await Task.sleep(for: .milliseconds(500))
+        try await feed(speech, seconds: 0.5, voice: true, from: 1.4)
+        let confirmed = try await speech.finish()
+        XCTAssertTrue(confirmed)
+        XCTAssertEqual(server.connectionCount, 1)
+        XCTAssertEqual(server.socket(1).unheardVoice, 0)
+        XCTAssertEqual(capture.text, "turn 1 on 1 turn 2 on 1")
+
+        // A new connection is ready while sound waits on one that never answers: the caller hears of the outage.
+        let silent = FakeSpeechServer(.init(silentConnections: [1])), lines = Capture()
+        let managed = session(silent, capture: lines, renewAfter: .milliseconds(50), renewBy: .seconds(5), recovery: .callerManaged)
+        try await managed.start()
+        try await feed(managed, seconds: 0.5, voice: true, from: 0)
+        try await feed(managed, seconds: 0.6, voice: false, from: 0.5)
+        try await feed(managed, seconds: 0.2, voice: true, from: 1.1)
+        try await wait(for: { silent.connectionCount == 2 })
+        var at = 1.3
+        do {
+            for _ in 0..<20 {
+                at = try await feed(managed, seconds: 0.1, voice: false, from: at)
+                try await Task.sleep(for: .milliseconds(30))
+            }
+            XCTFail("Nobody hears the words that wait")
+        } catch let error as AppError { XCTAssertEqual(error.message.key, "The cloud speech connection was lost. The received text was retained.") }
+        XCTAssertEqual(lines.failureCount, 1)
+        await managed.cancel()
+    }
+
+    /// What was kept through an outage goes to the service all at once, and its end is answered when it has worked through it.
+    func testSoundThatCameAllAtOnceIsWaitedFor() async throws {
+        // Two seconds of sound that take the service half a second, longer than an answer may take otherwise.
+        let server = FakeSpeechServer(.init(responseDelay: .milliseconds(500))), capture = Capture()
+        let speech = session(server, capture: capture, paceOfService: 4)
+        try await speech.start()
+        var at = try await feed(speech, seconds: 2, voice: true, from: 0)
+        at = try await feed(speech, seconds: 0.6, voice: false, from: at)
+        for _ in 0..<8 {
+            at = try await feed(speech, seconds: 0.1, voice: true, from: at)
+            try await Task.sleep(for: .milliseconds(80))
+        }
+        let confirmed = try await speech.finish()
+        XCTAssertTrue(confirmed)
+        XCTAssertEqual(server.connectionCount, 1)
+        XCTAssertEqual(server.socket(1).unheardVoice, 0)
+        XCTAssertEqual(capture.text, "turn 1 on 1 turn 2 on 1")
+
+        // Stopped right after it.
+        let last = FakeSpeechServer(.init(responseDelay: .milliseconds(500))), words = Capture()
+        let ending = session(last, capture: words, lastAnswerLimit: .milliseconds(250), paceOfService: 4)
+        try await ending.start()
+        try await feed(ending, seconds: 2, voice: true, from: 0)
+        let ended = try await ending.finish()
+        XCTAssertTrue(ended)
+        XCTAssertEqual(words.text, "turn 1 on 1")
+
+        // A live translation reports on the pauses of what it was given long before its last sentence.
+        let live = FakeSpeechServer(), lines = Capture()
+        let translating = session(live, capture: lines, settings: translate4(), directFlush: .seconds(4), directLimit: .seconds(5), paceOfService: 4)
+        try await translating.start()
+        try await feed(translating, seconds: 4, voice: true, from: 0)
+        let socket = live.socket(1), finishing = Task { try await translating.finish() }
+        func report(_ source: String?, _ target: String?) {
+            socket.push(["serverContent": ["inputTranscription": source.map { ["text": $0] } ?? [:]]])
+            socket.push(["serverContent": ["outputTranscription": target.map { ["text": $0] } ?? [:]]])
+        }
+        try await Task.sleep(for: .milliseconds(100))
+        report("Good morning.", "早安。")
+        for _ in 0..<3 { try await Task.sleep(for: .milliseconds(150)); report(nil, nil) }
+        XCTAssertEqual(lines.finalizedCount, 0, "It is still at work on what it was given")
+        report("Welcome.", "欢迎。")
+        for _ in 0..<5 { try await Task.sleep(for: .milliseconds(150)); report(nil, nil) }
+        let whole = try await finishing.value
+        XCTAssertTrue(whole)
+        XCTAssertEqual(lines.text.replacingOccurrences(of: " ", with: ""), "Goodmorning.Welcome.")
+        XCTAssertEqual(lines.translation, "早安。欢迎。")
+    }
+
+    /// The answer takes as long as the network does, and only then the service's own time. Interim words of a connection
+    /// that answers nothing any more are not all of them.
+    func testTheLastWordsAreWaitedForOnASlowNetwork() async throws {
+        let server = FakeSpeechServer(.init(responseDelay: .milliseconds(450), pingDelay: .milliseconds(250))), capture = Capture()
+        let speech = session(server, capture: capture, recovery: .callerManaged, lastAnswerLimit: .milliseconds(300))
+        try await speech.start()
+        try await feed(speech, seconds: 1, voice: true, from: 0)
+        let confirmed = try await speech.finish()
+        XCTAssertTrue(confirmed)
+        XCTAssertEqual(capture.text, "turn 1 on 1")
+
+        let dead = FakeSpeechServer(.init(silentConnections: [1], unansweredPings: [1])), lines = Capture()
+        let cut = session(dead, capture: lines, recovery: .callerManaged, lastAnswerLimit: .milliseconds(300))
+        try await cut.start()
+        try await feed(cut, seconds: 1, voice: true, from: 0)
+        dead.socket(1).push(["serverContent": ["interimInputTranscription": ["text": "Good"]]])
+        try await wait(for: { lines.lineCount == 1 })
+        do { _ = try await cut.finish(); XCTFail("More words may have been said") }
+        catch let error as AppError { XCTAssertEqual(error.message.key, "The cloud speech connection was lost. The received text was retained.") }
+    }
+
+    /// What was heard while the answer to the sentence before was on its way is not answered with it.
+    func testAWordHeardBeforeAnAnswerIsMissedWhenItGetsNone() async throws {
+        let server = FakeSpeechServer(.init(silentConnections: [1])), capture = Capture()
+        let speech = session(server, capture: capture, lastAnswerLimit: .milliseconds(200))
+        try await speech.start()
+        try await feed(speech, seconds: 1, voice: true, from: 0)
+        try await feed(speech, seconds: 0.6, voice: false, from: 1)
+        try await feed(speech, seconds: 0.2, voice: true, from: 1.6)
+        server.socket(1).push(["serverContent": ["inputTranscription": ["text": "Good morning."]]])
+        server.socket(1).answered()
+        server.socket(1).push(["serverContent": ["generationComplete": true]])
+        try await wait(for: { capture.finalizedCount == 1 })
+        XCTAssertEqual(try XCTUnwrap(capture.ends.first), 1.6, accuracy: 0.001)
+        let confirmed = try await speech.finish()
+        XCTAssertFalse(confirmed)
+        let gaps = await speech.gaps
+        XCTAssertEqual(gaps.count, 1)
+        XCTAssertEqual(try XCTUnwrap(gaps.first).start, 1.6, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(gaps.first).end, 1.8, accuracy: 0.001)
+    }
+
+    func testInterimTextDoesNotRepeatTheSentenceBefore() {
+        var state = CloudSpeechState(provider: .gemini, direct: false)
+        func interim(_ text: String) -> String? { state.receive(["serverContent": ["interimInputTranscription": ["text": text]]]).last?.segment.text }
+        func answer(_ text: String) -> [CloudSpeechUpdate] { state.receive(["serverContent": ["inputTranscription": ["text": text]]]) }
+        func final(_ text: String) -> [CloudSpeechUpdate] { state.endActivity(); return answer(text) }
+        // As the service sent them: the new sentence's first texts begin with the end of the last one.
+        XCTAssertEqual(interim("然后流进河里。"), "然后流进河里。")
+        XCTAssertEqual(final("然后流进河里。").count, 1)
+        state.startActivity()
+        XCTAssertNil(interim(" 河里。"))
+        XCTAssertEqual(interim(" 河里。有一部分"), "有一部分")
+        XCTAssertEqual(final("有一部分渗到地下。").first?.segment.text, "有一部分渗到地下。")
+        // The same answer once more is no second sentence, nor when it comes after the next one has begun.
+        XCTAssertTrue(answer("有一部分渗到地下。").isEmpty)
+        state.startActivity()
+        XCTAssertTrue(answer("有一部分渗到地下。").isEmpty)
+        XCTAssertEqual(interim(" 渗到地下。人们用它"), "人们用它")
+        XCTAssertEqual(final("Some of it goes under the ground.").count, 1)
+        state.startActivity()
+        XCTAssertNil(interim(" under the ground."))
+        XCTAssertEqual(interim(" under the ground. People use"), "People use")
+        // Whole words only, and no single character by chance.
+        XCTAssertEqual(CloudSpeechState.withoutRepeat(of: "Into the river.", in: "Rain falls"), "Rain falls")
+        XCTAssertEqual(CloudSpeechState.withoutRepeat(of: "流进河里。", in: "里面有鱼"), "里面有鱼")
+        // A short sentence with only noise after it stays one line; said twice, it is there twice.
+        XCTAssertEqual(final("谢谢。").count, 1)
+        state.startActivity()
+        XCTAssertNil(interim("谢谢。"))
+        XCTAssertFalse(state.showsInterim)
+        XCTAssertEqual(final("谢谢。").first?.segment.text, "谢谢。")
     }
 
     func testLongSilenceDoesNotShortenSpeechAndStopWaitsForTheDelayedTail() async throws {
-        let server = FakeSpeechServer(.init(responseDelay: .milliseconds(700))), capture = Capture()
-        let speech = session(server, capture: capture, drainTimeout: .seconds(2))
+        let server = FakeSpeechServer(.init(responseDelay: .milliseconds(200))), capture = Capture()
+        let speech = session(server, capture: capture)
         try await speech.start()
         var at = try await feed(speech, seconds: 35, voice: false, from: 0)
         at = try await feed(speech, seconds: 29, voice: true, from: at)
@@ -320,6 +607,59 @@ final class CloudSessionTests: XCTestCase {
         let confirmed = try await speech.finish()
         XCTAssertTrue(confirmed)
         XCTAssertEqual(capture.text, "turn 1 on 1 turn 2 on 1")
+    }
+
+    /// Live translation reports about once a second on both tracks, without words when there are none.
+    func testATranslationIsDoneOnceTheServiceReportsNothingMoreOnBothTracks() async throws {
+        func report(_ source: String? = nil, _ target: String? = nil) -> [[String: Any]] {
+            [["serverContent": ["inputTranscription": source.map { ["languageCode": "en", "text": $0] } ?? ["languageCode": "en"]]],
+             ["serverContent": ["outputTranscription": target.map { ["languageCode": "zh-Hans", "text": $0] } ?? ["languageCode": "zh-Hans"]]]]
+        }
+        // The last words come after the stop, and a report from before them says nothing yet.
+        let server = FakeSpeechServer(), capture = Capture()
+        let speech = session(server, capture: capture, settings: translate4(), directFlush: .seconds(4), directLimit: .seconds(5))
+        try await speech.start()
+        let socket = server.socket(1)
+        try await feed(speech, seconds: 1, voice: true, from: 0)
+        report("Good", "早").forEach(socket.push)
+        try await wait(for: { capture.translation == "早" })
+        try await feed(speech, seconds: 1, voice: true, from: 1)
+        let began = ContinuousClock.now
+        let finishing = Task { try await speech.finish() }
+        // A slow network can hold up a report from before the last words until after they are due.
+        try await Task.sleep(for: .milliseconds(200))
+        report().forEach(socket.push)
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(capture.finalizedCount, 0, "The first reports after the stop are about what was said before it")
+        report(" morning,", "安，").forEach(socket.push)
+        try await Task.sleep(for: .milliseconds(150))
+        report(" everyone.", nil).forEach(socket.push)
+        try await Task.sleep(for: .milliseconds(150))
+        report(nil, "大家。").forEach(socket.push)
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(capture.finalizedCount, 0, "Not before both tracks have nothing more")
+        report().forEach(socket.push)
+        let confirmed = try await finishing.value
+        XCTAssertTrue(confirmed)
+        XCTAssertLessThan(began.duration(to: .now), .seconds(2))
+        XCTAssertEqual(capture.text, "Good morning, everyone.")
+        XCTAssertEqual(capture.translation, "早安，大家。")
+        XCTAssertEqual(capture.finalizedCount, 1)
+
+        // Nothing but noise: its blank reports are enough.
+        let quiet = FakeSpeechServer(), nothing = Capture()
+        let empty = session(quiet, capture: nothing, settings: translate4(), directFlush: .seconds(4), directLimit: .seconds(5))
+        try await empty.start()
+        try await feed(empty, seconds: 1, voice: true, from: 0)
+        let ending = Task { try await empty.finish() }
+        try await Task.sleep(for: .milliseconds(300))
+        let asked = ContinuousClock.now
+        for _ in 0..<3 { quiet.socket(1).push(["serverContent": [String: String]()]) }
+        _ = try await ending.value
+        XCTAssertLessThan(asked.duration(to: .now), .seconds(1))
+        let warning = await empty.warning
+        XCTAssertNil(warning)
+        XCTAssertEqual(nothing.lineCount, 0)
     }
 
     func testDirectTranslationKeepsWhatArrivedWhenItsLastLineIsNeverCompleted() async throws {
@@ -346,7 +686,7 @@ final class CloudSessionTests: XCTestCase {
         var options = FakeSpeechServer.Options(); options.unansweredPings = [1]
         let server = FakeSpeechServer(options), capture = Capture()
         var tuning = CloudSpeechTuning()
-        tuning.trailingSilenceFrames = 1; tuning.pingInterval = .milliseconds(50); tuning.pongTimeout = .milliseconds(100)
+        tuning.pingInterval = .milliseconds(50); tuning.pongTimeout = .milliseconds(100)
         let speech = CloudSpeechSession(settings: gemini(), key: "test-key", renewAfter: .seconds(600), renewBy: .seconds(630),
                                         drainTimeout: .seconds(5), tuning: tuning, session: nil, makeSocket: server.factory,
                                         onUpdate: { capture.accept($0) }, onFailure: { capture.fail($0) })
@@ -659,8 +999,7 @@ final class CloudSessionTests: XCTestCase {
         try await wait(for: { capture.finalizedCount == 1 })
         try await feed(speech, seconds: 0.5, voice: true, from: 0.5)
         let finishing = Task { try await speech.finish() }
-        try await wait(for: { socket.count("audioStreamEnd") == 1 })
-        try await Task.sleep(for: .milliseconds(700))
+        try await Task.sleep(for: .milliseconds(400))
         socket.push(directEvent("No.", "不"))
         try await wait(for: { capture.translation == "是。不" })
         socket.push(directEvent(nil, "。"))
@@ -927,9 +1266,9 @@ final class CloudSessionTests: XCTestCase {
         XCTAssertEqual(capture.lineCount, 3); XCTAssertEqual(capture.finalizedCount, 3)
         XCTAssertEqual(capture.streamCount, 3)
         XCTAssertEqual(server.connectionCount, 3)
-        // Every frame went to one connection, and each connection was ended with its own trailing silence.
-        XCTAssertEqual((1...3).map { server.socket($0).count("audio") }.reduce(0, +), frames + 3)
-        XCTAssertEqual((1...3).map { server.socket($0).count("audioStreamEnd") }, [1, 1, 1])
+        // Every frame went to one connection, and each was given silence to finish on.
+        XCTAssertEqual((1...3).map { server.socket($0).voicedCount }, [5, 5, 5])
+        XCTAssertGreaterThan((1...3).map { server.socket($0).count("audio") }.reduce(0, +), frames + 3)
     }
 
     func testConfirmedTranslationSurvivesGoAwayThenAnIdlePause() async throws {
@@ -1032,13 +1371,13 @@ final class CloudSessionTests: XCTestCase {
         try await wait(for: { capture.finalizedCount == 2 })
         XCTAssertEqual(capture.failureCount, 0)
         XCTAssertEqual(capture.text, "turn 1 on 1 turn 1 on 6")
-        XCTAssertEqual(server.socket(6).count("audio"), 17)
+        XCTAssertEqual(server.socket(6).voicedCount, 10)
         let cleanGaps = await speech.gaps
         XCTAssertTrue(cleanGaps.isEmpty, "No speech was lost during this reconnect")
         server.socket(6).push(["error": ["code": 503, "status": "UNAVAILABLE"]])
         try await Task.sleep(for: .milliseconds(50))
         try await feed(speech, seconds: 1, voice: true, from: 4)
-        try await wait(for: { server.connectionCount == 7 && server.socket(7).count("audio") == 10 })
+        try await wait(for: { server.connectionCount == 7 && server.socket(7).voicedCount == 10 })
         server.socket(7).refusal = 429
         server.socket(7).drop()
         try await wait(for: { capture.failureCount == 1 })
