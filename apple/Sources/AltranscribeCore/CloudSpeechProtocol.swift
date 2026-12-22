@@ -233,13 +233,18 @@ struct CloudSpeechState {
         }
         if event["type"] as? String == "error" || (event["error"] != nil && !(event["error"] is NSNull)) {
             let error = event["error"] as? [String: Any]
-            let rateLimited = ["rate_limit_exceeded", "insufficient_quota", "429"].contains(String(describing: error?["code"] ?? ""))
+            let code = String(describing: error?["code"] ?? "")
+            let rateLimited = ["rate_limit_exceeded", "insufficient_quota", "429"].contains(code) ||
+                error?["status"] as? String == "RESOURCE_EXHAUSTED"
             let problem = ServiceProblem(error: error)
             if rateLimited { failure = AppError("HTTP %@. Rate limit or quota exceeded.", "429") }
             else if problem?.unavailableModel == true {
                 failure = AppError("The service does not offer %@ to this API key. Choose another model in Settings.", model)
             } else if problem?.refusedKey == true {
                 failure = AppError("The service did not accept the API key. Check it in Settings.")
+            } else if ["408", "500", "502", "503", "504"].contains(code) ||
+                        (code.isEmpty && error?["status"] as? String == "UNAVAILABLE") {
+                failure = AppError("The cloud speech connection was lost. The received text was retained.", httpStatus: Int(code))
             } else {
                 failure = AppError("The cloud speech service rejected the request. Check the model, language and credentials.")
             }

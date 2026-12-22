@@ -493,7 +493,10 @@ public actor CloudSpeechSession {
             if id == active || retiring[id] != nil {
                 try await deliver(updates)
             }
-            if let error = connection.state.failure { reject(id, with: error); return }
+            if let error = connection.state.failure {
+                if !recoverTransport(connection, from: error) { reject(id, with: error) }
+                return
+            }
             handleExpiry(id)
         } catch is CancellationError { }
         catch { reject(id, with: error as? AppError ?? AppError("The API returned an invalid response.")) }
@@ -533,11 +536,7 @@ public actor CloudSpeechSession {
                !state.completed.isEmpty, connection.transcriptionAcknowledged { return }
         }
         let problem = ended(connection.socket, ready: state.ready)
-        if recoveryPolicy == .keepRecording, Self.transient.contains(problem.message.key) {
-            if id == active, !stopping { loseTransport(id, error: problem) }
-            else { connection.lost = problem }
-            return
-        }
+        if recoverTransport(connection, from: problem) { return }
         if id == active {
             do { try await publishTail(of: connection) }
             catch { return } // deliver reports a write failure to the session.
@@ -546,6 +545,14 @@ public actor CloudSpeechSession {
     }
 
     // MARK: Resuming capture
+
+    // A temporary outage may arrive in a server message before the socket closes.
+    private func recoverTransport(_ connection: Connection, from error: AppError) -> Bool {
+        guard recoveryPolicy == .keepRecording, Self.transient.contains(error.message.key) else { return false }
+        if connection.id == active, !stopping { loseTransport(connection.id, error: error) }
+        else { connection.lost = error }
+        return true
+    }
 
     private func loseTransport(_ id: UUID, error: AppError) {
         guard id == active, let connection = connections[id], !stopping else { return }
