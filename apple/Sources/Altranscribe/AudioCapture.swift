@@ -4,7 +4,7 @@ import AudioToolbox
 import AltranscribeCore
 
 /// The source ended unexpectedly after all buffered samples were queued for recognition.
-/// The session can still finish its pending speech before reporting the original error.
+/// The session can drain pending speech and mark the point where capture ended.
 struct CaptureSourceInterruption: LocalizedError, Sendable {
     let cause: AppError
     var errorDescription: String? { cause.errorDescription }
@@ -277,7 +277,17 @@ final class CaptureSink: @unchecked Sendable {
     }
 }
 
-@MainActor final class AudioCapture {
+@MainActor protocol LiveCapture: AnyObject, Sendable {
+    var recordedDuration: Double? { get }
+    func start(source: AudioSource, chunkSeconds: Double, automaticChunks: Bool, adaptiveGain: Bool,
+               voiceProcessing: Bool, microphoneUID: String?, recordingURL: URL?,
+               meter: @escaping @Sendable (Float, Double) -> Void) async throws -> AsyncThrowingStream<AudioChunk, Error>
+    func pause(_ value: Bool)
+    func refreshMicrophone()
+    func stop() async
+}
+
+@MainActor final class AudioCapture: LiveCapture {
     private var engine: AVAudioEngine?
     private var systemTap: SystemAudioTap?
     private var sink: CaptureSink?

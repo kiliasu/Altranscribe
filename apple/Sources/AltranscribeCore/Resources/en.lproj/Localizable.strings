@@ -43,6 +43,8 @@
 "Captions" = "Captions";
 "Check the API key and model access." = "Check the API key and that it can use this model.";
 "Check the endpoint and model name." = "Check the server address and model name.";
+"Check transcript from %@ to %@" = "Check transcript from %@ to %@";
+"Check transcript near %@" = "Check transcript near %@";
 "Choose" = "Choose";
 "Choose Folder" = "Choose Folder";
 "Choose Folder…" = "Choose Folder…";
@@ -125,6 +127,7 @@
 "Import Audio or Video…" = "Import Audio or Video…";
 "In Progress" = "In Progress";
 "Info" = "Info";
+"Input disconnected at %@" = "Input disconnected at %@";
 "Input Level" = "Input Level";
 "Install the Apple language model in Settings first." = "Download this language before starting.";
 "Installed" = "Installed";

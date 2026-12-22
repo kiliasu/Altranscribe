@@ -111,8 +111,34 @@ struct TranscriptScroll<Header: View>: View {
         return (width / 4).rounded(.up) * 4
     }
 
+    /// Keep markers outside the transcript text and off the translation
+    /// queue. Index them once so a large transcript is still lazy.
+    private var gapLocations: [UUID?: [TranscriptGap]] {
+        guard let gaps = record.gaps, !gaps.isEmpty else { return [:] }
+        var result: [UUID?: [TranscriptGap]] = [:]
+        var cursor = record.segments.startIndex
+        for gap in gaps {
+            while cursor < record.segments.endIndex && record.segments[cursor].start < gap.start { cursor += 1 }
+            let id = cursor == record.segments.endIndex ? nil : record.segments[cursor].id
+            result[id, default: []].append(gap)
+        }
+        return result
+    }
+
+    private func markers(_ gaps: [TranscriptGap]) -> some View {
+        ForEach(gaps, id: \.self) { gap in
+            let from = timestamp(gap.start), to = timestamp(gap.end)
+            let label = gap.reason == .input ? L("Input disconnected at %@", from) :
+                from == to ? L("Check transcript near %@", from) : L("Check transcript from %@ to %@", from, to)
+            Label(label, systemImage: gap.reason == .input ? "mic.slash" : "wifi.exclamationmark")
+                .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+                .padding(.vertical, 6)
+        }
+    }
+
     private var transcript: some View {
         let stamp = stampWidth
+        let locations = gapLocations
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 header(record)
@@ -121,6 +147,7 @@ struct TranscriptScroll<Header: View>: View {
                         .padding(.bottom, 24)
                 }
                 ForEach(record.segments) { segment in
+                    if let gaps = locations[segment.id] { markers(gaps) }
                     SegmentRow(segment: segment, textSize: textSize, stampWidth: stamp,
                                streaming: live != nil && appearsActive && segment.id == record.segments.last?.id,
                                current: following ? segment.id == record.segments.last?.id : nil,
@@ -128,6 +155,7 @@ struct TranscriptScroll<Header: View>: View {
                                actions: reviewModel.map { SegmentRow.Actions(model: $0, recordID: record.id,
                                                                            replacing: record.replacementLanguage != nil) }).equatable()
                 }
+                if let gaps = locations[nil] { markers(gaps) }
                 if record.segments.isEmpty && live == nil {
                     Text(L("No Speech"))
                         .font(.system(size: textSize))

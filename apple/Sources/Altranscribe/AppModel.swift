@@ -299,7 +299,7 @@ private actor RecordWriter {
     private let appleSpeech = NativeAppleSpeech()
     let api: APIClient
     let serviceKeys: ServiceKeys
-    private let capture = AudioCapture()
+    private let capture: any LiveCapture
     private var cloudSpeech: CloudSpeechSession?
     private(set) var reconnecting = false
     private var finishWithoutText = false
@@ -327,7 +327,9 @@ private actor RecordWriter {
     var captions: CaptionWindow?
     private var preparedRecordingLocation = false
 
-    init(paths: AppPaths = AppPaths(), api: APIClient = APIClient(), serviceKeys: ServiceKeys = ServiceKeys()) {
+    init(paths: AppPaths = AppPaths(), api: APIClient = APIClient(), serviceKeys: ServiceKeys = ServiceKeys(),
+         capture: any LiveCapture = AudioCapture()) {
+        self.capture = capture
         self.api = api
         self.serviceKeys = serviceKeys
         self.paths = paths; store = RecordStore(paths: paths)
@@ -855,50 +857,64 @@ private actor RecordWriter {
         }
     }
 
-    /// A device disconnect that delivered its tail still permits the recognizer to drain. Cancellation,
-    /// encoding failure and backpressure do not. Keep the source error even if the final handshake fails.
+    /// Only a recoverable source interruption delivers its tail. Encoding,
+    /// storage and backpressure errors still go to the failure path.
     func processLiveStream(_ chunks: AsyncThrowingStream<AudioChunk, Error>, recordID id: UUID,
                            configuration: AppSettings, keys: (speechKey: String, textKey: String),
                            summaryLanguage: String) async throws {
-        var interruption: AppError?
+        var end = 0.0
+        var sourceEnded = false
         do {
             for try await chunk in chunks {
                 try Task.checkCancellation()
+                end = chunk.start + chunk.duration
                 if let cloudSpeech { try await cloudSpeech.accept(chunk) }
                 else if configuration.speechProvider == .appleSpeech { try await appleSpeech.acceptLive(chunk) }
                 else { try await process(chunk, recordID: id, configuration: configuration, keys: keys) }
             }
-        } catch let stopped as CaptureSourceInterruption {
-            interruption = stopped.cause
+        } catch is CaptureSourceInterruption {
+            sourceEnded = true
         }
         try Task.checkCancellation()
         phase = .finishing
-        do {
-            if configuration.speechProvider == .appleSpeech { try await appleSpeech.finishLive() }
-            if let cloudSpeech {
-                _ = try await cloudSpeech.finish()
-                if let warning = await cloudSpeech.warning, let index = records.firstIndex(where: { $0.id == id }) {
-                    // A genuine gap already has a live, retryable status. Do not
-                    // persist a second last-sentence warning after it is filled.
-                    if warning != CloudSpeechSession.missingTranslation ||
-                        (!records[index].textGaps.contains(.translation) &&
-                         !records[index].segments.contains(where: \.needsAlignmentReview)) {
-                        records[index].error = warning.message
-                    }
+        if configuration.speechProvider == .appleSpeech { try await appleSpeech.finishLive() }
+        if let cloudSpeech {
+            _ = try await cloudSpeech.finish()
+            let gaps = await cloudSpeech.gaps
+            let warning = await cloudSpeech.warning
+            if let index = records.firstIndex(where: { $0.id == id }) {
+                if !gaps.isEmpty { records[index].gaps = gaps }
+                else if let warning, warning != CloudSpeechSession.missingTranslation ||
+                    (!records[index].textGaps.contains(.translation) &&
+                     !records[index].segments.contains(where: \.needsAlignmentReview)) {
+                    records[index].error = warning.message
                 }
             }
-            try await finishRecord(id, configuration: configuration, textKey: keys.textKey,
-                                   summaryLanguage: summaryLanguage, interruption: interruption)
-        } catch {
-            try Task.checkCancellation()
-            if let interruption { throw interruption }
-            throw error
+            if await cloudSpeech.offlineAtStop { deferOptionalText(id) }
         }
+        if sourceEnded, let index = records.firstIndex(where: { $0.id == id }) {
+            let at = max(end, records[index].duration)
+            let mark = TranscriptGap(start: at, end: at, reason: .input)
+            records[index].gaps = (records[index].gaps ?? []) + [mark]
+            deferOptionalText(id)
+        }
+        try await finishRecord(id, configuration: configuration, textKey: keys.textKey, summaryLanguage: summaryLanguage)
+    }
+
+    private func deferOptionalText(_ id: UUID) {
+        finishWithoutText = true
+        draftTranslation?.cancel()
+        leaveTranslationsForLater(id)
     }
 
     func systemWillSleep() {
-        guard isCapturing, let speech = cloudSpeech else { return }
-        Task { await speech.prepareForSleep() }
+        guard isCapturing || phase == .finishing, let speech = cloudSpeech else { return }
+        let finishing = phase == .finishing
+        if finishing, let id = activeRecordID {
+            deferOptionalText(id)
+            if activeRecord?.status == .completed { work?.cancel() }
+        }
+        Task { await speech.prepareForSleep(finishing: finishing) }
     }
 
     func systemDidWake() {
@@ -909,9 +925,7 @@ private actor RecordWriter {
     /// resumed from Library, so they must not hold the application open.
     func stopForQuit() {
         guard isCapturing || phase == .finishing else { cancel(); return }
-        finishWithoutText = true
-        draftTranslation?.cancel()
-        if let id = activeRecordID { leaveTranslationsForLater(id) }
+        if let id = activeRecordID { deferOptionalText(id) }
         if isCapturing { stopAndSave() }
         else if activeRecord?.status == .completed { cancel() }
     }
@@ -926,7 +940,11 @@ private actor RecordWriter {
     func stopAndSave() {
         guard phase == .recording || phase == .paused else { return }
         phase = .finishing; status = LocalizedText("Finishing remaining audio…")
-        Task { await capture.stop() }
+        let speech = cloudSpeech
+        Task {
+            await speech?.stopWaitingForConnection()
+            await capture.stop()
+        }
     }
     func cancel(discardRecording: Bool = false) {
         discard = discardRecording
@@ -1374,7 +1392,7 @@ private actor RecordWriter {
     }
 
     func finishRecord(_ id: UUID, configuration: AppSettings, textKey: String,
-                      summaryLanguage: String = InterfaceLanguage.current.speechCode, interruption: AppError? = nil) async throws {
+                      summaryLanguage: String = InterfaceLanguage.current.speechCode) async throws {
         if fileRun?.recordID == id { fileRun?.stage = .transcribing }
         if configuration.speechProvider == .nemotron {
             let tail = try await nemotron.finish()
@@ -1389,7 +1407,7 @@ private actor RecordWriter {
         // must never turn a complete transcript back into an interrupted one.
         guard let index = records.firstIndex(where: { $0.id == id }) else { return }
         let file = records[index].source == .file
-        if interruption == nil, records[index].status != .completed {
+        if records[index].status != .completed {
             if file {
                 try await persistNow(index, completingSpeech: true)
             } else {
@@ -1401,7 +1419,6 @@ private actor RecordWriter {
         }
         if !translationTasks.isEmpty { status = LocalizedText("Translating…") }
         let unanswered = await drainTranslations(finishing: id)
-        if let interruption { throw interruption }
         if finishWithoutText || Task.isCancelled {
             if !file { try await persistNow(index) }
             try Task.checkCancellation()

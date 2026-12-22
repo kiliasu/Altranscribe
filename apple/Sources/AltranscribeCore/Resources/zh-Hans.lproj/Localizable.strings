@@ -43,6 +43,8 @@
 "Captions" = "字幕";
 "Check the API key and model access." = "请检查 API 密钥及其是否可用此模型。";
 "Check the endpoint and model name." = "请检查服务器地址和模型名称。";
+"Check transcript from %@ to %@" = "请核对 %@ 至 %@ 的文字";
+"Check transcript near %@" = "请核对 %@ 附近的文字";
 "Choose" = "选择";
 "Choose Folder" = "选择文件夹";
 "Choose Folder…" = "选择文件夹…";
@@ -125,6 +127,7 @@
 "Import Audio or Video…" = "导入音频或视频…";
 "In Progress" = "进行中";
 "Info" = "简介";
+"Input disconnected at %@" = "音频输入在 %@ 断开";
 "Input Level" = "输入音量";
 "Install the Apple language model in Settings first." = "请先下载此语言。";
 "Installed" = "已安装";

@@ -59,11 +59,11 @@ private final class ResponseGate: @unchecked Sendable {
 
     private var fixtureKeys: [String: String] = [:]
 
-    private func app(at root: URL) -> AppModel {
+    private func app(at root: URL, capture: any LiveCapture = AudioCapture()) -> AppModel {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [WorkflowProtocol.self]
         let keys = ServiceKeys(read: { self.fixtureKeys[$0] ?? "" }, contains: { self.fixtureKeys[$0] != nil })
-        return AppModel(paths: AppPaths(root: root), api: APIClient(session: URLSession(configuration: config)), serviceKeys: keys)
+        return AppModel(paths: AppPaths(root: root), api: APIClient(session: URLSession(configuration: config)), serviceKeys: keys, capture: capture)
     }
     private func waitUntil(_ predicate: () -> Bool) async throws {
         let deadline = Date().addingTimeInterval(3)
@@ -541,38 +541,74 @@ private final class ResponseGate: @unchecked Sendable {
         XCTAssertEqual(try Data(contentsOf: file), Data("synthetic".utf8))
     }
 
-    func testRecoverableSourceInterruptionTranscribesItsTailWithoutStartingASummary() async throws {
+    /// No permission or audio device: release the last chunk only at
+    /// the capture boundary, exactly where a premature cancel loses it.
+    private final class TailCapture: LiveCapture {
+        let recordedDuration: Double? = nil
+        private let pair = AsyncThrowingStream<AudioChunk, Error>.makeStream()
+        private var paused = false
+        func start(source: AudioSource, chunkSeconds: Double, automaticChunks: Bool, adaptiveGain: Bool,
+                   voiceProcessing: Bool, microphoneUID: String?, recordingURL: URL?,
+                   meter: @escaping @Sendable (Float, Double) -> Void) async throws -> AsyncThrowingStream<AudioChunk, Error> {
+            XCTAssertNil(recordingURL)
+            return pair.stream
+        }
+        func refreshMicrophone() {}
+        func pause(_ value: Bool) { paused = value }
+        func end(_ error: Error? = nil) {
+            XCTAssertFalse(paused)
+            pair.continuation.yield(AudioChunk(samples: [Float](repeating: 0.1, count: 40_000), start: 0))
+            pair.continuation.finish(throwing: error)
+        }
+        func stop() async { end() }
+    }
+
+    func testLiveTailIsSavedAndOptionalTextRemainsRetryable() async throws {
         defer { WorkflowProtocol.handler = nil }
-        let app = app(at: temporaryRoot())
-        var configuration = AppSettings()
-        configuration.speechProvider = .compatible
-        configuration.speechBaseURL = "http://127.0.0.1:9/v1"
-        configuration.summarize = true; configuration.textModel = "fixture"
-        let record = TranscriptRecord(title: "Tail", source: .microphone, language: "en", speechModel: "fixture")
-        app.records = [record]; try app.store.save(record)
+        let root = temporaryRoot(), capture = TailCapture()
+        let app = app(at: root, capture: capture)
+        app.source = .system
+        app.settings.speechProvider = .compatible
+        app.settings.speechBaseURL = "http://127.0.0.1:9/v1"
+        app.settings.saveRecording = false
+        app.settings.summarize = true
+        app.settings.textModel = "fixture"
         var calls = 0
         WorkflowProtocol.handler = { request in
             calls += 1
             XCTAssertTrue(request.request.url?.path.hasSuffix("audio/transcriptions") == true)
             request.replyJSON(["text": "The missing tail."])
         }
-        let cause = AppError("Input disconnected.")
-        let chunks = AsyncThrowingStream<AudioChunk, Error> { stream in
-            stream.yield(AudioChunk(samples: [Float](repeating: 0.1, count: 40_000), start: 0))
-            stream.finish(throwing: CaptureSourceInterruption(cause: cause))
-        }
-        do {
-            try await app.processLiveStream(chunks, recordID: record.id, configuration: configuration,
-                                            keys: ("", ""), summaryLanguage: "en")
-            XCTFail("A disconnected source must still be reported")
-        } catch {
-            XCTAssertEqual(error as? AppError, cause)
-        }
-        XCTAssertEqual(calls, 1)
+
+        app.startLive()
+        try await waitUntil { app.phase == .recording }
+        app.togglePause()
+        XCTAssertEqual(app.phase, .paused)
+        app.togglePause()
+        app.stopForQuit()
+        try await waitUntil { !app.busy }
         let saved = try XCTUnwrap(app.store.load().records.first)
+        XCTAssertEqual(calls, 1)
         XCTAssertEqual(saved.fullText, "The missing tail.")
-        XCTAssertNil(saved.summary)
-        XCTAssertNotEqual(saved.status, .completed)
+        XCTAssertEqual(saved.status, .completed)
+        XCTAssertEqual(saved.retryableTextGaps, .summary)
+        XCTAssertNil(saved.hasRecording)
+        XCTAssertNil(saved.gaps)
+        XCTAssertNotNil(app.sessionSavedAt)
+
+        let other = TailCapture()
+        let second = self.app(at: root, capture: other)
+        second.settings = app.settings
+        second.startLive()
+        try await waitUntil { second.phase == .recording }
+        other.end(CaptureSourceInterruption(cause: AppError("Input disconnected.")))
+        try await waitUntil { !second.busy }
+        let interrupted = try XCTUnwrap(second.store.load().records.first { $0.id != saved.id })
+        XCTAssertEqual(calls, 2)
+        XCTAssertEqual(interrupted.status, .completed)
+        XCTAssertEqual(interrupted.fullText, saved.fullText)
+        XCTAssertEqual(interrupted.gaps, [TranscriptGap(start: 2.5, end: 2.5, reason: .input)])
+        XCTAssertEqual(interrupted.retryableTextGaps, .summary)
     }
 
     func testTimestampedDirectTranslationStaysRecoverableUntilTheWindowIsFinal() async throws {
