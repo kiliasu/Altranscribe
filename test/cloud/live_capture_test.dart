@@ -624,6 +624,57 @@ void main() {
     expect(alone.lines, isEmpty);
   });
 
+  test('a stop after a cough heard as a word is no error', () async {
+    final fixture = await SocketFixture.start((socket, event) {
+      if (event.containsKey('setup')) send(socket, {'setupComplete': {}});
+      if (event['realtimeInput']?['audioStreamEnd'] != true) return;
+      send(socket, {
+        'serverContent': <String, Object?>{},
+        'voiceActivity': {'type': 'ACTIVITY_END'},
+      });
+    });
+    final audio = FakeAudio();
+    final live = controller(audio, fixture, SpeechProvider.gemini)
+      ..cloudDirectTranslation = false;
+    await live.start(
+      microphone: true,
+      system: false,
+      language: 'en',
+      targetLanguage: 'zh',
+    );
+    for (final (i, content) in [
+      {
+        'inputTranscription': {'text': 'Good morning, everyone.'},
+        'generationComplete': true,
+      },
+      {
+        'interimInputTranscription': {'text': 'Hm'},
+      },
+    ].indexed) {
+      audio.events.add(frame(i * 1000, i * 1000 + 1000, voice(16000)));
+      await until(() => audio.events.isEmpty);
+      send(fixture.sockets.single, {'serverContent': content});
+      await until(() => live.record!.lines.length == i + 1);
+    }
+    expect(live.record!.lines.last.transcriptionStatus, 'partial');
+    final clock = Stopwatch()..start();
+    await live.stop();
+    expect(clock.elapsed, lessThan(const Duration(seconds: 6)));
+    final record = (await live.store.loadRecords()).single;
+    expect((record.status, record.error), ('completed', null));
+    expect(record.lines.map((line) => line.text), [
+      'Good morning, everyone.',
+      'Hm',
+    ]);
+    expect(record.lines.map((line) => line.transcriptionStatus).toSet(), {
+      'done',
+    });
+    expect(
+      record.lines.every((line) => line.translation?.isNotEmpty == true),
+      isTrue,
+    );
+  });
+
   test(
     'Gemini keeps a slow output-first reply after a duplicate end',
     () async {

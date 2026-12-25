@@ -211,6 +211,11 @@ class CloudLive {
   int _unansweredRuns = 0, _lastVoiceMs = -1;
   bool _turnText = false;
   String _lastFinal = '';
+
+  /// The words on the screen whose final text has not come, and whether the
+  /// service has said since that their sound is over.
+  ({String text, (int, int) range})? _interim;
+  bool _turnOver = false;
   DateTime _lastEventAt = DateTime.now();
   final _sinceAudio = Stopwatch();
 
@@ -222,6 +227,14 @@ class CloudLive {
   /// gives up on text it may still owe. It answers within about half a second
   /// of the time a message takes to and fro.
   static const _settleTime = Duration(seconds: 2);
+
+  /// The same for the final text of words that are shown already. A cough
+  /// that was heard as a word may never get one.
+  static const _finalTime = Duration(seconds: 3);
+
+  // dart:io waits one interval to ping and one more for the pong, and closes
+  // the connection when there is none.
+  static const _pingInterval = Duration(seconds: 3);
   final _texts = <String, String>{};
   final _ranges = <String, (int, int)>{};
   final _commits = Queue<(int, int, bool)>();
@@ -351,9 +364,8 @@ class CloudLive {
       );
       _socket = await connection.timeout(const Duration(seconds: 15));
       if (_cancelled) throw StateError('cloudCancelled');
-      // dart:io waits one interval to ping and one more for the pong.
       // This checks transport liveness even when the speaker is silent.
-      _socket!.pingInterval = const Duration(seconds: 3);
+      _socket!.pingInterval = _pingInterval;
       _socket!.listen(
         (data) {
           if (kDebugMode) {
@@ -800,8 +812,9 @@ class CloudLive {
         }
       }
       final content = event['serverContent'] as Map?;
+      final activity = (event['voiceActivity'] as Map?)?['type'];
+      if (activity == 'ACTIVITY_END') _turnOver = true;
       if (directTranslation) {
-        final activity = (event['voiceActivity'] as Map?)?['type'];
         final parts = (content?['modelTurn'] as Map?)?['parts'];
         if (activity == 'ACTIVITY_START' ||
             (parts is List && parts.isNotEmpty)) {
@@ -861,15 +874,15 @@ class CloudLive {
               // The server heard speech it has not finished, however quiet it
               // was here: a stop waits for its final text.
               _awaitingOutput = true;
+              _turnOver = false;
               _progress.text(output: true, keepAudio: false);
             }
-            _emit(
-              '$_sequence',
-              words,
-              range: (_windowStart, _lastMs),
-            ); // Replacement, never append.
+            final range = (_windowStart, _lastMs);
+            _interim = (text: words, range: range);
+            _emit('$_sequence', words, range: range); // Replaces, never adds.
           }
           if (input != null) {
+            _interim = null;
             if (_word.hasMatch(input)) _lastFinal = input;
             _progress.text(output: true, keepAudio: false);
             _emit(
@@ -961,6 +974,20 @@ class CloudLive {
       _unansweredRuns > 0 &&
       _lastMs - _lastVoiceMs < 10000;
 
+  /// Words that were shown and got no final text were still received: they
+  /// stay as they stand.
+  void _keepInterim() {
+    final interim = _interim;
+    _interim = null;
+    if (_cancelled || interim == null || interim.text.trim().isEmpty) return;
+    _emit(
+      '${_sequence++}',
+      interim.text,
+      finalized: true,
+      range: interim.range,
+    );
+  }
+
   void _signal() {
     final changed = _changed;
     _changed = Completer<void>();
@@ -1004,14 +1031,15 @@ class CloudLive {
     if (_idleClosed && !_interpreting) {
       // The provider is already gone. A pause must not silently turn
       // outstanding speech or an uncommitted translation into a success.
-      final pending = provider == SpeechProvider.gemini
-          ? _awaitingOutput
-          : directTranslation
-          ? _windowHasVoice ||
-                _translationWindows.isNotEmpty ||
-                _input.isNotEmpty ||
-                _output.isNotEmpty
-          : _pendingCommits > 0 || _windowHasVoice;
+      final pending =
+          provider == SpeechProvider.openAI &&
+          (directTranslation
+              ? _windowHasVoice ||
+                    _translationWindows.isNotEmpty ||
+                    _input.isNotEmpty ||
+                    _output.isNotEmpty
+              : _pendingCommits > 0 || _windowHasVoice);
+      _keepInterim();
       _unansweredAudio = await _missedSpeech();
       cancel();
       if (pending) throw StateError('cloudIncomplete');
@@ -1104,9 +1132,9 @@ class CloudLive {
         }
         return;
       }
-      bool pending() => provider == SpeechProvider.openAI
-          ? (directTranslation ? !_closedByServer : _pendingCommits > 0)
-          : _awaitingOutput;
+      bool pending() =>
+          provider == SpeechProvider.openAI &&
+          (directTranslation ? !_closedByServer : _pendingCommits > 0);
       final ended = DateTime.now();
       while (_failure == null && !_cancelled) {
         final remaining = deadline.difference(DateTime.now());
@@ -1115,13 +1143,22 @@ class CloudLive {
           await _changed.future.timeout(remaining);
           continue;
         }
-        // A completion that arrived late may have answered an earlier
-        // sentence than the last one sent, so Gemini may still owe that one:
-        // keep listening until the connection has been quiet for a while.
-        if (!_mayOweText) break;
-        final heard = _lastEventAt.isAfter(ended) ? _lastEventAt : ended;
+        // Gemini owes the words it has begun to show their final text. And a
+        // completion that arrived late may have answered an earlier sentence
+        // than the last one sent, so it may still owe that one. Keep listening
+        // until the connection has been quiet for a while.
+        if (!_awaitingOutput && !_mayOweText) break;
+        final answered = _lastEventAt.isAfter(ended);
+        // With words still open and no answer at all, the network may have
+        // become slow. A dead connection is closed after two ping intervals.
+        final patience = !_awaitingOutput
+            ? _settleTime
+            : answered || _turnOver
+            ? _finalTime
+            : _pingInterval * 2;
+        final heard = answered ? _lastEventAt : ended;
         final quiet =
-            _settleTime + _trip + behind - DateTime.now().difference(heard);
+            patience + _trip + behind - DateTime.now().difference(heard);
         if (quiet <= Duration.zero || remaining <= Duration.zero) break;
         try {
           await _changed.future.timeout(quiet < remaining ? quiet : remaining);
@@ -1130,6 +1167,7 @@ class CloudLive {
         }
       }
       if (_failure != null) throw StateError(_failure!);
+      _keepInterim();
       _unansweredAudio = await _missedSpeech();
     } on TimeoutException {
       throw StateError('cloudIncomplete');

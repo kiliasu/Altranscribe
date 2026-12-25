@@ -174,6 +174,65 @@ void main() {
     expect(session.live.hasUnansweredAudio, isFalse);
   });
 
+  test('words that never get their final text are kept at the stop', () async {
+    // One sentence, then a cough that is heard as a word. It has no final
+    // text: the service only says that the sound is over.
+    const heardAs = 'Hm';
+    Replay replay({
+      bool overBefore = false,
+      List<(double, Message)> afterEnd = const [],
+    }) => Replay(
+      Recording([
+        (1.57, interim('Good morning,')),
+        (2.76, heard('Good morning, everyone.')),
+        (2.76, complete),
+        (2.76, activityEnd),
+        (3.26, interim(' everyone. $heardAs')),
+        if (overBefore) (3.80, activityEnd),
+      ], afterEnd: afterEnd),
+    );
+    final over = replay(afterEnd: [(.10, activityEnd)]);
+    final overBefore = replay(overBefore: true);
+    // Final texts that are only slow: after the end of the sound, and over a
+    // network on which nothing came for a while.
+    final late = replay(
+      afterEnd: [
+        (.10, activityEnd),
+        (2.60, heard('Hm, yes.')),
+        (2.60, complete),
+      ],
+    );
+    final slow = replay(
+      afterEnd: [(4.50, heard('Hm, yes.')), (4.50, complete)],
+    );
+    final silent = replay();
+    final sessions = [over, overBefore, late, slow, silent];
+    for (final session in sessions) {
+      await session.play(sound(until: 21, stop: 40, thump: 31));
+      expect(session.texts.last, heardAs);
+    }
+    final took = await Future.wait(sessions.map((session) => session.stop()));
+    for (final (i, (least, most)) in [
+      (3.0, 4.0),
+      (3.0, 4.0),
+      (2.5, 3.5),
+      (4.4, 5.4),
+      (4.4, 7.0),
+    ].indexed) {
+      expect(
+        took[i].inMilliseconds / 1000,
+        inInclusiveRange(least, most),
+        reason: '$i',
+      );
+      expect(sessions[i].texts, [
+        'Good morning, everyone.',
+        i == 2 || i == 3 ? 'Hm, yes.' : heardAs,
+      ]);
+      expect(sessions[i].rows.values.every((row) => row.finalized), isTrue);
+      expect(sessions[i].live.hasUnansweredAudio, isFalse);
+    }
+  });
+
   test('a new sentence does not begin with the end of the one before', () {
     final rows = <String, String>{};
     final live = CloudLive(

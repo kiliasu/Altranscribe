@@ -668,7 +668,7 @@ void main() {
   );
 
   test(
-    'missing final event times out explicitly while keeping partial text',
+    'words without their final event are kept when the time for it is up',
     () async {
       final fixture = await SocketFixture.start((socket, event) {
         if (event.containsKey('setup')) send(socket, {'setupComplete': {}});
@@ -695,18 +695,12 @@ void main() {
       );
       await live.start();
       live.add(voice(1600), 0, 100);
-      await expectLater(
-        live.finish(),
-        throwsA(
-          isA<StateError>().having(
-            (e) => e.message,
-            'message',
-            'cloudIncomplete',
-          ),
-        ),
-      );
-      expect(texts.single.text, 'Unfinished');
-      expect(texts.single.finalized, isFalse);
+      await live.finish();
+      expect(texts.map((text) => (text.text, text.finalized)), [
+        ('Unfinished', false),
+        ('Unfinished', true),
+      ]);
+      expect(texts.first.id, texts.last.id);
     },
   );
 

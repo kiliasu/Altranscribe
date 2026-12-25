@@ -288,7 +288,7 @@ void main() {
   );
 
   test(
-    'retiring tail timeout preserves interim text without declaring completion',
+    'a retiring tail without its final text is kept as it was shown',
     () async {
       final errors = <String>[];
       final texts = <CloudLiveText>[];
@@ -317,10 +317,12 @@ void main() {
         'goAway': {'timeLeft': '60s'},
       });
       await until(() => renewals == 1);
-      await expectLater(live.finish(), throwsStateError);
-      // Report the lost tail at Stop, without tearing down its replacement.
+      await live.finish();
       expect(errors, isEmpty);
-      expect(texts.single.finalized, isFalse);
+      expect(texts.map((text) => (text.text, text.finalized)), [
+        ('partial tail', false),
+        ('partial tail', true),
+      ]);
     },
   );
 
@@ -666,6 +668,46 @@ void main() {
     expect(texts.values.every((text) => text.finalized), isTrue);
     expect(texts.values.last.serverConfirmed, isTrue);
   });
+
+  test(
+    'words shown before a pause are kept when the provider closes',
+    () async {
+      final texts = <CloudLiveText>[], errors = <String>[];
+      final fixture = await SocketFixture.start((socket, event) {
+        if (event.containsKey('setup')) send(socket, {'setupComplete': {}});
+        if (event['realtimeInput']?['audio'] != null) {
+          send(socket, {
+            'serverContent': {
+              'interimInputTranscription': {'text': 'Hm'},
+            },
+          });
+        }
+      });
+      final live = session(
+        fixture,
+        // Ended here after 1.5 s without audio; the provider is quicker.
+        restAfter: const Duration(milliseconds: 1500),
+        drainTimeout: const Duration(seconds: 5),
+        onText: texts.add,
+        onError: errors.add,
+      );
+      await live.start();
+      live.add(voice(1600), 0, 100);
+      await until(() => texts.isNotEmpty);
+      await Future<void>.delayed(const Duration(milliseconds: 1200));
+      await fixture.sockets.first.close(
+        1008,
+        'Session closed due to client inactivity.',
+      );
+      await until(() => texts.length == 2);
+      await live.finish();
+      expect(errors, isEmpty);
+      expect(texts.map((text) => (text.text, text.finalized)), [
+        ('Hm', false),
+        ('Hm', true),
+      ]);
+    },
+  );
 
   test('1011 recovers in place, forwarding only unsent frames once', () async {
     final texts = <CloudLiveText>[], gaps = <int>[], received = <int>[];
